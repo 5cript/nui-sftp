@@ -1,6 +1,9 @@
 #include <frontend/terminal/remote_engine_factory.hpp>
 #include <frontend/terminal/ftp_engine.hpp>
 #include <frontend/terminal/ssh_engine.hpp>
+#include <log/log.hpp>
+
+#include <nui/rpc.hpp>
 
 #include <utility>
 #include <variant>
@@ -30,4 +33,12 @@ EngineOpenResult connectFailureOf(Nui::val const& reply)
     if (reply.hasOwnProperty("cancelled") && reply["cancelled"].as<bool>())
         return EngineOpenResult::LoginCancelled;
     return EngineOpenResult::Failed;
+}
+
+void disconnectOrphanedSession(Ids::SessionId const& sessionId)
+{
+    Log::info("Disconnecting session '{}', its engine is gone", sessionId.value());
+    Nui::val parameters = Nui::val::object();
+    parameters.set("sessionId", sessionId.value());
+    Nui::RpcClient::callWithBackChannel("SessionManager::disconnect", [](Nui::val) {}, parameters);
 }

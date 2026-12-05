@@ -23,17 +23,6 @@ namespace
             return reply["error"].as<std::string>();
         return std::string{fallback};
     }
-
-    /**
-     * @brief Ends a session whose connect finished after its engine was gone.
-     */
-    void disconnectOrphan(Ids::SessionId const& sessionId)
-    {
-        Log::info("Disconnecting FTP session '{}', its engine is gone", sessionId.value());
-        Nui::val parameters = Nui::val::object();
-        parameters.set("sessionId", sessionId.value());
-        Nui::RpcClient::callWithBackChannel("SessionManager::disconnect", [](Nui::val) {}, parameters);
-    }
 }
 
 struct FtpTerminalEngine::Implementation
@@ -85,7 +74,7 @@ void FtpTerminalEngine::open(std::function<void(EngineOpenResult, std::string co
             if (alive.expired() || impl_->wasDisposed)
             {
                 if (reply.hasOwnProperty("id"))
-                    disconnectOrphan(Ids::makeSessionId(reply["id"].as<std::string>()));
+                    disconnectOrphanedSession(Ids::makeSessionId(reply["id"].as<std::string>()));
                 return;
             }
             if (!reply.hasOwnProperty("id"))

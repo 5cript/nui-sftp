@@ -62,8 +62,15 @@ void SshTerminalEngine::open(std::function<void(EngineOpenResult, std::string co
 
     Nui::RpcClient::callWithBackChannel(
         "SessionManager::connect",
-        [this, onOpen = std::move(onOpen), failureToast](Nui::val val)
+        [this, alive = lifetime_.watch(), onOpen = std::move(onOpen), failureToast](Nui::val val)
         {
+            // The session was ended while it connected: nobody waits for the outcome any more.
+            if (alive.expired() || impl_->wasDisposed)
+            {
+                if (val.hasOwnProperty("id"))
+                    disconnectOrphanedSession(Ids::makeSessionId(val["id"].as<std::string>()));
+                return;
+            }
             if (!val.hasOwnProperty("id"))
             {
                 // The user cancelled the login, which needs no message.
@@ -101,6 +108,10 @@ void SshTerminalEngine::disconnect(std::function<void()> onDisconnect, bool byLo
         return onDisconnect();
 
     impl_->wasDisposed = true;
+    // The backend has no session before the connect came through, and it would only answer after that connect.
+    if (!byLossOfConnection && !impl_->sshSessionId.isValid())
+        return onDisconnect();
+
     Log::info("Disconnecting session: {}", impl_->sshSessionId.value());
     if (!byLossOfConnection)
     {
