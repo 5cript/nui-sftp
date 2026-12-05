@@ -640,6 +640,10 @@ Nui::ElementRenderer Toolbar::operator()()
         Snc::select(Snc::SelectOptions<decltype(impl_->selectedLayout), decltype(impl_->layouts)>{
             .activeOption = impl_->selectedLayout,
             .options = impl_->layouts,
+            .attributes = {
+                TEST_ID("layout-select")
+                TEST_ATTRIBUTE("selected", impl_->selectedLayout)
+            },
             .label = language->get("toolbar", "layoutLabel"),
             .activeRenderer = [this](auto const&) -> Nui::ElementRenderer {
                 return Nui::Elements::span{}(Nui::observe(impl_->selectedLayout), [this]() {
@@ -647,7 +651,7 @@ Nui::ElementRenderer Toolbar::operator()()
                 });
             },
             .elementRenderer = [this](std::string const& name) -> Nui::ElementRenderer {
-                return Nui::Elements::span{}(impl_->layoutLabel(name));
+                return Nui::Elements::span{TEST_ATTRIBUTE("layout", name)}(impl_->layoutLabel(name));
             },
             .makeId = [](){
                 return Nui::val::global("generateId")().as<std::string>();
