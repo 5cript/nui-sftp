@@ -61,6 +61,26 @@ new Suite("Session configurations").define((suite) => {
         assert.equal(await sessionConfigurations.loads(), 2);
     });
 
+    suite.test(ApplicationWithShells, "a deleted session configuration leaves the toolbar", async (fixture) => {
+        const {sessionConfigurations, settings} = fixture.application;
+        await sessionConfigurations.select("workstation");
+        await settings.open();
+        await settings.deleteSession("laptop");
+        await sessionConfigurations.waitForLoads(2);
+        assert.deepEqual(await sessionConfigurations.list(), ["build machine", "workstation"]);
+        assert.equal(await sessionConfigurations.selected(), "workstation");
+    });
+
+    suite.test(ApplicationWithShells, "the first session configuration is selected when the selected one is deleted", async (fixture) => {
+        const {sessionConfigurations, settings} = fixture.application;
+        await sessionConfigurations.select("workstation");
+        await settings.open();
+        await settings.deleteSession("workstation");
+        await sessionConfigurations.waitForLoads(2);
+        assert.deepEqual(await sessionConfigurations.list(), ["build machine", "laptop"]);
+        assert.equal(await sessionConfigurations.selected(), "build machine");
+    });
+
     suite.test(Fixture, "a new home has no session configurations", async (fixture) => {
         const application = await fixture.startApplication({home: await fixture.createConfiguredHome(skipOnboarding)});
         assert.deepEqual(await application.sessionConfigurations.list(), []);
