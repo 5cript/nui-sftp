@@ -116,9 +116,26 @@ The state a test needs is created by its fixture or by the test itself.
 | `createConfiguredHome(change, name?)` | A home with the configuration of a first start plus the changes of the test. |
 | `startApplication(options)` | Starts an application, any number of them, also several on one home. |
 | `startSshServer(options?)` | Starts an OpenSSH server in a docker container of its own. |
-| `applications`, `sshServers` | Everything the test started. |
-| `stopEverything()` | Stops what still runs: the applications at the same time, then the servers. |
+| `startRelay(target, options?)` | Starts a relay in front of a server, to hold the server back or take it away. |
+| `applications`, `sshServers`, `relays` | Everything the test started. |
+| `stopEverything()` | Stops what still runs: the applications at the same time, then the relays, then the servers. |
+| `refuseBrokenApplications()` | Throws when an application of the test broke, see below. The suite calls it after the test body. |
 | `finish()` | Stops everything for good and refuses every further start, also of what the test started before. The suite calls it after `teardown()`. |
+
+### A broken application fails its test
+
+A test fails when one of its applications broke, also when the test itself looked at something else and found
+nothing wrong:
+
+- the frontend threw something that nothing caught, a crash of its WebAssembly code included,
+- the renderer process of its page crashed,
+- the application process ended with a crash signal.
+
+`application.breakages` lists them over all starts of the application, the suite checks it after the test body. A
+test that breaks an application on purpose takes them with `application.takeBreakages()`, which forgets them.
+Once the renderer crashed, everything that waits for the page fails at once with that reason. A renderer that
+segfaults is only seen once the system has taken its core dump, which can take a minute: until then the page just
+does not answer, and the test runs into its timeout.
 
 ## Controlling the application
 
@@ -137,6 +154,9 @@ const session = await application.connect();              // resolves once the s
 await application.sessions.list();                        // every open session
 await session.select();                                   // brings it to the front
 await session.end();
+
+const opening = await application.sessions.beginConnect(); // resolves once the session is in the page
+await opening.waitUntilOpen();
 ```
 
 | Part | Members |
@@ -144,8 +164,11 @@ await session.end();
 | `application.settings` | `open()`, `close()`, `isOpen()` |
 | `application.sessionConfigurations` | `list()`, `selected()`, `select(name)`: the servers and local shells of the settings, as the toolbar offers them. `loads()`, `waitForLoads(count)`: how often the toolbar loaded them, once after the start and once more after every change of the settings |
 | `application.connect()` | Connects to the selected session configuration with the toolbar, resolves the `Session` |
-| `application.sessions` | `list()`, `connect()` |
-| `Session` | `id`, `name`, `title()`, `waitForTitle(title)`, `state()`, `exists()`, `isSelected()`, `select()`, `end()` and the panels below |
+| `application.sessions` | `list()`, `connect()`, `beginConnect()`: like `connect()`, but it resolves the session while it still opens |
+| `Session` | `id`, `name`, `title()`, `waitForTitle(title)`, `state()`, `waitUntilOpen()`, `exists()`, `isSelected()`, `select()`, `end()` and the panels below |
+| `Session`, connection lost | `isConnectionLost()`, `waitForConnectionLoss()`, `reconnect()`: starts the reconnect with the button of the dialog, `cancelReconnect()` |
+| `application.waitForOutput(text)` | Waits until the process wrote the text. Its output carries the log of the backend and the frontend, so this is a point in time that a test cannot see in the page. |
+| `application.breakages` | What broke in the application without anyone asking for it, see above. |
 | `application.page` | The page itself, for what the parts do not cover yet: `evaluate()`, `waitFor()`, `byTestId()`, `element()` |
 
 A session is open once its login is through and its panels are there, `connect()` resolves then. The tab of a
@@ -194,8 +217,8 @@ await trustHostKeys(home, server);
 | `home.readConfiguration()`, `home.editConfiguration(change)`, `home.writeConfiguration(configuration)` | The configuration file as JSON, to change while no application runs on the home. |
 | `skipOnboarding(configuration)` | No tour of the first start. |
 | `shellSession(options?)` | A local shell, the cheapest session: it needs no server. |
-| `sshSession(home, server)` | A session on an SSH server of the test with its key pair. Its SSH directory is `.ssh` of the home, which holds its known hosts. |
-| `trustHostKeys(home, server)` | Writes the host keys of the server into the known hosts of the home. Without it the application asks about the key. |
+| `sshSession(home, server, address?)` | A session on an SSH server of the test with its key pair. Its SSH directory is `.ssh` of the home, which holds its known hosts. `address` is where it connects to instead of the server itself, a relay for example. |
+| `trustHostKeys(home, server, address?)` | Writes the host keys of the server into the known hosts of the home. Without it the application asks about the key. Known hosts go by the address, so a session through a relay needs the relay here as well. |
 
 The builders write entries in the complete form the application writes itself. An entry that lacks a field makes
 the application add the default and tell the user about it in a dialog.
@@ -205,7 +228,7 @@ the application add the default and tell the user about it in a dialog.
 ```ts
 const server = await fixture.startSshServer();
 // server.host, server.port, server.user, server.password, server.privateKeyFile, server.publicKeyFile
-// await server.knownHostsLines()
+// await server.knownHostsLines()          also knownHostsLines(relay) for the address of a relay
 ```
 
 Each call starts a new container from the image in `containers/openssh` (Alpine with OpenSSH and its sftp-server),
@@ -219,6 +242,33 @@ Containers carry the label `nui-sftp-system-test`. None should be left after a r
 ```bash
 docker ps --all --filter label=nui-sftp-system-test
 ```
+
+## Relay
+
+A relay is an address of its own in front of a server of the test. It passes everything on until the test says
+otherwise, so the test decides when the server does not answer, answers late or goes away:
+
+```ts
+const server = await fixture.startSshServer();
+const relay = await fixture.startRelay(server);
+// in the configuration: sshSession(home, server, relay), then trustHostKeys(home, server, relay)
+
+relay.hold();                                  // nothing gets through, what arrives is kept
+const session = await application.sessions.beginConnect();
+await relay.waitForConnections(1);             // the connect of the backend waits for the server now
+relay.release();                               // ... the server answers after all
+relay.drop();                                  // ... or it goes away: every connection ends
+```
+
+| Member | Purpose |
+|---|---|
+| `host`, `port` | Where to connect to instead of the server. |
+| `hold()`, `release()` | Keeps back everything in both directions, connections are still taken. `release()` lets it through in its order. |
+| `drop()` | Ends every connection with what was kept for it. The relay keeps listening. |
+| `connectionCount`, `openConnectionCount` | The connections it took since its start, and those that whoever connected still holds. |
+| `waitForConnections(count)`, `waitForNoOpenConnection()` | Points in time of the backend that the page does not show: its connect is under way, it let go of the server. |
+
+The relay runs in the test process and needs nothing but Node.
 
 ## Files
 
@@ -238,6 +288,7 @@ docker ps --all --filter label=nui-sftp-system-test
 | `framework/home.ts` | The throwaway home directory and its configuration file. |
 | `framework/configuration.ts` | Entries for the configuration: sessions, onboarding, known hosts. |
 | `framework/ssh_server.ts` | The OpenSSH server of a test. |
+| `framework/relay.ts` | The relay in front of a server. |
 | `framework/container.ts` | A docker container with one published port. |
 | `framework/process_exit.ts` | Ends applications and containers when the test process ends. |
 | `containers/openssh/` | Dockerfile, `sshd_config` and start script of the SSH server image. |
