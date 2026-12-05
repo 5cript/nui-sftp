@@ -168,6 +168,18 @@ export class Fixture<SuiteType extends Suite = Suite> {
     }
 
     /**
+     * Throws when an application of the test broke: its frontend threw, its renderer or the application itself
+     * crashed. The suite calls it after the test body, so a test fails on a crash it did not look for.
+     */
+    refuseBrokenApplications(): void {
+        const broken = this.startedApplications.flatMap((application) =>
+            application.breakages.map((breakage) => `${application.name}: ${breakage}`),
+        );
+        if (broken.length > 0)
+            throw new Error(`an application of test "${this.testName}" broke\n${broken.join("\n")}`);
+    }
+
+    /**
      * Ends the test for the fixture: stops everything for good and refuses to start anything from then on. The
      * suite calls it after teardown(). A test that ran into its timeout is not interrupted, so this is what ends it:
      * the start it waits for fails and it gets no further one, also not from an application or server it holds.

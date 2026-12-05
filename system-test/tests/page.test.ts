@@ -23,4 +23,17 @@ new Suite("Page").define((suite) => {
         for (const value of values)
             assert.deepEqual(await page.element(byAttribute(probeAttribute, value)).attributes(probeAttribute), [value]);
     });
+
+    suite.test(StartedApplication, "what the frontend throws is a breakage that fails the test", async (fixture) => {
+        const {application} = fixture;
+        assert.deepEqual(application.breakages, []);
+
+        await application.page.evaluate(`setTimeout(() => { throw new Error("thrown on purpose"); }, 0)`);
+        await application.page.evaluate("new Promise((resolve) => setTimeout(resolve, 0))");
+
+        assert.throws(() => fixture.refuseBrokenApplications(), /its frontend threw: Error: thrown on purpose/);
+        // Taken, so this test does not fail for it.
+        assert.equal(application.takeBreakages().length, 1);
+        assert.deepEqual(application.breakages, []);
+    });
 });

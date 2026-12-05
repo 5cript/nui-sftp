@@ -95,7 +95,8 @@ export class DevToolsConnection {
     private readonly pending = new Map<number, PendingCommand>();
     private readonly listeners = new Map<string, Set<EventListener>>();
     private nextId = 1;
-    private closed = false;
+    /** Why no command gets through any more, null while the connection is open. */
+    private closedBy: Error | null = null;
 
     /** Connects to the page of the application, waiting for the page to exist. The timeout is for all of it. */
     static async connect(options: ConnectOptions): Promise<DevToolsConnection> {
@@ -112,8 +113,8 @@ export class DevToolsConnection {
 
     /** Sends a command and resolves its result. A command the page refuses rejects with a ProtocolError. */
     send<Result = any>(method: string, parameters: object = {}): Promise<Result> {
-        if (this.closed)
-            return Promise.reject(new Error(`${method}: the DevTools connection is closed`));
+        if (this.closedBy !== null)
+            return Promise.reject(new Error(`${method}: ${this.closedBy.message}`));
         return new Promise<Result>((resolve, reject) => {
             const id = this.nextId++;
             this.pending.set(id, {method, resolve: resolve as (result: unknown) => void, reject});
@@ -130,11 +131,16 @@ export class DevToolsConnection {
     }
 
     close(): void {
-        if (this.closed)
+        this.abandon(new Error("the DevTools connection was closed"));
+    }
+
+    /** Closes the connection because the page is of no use any more: every command, waiting or new, rejects with that. */
+    abandon(reason: Error): void {
+        if (this.closedBy !== null)
             return;
         this.socket.onclose = null;
         this.socket.close();
-        this.fail(new Error("the DevTools connection was closed"));
+        this.fail(reason);
     }
 
     private receive(message: Message): void {
@@ -154,7 +160,7 @@ export class DevToolsConnection {
     }
 
     private fail(error: Error): void {
-        this.closed = true;
+        this.closedBy = error;
         for (const command of this.pending.values())
             command.reject(error);
         this.pending.clear();

@@ -119,6 +119,7 @@ export class Suite {
         const fixture = this.createFixture(test);
         await runEveryStep([
             () => withTimeout(this.setupAndRun(fixture, test), this.timeoutOf(test), `test "${test.name}"`),
+            () => fixture.refuseBrokenApplications(),
             () => fixture.teardown(),
             () => fixture.finish(),
         ]);
