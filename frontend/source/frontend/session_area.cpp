@@ -363,6 +363,10 @@ void SessionArea::removeSession(int tabId)
             setSelected(*shown);
     }
 
+    // A reconnect that comes through during the shutdown would replace the session and drop this removal.
+    if (impl_->reconnectStates.contains(tabId))
+        abortReconnectCycle(tabId);
+
     // The shutdown takes its time and other sessions may leave meanwhile, so the index is looked up again then.
     impl_->leaving.push_back(session);
     session->shutdown(
@@ -665,6 +669,11 @@ void SessionArea::replaceAtTabId(int tabId, SessionSnapshot snapshot, int attemp
     }
 
     auto* oldSession = impl_->sessions.value()[*sessionIdx].get();
+    if (impl_->isLeaving(oldSession))
+    {
+        Log::info("replaceAtTabId: the session at tabId {} is being removed, it is not reconnected", tabId);
+        return;
+    }
     const std::string name = oldSession->name();
 
     // First-attempt bookkeeping: stash the snapshot / per-tab retry state
