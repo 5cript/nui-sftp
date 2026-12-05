@@ -346,6 +346,24 @@ namespace SecureShell
         return timeout;
     }
 
+    namespace
+    {
+        /**
+         * @brief The known hosts file the options name: the set one, else known_hosts of a set SSH directory.
+         *        libssh takes its default from the home directory of the user, whatever its SSH directory is.
+         *
+         * @return Nothing leaves it to libssh.
+         */
+        std::optional<std::string> knownHostsFileOf(Persistence::SshOptions const& sshOptions)
+        {
+            if (sshOptions.knownHostsFile)
+                return Paths::nativeToUtf8(*sshOptions.knownHostsFile);
+            if (sshOptions.sshDirectory)
+                return Paths::nativeToUtf8(*sshOptions.sshDirectory / "known_hosts");
+            return std::nullopt;
+        }
+    }
+
     std::expected<std::unique_ptr<Session>, std::string> makeSession(
         Persistence::SshSessionOptions const& sessionOptions,
         AskPassCallback askPass,
@@ -360,6 +378,7 @@ namespace SecureShell
 
         const auto sshOptions = sessionOptions.sshOptions.value();
         const auto loginUser = sessionOptions.loginUser();
+        const auto knownHostsFile = knownHostsFileOf(sshOptions);
 
 #ifndef _WIN32
         // TODO: Implement this for Windows (its complicated, because there is no one single agent)
@@ -438,11 +457,11 @@ namespace SecureShell
             },
             [&]
             {
-                if (sshOptions.knownHostsFile.has_value())
+                if (knownHostsFile)
                 {
                     lastAttemptedAppliedOption = "Known Hosts File";
                     return static_cast<ssh::Session&>(*session).setOption(
-                        SSH_OPTIONS_KNOWNHOSTS, Paths::nativeToUtf8(sshOptions.knownHostsFile.value()).c_str()
+                        SSH_OPTIONS_KNOWNHOSTS, knownHostsFile->c_str()
                     );
                 }
                 return 0;
@@ -611,8 +630,7 @@ namespace SecureShell
             {
                 lastAttemptedAppliedOption = "Proxy Jump Host Keys";
                 jumpHostVerification = JumpHostVerification::begin(
-                    static_cast<ssh::Session&>(*session).getCSession(),
-                    sshOptions.knownHostsFile ? Paths::nativeToUtf8(*sshOptions.knownHostsFile) : std::string{}
+                    static_cast<ssh::Session&>(*session).getCSession(), knownHostsFile.value_or(std::string{})
                 );
                 return jumpHostVerification ? SSH_OK : SSH_ERROR;
             },

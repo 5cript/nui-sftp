@@ -174,6 +174,19 @@ namespace SecureShell::Test
         }
 
         /**
+         * @brief The options of a connect to the mock server that name an SSH directory and no known hosts file.
+         */
+        Persistence::SshSessionOptions inSshDirectory(std::filesystem::path const& sshDirectory, bool strict)
+        {
+            auto options = getSessionOptions(server_->port);
+            options.sshOptions->sshDirectory = sshDirectory;
+            options.sshOptions->knownHostsFile = std::nullopt;
+            options.sshOptions->strictHostKeyCheck = strict;
+            options.sshOptions->bypassConfig = true;
+            return options;
+        }
+
+        /**
          * @brief The options of a connect to the mock server that takes the mock server as its jump host too.
          */
         Persistence::SshSessionOptions throughTheServerAsJumpHost()
@@ -740,5 +753,48 @@ namespace SecureShell::Test
 
         ASSERT_TRUE(strictAttempt.session.has_value()) << strictAttempt.session.error();
         EXPECT_TRUE(strictAttempt.questions.empty());
+    }
+
+    TEST_F(HostKeyTests, WithoutAKnownHostsFileTheOneOfTheSshDirectoryIsLookedUp)
+    {
+        const auto sshDirectory = isolateDirectory_.path() / "ssh";
+        std::filesystem::create_directories(sshDirectory);
+        std::ofstream{sshDirectory / "known_hosts", std::ios_base::binary}
+            << fmt::format("[127.0.0.1]:{} {}\n", server_->port, hostPublicKey);
+
+        const auto attempt = connect(inSshDirectory(sshDirectory, true), HostKeyAnswer::Refused);
+
+        ASSERT_TRUE(attempt.session.has_value()) << attempt.session.error();
+        EXPECT_TRUE(attempt.questions.empty());
+    }
+
+    TEST_F(HostKeyTests, WithoutAKnownHostsFileATrustedHostKeyIsSavedInTheSshDirectory)
+    {
+        const auto sshDirectory = isolateDirectory_.path() / "ssh";
+        const auto knownHostsOfDirectory = sshDirectory / "known_hosts";
+
+        const auto attempt = connect(inSshDirectory(sshDirectory, false), HostKeyAnswer::Always);
+
+        ASSERT_TRUE(attempt.session.has_value()) << attempt.session.error();
+        ASSERT_EQ(attempt.questions.size(), 1u);
+        EXPECT_EQ(attempt.questions.front().knownHostsFile, Paths::nativeToUtf8(knownHostsOfDirectory));
+        std::ifstream file{knownHostsOfDirectory};
+        const std::string saved{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+        EXPECT_EQ(saved, fmt::format("[127.0.0.1]:{} {}\n", server_->port, hostPublicKey));
+    }
+
+    TEST_F(HostKeyTests, ASetKnownHostsFileWinsOverTheSshDirectory)
+    {
+        const auto sshDirectory = isolateDirectory_.path() / "ssh";
+        auto options = inSshDirectory(sshDirectory, false);
+        options.sshOptions->knownHostsFile = knownHostsFile();
+
+        const auto attempt = connect(std::move(options), HostKeyAnswer::Always);
+
+        ASSERT_TRUE(attempt.session.has_value()) << attempt.session.error();
+        ASSERT_EQ(attempt.questions.size(), 1u);
+        EXPECT_EQ(attempt.questions.front().knownHostsFile, Paths::nativeToUtf8(knownHostsFile()));
+        EXPECT_EQ(knownHosts(), fmt::format("[127.0.0.1]:{} {}\n", server_->port, hostPublicKey));
+        EXPECT_FALSE(std::filesystem::exists(sshDirectory / "known_hosts"));
     }
 }
