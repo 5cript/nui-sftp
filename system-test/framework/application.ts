@@ -11,7 +11,7 @@ import {SessionConfigurations} from "./controls/session_configurations.ts";
 import {Sessions} from "./controls/sessions.ts";
 import {Settings} from "./controls/settings.ts";
 import type {Home} from "./home.ts";
-import {byTestId, Page} from "./page.ts";
+import {byTestId, defaultPageTimeoutMilliseconds, Page} from "./page.ts";
 import {atProcessExit} from "./process_exit.ts";
 import type {WaitOptions} from "./page.ts";
 import type {Session} from "./controls/sessions.ts";
@@ -28,6 +28,7 @@ const removedVariables = ["LANGUAGE", "SSH_AUTH_SOCK"];
 /** The frontend logs this once it is usable. */
 const setupCompleteLine = "Setup is complete";
 const readinessPollMilliseconds = 10;
+const outputPollMilliseconds = 10;
 const failureOutputLines = 30;
 /** The signals of a process that ended because it broke, not because it was told to. */
 const crashSignals = ["SIGSEGV", "SIGABRT", "SIGBUS", "SIGILL", "SIGFPE", "SIGTRAP"];
@@ -238,6 +239,19 @@ export class Application {
     /** The last lines the process wrote since its last start. */
     outputTail(lines: number): string {
         return this.output().trimEnd().split("\n").slice(-lines).join("\n");
+    }
+
+    /** Waits until the process wrote the text since its last start, its log goes there. */
+    async waitForOutput(text: string, options: WaitOptions = {}): Promise<void> {
+        const timeoutMilliseconds = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const deadline = Date.now() + timeoutMilliseconds;
+        let written = this.output().includes(text);
+        while (!written && Date.now() < deadline) {
+            await sleep(outputPollMilliseconds);
+            written = this.output().includes(text);
+        }
+        if (!written)
+            throw new TimeoutError(`${this.name} did not write "${text}" within ${timeoutMilliseconds} ms`);
     }
 
     private pageBreakages(): string[] {

@@ -13,6 +13,8 @@ const sessionAreaId = "session-area";
 const sessionTabsId = "session-tabs";
 const connectButtonId = "connect";
 const endSessionButtonId = "end-session";
+const reconnectButtonId = "reconnect";
+const cancelReconnectButtonId = "cancel-reconnect";
 const terminalId = "terminal";
 const fileGridId = "file-explorer";
 const operationQueueId = "operation-queue";
@@ -25,6 +27,7 @@ const nameAttribute = "data-test-name";
 const titleAttribute = "data-test-title";
 const selectedAttribute = "data-test-selected";
 const stateAttribute = "data-test-state";
+const connectionLostAttribute = "data-test-connection-lost";
 /** How many sessions were asked for and are not in the page yet: the frontend loads the settings first. */
 const onTheirWayAttribute = "data-test-sessions-on-their-way";
 /** The frontend sets it on a terminal once its channel exists. */
@@ -64,22 +67,32 @@ export class Sessions {
      * Rejects when it does not open in time, with the dialogs that are open then.
      */
     async connect(options: WaitOptions = {}): Promise<Session> {
+        const session = await this.beginConnect(options);
+        await session.waitUntilOpen(options);
+        return session;
+    }
+
+    /**
+     * Connects like connect(), but resolves the session as soon as it is in the page: it is usually still opening
+     * then, and it is gone again when it fails to open.
+     */
+    async beginConnect(options: WaitOptions = {}): Promise<Session> {
         const known = await this.idsOnceNoneIsOnItsWay(options);
         await this.owner.page.byTestId(connectButtonId).click(options);
-        const opened = await this.owner.page.waitFor<{id: string; name: string}>(
+        const added = await this.owner.page.waitFor<{id: string; name: string}>(
             `(() => {
                 const known = ${JSON.stringify(known)};
                 const added = __systemTest
                     .resolveAll({css: ${JSON.stringify(byTestId(sessionId))}})
                     .find((element) => !known.includes(element.getAttribute("${idAttribute}")));
-                if (added?.getAttribute("${stateAttribute}") !== "${openState}")
+                if (!added)
                     return null;
                 return {id: added.getAttribute("${idAttribute}"), name: added.getAttribute("${nameAttribute}")};
             })()`,
-            "a new session to open",
-            {timeoutMilliseconds: options.timeoutMilliseconds ?? defaultConnectTimeoutMilliseconds},
+            "a new session to be in the page",
+            options,
         );
-        return new Session(this.owner, opened.id, opened.name);
+        return new Session(this.owner, added.id, added.name);
     }
 
     /**
@@ -173,6 +186,33 @@ export class Session {
         await this.element.waitForCount(0, {timeoutMilliseconds: options.timeoutMilliseconds ?? defaultEndTimeoutMilliseconds});
     }
 
+    /** Whether the session lost the connection to its server. A reconnect that comes through replaces the session. */
+    isConnectionLost(): Promise<boolean> {
+        return this.element.hasAttribute(connectionLostAttribute);
+    }
+
+    /** Waits until the session noticed that the connection to its server is gone. */
+    waitForConnectionLoss(options: WaitOptions = {}): Promise<void> {
+        return this.element.waitForAttribute(connectionLostAttribute, true, options);
+    }
+
+    /**
+     * Starts to reconnect a session that lost its connection, with the button of its dialog. Resolves once the
+     * reconnect is under way, not once it came through.
+     */
+    async reconnect(options: WaitOptions = {}): Promise<void> {
+        await this.select(options);
+        await this.element.byTestId(reconnectButtonId).click(options);
+        await this.element.byTestId(cancelReconnectButtonId).waitForCount(1, options);
+    }
+
+    /** Gives up the reconnect that is under way, with the button of the dialog. The session stays as it is, lost. */
+    async cancelReconnect(options: WaitOptions = {}): Promise<void> {
+        await this.select(options);
+        await this.element.byTestId(cancelReconnectButtonId).click(options);
+        await this.element.byTestId(reconnectButtonId).waitForCount(1, options);
+    }
+
     /** The terminals of the session, once it is open and each of them has its channel. */
     async terminals(options: WaitOptions = {}): Promise<Terminal[]> {
         await this.waitUntilOpen(options);
@@ -215,8 +255,8 @@ export class Session {
         return this.component(CommandSnippets, commandSnippetsId, options);
     }
 
-    /** A session has its panels once it is open, so what asks for them waits for that first. */
-    private waitUntilOpen(options: WaitOptions): Promise<void> {
+    /** Waits until the login is through and the panels are there. A session that fails to open never gets there. */
+    waitUntilOpen(options: WaitOptions = {}): Promise<void> {
         return this.element.waitForAttribute(stateAttribute, openState, {
             timeoutMilliseconds: options.timeoutMilliseconds ?? defaultConnectTimeoutMilliseconds,
         });

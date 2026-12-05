@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import {Fixture, shellSession, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
+import type {Application, Relay, Session, SshServer} from "../framework/index.ts";
+
+const serverSession = "silent server";
+const shell = "laptop";
+/** What the backend logs when a connect to an SSH server fails. */
+const connectFailureLine = "Failed to connect to SSH server";
+const creationFailureHeader = "Session Creation Failed";
+/** Whether a dialog is open that tells why a session could not be opened, as an expression for the page. */
+const creationFailureShown = `[...document.querySelectorAll("dialog[open]")].some((dialog) =>
+    dialog.textContent.includes(${JSON.stringify(creationFailureHeader)}))`;
+
+/**
+ * One application with a session on an SSH server that does not answer: the session connects to a relay in front of
+ * the server, which holds everything back. The settings also have a local shell.
+ */
+class ApplicationWithSilentServer extends Fixture {
+    server!: SshServer;
+    relay!: Relay;
+    application!: Application;
+
+    override async setup(): Promise<void> {
+        this.server = await this.startSshServer();
+        this.relay = await this.startRelay(this.server);
+        const home = await this.createConfiguredHome((configuration, home) => {
+            skipOnboarding(configuration);
+            configuration.sessions[serverSession] = sshSession(home, this.server, this.relay);
+            configuration.sessions[shell] = shellSession();
+        });
+        await trustHostKeys(home, this.server, this.relay);
+        this.relay.hold();
+        this.application = await this.startApplication({home});
+        await this.application.sessionConfigurations.select(serverSession);
+    }
+
+    /** A session that is still opening: its connect reached the relay and waits there for the server. */
+    async beginConnect(): Promise<Session> {
+        const session = await this.application.sessions.beginConnect();
+        await this.relay.waitForConnections(1);
+        return session;
+    }
+
+    /** Ends the session while its connect still waits for the server. */
+    async endWhileConnecting(session: Session): Promise<void> {
+        await session.end();
+        // Not ended by a connect that ran into its timeout meanwhile: the backend still holds its connection.
+        assert.equal(this.relay.openConnectionCount, 1);
+    }
+
+    /** The frontend still does its work: it opens a local shell and lists it as the only session. */
+    async assertApplicationWorks(): Promise<void> {
+        await this.application.sessionConfigurations.select(shell);
+        const laptop = await this.application.connect();
+        assert.deepEqual((await this.application.sessions.list()).map((session) => session.id), [laptop.id]);
+    }
+}
+
+/**
+ * One application with a session on an SSH server behind a relay that lets everything through, and a local shell.
+ * A test takes the server away by dropping and holding the relay.
+ */
+class ApplicationWithServerBehindRelay extends Fixture {
+    server!: SshServer;
+    relay!: Relay;
+    application!: Application;
+
+    override async setup(): Promise<void> {
+        this.server = await this.startSshServer();
+        this.relay = await this.startRelay(this.server);
+        const home = await this.createConfiguredHome((configuration, home) => {
+            skipOnboarding(configuration);
+            configuration.sessions[serverSession] = sshSession(home, this.server, this.relay);
+            configuration.sessions[shell] = shellSession();
+        });
+        await trustHostKeys(home, this.server, this.relay);
+        this.application = await this.startApplication({home});
+        await this.application.sessionConfigurations.select(serverSession);
+    }
+
+    /** An open session that lost its server and reconnects: the connect of the reconnect waits at the relay. */
+    async beginReconnect(): Promise<Session> {
+        const session = await this.application.connect();
+        const connections = this.relay.connectionCount;
+        this.relay.hold();
+        this.relay.drop();
+        await session.waitForConnectionLoss();
+        await session.reconnect();
+        await this.relay.waitForConnections(connections + 1);
+        return session;
+    }
+}
+
+new Suite("Connecting session").define((suite) => {
+    suite.test(ApplicationWithSilentServer, "a session that still connects is ended at once", async (fixture) => {
+        const session = await fixture.beginConnect();
+        assert.equal(await session.state(), "opening");
+
+        await fixture.endWhileConnecting(session);
+
+        assert.deepEqual(await fixture.application.sessions.list(), []);
+    });
+
+    suite.test(ApplicationWithSilentServer, "a connect that fails after its session was ended does no harm", async (fixture) => {
+        const {application, relay} = fixture;
+        const session = await fixture.beginConnect();
+        await session.end();
+
+        relay.drop();
+        await application.waitForOutput(connectFailureLine);
+
+        await fixture.assertApplicationWorks();
+        // Nobody asked for that session any more, so no dialog tells that it failed.
+        assert.equal(await application.page.evaluate(creationFailureShown), false);
+    });
+
+    suite.test(ApplicationWithSilentServer, "a connect that comes through after its session was ended is disconnected again", async (fixture) => {
+        const {application, relay} = fixture;
+        await fixture.endWhileConnecting(await fixture.beginConnect());
+
+        relay.release();
+        // The backend logged in and nothing owns that session: it must not stay connected to the server.
+        await relay.waitForNoOpenConnection();
+
+        await fixture.assertApplicationWorks();
+    });
+
+    suite.test(ApplicationWithSilentServer, "a session whose connect fails is removed and tells why", async (fixture) => {
+        const {application, relay} = fixture;
+        const session = await fixture.beginConnect();
+
+        relay.drop();
+
+        await session.element.waitForCount(0);
+        await application.page.waitFor(creationFailureShown, "the dialog about the session that failed to open");
+    });
+
+    suite.test(ApplicationWithServerBehindRelay, "the failing connect of an ended reconnect does no harm", async (fixture) => {
+        const {application, relay} = fixture;
+        const session = await fixture.beginReconnect();
+
+        await session.end();
+        relay.drop();
+        await application.waitForOutput(connectFailureLine);
+
+        await application.sessionConfigurations.select(shell);
+        const laptop = await application.connect();
+        assert.deepEqual((await application.sessions.list()).map((open) => open.id), [laptop.id]);
+    });
+
+    suite.test(ApplicationWithServerBehindRelay, "the failing connect of a cancelled reconnect does no harm", async (fixture) => {
+        const {application, relay} = fixture;
+        const session = await fixture.beginReconnect();
+
+        await session.cancelReconnect();
+        relay.drop();
+        await application.waitForOutput(connectFailureLine);
+
+        assert.equal(await session.isConnectionLost(), true);
+        await application.sessionConfigurations.select(shell);
+        const laptop = await application.connect();
+        assert.deepEqual((await application.sessions.list()).map((open) => open.id), [session.id, laptop.id]);
+    });
+});
