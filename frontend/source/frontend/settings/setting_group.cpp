@@ -1,4 +1,5 @@
 #include <frontend/settings/setting_group.hpp>
+#include <frontend/test_injections.hpp>
 
 #include <script-nui-components/button.hpp>
 #include <script-nui-components/select.hpp>
@@ -165,6 +166,8 @@ Nui::ElementRenderer group(SettingGroupParameters&& params)
         // clang-format off
         return makeSessionTypeFilteredDiv()(
             div{
+                TEST_ID("settings-group-header")
+                TEST_ATTRIBUTE("collapsed", params.isCollapsed)
                 class_ = observe(params.isCollapsed).generate([](bool isCollapsed) {
                     return classes("settings-group-header", isCollapsed ? "collapsed" : "uncollapsed");
                 }),
