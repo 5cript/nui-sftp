@@ -1,0 +1,131 @@
+// What one test works with. Every test names its fixture class and gets an instance of its own: created before the
+// test, set up, handed to the test body, torn down. A test that needs nothing uses Fixture itself.
+//
+// Every test starts from a clean slate. Its directory is empty, its homes are new and empty, and no application
+// and no server runs. Whatever state a test needs, its fixture or the test itself creates.
+import fs from "node:fs";
+import path from "node:path";
+import {Application} from "./application.ts";
+import {defaultApplicationName} from "./application_options.ts";
+import type {ApplicationOptions} from "./application_options.ts";
+import {Home} from "./home.ts";
+import {fileNameOf} from "./paths.ts";
+import {defaultSshServerName, SshServer} from "./ssh_server.ts";
+import type {SshServerOptions} from "./ssh_server.ts";
+import type {Suite} from "./suite.ts";
+import {runEveryStep, runEveryStepAtOnce} from "./utility.ts";
+
+const defaultHomeName = "home";
+
+/** What the suite hands to the fixture of a test. */
+export interface FixtureContext<SuiteType extends Suite = Suite> {
+    suite: SuiteType;
+    testName: string;
+    /** A directory of the test alone, empty. */
+    directory: string;
+}
+
+export class Fixture<SuiteType extends Suite = Suite> {
+    /** The suite the test belongs to. */
+    readonly suite: SuiteType;
+    readonly testName: string;
+    /** A directory of the test alone, empty when the setup starts. It stays after the test. */
+    readonly directory: string;
+    private readonly startedApplications: Application[] = [];
+    private readonly startedSshServers: SshServer[] = [];
+    private finished = false;
+
+    constructor(context: FixtureContext<SuiteType>) {
+        this.suite = context.suite;
+        this.testName = context.testName;
+        this.directory = context.directory;
+    }
+
+    /** Override to create the state the test needs. */
+    async setup(): Promise<void> {}
+
+    /** Override to undo the setup. Runs also when the setup or the test failed, so it must cope with a partial setup. */
+    async teardown(): Promise<void> {}
+
+    /** Creates an empty home directory. */
+    createHome(name: string = defaultHomeName): Home {
+        const directory = path.join(this.directory, "homes", fileNameOf(name));
+        if (fs.existsSync(directory))
+            throw new Error(`test "${this.testName}" has a home named "${name}" already`);
+        return Home.create(directory);
+    }
+
+    /**
+     * Starts an application and resolves once its frontend finished its setup. A test may start any number of
+     * them, also several on one home. What still runs after the teardown is stopped then.
+     */
+    async startApplication(options: ApplicationOptions): Promise<Application> {
+        this.refuseWhenFinished();
+        const name = this.unusedName(options.name ?? `${defaultApplicationName}-${this.startedApplications.length + 1}`);
+        const outputFile = options.outputFile ?? path.join(this.directory, "applications", `${fileNameOf(name)}.log`);
+        const application = new Application({...options, name, outputFile});
+        this.startedApplications.push(application);
+        await application.start();
+        return application;
+    }
+
+    /**
+     * Starts an OpenSSH server in a docker container of its own and resolves once it greets. What still runs after
+     * the teardown is stopped then.
+     */
+    async startSshServer(options: Partial<SshServerOptions> = {}): Promise<SshServer> {
+        this.refuseWhenFinished();
+        const name = this.unusedName(options.name ?? `${defaultSshServerName}-${this.startedSshServers.length + 1}`);
+        const directory = options.directory ?? path.join(this.directory, "ssh-servers", fileNameOf(name));
+        const server = new SshServer({...options, name, directory});
+        this.startedSshServers.push(server);
+        await server.start();
+        return server;
+    }
+
+    /** Every application the test started, running or not. */
+    get applications(): readonly Application[] {
+        return this.startedApplications;
+    }
+
+    /** Every SSH server the test started, running or not. */
+    get sshServers(): readonly SshServer[] {
+        return this.startedSshServers;
+    }
+
+    /**
+     * Stops every application and server that still runs: the applications first, then the servers they may be
+     * connected to. Each kind stops at the same time, so the slowest one sets how long it takes, not their number.
+     */
+    async stopEverything(): Promise<void> {
+        await this.stopEach((started) => started.stop());
+    }
+
+    /**
+     * Ends the test for the fixture: stops everything for good and refuses to start anything from then on. The
+     * suite calls it after teardown(). A test that ran into its timeout is not interrupted, so this is what ends it:
+     * the start it waits for fails and it gets no further one, also not from an application or server it holds.
+     */
+    async finish(): Promise<void> {
+        this.finished = true;
+        await this.stopEach((started) => started.stopForGood());
+    }
+
+    private async stopEach(stop: (started: Application | SshServer) => Promise<void>): Promise<void> {
+        await runEveryStep([
+            () => runEveryStepAtOnce(this.startedApplications.map((application) => () => stop(application))),
+            () => runEveryStepAtOnce(this.startedSshServers.map((server) => () => stop(server))),
+        ]);
+    }
+
+    private refuseWhenFinished(): void {
+        if (this.finished)
+            throw new Error(`test "${this.testName}" is over, it cannot start anything any more`);
+    }
+
+    private unusedName(name: string): string {
+        if ([...this.startedApplications, ...this.startedSshServers].some((started) => started.name === name))
+            throw new Error(`test "${this.testName}" has started something named "${name}" already`);
+        return name;
+    }
+}
