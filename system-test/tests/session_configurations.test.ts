@@ -3,6 +3,8 @@ import {Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.t
 import type {Application} from "../framework/index.ts";
 
 const sessionNames = ["build machine", "laptop", "workstation"];
+/** A setting to change: the toolbar loads the session configurations after every saved change, whatever changed. */
+const switchSetting = "setting-general-general-userInterface-showHiddenFilesLocally";
 
 /** One application with three local shells in its settings. */
 class ApplicationWithShells extends Fixture {
@@ -37,6 +39,26 @@ new Suite("Session configurations").define((suite) => {
 
     suite.test(ApplicationWithShells, "the toolbar loaded the session configurations once after the start", async (fixture) => {
         assert.equal(await fixture.application.sessionConfigurations.loads(), 1);
+    });
+
+    suite.test(ApplicationWithShells, "the selected session configuration stays selected when a setting changes", async (fixture) => {
+        const {sessionConfigurations, settings} = fixture.application;
+        await sessionConfigurations.select("workstation");
+        await settings.open();
+        await settings.toggle(switchSetting);
+        await sessionConfigurations.waitForLoads(2);
+        assert.equal(await sessionConfigurations.selected(), "workstation");
+        assert.deepEqual(await sessionConfigurations.list(), sessionNames);
+    });
+
+    suite.test(ApplicationWithShells, "the toolbar loads the session configurations for a changed setting, not for opened settings", async (fixture) => {
+        const {sessionConfigurations, settings} = fixture.application;
+        await settings.open();
+        assert.equal(await sessionConfigurations.loads(), 1);
+        await settings.toggle(switchSetting);
+        await sessionConfigurations.waitForLoads(2);
+        await settings.close();
+        assert.equal(await sessionConfigurations.loads(), 2);
     });
 
     suite.test(Fixture, "a new home has no session configurations", async (fixture) => {

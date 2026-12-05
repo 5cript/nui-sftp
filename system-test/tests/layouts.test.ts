@@ -6,6 +6,9 @@ import type {Application} from "../framework/index.ts";
  * One application with two local shells and a server in its settings. Local shells and servers each have a layout of
  * their own and one that both have under the same name. Nothing connects to the server, it only is of another type.
  */
+/** A setting to change: the toolbar loads the session configurations after every saved change, whatever changed. */
+const switchSetting = "setting-general-general-userInterface-showHiddenFilesLocally";
+
 class ApplicationWithLayouts extends Fixture {
     application!: Application;
 
@@ -69,5 +72,16 @@ new Suite("Layouts").define((suite) => {
         assert.equal(await layouts.selected(), defaultLayout);
         await sessionConfigurations.select("laptop");
         assert.equal(await layouts.selected(), defaultLayout);
+    });
+
+    suite.test(ApplicationWithLayouts, "the selected layout stays when a setting changes", async (fixture) => {
+        const {layouts, sessionConfigurations, settings} = fixture.application;
+        await sessionConfigurations.select("test server");
+        await layouts.select("only for servers");
+        await settings.open();
+        await settings.toggle(switchSetting);
+        await sessionConfigurations.waitForLoads(2);
+        assert.equal(await sessionConfigurations.selected(), "test server");
+        assert.equal(await layouts.selected(), "only for servers");
     });
 });
