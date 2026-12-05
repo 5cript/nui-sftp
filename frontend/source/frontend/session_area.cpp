@@ -14,6 +14,7 @@
 #include <nui/frontend/attributes.hpp>
 #include <nui/rpc.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <list>
 #include <unordered_map>
@@ -110,6 +111,24 @@ namespace
     }
 
     /**
+     * @brief The index of @p session among @p sessions, nothing when it is not one of them.
+     */
+    std::optional<std::size_t>
+    indexOf(std::vector<std::unique_ptr<Session>> const& sessions, Session const* session)
+    {
+        const auto position = std::ranges::find_if(
+            sessions,
+            [session](std::unique_ptr<Session> const& candidate)
+            {
+                return candidate.get() == session;
+            }
+        );
+        if (position == sessions.end())
+            return std::nullopt;
+        return static_cast<std::size_t>(std::ranges::distance(sessions.begin(), position));
+    }
+
+    /**
      * @brief Whether the reconnect cycle of @p state gives up when its current attempt fails.
      */
     bool isFinalAttempt(ReconnectState const& state)
@@ -132,6 +151,18 @@ struct SessionArea::Implementation
     Toolbar* toolbar;
     CommandStoreClient* commandStoreClient;
     Nui::Observed<std::vector<std::unique_ptr<Session>>> sessions;
+    /**
+     * @brief The sessions that shut down and leave sessions once that is over.
+     */
+    std::vector<Session const*> leaving{};
+
+    /**
+     * @brief Whether @p session shuts down and leaves sessions once that is over.
+     */
+    bool isLeaving(Session const* session) const
+    {
+        return std::ranges::contains(leaving, session);
+    }
     Nui::RpcClient::AutoUnregister dropHandlerUnregister_;
     ScriptNuiComponents::Tabs tabs;
     Nui::Observed<bool> hasActiveSession{false};
@@ -320,16 +351,23 @@ void SessionArea::removeSession(int tabId)
         return;
     }
     const auto index = *indexOpt;
+    auto* const session = impl_->sessions.value()[index].get();
+    if (impl_->isLeaving(session))
+        return;
 
-    Log::info("Removing session: {}", impl_->sessions.value()[index]->name());
+    Log::info("Removing session: {}", session->name());
 
     if (impl_->sessions.value()[index]->visible() && impl_->sessions.value().size() > 1)
         setSelected(impl_->tabs.firstTabId());
 
-    impl_->sessions.value()[index]->shutdown(
-        [this, index, tabId]()
+    // The shutdown takes its time and other sessions may leave meanwhile, so the index is looked up again then.
+    impl_->leaving.push_back(session);
+    session->shutdown(
+        [this, session, tabId]()
         {
-            impl_->sessions.erase(impl_->sessions.begin() + index);
+            std::erase(impl_->leaving, session);
+            if (const auto remaining = indexOf(impl_->sessions.value(), session))
+                impl_->sessions.erase(impl_->sessions.begin() + *remaining);
             impl_->tabs.remove(tabId);
             updateHasActiveSession();
             Nui::globalEventContext.executeActiveEventsImmediately();
