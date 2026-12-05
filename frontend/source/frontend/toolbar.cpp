@@ -83,7 +83,6 @@ struct Toolbar::Implementation
     TEST_ONLY(Nui::Observed<std::size_t> serverLoads{0u};)
 
     Nui::ListenRemover<decltype(FrontendEvents::onSettingsChanged)> settingsChangedListener;
-    Nui::ListenRemover<decltype(FrontendEvents::onLayoutsChanged)> layoutsChangedListener;
     LanguageChangeListener languageListener;
 
     Implementation(
@@ -221,28 +220,6 @@ Toolbar::Toolbar(
                 {
                     reloadLayouts();
                 }
-            );
-        }
-    );
-}
-
-void Toolbar::connectLayoutsChanged()
-{
-    impl_->layoutsChangedListener = Nui::smartListen(
-        impl_->events->onLayoutsChanged,
-        [this](bool)
-        {
-            loadState(
-                *impl_->stateHolder,
-                impl_->confirmDialog,
-                [this](bool success, Persistence::State const&)
-                {
-                    if (!success)
-                        return;
-
-                    reloadLayouts();
-                },
-                language->get("toolbar", "cannotUpdateLayouts")
             );
         }
     );
@@ -666,11 +643,6 @@ Nui::ElementRenderer Toolbar::operator()()
         Snc::select(Snc::SelectOptions<decltype(impl_->selectedLayout), decltype(impl_->layouts)>{
             .activeOption = impl_->selectedLayout,
             .options = impl_->layouts,
-            .attributes = {
-                !(reference.onMaterialize([this](auto){
-                    connectLayoutsChanged();
-                })),
-            },
             .label = language->get("toolbar", "layoutLabel"),
             .activeRenderer = [this](auto const&) -> Nui::ElementRenderer {
                 return Nui::Elements::span{}(Nui::observe(impl_->selectedLayout), [this]() {
