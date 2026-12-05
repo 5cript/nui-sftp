@@ -1509,17 +1509,7 @@ void Settings::deleteActiveSession()
                     },
                     [this](std::optional<std::string> const& error)
                     {
-                        if (error)
-                        {
-                            impl_->confirmDialog->open({
-                                .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                                .headerText = language->get("settings", "errorSavingSettingsHeader"),
-                                .text = fmt::format(
-                                    fmt::runtime(language->get("settings", "errorSavingSettings") + ": {}"), language->translate(*error)
-                                ),
-                                .buttons = ConfirmDialog::Button::Ok,
-                            });
-                        }
+                        onSaveComplete(error);
                     }
                 );
 
@@ -1538,7 +1528,6 @@ void Settings::deleteActiveSession()
 
                 impl_->activeSession = std::nullopt;
                 impl_->activeSection = Section::GeneralSettings;
-                impl_->events->onSettingsChanged.modify();
                 impl_->sessionSelectors.modifyNow();
             }}
     );
@@ -1585,17 +1574,7 @@ void Settings::renameActiveSession()
                 },
                 [this](std::optional<std::string> const& error)
                 {
-                    if (error)
-                    {
-                        impl_->confirmDialog->open({
-                            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                            .headerText = language->get("settings", "errorSavingSettingsHeader"),
-                            .text = fmt::format(
-                                fmt::runtime(language->get("settings", "errorSavingSettings") + ": {}"), language->translate(*error)
-                            ),
-                            .buttons = ConfirmDialog::Button::Ok,
-                        });
-                    }
+                    onSaveComplete(error);
                 }
             );
 
@@ -1609,7 +1588,6 @@ void Settings::renameActiveSession()
             }
 
             impl_->activeSession = newSessionId;
-            impl_->events->onSettingsChanged.modify();
             impl_->sessionSelectors.modifyNow();
         },
         .showIconPicker = false,
@@ -1663,17 +1641,7 @@ void Settings::copyActiveSession()
                 },
                 [this](std::optional<std::string> const& error)
                 {
-                    if (error)
-                    {
-                        impl_->confirmDialog->open({
-                            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                            .headerText = language->get("settings", "errorSavingSettingsHeader"),
-                            .text = fmt::format(
-                                fmt::runtime(language->get("settings", "errorSavingSettings") + ": {}"), language->translate(*error)
-                            ),
-                            .buttons = ConfirmDialog::Button::Ok,
-                        });
-                    }
+                    onSaveComplete(error);
                 }
             );
 
@@ -1685,7 +1653,6 @@ void Settings::copyActiveSession()
                 }
             );
 
-            impl_->events->onSettingsChanged.modify();
             impl_->sessionSelectors.modifyNow();
         },
         .showIconPicker = true,
