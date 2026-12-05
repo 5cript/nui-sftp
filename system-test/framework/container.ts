@@ -1,0 +1,152 @@
+// A docker container that runs for as long as one test needs it, with one of its ports published on the loopback
+// interface.
+import {execFile, spawnSync} from "node:child_process";
+import {randomUUID} from "node:crypto";
+import {promisify} from "node:util";
+import {atProcessExit} from "./process_exit.ts";
+import {sleepSync} from "./utility.ts";
+
+const dockerCommand = "docker";
+/** Marks every container of the system tests, so leftovers can be found with docker ps --filter label=... */
+const containerLabel = "nui-sftp-system-test";
+const loopbackAddress = "127.0.0.1";
+const publishedPort = /:(\d+)\s*$/m;
+const removalPollMilliseconds = 50;
+/** How long docker may take to create a container after the command that asked for it was ended. */
+const lateContainerMilliseconds = 2_000;
+
+const execute = promisify(execFile);
+
+export interface ContainerOptions {
+    /** Tag of the image. */
+    image: string;
+    /** Directory with the Dockerfile the image is built from. */
+    imageDirectory: string;
+    /** The port inside the container that gets published on a free port of the loopback interface. */
+    port: number;
+    environment?: Record<string, string>;
+}
+
+const builtImages = new Map<string, Promise<string>>();
+/** By name, from before docker is asked to run them. */
+const runningContainers = new Set<string>();
+/** Those docker is still asked to run. Whether docker created them is open. */
+const startingContainers = new Set<string>();
+/** Ends the docker commands that are under way when the process ends. */
+const processEnd = new AbortController();
+
+/** Removes the containers that exist and returns their names, without waiting for anything. */
+function removeAtOnce(names: Iterable<string>): string[] {
+    const {stdout} = spawnSync(dockerCommand, ["rm", "--force", "--volumes", ...names], {encoding: "utf8"});
+    return (stdout ?? "").split("\n").filter((name) => name !== "");
+}
+
+atProcessExit(() => {
+    processEnd.abort();
+    if (runningContainers.size === 0)
+        return;
+    const removed = removeAtOnce(runningContainers);
+    // docker may have created a container for a run that was ended just now. It shows by being removed.
+    const awaited = new Set([...startingContainers].filter((name) => !removed.includes(name)));
+    const deadline = Date.now() + lateContainerMilliseconds;
+    while (awaited.size > 0 && Date.now() < deadline) {
+        sleepSync(removalPollMilliseconds);
+        for (const name of removeAtOnce(awaited))
+            awaited.delete(name);
+    }
+});
+
+/** Runs docker and resolves what it printed. */
+async function docker(...commandLine: string[]): Promise<string> {
+    try {
+        const {stdout} = await execute(dockerCommand, commandLine, {signal: processEnd.signal});
+        return stdout.trim();
+    } catch (error) {
+        const reason = (error as {stderr?: string}).stderr?.trim() || (error as Error).message;
+        throw new Error(`docker ${commandLine[0]} failed: ${reason}`);
+    }
+}
+
+/** Builds the image once per process. Docker's cache makes that quick when nothing changed. */
+function buildImage(image: string, directory: string): Promise<string> {
+    const built = builtImages.get(image) ?? docker("build", "--quiet", "--tag", image, directory);
+    builtImages.set(image, built);
+    return built;
+}
+
+function runArguments(options: ContainerOptions, name: string): string[] {
+    const environment = Object.entries(options.environment ?? {}).flatMap(([name, value]) => ["--env", `${name}=${value}`]);
+    return [
+        "run",
+        "--detach",
+        "--name",
+        name,
+        "--label",
+        containerLabel,
+        "--publish",
+        `${loopbackAddress}::${options.port}`,
+        ...environment,
+        options.image,
+    ];
+}
+
+async function hostPortOf(name: string, port: number): Promise<number> {
+    const mapping = await docker("port", name, `${port}/tcp`);
+    const match = publishedPort.exec(mapping);
+    if (match === null)
+        throw new Error(`docker published no port for ${port}, it says "${mapping}"`);
+    return Number(match[1]);
+}
+
+export class Container {
+    /** Names the container for docker, unique on the machine. */
+    readonly name: string;
+    readonly host: string = loopbackAddress;
+    /** The port on the loopback interface that leads to the container's port. */
+    readonly port: number;
+
+    /** Builds the image when needed and starts a new container from it. */
+    static async start(options: ContainerOptions): Promise<Container> {
+        await buildImage(options.image, options.imageDirectory);
+        const name = `${containerLabel}-${randomUUID()}`;
+        // Before the run: the process may end while docker still starts the container.
+        runningContainers.add(name);
+        startingContainers.add(name);
+        try {
+            await docker(...runArguments(options, name));
+            startingContainers.delete(name);
+            return new Container(name, await hostPortOf(name, options.port));
+        } catch (error) {
+            await Container.remove(name);
+            throw error;
+        }
+    }
+
+    /** Also when docker never got to create the container: it removes a missing one without complaint. */
+    private static async remove(name: string): Promise<void> {
+        await docker("rm", "--force", "--volumes", name);
+        runningContainers.delete(name);
+        startingContainers.delete(name);
+    }
+
+    private constructor(name: string, port: number) {
+        this.name = name;
+        this.port = port;
+    }
+
+    get running(): boolean {
+        return runningContainers.has(this.name);
+    }
+
+    /** What the container wrote to stdout and stderr. */
+    async output(): Promise<string> {
+        const {stdout, stderr} = await execute(dockerCommand, ["logs", this.name]);
+        return `${stdout}${stderr}`;
+    }
+
+    /** Ends the container at once and removes it. */
+    async stop(): Promise<void> {
+        if (this.running)
+            await Container.remove(this.name);
+    }
+}
