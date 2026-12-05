@@ -357,8 +357,11 @@ void SessionArea::removeSession(int tabId)
 
     Log::info("Removing session: {}", session->name());
 
-    if (impl_->sessions.value()[index]->visible() && impl_->sessions.value().size() > 1)
-        setSelected(impl_->tabs.firstTabId());
+    if (session->visible())
+    {
+        if (const auto shown = tabShownWithout(index))
+            setSelected(*shown);
+    }
 
     // The shutdown takes its time and other sessions may leave meanwhile, so the index is looked up again then.
     impl_->leaving.push_back(session);
@@ -373,6 +376,29 @@ void SessionArea::removeSession(int tabId)
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
     );
+}
+
+std::optional<int> SessionArea::tabShownWithout(std::size_t index) const
+{
+    auto const& sessions = impl_->sessions.value();
+    const auto stays = [this, &sessions, index](std::size_t candidate)
+    {
+        return candidate != index && !impl_->isLeaving(sessions[candidate].get());
+    };
+
+    if (const auto first = findSessionIndexByTabId(impl_->tabs.firstTabId()); first && stays(*first))
+        return sessions[*first]->tabId();
+    for (auto after = index + 1u; after < sessions.size(); ++after)
+    {
+        if (stays(after))
+            return sessions[after]->tabId();
+    }
+    for (auto before = index; before > 0u; --before)
+    {
+        if (stays(before - 1u))
+            return sessions[before - 1u]->tabId();
+    }
+    return std::nullopt;
 }
 
 void SessionArea::setSelected(int tabId)
