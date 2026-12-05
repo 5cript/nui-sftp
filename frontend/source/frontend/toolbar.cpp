@@ -59,6 +59,22 @@ namespace
         }
         return language->get("toolbar", "saveLayoutForSsh");
     }
+
+    /**
+     * @brief The server the toolbar selects after the servers were loaded.
+     *
+     * @param servers The servers of the settings in the order of the toolbar.
+     * @param previous The server that was selected so far.
+     * @return @p previous if it is still among the servers, otherwise the first server, empty if there is none.
+     */
+    std::string serverToSelect(std::vector<std::string> const& servers, std::string const& previous)
+    {
+        if (servers.empty())
+            return {};
+        if (std::ranges::contains(servers, previous))
+            return previous;
+        return servers.front();
+    }
 }
 
 struct Toolbar::Implementation
@@ -117,7 +133,8 @@ struct Toolbar::Implementation
     }
 
     /**
-     * @brief Loads the servers of the settings into the server select and selects the first one.
+     * @brief Loads the servers of the settings into the server select. The selected server stays if the settings
+     * still have it, otherwise the first one is selected.
      */
     void updateSessionsList();
     /**
@@ -128,6 +145,11 @@ struct Toolbar::Implementation
      * @brief Names the users of the selected server in the current language, keeping the picked one.
      */
     void loadUserLabels();
+    /**
+     * @brief Loads the users and layouts of the selected server after its settings may have changed. The picked user
+     * and the selected layout stay where the server still has them.
+     */
+    void refreshSelectedServer();
     /**
      * @brief Loads the layouts of the type of the selected server. The selected layout stays if that type has a
      * layout of its name, otherwise the default layout is selected.
@@ -181,8 +203,13 @@ void Toolbar::Implementation::updateSessionsList()
                 engines.push_back(name);
 
             Log::info("Updating terminal engines list.");
-            activeTerminalEngine = engines.empty() ? std::string{} : engines.front();
-            terminalEngines = std::move(engines);
+            const auto selected = serverToSelect(engines, activeTerminalEngine.value());
+            if (terminalEngines.value() != engines)
+                terminalEngines = std::move(engines);
+            if (selected == activeTerminalEngine.value())
+                refreshSelectedServer();
+            else
+                activeTerminalEngine = selected;
             TEST_ONLY(serverLoads = serverLoads.value() + 1u;)
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
@@ -235,25 +262,36 @@ void Toolbar::Implementation::reloadUsers()
 
 void Toolbar::Implementation::loadUserLabels()
 {
-    userLabels.clear();
+    std::vector<std::string> labels;
     if (const auto iter = stateHolder->stateCache().sessions.find(activeTerminalEngine.value());
         iter != stateHolder->stateCache().sessions.end())
     {
         if (const auto* ssh = std::get_if<Persistence::SshSessionOptions>(&iter->second.engine))
         {
             for (auto const& user : ssh->users)
-                userLabels.push_back(sshUserLabel(user));
+                labels.push_back(sshUserLabel(user));
         }
         else if (const auto* ftp = std::get_if<Persistence::FtpSessionOptions>(&iter->second.engine))
         {
             for (auto const& user : ftp->users)
-                userLabels.push_back(ftpUserLabel(user));
+                labels.push_back(ftpUserLabel(user));
         }
     }
+    if (labels == userLabels)
+        return;
+    userLabels = std::move(labels);
 
     std::vector<std::size_t> indices(userLabels.size());
     std::iota(indices.begin(), indices.end(), 0u);
     userIndices = std::move(indices);
+}
+
+void Toolbar::Implementation::refreshSelectedServer()
+{
+    loadUserLabels();
+    if (selectedUser.value() >= userLabels.size() && selectedUser.value() != 0u)
+        selectedUser = 0u;
+    reloadLayouts();
 }
 
 std::optional<Persistence::TerminalEngineType> Toolbar::Implementation::selectedServerType() const
@@ -331,7 +369,8 @@ void Toolbar::Implementation::reloadLayouts()
     }
     if (!std::ranges::contains(names, selectedLayout.value()))
         selectedLayout = std::string{Constants::defaultLayoutName};
-    layouts = std::move(names);
+    if (layouts.value() != names)
+        layouts = std::move(names);
 }
 
 void Toolbar::saveLayout()
