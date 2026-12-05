@@ -1,5 +1,6 @@
 #include <frontend/session_components/connection_loss_overlay.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
+#include <frontend/test_injections.hpp>
 
 #include <log/log.hpp>
 #include <utility/language.hpp>
@@ -67,7 +68,7 @@ Nui::ElementRenderer ConnectionLossOverlay::makeBody(Implementation& impl)
                 {
                     return Snc::button({
                         .text = language->getObserved("sessionFrontend", "reconnectButton"),
-                        .attributes = {onClick = [&impl]() {
+                        .attributes = {TEST_ID("reconnect") onClick = [&impl]() {
                             if (impl.onReconnectClicked)
                                 impl.onReconnectClicked();
                         }},
@@ -128,7 +129,7 @@ Nui::ElementRenderer ConnectionLossOverlay::makeBody(Implementation& impl)
                                 std::move(nowButton),
                                 Snc::button({
                                     .text = language->getObserved("reconnectDialog", "cancel"),
-                                    .attributes = {onClick = [&impl]() {
+                                    .attributes = {TEST_ID("cancel-reconnect") onClick = [&impl]() {
                                         if (impl.onReconnectCancelClicked)
                                             impl.onReconnectCancelClicked();
                                     }},
