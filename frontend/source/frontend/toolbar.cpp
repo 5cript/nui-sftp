@@ -1,4 +1,5 @@
 #include <frontend/toolbar.hpp>
+#include <frontend/test_injections.hpp>
 #include <frontend/classes.hpp>
 #include <frontend/session_area.hpp>
 #include <frontend/session.hpp>
@@ -77,6 +78,9 @@ struct Toolbar::Implementation
     Nui::Observed<std::size_t> selectedUser{0u};
     Nui::Observed<std::vector<std::size_t>> userIndices;
     std::vector<std::string> userLabels;
+    // How often the servers of the settings were put into the server select: after the start and after every change
+    // of the settings.
+    TEST_ONLY(Nui::Observed<std::size_t> serverLoads{0u};)
 
     Nui::ListenRemover<decltype(FrontendEvents::onSettingsChanged)> settingsChangedListener;
     Nui::ListenRemover<decltype(FrontendEvents::onLayoutsChanged)> layoutsChangedListener;
@@ -167,6 +171,7 @@ void Toolbar::Implementation::updateSessionsList(std::function<void()> onDone)
             {
                 activeTerminalEngine = terminalEngines.value().front();
             }
+            TEST_ONLY(serverLoads = serverLoads.value() + 1u;)
             Nui::globalEventContext.executeActiveEventsImmediately();
             onDone();
         }
@@ -551,13 +556,17 @@ Nui::ElementRenderer Toolbar::operator()()
     namespace Snc = ScriptNuiComponents;
 
     // clang-format off
-    return div{class_ = "toolbar"}(
+    return div{TEST_ID("toolbar") TEST_ATTRIBUTE("server-loads", impl_->serverLoads) class_ = "toolbar"}(
         div{class_ = "toolbar-brand-mark"}(
             Frontend::brandMarkSvg()
         ),
         Snc::select(Snc::SelectOptions<decltype(impl_->activeTerminalEngine), decltype(impl_->terminalEngines)>{
             .activeOption = impl_->activeTerminalEngine,
             .options = impl_->terminalEngines,
+            .attributes = {
+                TEST_ID("server-select")
+                TEST_ATTRIBUTE("selected", impl_->activeTerminalEngine)
+            },
             .label = language->get("toolbar", "serverLabel"),
             .onChange = [this](auto const&, Nui::WebApi::MouseEvent const&) {
                 reloadLayouts();
@@ -571,6 +580,7 @@ Nui::ElementRenderer Toolbar::operator()()
             .text = language->get("toolbar", "connect"),
             .icon = Ui5Icons::begin(),
             .attributes = {
+                TEST_ID("connect")
                 disabled = Nui::observe(impl_->terminalEngines).generate(
                     [](auto const& engines) -> std::optional<bool> {
                         return engines.empty() ? std::optional<bool>{true} : std::nullopt;
@@ -596,6 +606,7 @@ Nui::ElementRenderer Toolbar::operator()()
             .text = language->get("toolbar", "endSession"),
             .icon = GeneratedSvgs::decline(),
             .attributes = {
+                TEST_ID("end-session")
                 disabled = Nui::observe(impl_->sessionArea->hasActiveSession()).generate(
                     [](bool hasSession) -> std::optional<bool> {
                         return hasSession ? std::nullopt : std::optional<bool>{true};
@@ -761,6 +772,7 @@ Nui::ElementRenderer Toolbar::operator()()
         Snc::button({
             .icon = GeneratedSvgs::settings(),
             .attributes = {
+                TEST_ID("open-settings")
                 id = std::string{Frontend::OnboardingTargets::toolbarSettingsButtonId},
                 onClick = [this]() {
                     impl_->events->settingsOpen = true;

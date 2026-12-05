@@ -2,6 +2,7 @@
 
 #include <persistence/state/session_options.hpp>
 #include <frontend/session_snapshot.hpp>
+#include <frontend/test_injections.hpp>
 #include <ids/ids.hpp>
 
 #include <nui/event_system/observed_value.hpp>
@@ -97,6 +98,9 @@ class SessionLayoutInitializer
 
         /** @brief Called when `contentPanelManager.addPanel(...)` returns false. */
         std::function<void()> onLayoutCreationFailed;
+
+        /** @brief Called once the layout is in the content panel manager. Only a test build has it. */
+        TEST_ONLY(std::function<void()> onLayoutAdded{};)
     };
 
     explicit SessionLayoutInitializer(Params params);

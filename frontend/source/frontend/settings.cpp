@@ -1,4 +1,5 @@
 #include <frontend/settings.hpp>
+#include <frontend/test_injections.hpp>
 
 #include <frontend/components/icon_panel.hpp>
 #include <frontend/icon_from_name.hpp>
@@ -968,6 +969,9 @@ Nui::ElementRenderer Settings::operator()()
     {
         // clang-format off
         return div{
+            TEST_ID("settings")
+            TEST_ATTRIBUTE("open", impl_->events->settingsOpen)
+            TEST_ATTRIBUTE("loaded", impl_->initialLoadDone)
             class_ = "settings-page-background-blocker",
             style = observe(impl_->events->settingsOpen)
                 .generate(
@@ -1117,6 +1121,7 @@ Nui::ElementRenderer Settings::header()
             Snc::button({
                 .icon = GeneratedSvgs::decline(),
                 .attributes = {
+                    TEST_ID("close-settings")
                     onClick = [this]() {
                         const bool needsRestart = impl_->requiresRestart.value();
                         impl_->events->settingsOpen = false;

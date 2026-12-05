@@ -1,4 +1,5 @@
 #include <frontend/session_components/file_tracking.hpp>
+#include <frontend/test_injections.hpp>
 #include <frontend/session_components/file_tracking/dock_tab_attention.hpp>
 #include <frontend/session_components/file_tracking/orphan_detail.hpp>
 #include <frontend/session_components/file_tracking/outliner.hpp>
@@ -467,6 +468,7 @@ Nui::ElementRenderer FileTrackingPanel::operator()()
 
     // clang-format off
     return div{
+        TEST_ID("file-tracking")
         class_ = "file-tracking-panel",
     }(
         div{

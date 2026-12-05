@@ -1,4 +1,5 @@
 #include <frontend/session.hpp>
+#include <frontend/test_injections.hpp>
 #include <frontend/classes.hpp>
 #include <frontend/proto_session.hpp>
 #include <frontend/sync_dialog/sync_dialog.hpp>
@@ -105,6 +106,8 @@ struct Session::Implementation
     std::string sessionLayoutId;
     std::function<void(Session const*)> closeSelf;
     Nui::Observed<bool> isVisible;
+    // "opening" until the engine opened and the layout is there, then "open". A session that fails to open is removed.
+    TEST_ONLY(Nui::Observed<std::string> openState{"opening"};)
     int tabId;
     Persistence::UiOptions uiOptions;
 
@@ -519,6 +522,7 @@ Session::Session(Params params)
             return impl_->snapshotManager->takeResumeLayout();
         },
         .onLayoutCreationFailed = [this]() { closeSelf(); },
+        TEST_ONLY(.onLayoutAdded = [this]() { impl_->openState = "open"; },)
     });
     impl_->snapshotManager->setLayoutInitializer(impl_->layoutInitializer.get());
 
@@ -615,6 +619,7 @@ Session::Session(Params params, std::unique_ptr<ProtoSession> proto)
             return impl_->snapshotManager->takeResumeLayout();
         },
         .onLayoutCreationFailed = [this]() { closeSelf(); },
+        TEST_ONLY(.onLayoutAdded = [this]() { impl_->openState = "open"; },)
     });
     impl_->snapshotManager->setLayoutInitializer(impl_->layoutInitializer.get());
 
@@ -1250,6 +1255,12 @@ Nui::ElementRenderer Session::operator()()
 
     // clang-format off
     return div{
+        TEST_ID("session")
+        TEST_ATTRIBUTE("session-id", impl_->sessionLayoutId)
+        TEST_ATTRIBUTE("name", impl_->initialName)
+        TEST_ATTRIBUTE("title", *impl_->tabTitle)
+        TEST_ATTRIBUTE("selected", impl_->isVisible)
+        TEST_ATTRIBUTE("state", impl_->openState)
         class_ = observe(impl_->isVisible).generate([this]() {
             return classes("terminal-session", impl_->isVisible.value() ? "terminal-session-visible" : "terminal-session-hidden");
         }),

@@ -1,4 +1,5 @@
 #include <frontend/session_components/file_explorer_panel.hpp>
+#include <frontend/test_injections.hpp>
 
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/dialog/input_dialog.hpp>
@@ -354,6 +355,7 @@ Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
     // Terminal panels are deliberately not blocked (local shells keep
     // working; primary SSH terminals are locked at the engine level).
     return div{
+        TEST_ID("file-explorer")
         style = "width: 100%; height: 100%; position: relative; display: block",
     }(
         impl_->fileGrid(),

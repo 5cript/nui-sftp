@@ -60,6 +60,7 @@ struct SessionLayoutInitializer::Implementation
     std::vector<LocalShellAdoption>* pendingLocalShellAdoptions;
     std::function<std::optional<nlohmann::json>()> takeResumeLayout;
     std::function<void()> onLayoutCreationFailed;
+    TEST_ONLY(std::function<void()> onLayoutAdded;)
 
     ScriptNuiComponents::PopupMenu tabAddMenu{};
 
@@ -99,6 +100,7 @@ struct SessionLayoutInitializer::Implementation
         , pendingLocalShellAdoptions{params.pendingLocalShellAdoptions}
         , takeResumeLayout{std::move(params.takeResumeLayout)}
         , onLayoutCreationFailed{std::move(params.onLayoutCreationFailed)}
+        TEST_ONLY(, onLayoutAdded{std::move(params.onLayoutAdded)})
     {}
 };
 
@@ -798,8 +800,12 @@ void SessionLayoutInitializer::initialize()
         });
         if (impl_->onLayoutCreationFailed)
             impl_->onLayoutCreationFailed();
+        return;
     }
     Log::info("Panel added to content panel manager successfully");
+    // addPanel made every panel of the layout before it returned, the tests rely on that for an open session.
+    TEST_ONLY(if (impl_->onLayoutAdded) impl_->onLayoutAdded();)
+    TEST_ONLY(Nui::globalEventContext.executeActiveEventsImmediately();)
 }
 
 std::optional<nlohmann::json> SessionLayoutInitializer::getLayout() const
