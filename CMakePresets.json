@@ -1,0 +1,40 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": {
+        "major": 4,
+        "minor": 1,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "clang",
+            "hidden": true,
+            "generator": "Ninja",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_CXX_STANDARD": "23",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "NUI_FETCH_TRAITS": "OFF",
+                "NUI_FETCH_ROAR": "OFF"
+            }
+        },
+        {
+            "name": "release-test",
+            "displayName": "Release with test injections",
+            "description": "The release build plus what the system tests need in the application, like the data-test attributes of the frontend. For npm run test:system, never for a release.",
+            "inherits": "clang",
+            "binaryDir": "${sourceDir}/build/clang_release_test",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "NUI_SFTP_TEST_INJECTIONS": "ON"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "release-test",
+            "configurePreset": "release-test"
+        }
+    ]
+}
