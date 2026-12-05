@@ -38,6 +38,7 @@
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/attributes.hpp>
 
+#include <algorithm>
 #include <numeric>
 
 namespace
@@ -83,6 +84,7 @@ struct Toolbar::Implementation
     TEST_ONLY(Nui::Observed<std::size_t> serverLoads{0u};)
 
     Nui::ListenRemover<decltype(FrontendEvents::onSettingsChanged)> settingsChangedListener;
+    Nui::ListenRemover<decltype(activeTerminalEngine)> serverChangedListener;
     LanguageChangeListener languageListener;
 
     Implementation(
@@ -101,11 +103,23 @@ struct Toolbar::Implementation
         , themeController{&themeController}
         , terminalEngines{}
         , layouts{}
+        , serverChangedListener{Nui::smartListen(
+              activeTerminalEngine,
+              [this](std::string const&)
+              {
+                  reloadUsers();
+                  reloadLayouts();
+                  Nui::globalEventContext.executeActiveEventsImmediately();
+              }
+          )}
     {
         Log::info("Toolbar::Implementation()");
     }
 
-    void updateSessionsList(std::function<void()> onDone);
+    /**
+     * @brief Loads the servers of the settings into the server select and selects the first one.
+     */
+    void updateSessionsList();
     /**
      * @brief Loads the users of the selected server and picks its default user.
      */
@@ -114,6 +128,11 @@ struct Toolbar::Implementation
      * @brief Names the users of the selected server in the current language, keeping the picked one.
      */
     void loadUserLabels();
+    /**
+     * @brief Loads the layouts of the type of the selected server. The selected layout stays if that type has a
+     * layout of its name, otherwise the default layout is selected.
+     */
+    void reloadLayouts();
     /**
      * @brief Names a layout in the dropdown, the default layout in the current language.
      *
@@ -134,12 +153,12 @@ struct Toolbar::Implementation
     Nui::ElementRenderer userSelect();
 };
 
-void Toolbar::Implementation::updateSessionsList(std::function<void()> onDone)
+void Toolbar::Implementation::updateSessionsList()
 {
     loadState(
         *stateHolder,
         confirmDialog,
-        [this, onDone = std::move(onDone)](bool success, Persistence::State const& state)
+        [this](bool success, Persistence::State const& state)
         {
             if (!success)
                 return;
@@ -161,18 +180,11 @@ void Toolbar::Implementation::updateSessionsList(std::function<void()> onDone)
             for (auto const& [name, _] : enginesUnordered)
                 engines.push_back(name);
 
-            {
-                Log::info("Updating terminal engines list.");
-                auto proxy = terminalEngines.modify();
-                terminalEngines = std::move(engines);
-            }
-            if (!terminalEngines.value().empty())
-            {
-                activeTerminalEngine = terminalEngines.value().front();
-            }
+            Log::info("Updating terminal engines list.");
+            activeTerminalEngine = engines.empty() ? std::string{} : engines.front();
+            terminalEngines = std::move(engines);
             TEST_ONLY(serverLoads = serverLoads.value() + 1u;)
             Nui::globalEventContext.executeActiveEventsImmediately();
-            onDone();
         }
     );
 }
@@ -195,12 +207,7 @@ Toolbar::Toolbar(
       ))
 {
     Log::info("Toolbar::Toolbar");
-    impl_->updateSessionsList(
-        [this]()
-        {
-            reloadLayouts();
-        }
-    );
+    impl_->updateSessionsList();
 
     impl_->languageListener = language->listenToLanguageChange(
         [this](std::string const&)
@@ -215,12 +222,7 @@ Toolbar::Toolbar(
         impl_->events->onSettingsChanged,
         [this](auto const&)
         {
-            impl_->updateSessionsList(
-                [this]()
-                {
-                    reloadLayouts();
-                }
-            );
+            impl_->updateSessionsList();
         }
     );
 }
@@ -318,20 +320,18 @@ Nui::ElementRenderer Toolbar::Implementation::userSelect()
     // clang-format on
 }
 
-void Toolbar::reloadLayouts()
+void Toolbar::Implementation::reloadLayouts()
 {
-    impl_->reloadUsers();
-
-    impl_->layouts.value().clear();
-    impl_->layouts.value().push_back(std::string{Constants::defaultLayoutName});
-    auto const& sessionLayouts = impl_->stateHolder->stateCache().sessionLayouts;
-    if (const auto type = impl_->selectedServerType(); type && sessionLayouts)
+    std::vector<std::string> names{std::string{Constants::defaultLayoutName}};
+    auto const& sessionLayouts = stateHolder->stateCache().sessionLayouts;
+    if (const auto type = selectedServerType(); type && sessionLayouts)
     {
         for (auto const& [name, layout] : sessionLayouts->of(*type))
-            impl_->layouts.value().push_back(name);
+            names.push_back(name);
     }
-    impl_->selectedLayout = std::string{Constants::defaultLayoutName};
-    impl_->layouts.modifyNow();
+    if (!std::ranges::contains(names, selectedLayout.value()))
+        selectedLayout = std::string{Constants::defaultLayoutName};
+    layouts = std::move(names);
 }
 
 void Toolbar::saveLayout()
@@ -463,9 +463,9 @@ void Toolbar::modifyLayouts(
             }
             if (impl_->selectedServerType() != type)
                 return;
-            reloadLayouts();
-            impl_->selectedLayout.value() = selectAfterwards;
-            impl_->selectedLayout.modifyNow();
+            impl_->selectedLayout = selectAfterwards;
+            impl_->reloadLayouts();
+            Nui::globalEventContext.executeActiveEventsImmediately();
         }
     );
 }
@@ -545,9 +545,6 @@ Nui::ElementRenderer Toolbar::operator()()
                 TEST_ATTRIBUTE("selected", impl_->activeTerminalEngine)
             },
             .label = language->get("toolbar", "serverLabel"),
-            .onChange = [this](auto const&, Nui::WebApi::MouseEvent const&) {
-                reloadLayouts();
-            },
             .makeId = [](){
                 return Nui::val::global("generateId")().as<std::string>();
             }
