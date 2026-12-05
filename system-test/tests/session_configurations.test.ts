@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import {Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
+import type {Application} from "../framework/index.ts";
+
+const sessionNames = ["build machine", "laptop", "workstation"];
+
+/** One application with three local shells in its settings. */
+class ApplicationWithShells extends Fixture {
+    application!: Application;
+
+    override async setup(): Promise<void> {
+        const home = await this.createConfiguredHome((configuration) => {
+            skipOnboarding(configuration);
+            for (const name of sessionNames)
+                configuration.sessions[name] = shellSession();
+        });
+        this.application = await this.startApplication({home});
+    }
+}
+
+new Suite("Session configurations").define((suite) => {
+    suite.test(ApplicationWithShells, "the toolbar lists the session configurations of the settings", async (fixture) => {
+        assert.deepEqual(await fixture.application.sessionConfigurations.list(), sessionNames);
+    });
+
+    suite.test(ApplicationWithShells, "the first session configuration is selected after the start", async (fixture) => {
+        assert.equal(await fixture.application.sessionConfigurations.selected(), sessionNames[0]);
+    });
+
+    suite.test(ApplicationWithShells, "a session configuration can be selected", async (fixture) => {
+        const {sessionConfigurations} = fixture.application;
+        await sessionConfigurations.select("workstation");
+        assert.equal(await sessionConfigurations.selected(), "workstation");
+        await sessionConfigurations.select("laptop");
+        assert.equal(await sessionConfigurations.selected(), "laptop");
+    });
+
+    suite.test(ApplicationWithShells, "the toolbar loaded the session configurations once after the start", async (fixture) => {
+        assert.equal(await fixture.application.sessionConfigurations.loads(), 1);
+    });
+
+    suite.test(Fixture, "a new home has no session configurations", async (fixture) => {
+        const application = await fixture.startApplication({home: await fixture.createConfiguredHome(skipOnboarding)});
+        assert.deepEqual(await application.sessionConfigurations.list(), []);
+        assert.equal(await application.sessionConfigurations.selected(), "");
+    });
+});
