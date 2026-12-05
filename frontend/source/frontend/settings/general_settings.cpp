@@ -375,10 +375,9 @@ GeneralSettings::GeneralSettings(
     , availableThemesListener{
         Nui::smartListen(
             events->availableThemes,
-            [this, onChange](auto const& themes)
+            [this](auto const& themes)
             {
                 updateThemes(themes);
-                onChange();
             }
         )
     }
