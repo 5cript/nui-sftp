@@ -16,6 +16,12 @@ const privateDirectoryMode = 0o700;
 /** Takes everything from the options of that name in the configuration. */
 const defaultOptionsReference = {$ref: "default"};
 
+/** Where a session connects to. An SshServer is one, a relay in front of it another. */
+export interface ServerAddress {
+    readonly host: string;
+    readonly port: number;
+}
+
 /** One entry of configuration.sessions: a server or a local shell the toolbar offers. */
 export type SessionConfiguration = Record<string, any>;
 
@@ -59,14 +65,16 @@ export function shellSession(options: ShellSessionOptions = {}): SessionConfigur
  * A session on an SSH server of the test, logging in with the key pair of the server object. Everything SSH reads
  * comes from the .ssh directory of the home: no agent, no SSH configuration file and no keys of the real user.
  * The application asks about the host key unless trustHostKeys() ran for the home.
+ *
+ * @param address Where the session connects to instead of the server itself, such as a relay in front of it.
  */
-export function sshSession(home: Home, server: SshServer): SessionConfiguration {
+export function sshSession(home: Home, server: SshServer, address: ServerAddress = server): SessionConfiguration {
     return {
         ...commonSessionOptions(),
         type: "ssh",
         engine: {
-            host: server.host,
-            port: server.port,
+            host: address.host,
+            port: address.port,
             user: server.user,
             users: [{name: server.user, sshKeyPrivate: server.privateKeyFile, sshKeyPublic: server.publicKeyFile}],
             sshKeyPrivate: server.privateKeyFile,
@@ -88,8 +96,12 @@ export function sshSession(home: Home, server: SshServer): SessionConfiguration 
     };
 }
 
-/** Adds the host keys of the server to the known hosts of the home, so a session to it is not asked about them. */
-export async function trustHostKeys(home: Home, server: SshServer): Promise<void> {
+/**
+ * Adds the host keys of the server to the known hosts of the home, so a session to it is not asked about them.
+ *
+ * @param address Where the sessions connect to instead of the server itself: known hosts go by the address.
+ */
+export async function trustHostKeys(home: Home, server: SshServer, address: ServerAddress = server): Promise<void> {
     fs.mkdirSync(home.sshDirectory, {recursive: true, mode: privateDirectoryMode});
-    fs.appendFileSync(home.knownHostsFile, await server.knownHostsLines());
+    fs.appendFileSync(home.knownHostsFile, await server.knownHostsLines(address));
 }

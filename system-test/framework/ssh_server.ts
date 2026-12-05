@@ -127,9 +127,14 @@ export class SshServer {
         return `${this.privateKeyFile}.pub`;
     }
 
-    /** The host keys of the server as lines of a known_hosts file. Rejects when the server shows none. */
-    async knownHostsLines(): Promise<string> {
-        const {stdout, stderr} = await execute("ssh-keyscan", ["-p", String(this.port), this.host]);
+    /**
+     * The host keys of the server as lines of a known_hosts file. Rejects when the server shows none.
+     *
+     * @param address Where the keys are asked for and what the lines name, when sessions reach the server by another
+     *        address than its own.
+     */
+    async knownHostsLines(address: {host: string; port: number} = this): Promise<string> {
+        const {stdout, stderr} = await execute("ssh-keyscan", ["-p", String(address.port), address.host]);
         // ssh-keyscan succeeds also when it got no key.
         if (!stdout.split("\n").some((line) => line !== "" && !line.startsWith("#")))
             throw new Error(`ssh-keyscan got no host key from ${this.name}: ${stderr.trim() || "it said nothing"}`);
