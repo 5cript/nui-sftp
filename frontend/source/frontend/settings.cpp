@@ -1280,6 +1280,8 @@ Nui::ElementRenderer Settings::sectionSelector(SectionSelectorOptions const& opt
     {
         // clang-format off
         return div{
+            TEST_ID("settings-section")
+            TEST_ATTRIBUTE("session", options.sessionId)
             class_ = observe(impl_->activeSection, impl_->activeSession).generate(
                 [this, options]()
                 {
@@ -1700,6 +1702,7 @@ Nui::ElementRenderer Settings::currentSession()
                     .text = language->get("settings", "deleteSessionButton"),
                     .icon = GeneratedSvgs::delete_(),
                     .attributes = {
+                        TEST_ID("delete-session")
                         onClick = [this]() {
                             deleteActiveSession();
                         },
