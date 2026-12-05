@@ -11,6 +11,8 @@ import type {ApplicationOptions} from "./application_options.ts";
 import {Home} from "./home.ts";
 import type {Configuration} from "./home.ts";
 import {fileNameOf} from "./paths.ts";
+import {defaultRelayName, Relay} from "./relay.ts";
+import type {RelayOptions, RelayTarget} from "./relay.ts";
 import {defaultSshServerName, SshServer} from "./ssh_server.ts";
 import type {SshServerOptions} from "./ssh_server.ts";
 import type {Suite} from "./suite.ts";
@@ -38,6 +40,7 @@ export class Fixture<SuiteType extends Suite = Suite> {
     readonly directory: string;
     private readonly startedApplications: Application[] = [];
     private readonly startedSshServers: SshServer[] = [];
+    private readonly startedRelays: Relay[] = [];
     private finished = false;
 
     constructor(context: FixtureContext<SuiteType>) {
@@ -127,6 +130,19 @@ export class Fixture<SuiteType extends Suite = Suite> {
         return server;
     }
 
+    /**
+     * Starts a relay in front of a server of the test: an address of its own that passes everything on to the
+     * server until the test holds it back or drops it. What still runs after the teardown is stopped then.
+     */
+    async startRelay(target: RelayTarget, options: Partial<Omit<RelayOptions, "target">> = {}): Promise<Relay> {
+        this.refuseWhenFinished();
+        const name = this.unusedName(options.name ?? `${defaultRelayName}-${this.startedRelays.length + 1}`);
+        const relay = new Relay({target, name});
+        this.startedRelays.push(relay);
+        await relay.start();
+        return relay;
+    }
+
     /** Every application the test started, running or not. */
     get applications(): readonly Application[] {
         return this.startedApplications;
@@ -137,9 +153,15 @@ export class Fixture<SuiteType extends Suite = Suite> {
         return this.startedSshServers;
     }
 
+    /** Every relay the test started, running or not. */
+    get relays(): readonly Relay[] {
+        return this.startedRelays;
+    }
+
     /**
-     * Stops every application and server that still runs: the applications first, then the servers they may be
-     * connected to. Each kind stops at the same time, so the slowest one sets how long it takes, not their number.
+     * Stops every application, relay and server that still runs: the applications first, then the relays and the
+     * servers they may be connected to. Each kind stops at the same time, so the slowest one sets how long it takes,
+     * not their number.
      */
     async stopEverything(): Promise<void> {
         await this.stopEach((started) => started.stop());
@@ -155,9 +177,10 @@ export class Fixture<SuiteType extends Suite = Suite> {
         await this.stopEach((started) => started.stopForGood());
     }
 
-    private async stopEach(stop: (started: Application | SshServer) => Promise<void>): Promise<void> {
+    private async stopEach(stop: (started: Application | Relay | SshServer) => Promise<void>): Promise<void> {
         await runEveryStep([
             () => runEveryStepAtOnce(this.startedApplications.map((application) => () => stop(application))),
+            () => runEveryStepAtOnce(this.startedRelays.map((relay) => () => stop(relay))),
             () => runEveryStepAtOnce(this.startedSshServers.map((server) => () => stop(server))),
         ]);
     }
@@ -168,7 +191,8 @@ export class Fixture<SuiteType extends Suite = Suite> {
     }
 
     private unusedName(name: string): string {
-        if ([...this.startedApplications, ...this.startedSshServers].some((started) => started.name === name))
+        const started = [...this.startedApplications, ...this.startedRelays, ...this.startedSshServers];
+        if (started.some((one) => one.name === name))
             throw new Error(`test "${this.testName}" has started something named "${name}" already`);
         return name;
     }
