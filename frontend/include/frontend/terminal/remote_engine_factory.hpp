@@ -2,6 +2,7 @@
 
 #include <frontend/terminal/terminal_engine.hpp>
 #include <persistence/state/session_options.hpp>
+#include <ids/id.hpp>
 
 #include <nui/frontend/val.hpp>
 
@@ -21,3 +22,9 @@ makeRemoteTerminalEngine(Persistence::SessionOptions const& options, std::functi
  *        password prompt got no password, Failed otherwise.
  */
 EngineOpenResult connectFailureOf(Nui::val const& reply);
+
+/**
+ * @brief Ends the session of a SessionManager::connect that came through after its engine was disposed or gone:
+ *        nothing else would end it.
+ */
+void disconnectOrphanedSession(Ids::SessionId const& sessionId);

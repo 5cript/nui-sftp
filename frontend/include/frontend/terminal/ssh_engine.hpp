@@ -7,6 +7,7 @@
 #include <frontend/terminal/ssh_channel.hpp>
 #include <nui/utility/move_detector.hpp>
 #include <ids/id.hpp>
+#include <utility/lifetime_token.hpp>
 
 #include <memory>
 #include <string>
@@ -97,4 +98,8 @@ class SshTerminalEngine
     struct Implementation;
     std::unique_ptr<Implementation> impl_;
     Nui::MoveDetector moveDetector_;
+    /**
+     * @brief Tells the reply of a connect that this engine is gone.
+     */
+    Utility::LifetimeToken lifetime_{};
 };
