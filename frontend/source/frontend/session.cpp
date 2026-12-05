@@ -1261,6 +1261,7 @@ Nui::ElementRenderer Session::operator()()
         TEST_ATTRIBUTE("title", *impl_->tabTitle)
         TEST_ATTRIBUTE("selected", impl_->isVisible)
         TEST_ATTRIBUTE("state", impl_->openState)
+        TEST_ATTRIBUTE("connection-lost", impl_->isInLostConnectionState)
         class_ = observe(impl_->isVisible).generate([this]() {
             return classes("terminal-session", impl_->isVisible.value() ? "terminal-session-visible" : "terminal-session-hidden");
         }),
