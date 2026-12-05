@@ -9,6 +9,7 @@ import {Application} from "./application.ts";
 import {defaultApplicationName} from "./application_options.ts";
 import type {ApplicationOptions} from "./application_options.ts";
 import {Home} from "./home.ts";
+import type {Configuration} from "./home.ts";
 import {fileNameOf} from "./paths.ts";
 import {defaultSshServerName, SshServer} from "./ssh_server.ts";
 import type {SshServerOptions} from "./ssh_server.ts";
@@ -16,6 +17,10 @@ import type {Suite} from "./suite.ts";
 import {runEveryStep, runEveryStepAtOnce} from "./utility.ts";
 
 const defaultHomeName = "home";
+const firstStartName = "first-start";
+
+/** What the application writes on its first start. It is the same on every home, so one first start finds it. */
+let firstStartConfiguration: Promise<Configuration> | null = null;
 
 /** What the suite hands to the fixture of a test. */
 export interface FixtureContext<SuiteType extends Suite = Suite> {
@@ -53,6 +58,45 @@ export class Fixture<SuiteType extends Suite = Suite> {
         if (fs.existsSync(directory))
             throw new Error(`test "${this.testName}" has a home named "${name}" already`);
         return Home.create(directory);
+    }
+
+    /**
+     * Creates a home that has a configuration: the one the application writes on its first start, with the changes
+     * of the test. No application has run on the home itself: the first start runs once for all tests of a file, on
+     * a home of its own in the directory of the test that asks first.
+     *
+     *   const home = await fixture.createConfiguredHome((configuration) => {
+     *       skipOnboarding(configuration);
+     *       configuration.sessions["workstation"] = shellSession();
+     *   });
+     *
+     * @param change Gets the configuration to change and the home it belongs to.
+     */
+    async createConfiguredHome(
+        change: (configuration: Configuration, home: Home) => void,
+        name: string = defaultHomeName,
+    ): Promise<Home> {
+        const configuration = structuredClone(await this.configurationOfFirstStart());
+        const home = this.createHome(name);
+        change(configuration, home);
+        home.writeConfiguration(configuration);
+        return home;
+    }
+
+    /** A first start that failed is tried again by the next one who asks. */
+    private configurationOfFirstStart(): Promise<Configuration> {
+        firstStartConfiguration ??= this.runFirstStart().catch((error: unknown) => {
+            firstStartConfiguration = null;
+            throw error;
+        });
+        return firstStartConfiguration;
+    }
+
+    private async runFirstStart(): Promise<Configuration> {
+        const home = this.createHome(firstStartName);
+        const application = await this.startApplication({home, name: firstStartName});
+        await application.stop();
+        return home.readConfiguration();
     }
 
     /**
