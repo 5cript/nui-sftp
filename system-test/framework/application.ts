@@ -8,6 +8,7 @@ import path from "node:path";
 import {defaultStopGracePeriodMilliseconds, resolveApplicationOptions} from "./application_options.ts";
 import type {ApplicationOptions, ResolvedApplicationOptions, StopOptions} from "./application_options.ts";
 import type {Home} from "./home.ts";
+import {byTestId, Page} from "./page.ts";
 import {atProcessExit} from "./process_exit.ts";
 import {findFreePort, listensOnPort, sleep, TimeoutError} from "./utility.ts";
 
@@ -23,6 +24,8 @@ const removedVariables = ["LANGUAGE", "SSH_AUTH_SOCK"];
 const setupCompleteLine = "Setup is complete";
 const readinessPollMilliseconds = 10;
 const failureOutputLines = 30;
+/** An element only the test build of the frontend marks, see NUI_SFTP_TEST_INJECTIONS. */
+const testBuildMarker = byTestId("toolbar");
 
 /** The exit code, or the name of the signal that ended the process. */
 export type ExitStatus = number | string;
@@ -57,6 +60,7 @@ export class Application {
     private exited: Promise<ExitStatus> | null = null;
     private exitStatus: ExitStatus | null = null;
     private port: number | null = null;
+    private connectedPage: Page | null = null;
     private outputStart = 0;
     /** Up to where the output of this start was searched for the line of the finished setup. */
     private outputSearched = 0;
@@ -96,6 +100,7 @@ export class Application {
         try {
             await this.waitUntilReady();
             this.refuseForeignDevToolsPort();
+            this.connectedPage = await this.connectPage(startedAt + this.options.startupTimeoutMilliseconds - performance.now());
         } catch (error) {
             await this.stop();
             throw error;
@@ -108,6 +113,7 @@ export class Application {
         this.stopRequested = true;
         if (this.process === null)
             return;
+        this.closePage();
         if (this.running) {
             this.process.kill("SIGTERM");
             const timer = setTimeout(() => this.kill(), gracePeriodMilliseconds);
@@ -157,6 +163,18 @@ export class Application {
         return this.process.pid;
     }
 
+    /** The page of the application, for what its parts do not cover yet. */
+    get page(): Page {
+        if (this.connectedPage === null)
+            throw new Error(`${this.name} is not running`);
+        return this.connectedPage;
+    }
+
+    /** Whether the frontend is a test build, which marks its elements for the tests. */
+    hasTestInjections(): Promise<boolean> {
+        return this.page.element(testBuildMarker).exists();
+    }
+
     /** The DevTools protocol port, bound to the loopback interface. */
     get devToolsPort(): number {
         if (this.port === null)
@@ -181,8 +199,14 @@ export class Application {
         return this.output().trimEnd().split("\n").slice(-lines).join("\n");
     }
 
+    private closePage(): void {
+        this.connectedPage?.close();
+        this.connectedPage = null;
+    }
+
     /** Lets go of a process that has ended: its page and whatever of its process group outlived it, such as a Chromium helper. */
     private release(): void {
+        this.closePage();
         this.kill();
         this.process = null;
         this.port = null;
@@ -267,6 +291,10 @@ export class Application {
         }
         if (!ready)
             throw this.startupFailure();
+    }
+
+    private connectPage(timeoutMilliseconds: number): Promise<Page> {
+        return Page.connect({port: this.devToolsPort, timeoutMilliseconds, isAlive: () => this.running});
     }
 
     private startupFailure(): Error {
