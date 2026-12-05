@@ -1,0 +1,255 @@
+# System tests
+
+Scripted tests that start the real application and check it from the outside. They are for local runs, not for CI.
+
+```bash
+npm run test:system
+```
+
+```bash
+npm run test:system -- --filter "one home" application_start
+```
+
+`--help` lists the options. Everything the tests write is below `build/system-test` and stays there until the next
+run.
+
+## The application under test
+
+The tests need a build with test injections: a release build whose frontend also carries the `data-test-*`
+attributes the tests find elements and read state by. The CMake preset `release-test` configures it in
+`build/clang_release_test`:
+
+```bash
+cmake --preset release-test
+```
+
+```bash
+cmake --build --preset release-test
+```
+
+The application under test is whatever executable `--application` names. The npm script passes
+`build/clang_release_test/bin/nui-sftp`, a later `--application` wins.
+
+Every run begins with the pre test in `pre_test.test.ts`: it starts the application on an empty home, checks that it
+is a build with test injections and stops it again, with the same suite, fixture and application code the tests use.
+When it fails, no test is run.
+
+### Test injections
+
+`NUI_SFTP_TEST_INJECTIONS` is a CMake option, off by default, that the preset turns on. It defines the macro of the
+same name for the backend and the frontend. `frontend/test_injections.hpp` builds on it:
+
+```cpp
+return div{
+    TEST_ID("session")
+    TEST_ATTRIBUTE("name", impl_->initialName)
+    TEST_ATTRIBUTE("selected", impl_->isVisible)
+    class_ = "terminal-session",
+}(...);
+```
+
+- `TEST_ID("session")` renders `data-test-id="session"`, `TEST_ATTRIBUTE("name", value)` renders
+  `data-test-name="..."`. The value is anything a Nui attribute takes, an `Observed` keeps the attribute current.
+  An `Observed<bool>` renders the attribute while it is true and removes it while it is false.
+- `TEST_ONLY(...)` keeps a declaration or statements that only feed a test attribute.
+- Without the option all three expand to nothing, a normal build has no trace of them. For that the attribute macros
+  bring their own comma: none follows them.
+
+Tests address elements by these attributes, not by classes, so a change of the styles does not break them. Where
+the markup comes from a component library (the options of a select, the tabs of the sessions), the tests use what
+that library renders.
+
+Node runs the TypeScript files as they are (Node 24 or newer), so running the tests needs no install and no compile
+step. Node does not check the types. That is a separate step with TypeScript as a dev dependency of this directory:
+
+```bash
+npm --prefix system-test install
+```
+
+```bash
+npm run test:system:typecheck
+```
+
+## Suite, fixture, test
+
+```ts
+class StartedApplication extends Fixture {
+    application!: Application;
+
+    override async setup(): Promise<void> {
+        this.application = await this.startApplication({home: this.createHome()});
+    }
+}
+
+new Suite("Application start").define((suite) => {
+    suite.test(StartedApplication, "the DevTools port answers", async (fixture) => {
+        const port = fixture.application.devToolsPort;
+    });
+
+    suite.test(Fixture, "two applications run at the same time on one home", async (fixture) => {
+        const home = fixture.createHome();
+        const first = await fixture.startApplication({home, name: "first"});
+        const second = await fixture.startApplication({home, name: "second"});
+    });
+});
+```
+
+- A **suite** is a named group of tests. `setup()` runs once before its first test, `teardown()` once after its last.
+- A **fixture** belongs to a suite. Each test gets an instance of its own: created, `setup()`, test body,
+  `teardown()`. `fixture.suite` is the suite, typed when the fixture names its suite class (`Fixture<MySuite>`).
+- A **test** always names its fixture class. A test that needs nothing names `Fixture` itself.
+- Both `setup()` and `teardown()` do nothing until a subclass overrides them, there is no base call to remember.
+  `teardown()` runs also when the setup or the test failed.
+
+A test that runs into its timeout is not interrupted. `finish()` is what ends it: the start it waits for fails, and
+neither the fixture nor an application or server of the test starts anything for it any more.
+
+Every test starts from a clean slate: an empty directory, new empty homes, no running application or server. Homes,
+applications and servers exist only on the fixture, a suite has none, so no test builds on what another one left
+behind.
+The state a test needs is created by its fixture or by the test itself.
+
+| Fixture member | Purpose |
+|---|---|
+| `directory` | A directory of the test alone, empty at its setup. |
+| `createHome(name?)` | An empty home directory, `HOME` and the XDG directories of an application point into it. |
+| `createConfiguredHome(change, name?)` | A home with the configuration of a first start plus the changes of the test. |
+| `startApplication(options)` | Starts an application, any number of them, also several on one home. |
+| `startSshServer(options?)` | Starts an OpenSSH server in a docker container of its own. |
+| `applications`, `sshServers` | Everything the test started. |
+| `stopEverything()` | Stops what still runs: the applications at the same time, then the servers. |
+| `finish()` | Stops everything for good and refuses every further start, also of what the test started before. The suite calls it after `teardown()`. |
+
+## Controlling the application
+
+```ts
+const {application} = fixture;
+
+await application.settings.open();
+await application.settings.isOpen();                      // true, as the frontend tracks it
+await application.settings.close();
+
+await application.sessionConfigurations.list();           // ["laptop", "workstation"]
+await application.sessionConfigurations.select("workstation");
+await application.sessionConfigurations.selected();       // "workstation"
+
+const session = await application.connect();              // resolves once the session is open
+await application.sessions.list();                        // every open session
+await session.select();                                   // brings it to the front
+await session.end();
+```
+
+| Part | Members |
+|---|---|
+| `application.settings` | `open()`, `close()`, `isOpen()` |
+| `application.sessionConfigurations` | `list()`, `selected()`, `select(name)`: the servers and local shells of the settings, as the toolbar offers them. `loads()`, `waitForLoads(count)`: how often the toolbar loaded them, once after the start and once more after every change of the settings |
+| `application.connect()` | Connects to the selected session configuration with the toolbar, resolves the `Session` |
+| `application.sessions` | `list()`, `connect()` |
+| `Session` | `id`, `name`, `title()`, `waitForTitle(title)`, `state()`, `exists()`, `isSelected()`, `select()`, `end()` and the panels below |
+| `application.page` | The page itself, for what the parts do not cover yet: `evaluate()`, `waitFor()`, `byTestId()`, `element()` |
+
+A session is open once its login is through and its panels are there, `connect()` resolves then. The tab of a
+session on a server gets its title a moment later, `waitForTitle()` waits for it. Before its click `connect()` waits
+until no session is on its way, such as one that opens with the start, so the session it resolves is its own.
+
+A session hands out its panels. An accessor waits until the session is open and resolves `null` when the session
+has no such panel, a local shell for example has no operation queue:
+
+| Accessor | Resolves |
+|---|---|
+| `session.terminals()` | `Terminal[]`, each with its `channelId` |
+| `session.fileGrid()` | `FileGrid \| null` |
+| `session.operationQueue()` | `OperationQueue \| null` |
+| `session.fileTracking()` | `FileTracking \| null` |
+| `session.commandHistory()` | `CommandHistory \| null` |
+| `session.commandSnippets()` | `CommandSnippets \| null` |
+
+So far a panel says little more than that it is there, with `session` and its root `element`. They are the places
+for what tests need next.
+
+Actions are real mouse clicks on the page: a click waits until its element is visible, enabled, not covered and no
+longer moving. State is read from the test attributes. An action or wait that runs into its timeout (5 s, 15 s for a
+connect and for the end of a session) names the dialogs that are open, which usually explains it.
+
+Every application has its own page, so a test controls any number of applications side by side.
+
+## Configuration of a home
+
+A new home has no configuration. An application writes it with its defaults on its first start, and it also shows
+its tour then, which covers the page. `createConfiguredHome()` gives a new home that configuration with the changes
+of the test. The first start behind it runs once per test file, on a home of its own in the directory of the test
+that asks first:
+
+```ts
+const home = await fixture.createConfiguredHome((configuration, home) => {
+    skipOnboarding(configuration);
+    configuration.sessions["workstation"] = shellSession();
+    configuration.sessions["test server"] = sshSession(home, server);
+});
+await trustHostKeys(home, server);
+```
+
+| Helper | Purpose |
+|---|---|
+| `home.readConfiguration()`, `home.editConfiguration(change)`, `home.writeConfiguration(configuration)` | The configuration file as JSON, to change while no application runs on the home. |
+| `skipOnboarding(configuration)` | No tour of the first start. |
+| `shellSession(options?)` | A local shell, the cheapest session: it needs no server. |
+| `sshSession(home, server)` | A session on an SSH server of the test with its key pair. Its SSH directory is `.ssh` of the home, which holds its known hosts. |
+| `trustHostKeys(home, server)` | Writes the host keys of the server into the known hosts of the home. Without it the application asks about the key. |
+
+The builders write entries in the complete form the application writes itself. An entry that lacks a field makes
+the application add the default and tell the user about it in a dialog.
+
+## SSH server
+
+```ts
+const server = await fixture.startSshServer();
+// server.host, server.port, server.user, server.password, server.privateKeyFile, server.publicKeyFile
+// await server.knownHostsLines()
+```
+
+Each call starts a new container from the image in `containers/openssh` (Alpine with OpenSSH and its sftp-server),
+which takes about 0.8 s. The container makes its host key at its start and publishes its port on a free port of
+`127.0.0.1`. The server accepts the password and a key pair that is made for the test in its directory. A stopped
+server is removed with everything on it. This needs `docker` and `ssh-keygen` on the machine. The image is built on
+first use, the first build pulls `alpine:3.24`.
+
+Containers carry the label `nui-sftp-system-test`. None should be left after a run, also not after Ctrl+C:
+
+```bash
+docker ps --all --filter label=nui-sftp-system-test
+```
+
+## Files
+
+| File | Content |
+|---|---|
+| `run.ts` | Command line of `npm run test:system`, runs the pre test, then hands the test files to `node:test`. |
+| `pre_test.test.ts` | The pre test: can the application be started and tested at all. |
+| `framework/suite.ts`, `fixture.ts` | The classes above. |
+| `framework/application.ts` | One running application: start, stop, restart, output, and its parts. |
+| `framework/application_options.ts` | Options of a start and their defaults. |
+| `framework/controls/settings.ts` | The settings overlay. |
+| `framework/controls/session_configurations.ts` | The session configurations in the toolbar. |
+| `framework/controls/sessions.ts` | The open sessions and one session. |
+| `framework/controls/session_components.ts` | The panels of a session. |
+| `framework/page.ts`, `page_toolkit.js` | The page of an application: run code, wait, click. The toolkit is the part that runs inside the page. |
+| `framework/devtools_connection.ts` | The DevTools protocol connection below the page. |
+| `framework/home.ts` | The throwaway home directory and its configuration file. |
+| `framework/configuration.ts` | Entries for the configuration: sessions, onboarding, known hosts. |
+| `framework/ssh_server.ts` | The OpenSSH server of a test. |
+| `framework/container.ts` | A docker container with one published port. |
+| `framework/process_exit.ts` | Ends applications and containers when the test process ends. |
+| `containers/openssh/` | Dockerfile, `sshd_config` and start script of the SSH server image. |
+| `tests/*.test.ts` | The tests. |
+
+## Not there yet
+
+- What the panels of a session can do: typing into a terminal, the files of the file grid, the operations of the
+  queue, and so on.
+- Keyboard input, screenshots, the dialogs (host key, password, confirmation).
+- Bringing a panel of a session to the front.
+- Recording and mocking RPC calls.
+- Running a command inside a container, to prepare files on a server.
+- A report.
+- Windows and macOS: the start of the application is written for Linux.
