@@ -71,6 +71,13 @@ class SessionArea
 
   private:
     std::optional<std::size_t> findSessionIndexByTabId(int tabId) const;
+    /**
+     * @brief The tab to show once the session at @p index is gone: the first tab, else the nearest session after it,
+     *        else the nearest before it. Sessions that are being removed themselves are passed over.
+     *
+     * @return Nothing when no other session stays.
+     */
+    std::optional<int> tabShownWithout(std::size_t index) const;
     void updateHasActiveSession();
 
     /**
