@@ -1,0 +1,266 @@
+// The page of an application seen from a test: run code in it, wait for it, click like a user. The parts of the
+// application (settings, sessions, ...) are built on this, a test only needs it for what they do not cover yet.
+import fs from "node:fs";
+import path from "node:path";
+import {DevToolsConnection} from "./devtools_connection.ts";
+import type {ConnectOptions} from "./devtools_connection.ts";
+import {TimeoutError} from "./utility.ts";
+
+/** How long waits and clicks wait unless told otherwise. */
+export const defaultPageTimeoutMilliseconds = 5_000;
+/** The test build of the frontend names its elements with this attribute, see frontend/test_injections.hpp. */
+export const testAttributePrefix = "data-test-";
+const testIdAttribute = `${testAttributePrefix}id`;
+const leftButton = "left";
+const leftButtonBit = 1;
+
+const toolkitSource = fs.readFileSync(path.join(import.meta.dirname, "page_toolkit.js"), "utf8");
+
+/** The page threw while it ran code of a test. */
+export class PageError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "PageError";
+    }
+}
+
+export interface WaitOptions {
+    timeoutMilliseconds?: number;
+}
+
+/** How the toolkit in the page finds elements. */
+interface ElementSpec {
+    css: string;
+    /** Only elements whose trimmed text is exactly this. */
+    text?: string;
+    /** Only the match of this index, counted from 0. */
+    index?: number;
+    within?: ElementSpec;
+}
+
+/** The CSS selector of the elements whose attribute has exactly that value, whatever characters the value has. */
+export function byAttribute(name: string, value: string): string {
+    // As code points: CSS reads the escapes of JSON differently, a line break for one.
+    const escaped = value.replace(/["\\\u0000-\u001f\u007f]/g, (character) => `\\${character.codePointAt(0)!.toString(16)} `);
+    return `[${name}="${escaped}"]`;
+}
+
+/** The CSS selector of the element with a test id, optionally with more test attributes: {name: "local"}. */
+export function byTestId(id: string, attributes: Record<string, string> = {}): string {
+    const more = Object.entries(attributes).map(([name, value]) => byAttribute(`${testAttributePrefix}${name}`, value));
+    return `${byAttribute(testIdAttribute, id)}${more.join("")}`;
+}
+
+function describe(spec: ElementSpec): string {
+    const text = spec.text === undefined ? "" : ` with the text "${spec.text}"`;
+    const index = spec.index === undefined ? "" : ` (match ${spec.index})`;
+    const within = spec.within === undefined ? "" : ` inside ${describe(spec.within)}`;
+    return `${spec.css}${text}${index}${within}`;
+}
+
+export class Page {
+    private readonly connection: DevToolsConnection;
+
+    /** Connects to the page of an application and installs the toolkit into it. */
+    static async connect(options: ConnectOptions): Promise<Page> {
+        const page = new Page(await DevToolsConnection.connect(options));
+        await page.connection.send("Runtime.enable");
+        await page.connection.send("Page.enable");
+        await page.connection.send("Page.addScriptToEvaluateOnNewDocument", {source: toolkitSource});
+        await page.evaluate(toolkitSource);
+        return page;
+    }
+
+    private constructor(connection: DevToolsConnection) {
+        this.connection = connection;
+    }
+
+    close(): void {
+        this.connection.close();
+    }
+
+    /**
+     * Runs JavaScript in the page and resolves its JSON-able result, promises are awaited.
+     *
+     *   const title = await page.evaluate<string>("document.title");
+     */
+    async evaluate<Result = unknown>(expression: string): Promise<Result> {
+        const reply = await this.connection.send("Runtime.evaluate", {
+            expression,
+            awaitPromise: true,
+            returnByValue: true,
+            userGesture: true,
+        });
+        if (reply.exceptionDetails !== undefined) {
+            const details = reply.exceptionDetails;
+            throw new PageError(details.exception?.description ?? details.text ?? "the page threw");
+        }
+        return reply.result?.value as Result;
+    }
+
+    /**
+     * Waits inside the page until the expression is truthy and resolves its value. The page checks again after every
+     * DOM change. An expression that throws counts as "not yet".
+     *
+     * @param what Names what is waited for in the error of a timeout.
+     */
+    async waitFor<Result = unknown>(expression: string, what: string, options: WaitOptions = {}): Promise<Result> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const result = await this.evaluate<{ok: boolean; value: Result; error: string | null}>(
+            `__systemTest.waitFor(() => (${expression}), ${timeout})`,
+        );
+        if (result.ok)
+            return result.value;
+        const lastError = result.error === null ? "" : `, the last check threw: ${result.error}`;
+        throw new TimeoutError(`waited ${timeout} ms for ${what}${lastError}${await this.openDialogsNote()}`);
+    }
+
+    /** An element by CSS selector. Nothing is looked up before something is done with it. */
+    element(css: string, text?: string): PageElement {
+        return new PageElement(this, {css, text});
+    }
+
+    /** An element by its test id, optionally with more test attributes: {name: "local"}. */
+    byTestId(id: string, attributes: Record<string, string> = {}): PageElement {
+        return this.element(byTestId(id, attributes));
+    }
+
+    /** A click with the real mouse at a place of the viewport. */
+    async clickAt(x: number, y: number): Promise<void> {
+        const mouse = (type: string, buttons: number): Promise<unknown> =>
+            this.connection.send("Input.dispatchMouseEvent", {type, x, y, button: leftButton, buttons, clickCount: 1});
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
+        await mouse("mousePressed", leftButtonBit);
+        await mouse("mouseReleased", 0);
+    }
+
+    /** The open dialogs as a part of an error message: they usually explain why something did not happen. */
+    async openDialogsNote(): Promise<string> {
+        const dialogs = await this.evaluate<string[]>("__systemTest.openDialogs()");
+        return dialogs.length === 0 ? "" : `\nopen dialogs: ${dialogs.join(", ")}`;
+    }
+}
+
+/** An element of the page that is looked up anew by everything that is done with it. */
+export class PageElement {
+    private readonly page: Page;
+    private readonly spec: ElementSpec;
+
+    constructor(page: Page, spec: ElementSpec) {
+        this.page = page;
+        this.spec = spec;
+    }
+
+    toString(): string {
+        return describe(this.spec);
+    }
+
+    /** An element inside this one. */
+    element(css: string, text?: string): PageElement {
+        return new PageElement(this.page, {css, text, within: this.spec});
+    }
+
+    /** The match of that index among the matches of this element, counted from 0. */
+    at(index: number): PageElement {
+        return new PageElement(this.page, {...this.spec, index});
+    }
+
+    /** An element inside this one by its test id. */
+    byTestId(id: string, attributes: Record<string, string> = {}): PageElement {
+        return this.element(byTestId(id, attributes));
+    }
+
+    /** Clicks with the real mouse once the element is visible, enabled, not covered and no longer moving. */
+    async click(options: WaitOptions = {}): Promise<void> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
+        if (!point.ok)
+            throw new TimeoutError(`waited ${timeout} ms to click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        await this.page.clickAt(point.x, point.y);
+    }
+
+    /** Whether the element is in the page right now, shown or not. */
+    async exists(): Promise<boolean> {
+        return (await this.count()) > 0;
+    }
+
+    /** How many elements match right now. */
+    count(): Promise<number> {
+        return this.page.evaluate<number>(`__systemTest.resolveAll(${this.specText()}).length`);
+    }
+
+    /** The texts of all matches right now. */
+    texts(): Promise<string[]> {
+        return this.page.evaluate<string[]>(`__systemTest.resolveAll(${this.specText()}).map(__systemTest.textOf)`);
+    }
+
+    /** One attribute of all matches right now, null where an element has none of that name. */
+    attributes(name: string): Promise<Array<string | null>> {
+        return this.page.evaluate<Array<string | null>>(
+            `__systemTest.resolveAll(${this.specText()}).map((element) => element.getAttribute(${JSON.stringify(name)}))`,
+        );
+    }
+
+    /** Waits for the element to exist and resolves its attribute, null when it has none of that name. */
+    async attribute(name: string, options: WaitOptions = {}): Promise<string | null> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const result = await this.call<{ok: boolean; value: string | null}>("waitForElementAttribute", name, timeout);
+        if (!result.ok)
+            throw new TimeoutError(`waited ${timeout} ms for ${this}: no element matches${await this.page.openDialogsNote()}`);
+        return result.value;
+    }
+
+    /**
+     * Whether the element has the attribute, whatever its value. That is how the frontend renders a boolean state:
+     * the attribute is there while the state is true.
+     */
+    async hasAttribute(name: string, options: WaitOptions = {}): Promise<boolean> {
+        return (await this.attribute(name, options)) !== null;
+    }
+
+    /** Waits until the attribute of the element has the value, or with a boolean until it is there or gone. */
+    async waitForAttribute(name: string, expected: string | boolean, options: WaitOptions = {}): Promise<void> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const result = await this.call<{ok: boolean; exists: boolean; actual: string | null}>("waitForAttributeValue", name, expected, timeout);
+        if (result.ok)
+            return;
+        const found = result.exists ? `it is ${JSON.stringify(result.actual)}` : "no element matches";
+        const wanted = typeof expected === "boolean" ? `${name} to be ${expected ? "set" : "gone"}` : `${name}="${expected}"`;
+        throw new TimeoutError(`waited ${timeout} ms for ${wanted} on ${this}, ${found}${await this.page.openDialogsNote()}`);
+    }
+
+    /** Waits until the element has the class, whatever other classes it has. */
+    async waitForClass(name: string, options: WaitOptions = {}): Promise<void> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const result = await this.call<{ok: boolean; exists: boolean; actual: string | null}>("waitForClass", name, timeout);
+        if (result.ok)
+            return;
+        const found = result.exists ? `its classes are ${JSON.stringify(result.actual)}` : "no element matches";
+        throw new TimeoutError(`waited ${timeout} ms for the class "${name}" on ${this}, ${found}${await this.page.openDialogsNote()}`);
+    }
+
+    /** Waits until exactly that many elements match: 0 waits for the element to be gone. */
+    async waitForCount(expected: number, options: WaitOptions = {}): Promise<void> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const result = await this.call<{ok: boolean; actual: number}>("waitForCount", expected, timeout);
+        if (!result.ok)
+            throw new TimeoutError(
+                `waited ${timeout} ms for ${expected} of ${this}, there are ${result.actual}${await this.page.openDialogsNote()}`,
+            );
+    }
+
+    private specText(): string {
+        return JSON.stringify(this.spec);
+    }
+
+    /** Calls a function of the toolkit with this element first. */
+    private call<Result>(toolkitFunction: string, ...argumentList: unknown[]): Promise<Result> {
+        const argumentTexts = [this.specText(), ...argumentList.map((argument) => JSON.stringify(argument))];
+        return this.page.evaluate<Result>(`__systemTest.${toolkitFunction}(${argumentTexts.join(", ")})`);
+    }
+}
+
+/** Whatever has a page that can be controlled, such as an application. */
+export interface PageOwner {
+    readonly page: Page;
+}
