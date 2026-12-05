@@ -1,12 +1,13 @@
 // One running instance of the real application: the native backend with its webview, on a home directory that the
 // test chose. A test may run any number of them, also on the same home. A test controls it through its parts:
-// settings, sessionConfigurations, sessions.
+// settings, sessionConfigurations, layouts, sessions.
 import {spawn} from "node:child_process";
 import type {ChildProcess} from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {defaultStopGracePeriodMilliseconds, resolveApplicationOptions} from "./application_options.ts";
 import type {ApplicationOptions, ResolvedApplicationOptions, StopOptions} from "./application_options.ts";
+import {Layouts} from "./controls/layouts.ts";
 import {SessionConfigurations} from "./controls/session_configurations.ts";
 import {Sessions} from "./controls/sessions.ts";
 import {Settings} from "./controls/settings.ts";
@@ -67,6 +68,8 @@ export class Application {
     readonly settings = new Settings(this);
     /** The servers and local shells of the settings, as the toolbar offers them. */
     readonly sessionConfigurations = new SessionConfigurations(this);
+    /** The saved layouts of the type of the selected session configuration, as the toolbar offers them. */
+    readonly layouts = new Layouts(this);
     /** The sessions that are open. */
     readonly sessions = new Sessions(this);
     private readonly options: ResolvedApplicationOptions;

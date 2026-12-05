@@ -150,6 +150,10 @@ await application.sessionConfigurations.list();           // ["laptop", "worksta
 await application.sessionConfigurations.select("workstation");
 await application.sessionConfigurations.selected();       // "workstation"
 
+await application.layouts.list();                         // [defaultLayout, "terminal"]
+await application.layouts.select("terminal");
+await application.layouts.selected();                     // "terminal"
+
 const session = await application.connect();              // resolves once the session is open
 await application.sessions.list();                        // every open session
 await session.select();                                   // brings it to the front
@@ -163,6 +167,7 @@ await opening.waitUntilOpen();
 |---|---|
 | `application.settings` | `open()`, `close()`, `isOpen()` |
 | `application.sessionConfigurations` | `list()`, `selected()`, `select(name)`: the servers and local shells of the settings, as the toolbar offers them. `loads()`, `waitForLoads(count)`: how often the toolbar loaded them, once after the start and once more after every change of the settings |
+| `application.layouts` | `list()`, `selected()`, `select(name)`: the saved layouts of the type of the selected session configuration, as the toolbar offers them. `defaultLayout` is the name of the one that is always there |
 | `application.connect()` | Connects to the selected session configuration with the toolbar, resolves the `Session` |
 | `application.sessions` | `list()`, `connect()`, `beginConnect()`: like `connect()`, but it resolves the session while it still opens |
 | `Session` | `id`, `name`, `title()`, `waitForTitle(title)`, `state()`, `waitUntilOpen()`, `exists()`, `isSelected()`, `select()`, `end()` and the panels below |
@@ -218,6 +223,7 @@ await trustHostKeys(home, server);
 | `skipOnboarding(configuration)` | No tour of the first start. |
 | `shellSession(options?)` | A local shell, the cheapest session: it needs no server. |
 | `sshSession(home, server, address?)` | A session on an SSH server of the test with its key pair. Its SSH directory is `.ssh` of the home, which holds its known hosts. `address` is where it connects to instead of the server itself, a relay for example. |
+| `terminalLayout()` | A saved layout for `configuration.sessionLayouts.ssh`, `.shell` or `.ftp`: the terminal alone. |
 | `trustHostKeys(home, server, address?)` | Writes the host keys of the server into the known hosts of the home. Without it the application asks about the key. Known hosts go by the address, so a session through a relay needs the relay here as well. |
 
 The builders write entries in the complete form the application writes itself. An entry that lacks a field makes
@@ -281,12 +287,13 @@ The relay runs in the test process and needs nothing but Node.
 | `framework/application_options.ts` | Options of a start and their defaults. |
 | `framework/controls/settings.ts` | The settings overlay. |
 | `framework/controls/session_configurations.ts` | The session configurations in the toolbar. |
+| `framework/controls/layouts.ts` | The layouts in the toolbar. |
 | `framework/controls/sessions.ts` | The open sessions and one session. |
 | `framework/controls/session_components.ts` | The panels of a session. |
 | `framework/page.ts`, `page_toolkit.js` | The page of an application: run code, wait, click. The toolkit is the part that runs inside the page. |
 | `framework/devtools_connection.ts` | The DevTools protocol connection below the page. |
 | `framework/home.ts` | The throwaway home directory and its configuration file. |
-| `framework/configuration.ts` | Entries for the configuration: sessions, onboarding, known hosts. |
+| `framework/configuration.ts` | Entries for the configuration: sessions, layouts, onboarding, known hosts. |
 | `framework/ssh_server.ts` | The OpenSSH server of a test. |
 | `framework/relay.ts` | The relay in front of a server. |
 | `framework/container.ts` | A docker container with one published port. |
