@@ -2,8 +2,9 @@
 export {Application} from "./application.ts";
 export type {ExitStatus} from "./application.ts";
 export type {ApplicationOptions, StopOptions, Viewport} from "./application_options.ts";
-export {shellSession, skipOnboarding, sshSession, trustHostKeys} from "./configuration.ts";
-export type {ServerAddress, SessionConfiguration, ShellSessionOptions} from "./configuration.ts";
+export {shellSession, skipOnboarding, sshSession, terminalLayout, trustHostKeys} from "./configuration.ts";
+export type {ServerAddress, SessionConfiguration, SessionLayout, ShellSessionOptions} from "./configuration.ts";
+export {defaultLayout, Layouts} from "./controls/layouts.ts";
 export {SessionConfigurations} from "./controls/session_configurations.ts";
 export {CommandHistory, CommandSnippets, FileGrid, FileTracking, OperationQueue, SessionComponent, Terminal} from "./controls/session_components.ts";
 export {defaultConnectTimeoutMilliseconds, defaultEndTimeoutMilliseconds, Session, Sessions} from "./controls/sessions.ts";

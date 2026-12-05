@@ -1,0 +1,52 @@
+// The layouts of an application, as the layout select of the toolbar offers them: the saved layouts of the type of
+// the selected session configuration and the default layout.
+import {byAttribute, byTestId} from "../page.ts";
+import type {PageElement, PageOwner, WaitOptions} from "../page.ts";
+
+/** The name of the layout that is always there, the one of a session without a saved layout. */
+export const defaultLayout = "---";
+
+const layoutSelectId = "layout-select";
+/** Empty until the toolbar loaded the layouts for the first time. */
+const selectedAttribute = "data-test-selected";
+/** The name of the layout, on what the select shows for each of its options. */
+const layoutAttribute = "data-test-layout";
+
+export class Layouts {
+    private readonly owner: PageOwner;
+
+    constructor(owner: PageOwner) {
+        this.owner = owner;
+    }
+
+    /** The names of all layouts the toolbar offers, the default layout first. */
+    async list(options: WaitOptions = {}): Promise<string[]> {
+        await this.waitUntilLoaded(options);
+        const names = await this.layoutSelect().element(`[${layoutAttribute}]`).attributes(layoutAttribute);
+        return names.map((name) => name ?? "");
+    }
+
+    /** The name of the selected layout. */
+    async selected(options: WaitOptions = {}): Promise<string> {
+        await this.waitUntilLoaded(options);
+        return (await this.layoutSelect().attribute(selectedAttribute, options)) ?? "";
+    }
+
+    /** Selects a layout in the toolbar. */
+    async select(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.waitUntilLoaded(options);
+        await this.layoutSelect().click(options);
+        await this.layoutSelect().element(byAttribute(layoutAttribute, name)).click(options);
+        await this.layoutSelect().waitForAttribute(selectedAttribute, name, options);
+    }
+
+    private layoutSelect(): PageElement {
+        return this.owner.page.byTestId(layoutSelectId);
+    }
+
+    /** The toolbar loads the layouts together with the session configurations. */
+    private async waitUntilLoaded(options: WaitOptions): Promise<void> {
+        const selected = `document.querySelector(${JSON.stringify(byTestId(layoutSelectId))}).getAttribute("${selectedAttribute}")`;
+        await this.owner.page.waitFor(selected, "the layouts of the toolbar", options);
+    }
+}

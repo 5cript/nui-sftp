@@ -25,6 +25,9 @@ export interface ServerAddress {
 /** One entry of configuration.sessions: a server or a local shell the toolbar offers. */
 export type SessionConfiguration = Record<string, any>;
 
+/** One entry of configuration.sessionLayouts.ssh, .shell or .ftp: a saved layout for the sessions of that type. */
+export type SessionLayout = Record<string, any>;
+
 export interface ShellSessionOptions {
     command?: string;
     arguments?: string[];
@@ -59,6 +62,11 @@ export function shellSession(options: ShellSessionOptions = {}): SessionConfigur
             isPty: true,
         },
     };
+}
+
+/** A saved layout that every type of session can show: the terminal alone. */
+export function terminalLayout(): SessionLayout {
+    return {main: {type: "tab-area", widgets: ["terminal"], currentIndex: 0}};
 }
 
 /**
