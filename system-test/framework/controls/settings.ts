@@ -9,6 +9,11 @@ const openAttribute = "data-test-open";
 const loadedAttribute = "data-test-loaded";
 const groupHeaderId = "settings-group-header";
 const collapsedAttribute = "data-test-collapsed";
+/** One per section in the side panel of the settings, those of the session configurations carry their name. */
+const sectionId = "settings-section";
+const deleteSessionButtonId = "delete-session";
+/** The dialog component gives its Ok button this id, it is not part of the application's own code. */
+const dialogOkButtonSelector = 'dialog[open] [id$="_ok"]';
 /** The switch component renders this for a setting that is on or off, it is not part of the application's own code. */
 const switchSelector = ".script-nui-switch";
 
@@ -49,6 +54,19 @@ export class Settings {
             await collapsedHeader.waitForCount(0, options);
         }
         await this.owner.page.element(`${setting} ${switchSelector}`).click(options);
+    }
+
+    /**
+     * Deletes a session configuration in the open settings: shows its section, presses its delete button and
+     * confirms. Resolves once the settings no longer list it. The application saves the change, which the toolbar
+     * answers with a load of the session configurations.
+     */
+    async deleteSession(name: string, options: WaitOptions = {}): Promise<void> {
+        const section = this.owner.page.byTestId(sectionId, {session: name});
+        await section.click(options);
+        await this.owner.page.byTestId(deleteSessionButtonId).click(options);
+        await this.owner.page.element(dialogOkButtonSelector).click(options);
+        await section.waitForCount(0, options);
     }
 
     /** Whether the application shows the settings, as the frontend itself tracks it. */
