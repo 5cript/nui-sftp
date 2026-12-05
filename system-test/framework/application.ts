@@ -7,9 +7,14 @@ import fs from "node:fs";
 import path from "node:path";
 import {defaultStopGracePeriodMilliseconds, resolveApplicationOptions} from "./application_options.ts";
 import type {ApplicationOptions, ResolvedApplicationOptions, StopOptions} from "./application_options.ts";
+import {SessionConfigurations} from "./controls/session_configurations.ts";
+import {Sessions} from "./controls/sessions.ts";
+import {Settings} from "./controls/settings.ts";
 import type {Home} from "./home.ts";
 import {byTestId, Page} from "./page.ts";
 import {atProcessExit} from "./process_exit.ts";
+import type {WaitOptions} from "./page.ts";
+import type {Session} from "./controls/sessions.ts";
 import {findFreePort, listensOnPort, sleep, TimeoutError} from "./utility.ts";
 
 const devToolsArgument = "--enable-dev-tools";
@@ -55,6 +60,12 @@ export class Application {
     readonly name: string;
     /** Stdout and stderr of every start of this application. */
     readonly outputFile: string;
+    /** The settings overlay. */
+    readonly settings = new Settings(this);
+    /** The servers and local shells of the settings, as the toolbar offers them. */
+    readonly sessionConfigurations = new SessionConfigurations(this);
+    /** The sessions that are open. */
+    readonly sessions = new Sessions(this);
     private readonly options: ResolvedApplicationOptions;
     private process: ChildProcess | null = null;
     private exited: Promise<ExitStatus> | null = null;
@@ -106,6 +117,14 @@ export class Application {
             throw error;
         }
         this.startupDuration = Math.round(performance.now() - startedAt);
+    }
+
+    /**
+     * Connects to the selected session configuration with the toolbar and resolves the session once it is open.
+     * Rejects when it does not open in time, with the dialogs that are open then.
+     */
+    connect(options: WaitOptions = {}): Promise<Session> {
+        return this.sessions.connect(options);
     }
 
     /** Ends the application with SIGTERM. Its process group is killed when it outlives the grace period. */
