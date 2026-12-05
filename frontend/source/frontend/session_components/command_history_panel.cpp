@@ -1,4 +1,5 @@
 #include <frontend/session_components/command_history_panel.hpp>
+#include <frontend/test_injections.hpp>
 #include <frontend/session_components/command_panel_helpers.hpp>
 
 #include <utility/language.hpp>
@@ -656,7 +657,7 @@ Nui::ElementRenderer CommandHistoryPanel::operator()()
 
     if (!impl_->client)
     {
-        return div{class_ = "command-history-panel"}(
+        return div{TEST_ID("command-history") class_ = "command-history-panel"}(
             div{class_ = "cmdh-empty"}(language->get("commandHistoryPanel", "storeUnavailable"))
         );
     }
@@ -665,7 +666,7 @@ Nui::ElementRenderer CommandHistoryPanel::operator()()
     impl_->refreshRows();
 
     // clang-format off
-    return div{class_ = "command-history-panel"}(
+    return div{TEST_ID("command-history") class_ = "command-history-panel"}(
         div{class_ = "cmdh-header"}(
             div{class_ = "cmdh-search-row"}(
                 div{class_ = "cmdh-search-box"}(

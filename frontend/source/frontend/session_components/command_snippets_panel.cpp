@@ -1,4 +1,5 @@
 #include <frontend/session_components/command_snippets_panel.hpp>
+#include <frontend/test_injections.hpp>
 #include <frontend/session_components/command_panel_helpers.hpp>
 #include <frontend/notifications.hpp>
 #include <frontend/dialog/snippet_import_dialog.hpp>
@@ -1372,7 +1373,7 @@ Nui::ElementRenderer CommandSnippetsPanel::operator()()
 
     if (!impl_->client)
     {
-        return div{class_ = "command-snippets-panel"}(
+        return div{TEST_ID("command-snippets") class_ = "command-snippets-panel"}(
             div{class_ = "cmds-empty"}(language->get("commandSnippetsPanel", "storeUnavailable"))
         );
     }
@@ -1382,7 +1383,7 @@ Nui::ElementRenderer CommandSnippetsPanel::operator()()
     impl_->refreshCards();
 
     // clang-format off
-    return div{class_ = "command-snippets-panel"}(
+    return div{TEST_ID("command-snippets") class_ = "command-snippets-panel"}(
         // Focusable, so a click on a row (rows are regenerated) leaves the focus here for F2.
         div{
             class_ = "cmds-sidebar-host",

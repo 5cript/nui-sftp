@@ -28,6 +28,7 @@ option(FETCH_SPDLOG "Fetch spdlog" ON)
 option(FETCH_EFSW "Fetch efsw" ON)
 option(NUI_SFT_ENABLE_LANGUAGE_TOOLING "Enable building language tooling, which includes a command line tool for checking language files" OFF)
 option(TAR_ARCHIVE_HAS_XZ "Enable xz (liblzma) compression in the tar-archive library" ON)
+option(NUI_SFTP_TEST_INJECTIONS "Build what the system tests need into the application, like the data-test attributes of the frontend. Never for a release" OFF)
 
 # Chromium (CEF) on Linux and macOS, WebView2 on Windows. native selects WebKitGTK or WKWebView instead.
 if (NOT EMSCRIPTEN)
@@ -258,6 +259,13 @@ else()
         if (NOT OMIT_FRONTEND_BUILD)
             install(DIRECTORY "${CMAKE_BINARY_DIR}/module_${PROJECT_NAME}/bin/" DESTINATION frontend)
         endif()
+    endif()
+
+    # A release build finds assets and themes next to bin/ only once it is installed. The build for the system tests
+    # is started from its build tree, so that links to them.
+    if (NUI_SFTP_TEST_INJECTIONS AND UNIX AND NOT (APPLE AND NUI_BROWSER_ENGINE STREQUAL "cef"))
+        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/static/assets" "${CMAKE_BINARY_DIR}/assets" SYMBOLIC)
+        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/themes" "${CMAKE_BINARY_DIR}/themes" SYMBOLIC)
     endif()
 
     if ((NUI_SFTP_ENABLE_TESTING OR NUI_SFTP_ENABLE_BENCHMARKS) AND NOT WIN32)

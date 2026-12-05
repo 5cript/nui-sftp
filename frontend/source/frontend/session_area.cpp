@@ -1,4 +1,5 @@
 #include <frontend/session_area.hpp>
+#include <frontend/test_injections.hpp>
 #include <frontend/session.hpp>
 #include <frontend/classes.hpp>
 #include <frontend/state_holder_with_dialog.hpp>
@@ -163,6 +164,28 @@ struct SessionArea::Implementation
     {
         return std::ranges::contains(leaving, session);
     }
+#ifdef NUI_SFTP_TEST_INJECTIONS
+    /**
+     * @brief How many sessions were asked for and are not in sessions yet, the settings are loaded first. It starts
+     *        with those that open with the start, which count as one until the settings tell which they are.
+     */
+    Nui::Observed<std::size_t> sessionsOnTheirWay{1u};
+
+    void sessionAskedFor()
+    {
+        sessionsOnTheirWay = sessionsOnTheirWay.value() + 1u;
+        Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
+    /**
+     * @brief A session that was asked for is in sessions now, or it will not come.
+     */
+    void sessionSettled()
+    {
+        sessionsOnTheirWay = sessionsOnTheirWay.value() - 1u;
+        Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+#endif
     Nui::RpcClient::AutoUnregister dropHandlerUnregister_;
     ScriptNuiComponents::Tabs tabs;
     Nui::Observed<bool> hasActiveSession{false};
@@ -265,6 +288,7 @@ SessionArea::SessionArea(
         impl_->confirmDialog,
         [this](bool success, Persistence::State const& state)
         {
+            TEST_ONLY(const auto settled = Nui::ScopeExit{[this]() noexcept { impl_->sessionSettled(); }};)
             if (!success)
                 return;
 
@@ -549,11 +573,13 @@ void SessionArea::addSession(
     std::function<void(bool success, std::string const& info)> onOpened
 )
 {
+    TEST_ONLY(impl_->sessionAskedFor();)
     loadState(
         *impl_->stateHolder,
         impl_->confirmDialog,
         [this, name, userIndex, onOpened = std::move(onOpened)](bool success, Persistence::State const& state)
         {
+            TEST_ONLY(const auto settled = Nui::ScopeExit{[this]() noexcept { impl_->sessionSettled(); }};)
             if (!success)
             {
                 Log::error("Failed to load state while adding session '{}'", name);
@@ -1041,9 +1067,12 @@ Nui::ElementRenderer SessionArea::operator()()
     {
         // clang-format off
         return div{
+            TEST_ID("session-area")
+            TEST_ATTRIBUTE("sessions-on-their-way", impl_->sessionsOnTheirWay)
             class_ = "session-area"
         }(
             impl_->tabs({
+                TEST_ID("session-tabs")
                 "data-class"_attr = "session-area-tabs",
             }),
             div{

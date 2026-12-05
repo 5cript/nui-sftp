@@ -1,4 +1,5 @@
 #include <frontend/session_components/operation_queue.hpp>
+#include <frontend/test_injections.hpp>
 #include <frontend/session_components/local_operation_router.hpp>
 #include <frontend/observed_random_access_map.hpp>
 #include <frontend/file_explorer/local_side_model.hpp>
@@ -2536,6 +2537,7 @@ Nui::ElementRenderer OperationQueue::operator()()
 
     // clang-format off
     return div{
+        TEST_ID("operation-queue")
         class_ = "operation-queue",
         // Single source of truth for "kick-to-top + drag are active".  Optional
         // returning nullopt removes the attribute entirely so CSS rules like

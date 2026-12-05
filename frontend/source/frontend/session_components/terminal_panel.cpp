@@ -1,4 +1,5 @@
 #include <frontend/session_components/terminal_panel.hpp>
+#include <frontend/test_injections.hpp>
 
 #include <frontend/session/session_helpers.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
@@ -254,6 +255,7 @@ Nui::ElementRenderer TerminalPanel::makeChannelElement()
                                 : "#202020"
                         );
                     }),
+                    TEST_ID("terminal")
                     class_ = "terminal-channel",
                     reference.onMaterialize([this, channelIdCell](Nui::val element) {
                         Log::info("Channel terminal materialized");
@@ -354,6 +356,7 @@ Nui::ElementRenderer TerminalPanel::makeLocalShellChannelElement(std::string con
                 ),
                 div{
                     style = fmt::format("flex: 1 1 auto; min-height: 0; width: 100%; background-color: {};", backgroundColor),
+                    TEST_ID("terminal")
                     class_ = "terminal-channel",
                     reference.onMaterialize([this, shellName, terminalOptions, termios, execOpts, channelIdCell](Nui::val element) {
                         Log::info("Local-shell channel terminal materialized");
@@ -456,6 +459,7 @@ Nui::ElementRenderer TerminalPanel::makeAdoptedLocalShellChannelElement(LocalShe
                 ),
                 div{
                     style = fmt::format("flex: 1 1 auto; min-height: 0; width: 100%; background-color: {};", backgroundColor),
+                    TEST_ID("terminal")
                     class_ = "terminal-channel",
                     reference.onMaterialize([this, adoption](Nui::val element) {
                         Log::info("Adopted local-shell channel terminal materialized");

@@ -265,6 +265,7 @@ if (NOT OMIT_FRONTEND_BUILD)
             # -DXML_TO_NUI_TOOL=$<TARGET_FILE:xml-to-nui>
             -DOFFLINE_BUILD=${OFFLINE_BUILD}
             -DBACKEND_BUILD_TYPE=${BACKEND_BUILD_TYPE}
+            -DNUI_SFTP_TEST_INJECTIONS=${NUI_SFTP_TEST_INJECTIONS}
         BUILD_OPTIONS
             -- -j${nproc}
     )
