@@ -5,6 +5,7 @@
     "scripts": {
         "licenses": "license-checker-rseidelsohn --production --json --out licenses/npm-licenses.json",
         "test:osc": "node --test static/test/",
+        "test:system:typecheck": "npm --prefix system-test run typecheck",
         "webpage:serve": "npm --prefix webpage run serve"
     },
     "devDependencies": {
