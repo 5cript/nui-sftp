@@ -29,6 +29,8 @@ const removedVariables = ["LANGUAGE", "SSH_AUTH_SOCK"];
 const setupCompleteLine = "Setup is complete";
 const readinessPollMilliseconds = 10;
 const failureOutputLines = 30;
+/** The signals of a process that ended because it broke, not because it was told to. */
+const crashSignals = ["SIGSEGV", "SIGABRT", "SIGBUS", "SIGILL", "SIGFPE", "SIGTRAP"];
 /** An element only the test build of the frontend marks, see NUI_SFTP_TEST_INJECTIONS. */
 const testBuildMarker = byTestId("toolbar");
 
@@ -79,6 +81,10 @@ export class Application {
     private stopRequested = false;
     private stoppedForGood = false;
     private startupDuration: number | null = null;
+    /** What broke in the pages of earlier starts. */
+    private readonly earlierPageBreakages: string[] = [];
+    private readonly processCrashes: string[] = [];
+    private breakagesTaken = 0;
 
     /** Creates an application and starts it. */
     static async start(options: ApplicationOptions): Promise<Application> {
@@ -201,6 +207,22 @@ export class Application {
         return this.port;
     }
 
+    /**
+     * What broke in this application over all its starts without anyone asking for it: what its frontend threw and
+     * nothing caught, a crash of its renderer process, a crash of the application process itself. Empty while all
+     * is well, and a test whose applications have something here fails, see Fixture.refuseBrokenApplications().
+     */
+    get breakages(): string[] {
+        return [...this.earlierPageBreakages, ...this.pageBreakages(), ...this.processCrashes].slice(this.breakagesTaken);
+    }
+
+    /** The breakages so far, which are forgotten with this: for a test that breaks the application on purpose. */
+    takeBreakages(): string[] {
+        const taken = this.breakages;
+        this.breakagesTaken += taken.length;
+        return taken;
+    }
+
     /** Milliseconds from the spawn to the finished frontend setup of the last start. */
     get startupMilliseconds(): number {
         if (this.startupDuration === null)
@@ -218,7 +240,16 @@ export class Application {
         return this.output().trimEnd().split("\n").slice(-lines).join("\n");
     }
 
+    private pageBreakages(): string[] {
+        const page = this.connectedPage;
+        if (page === null)
+            return [];
+        const thrown = page.uncaughtErrors.map((error) => `its frontend threw: ${error}`);
+        return page.crashed ? [...thrown, "the renderer process of its page crashed"] : thrown;
+    }
+
     private closePage(): void {
+        this.earlierPageBreakages.push(...this.pageBreakages());
         this.connectedPage?.close();
         this.connectedPage = null;
     }
@@ -285,6 +316,8 @@ export class Application {
         this.exited = new Promise((resolve) => {
             const finish = (status: ExitStatus): void => {
                 this.exitStatus = status;
+                if (crashSignals.includes(String(status)))
+                    this.processCrashes.push(`its process crashed with ${status}`);
                 runningApplications.delete(this);
                 resolve(status);
             };

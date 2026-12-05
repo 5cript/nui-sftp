@@ -11,6 +11,7 @@ export const defaultPageTimeoutMilliseconds = 5_000;
 /** The test build of the frontend names its elements with this attribute, see frontend/test_injections.hpp. */
 export const testAttributePrefix = "data-test-";
 const testIdAttribute = `${testAttributePrefix}id`;
+const rendererCrash = "the renderer process of the page crashed";
 const leftButton = "left";
 const leftButtonBit = 1;
 
@@ -60,6 +61,8 @@ function describe(spec: ElementSpec): string {
 
 export class Page {
     private readonly connection: DevToolsConnection;
+    private readonly thrown: string[] = [];
+    private rendererCrashed = false;
 
     /** Connects to the page of an application and installs the toolkit into it. */
     static async connect(options: ConnectOptions): Promise<Page> {
@@ -73,6 +76,27 @@ export class Page {
 
     private constructor(connection: DevToolsConnection) {
         this.connection = connection;
+        connection.on("Runtime.exceptionThrown", ({exceptionDetails}) => {
+            this.thrown.push(exceptionDetails.exception?.description ?? exceptionDetails.text ?? "the page threw");
+        });
+        // A page without its process answers nothing, so whatever waits for it fails now instead of at its timeout.
+        connection.on("Inspector.targetCrashed", () => {
+            this.rendererCrashed = true;
+            connection.abandon(new PageError(rendererCrash));
+        });
+    }
+
+    /**
+     * What the page threw and nothing caught since the test connected to it, oldest first. The frontend throws
+     * nothing while it works: an entry here means that a part of it broke, a crash of its WebAssembly code included.
+     */
+    get uncaughtErrors(): readonly string[] {
+        return this.thrown;
+    }
+
+    /** Whether the renderer process of the page crashed. Nothing can be done with the page after that. */
+    get crashed(): boolean {
+        return this.rendererCrashed;
     }
 
     close(): void {
