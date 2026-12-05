@@ -40,7 +40,6 @@ class Toolbar
     std::string selectedLayout() const;
 
   private:
-    void connectLayoutsChanged();
     void reloadLayouts();
     /**
      * @brief Asks for a name and saves the layout of the active session for all sessions of its type.
