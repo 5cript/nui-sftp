@@ -169,6 +169,20 @@ namespace TransferLimit::Test
         EXPECT_EQ(rateFrom(".", Unit::Megabytes), std::nullopt);
     }
 
+    TEST(TransferLimitTests, AStoredValueThatIsNoRateIsNoLimit)
+    {
+        EXPECT_EQ(storedRate(std::nullopt), noLimit);
+        EXPECT_EQ(storedRate(0), noLimit);
+        EXPECT_EQ(storedRate(-5), noLimit);
+    }
+
+    TEST(TransferLimitTests, AStoredRateIsTheNearestLimit)
+    {
+        EXPECT_EQ(storedRate(2048), 2048);
+        EXPECT_EQ(storedRate(1), minimumRate);
+        EXPECT_EQ(storedRate(maximumRate + 1), maximumRate);
+    }
+
     TEST(TransferLimitTests, ARateReadsInItsNaturalUnit)
     {
         using namespace TransferLimitTestDetail;

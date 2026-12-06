@@ -92,7 +92,6 @@ struct OperationQueue::Implementation
     std::shared_ptr<Nui::Observed<bool>> unsafeFast{std::make_shared<Nui::Observed<bool>>(false)};
     /** @brief The cancel options of a card or of Cancel All, opened next to the button that asked for them. */
     ScriptNuiComponents::PopupMenu cancelMenu{};
-    TransferLimitControl transferLimit{{.id = fmt::format("{}", static_cast<void const*>(this))}};
     /** @brief A transfer of the connection deletes its partial files on cancel, so Cancel All offers to keep them. */
     Nui::Observed<bool> offersToKeepPartialFiles{false};
     ObservedRandomAccessMap<Ids::OperationId, DisplayedOperation, std::map> priorityOperations;
@@ -121,6 +120,7 @@ struct OperationQueue::Implementation
     int liveQueuePageSize{200};
 
     Nui::TimerHandle autoCleanTimer;
+    TransferLimitControl transferLimit;
     std::unordered_map<std::string, std::function<void(bool)>> completionCallbacks;
     std::unordered_map<std::string, OperationQueue::FailedEntriesCallback> failedEntriesCallbacks;
     std::unordered_map<std::string, std::function<void(double)>> transferProgressCallbacks;
@@ -377,7 +377,8 @@ struct OperationQueue::Implementation
         std::optional<std::string> persistenceSessionName,
         ConfirmDialog* confirmDialog,
         LocalSideModel* localModel,
-        RemoteSideModel* remoteModel
+        RemoteSideModel* remoteModel,
+        std::function<void(TransferLimit::Limits const&)> onTransferLimitChange
     )
         : stateHolder{stateHolder}
         , events{events}
@@ -390,6 +391,10 @@ struct OperationQueue::Implementation
         , onUpdate{}
         , operations{}
         , autoCleanTimer{}
+        , transferLimit{{
+              .id = fmt::format("{}", static_cast<void const*>(this)),
+              .onChange = std::move(onTransferLimitChange),
+          }}
     {}
 };
 
@@ -409,7 +414,10 @@ OperationQueue::OperationQueue(
               std::move(persistenceSessionName),
               confirmDialog,
               localModel,
-              remoteModel
+              remoteModel,
+              [this](TransferLimit::Limits const& limits) {
+                  changeTransferLimit(limits);
+              }
           ),
       }
 {
@@ -417,6 +425,11 @@ OperationQueue::OperationQueue(
     impl_->paused = impl_->startsPaused;
     *impl_->autoClean = queueOptions.autoRemoveCompletedOperations.value_or(false);
     impl_->liveQueuePageSize = std::clamp(queueOptions.liveQueuePageSize.value_or(200), 1, 1000);
+    impl_->transferLimit.limits({
+        .enabled = queueOptions.transferLimitEnabled.value_or(false),
+        .download = TransferLimit::storedRate(queueOptions.downloadLimitKibibytesPerSecond),
+        .upload = TransferLimit::storedRate(queueOptions.uploadLimitKibibytesPerSecond),
+    });
 
     Nui::setInterval(
         1000,
@@ -2316,41 +2329,62 @@ void OperationQueue::changeAutoClean(bool doClean)
         );
         impl_->recomputePageCount();
     }
+    saveQueueOptions(
+        [autoRemove = impl_->autoClean->value(), pageSize = impl_->liveQueuePageSize](Persistence::QueueOptions& options)
+        {
+            options.autoRemoveCompletedOperations = autoRemove;
+            options.liveQueuePageSize = pageSize;
+        }
+    );
+}
+
+void OperationQueue::changeTransferLimit(TransferLimit::Limits const& limits)
+{
+    saveQueueOptions([limits](Persistence::QueueOptions& options) {
+        options.transferLimitEnabled = limits.enabled;
+        options.downloadLimitKibibytesPerSecond = limits.download;
+        options.uploadLimitKibibytesPerSecond = limits.upload;
+    });
+}
+
+void OperationQueue::saveQueueOptions(std::function<void(Persistence::QueueOptions&)> change)
+{
     if (!impl_->persistenceSessionName)
         return;
+    // Not bound to the queue: a session that ends right after the change still saves it. The state holder and the
+    // dialog are those of the main page.
     loadState(
         *impl_->stateHolder,
         impl_->confirmDialog,
-        lifetime_.guarded(
-            [this, name = *impl_->persistenceSessionName](bool success, Persistence::State const&)
-            {
-                if (!success)
-                    return;
+        [stateHolder = impl_->stateHolder,
+         confirmDialog = impl_->confirmDialog,
+         name = *impl_->persistenceSessionName,
+         change = std::move(change)](bool success, Persistence::State const&)
+        {
+            if (!success)
+                return;
 
-                auto iter = impl_->stateHolder->stateCache().sessions.find(name);
-                if (iter == impl_->stateHolder->stateCache().sessions.end())
-                    return;
-                iter->second.queueOptions->autoRemoveCompletedOperations = impl_->autoClean->value();
-                iter->second.queueOptions->liveQueuePageSize = impl_->liveQueuePageSize;
-                impl_->stateHolder->save(lifetime_.guarded(
-                    [this](std::optional<std::string> const& error)
+            auto iter = stateHolder->stateCache().sessions.find(name);
+            if (iter == stateHolder->stateCache().sessions.end())
+                return;
+            change(*iter->second.queueOptions);
+            stateHolder->save(
+                [confirmDialog](std::optional<std::string> const& error)
+                {
+                    if (error)
                     {
-                        if (error)
-                        {
-                            impl_->confirmDialog->open({
-                                .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                                .headerText = language->get("persistence", "errorSavingState"),
-                                .text = fmt::format(
-                                    fmt::runtime(language->get("persistence", "saveFailed")),
-                                    language->translate(*error)
-                                ),
-                                .buttons = ConfirmDialog::Button::Ok,
-                            });
-                        }
+                        confirmDialog->open({
+                            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+                            .headerText = language->get("persistence", "errorSavingState"),
+                            .text = fmt::format(
+                                fmt::runtime(language->get("persistence", "saveFailed")), language->translate(*error)
+                            ),
+                            .buttons = ConfirmDialog::Button::Ok,
+                        });
                     }
-                ));
-            }
-        )
+                }
+            );
+        }
     );
 }
 

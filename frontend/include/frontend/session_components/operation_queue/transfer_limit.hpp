@@ -115,6 +115,16 @@ namespace TransferLimit
     }
 
     /**
+     * @brief The rate of a stored value: no limit for a missing one or one that is no rate, else the nearest limit.
+     */
+    inline int storedRate(std::optional<int> stored)
+    {
+        if (!stored || *stored <= noLimit)
+            return noLimit;
+        return limitNearest(*stored);
+    }
+
+    /**
      * @brief A tick of the slider: a round rate with the text under its mark.
      */
     struct Tick

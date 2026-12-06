@@ -6,6 +6,7 @@
 #include <frontend/terminal/file_engine.hpp>
 #include <frontend/resumable_op.hpp>
 #include <frontend/session_components/operation_queue/cancel_all.hpp>
+#include <frontend/session_components/operation_queue/transfer_limit.hpp>
 
 #include <shared_data/file_operations/partial_files_on_cancel.hpp>
 #include <shared_data/file_operations/transfer_progress.hpp>
@@ -424,6 +425,19 @@ class OperationQueue
      */
     void openRemoveKeptMenu(std::string const& anchorId, Ids::OperationId const& operationId);
     void changeAutoClean(bool doClean);
+
+    /**
+     * @brief Saves a change of the queue options as those of the session's server. A queue without a saved
+     *        session saves nothing.
+     *
+     * @param change Runs once the stored state is loaded, the queue may be gone by then.
+     */
+    void saveQueueOptions(std::function<void(Persistence::QueueOptions&)> change);
+
+    /**
+     * @brief The user changed the transfer rate limit.
+     */
+    void changeTransferLimit(TransferLimit::Limits const& limits);
 
     /**
      * @brief Turns the unsafe fast mode of the connection's queue on after the user accepted its warning, or off.
