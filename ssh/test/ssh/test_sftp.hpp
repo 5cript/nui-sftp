@@ -2470,4 +2470,147 @@ namespace SecureShell::Test
         EXPECT_EQ(readRemote(*sftp, "/home/test/target.txt"), "source");
         EXPECT_FALSE(remoteExists(*sftp, "/home/test/source.txt"));
     }
+
+    namespace
+    {
+        constexpr std::size_t limitedFileSize = 65536u;
+
+        /**
+         * @brief A download of /home/test/large.txt that keeps what it received.
+         */
+        struct ObservedDownload
+        {
+            std::shared_ptr<FileStream> file{};
+            std::array<char, 4096> buffer{};
+            /** @brief Written on the processing thread, read once the transfer ended. */
+            std::string received{};
+            SftpTests::ObservedTransfer transfer{};
+
+            void start(SftpTests& tests, SftpSession& sftp)
+            {
+                file = tests.openForReading(sftp, "/home/test/large.txt");
+                if (!file)
+                    return;
+                transfer = SftpTests::observeTransfer(
+                    *file,
+                    [this]()
+                    {
+                        return file->readAsyncInStrand(
+                            static_cast<IFileStream::SignedSizeType>(limitedFileSize),
+                            buffer.data(),
+                            static_cast<IFileStream::SignedSizeType>(buffer.size()),
+                            [this](IFileStream::SignedSizeType bytes)
+                            {
+                                received.append(buffer.data(), static_cast<std::size_t>(bytes));
+                                return true;
+                            }
+                        );
+                    }
+                );
+            }
+        };
+
+        /**
+         * @brief Limits the transfers of @p session and returns the time the limit counts from.
+         */
+        std::chrono::steady_clock::time_point
+        limitTransfers(Session& session, RemoteIo::TransferRateLimits const& limits)
+        {
+            const auto since = std::chrono::steady_clock::now();
+            session.rateLimiter()->set(limits, since);
+            return since;
+        }
+    }
+
+    TEST_F(SftpTests, ALimitedDownloadTakesAsLongAsItsContentAtTheRate)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto [session, sftp] = createSftpSession(serverStartResult->port);
+        const auto since = limitTransfers(*session, {.downloadBytesPerSecond = 32u * 1024u});
+
+        ObservedDownload download;
+        download.start(*this, *sftp);
+        ASSERT_TRUE(download.transfer.context);
+        ASSERT_EQ(download.transfer.ended.wait_for(replyTimeout), std::future_status::ready);
+        const auto took = std::chrono::steady_clock::now() - since;
+
+        EXPECT_EQ(download.transfer.context->outcome(), AsyncTransferContext::Outcome::Completed);
+        EXPECT_EQ(download.received, createAlphabetString(limitedFileSize));
+        // Sixteen turns of 4 KiB at 32 KiB/s, the last one is not waited out.
+        EXPECT_GE(took, 1875ms);
+    }
+
+    TEST_F(SftpTests, ALimitedUploadTakesAsLongAsItsContentAtTheRate)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto [session, sftp] = createSftpSession(serverStartResult->port);
+        const auto since = limitTransfers(*session, {.uploadBytesPerSecond = 32u * 1024u});
+
+        GatedUpload upload;
+        upload.release.set_value();
+        ASSERT_TRUE(upload.start(*sftp));
+        ASSERT_TRUE(upload.waitForEnd());
+        const auto took = std::chrono::steady_clock::now() - since;
+
+        EXPECT_EQ(upload.context->outcome(), AsyncTransferContext::Outcome::Completed);
+        EXPECT_EQ(remoteContent(*sftp, "/home/test/uploaded.bin"), GatedUpload::pattern());
+        EXPECT_GE(took, 1875ms);
+    }
+
+    TEST_F(SftpTests, TheLimitOfOneDirectionLeavesTheOtherFree)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto [session, sftp] = createSftpSession(serverStartResult->port);
+        // At this rate the download would need more than the two minutes a test gets.
+        limitTransfers(*session, {.uploadBytesPerSecond = 512u});
+
+        ObservedDownload download;
+        download.start(*this, *sftp);
+        ASSERT_TRUE(download.transfer.context);
+        ASSERT_EQ(download.transfer.ended.wait_for(replyTimeout), std::future_status::ready);
+
+        EXPECT_EQ(download.transfer.context->outcome(), AsyncTransferContext::Outcome::Completed);
+        EXPECT_EQ(download.received, createAlphabetString(limitedFileSize));
+    }
+
+    TEST_F(SftpTests, LiftingTheLimitLetsAWaitingDownloadFinish)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto [session, sftp] = createSftpSession(serverStartResult->port);
+        // Its second turn comes after eight seconds, the whole file after more than two minutes.
+        limitTransfers(*session, {.downloadBytesPerSecond = 512u});
+
+        ObservedDownload download;
+        download.start(*this, *sftp);
+        ASSERT_TRUE(download.transfer.context);
+        ASSERT_EQ(download.transfer.ended.wait_for(300ms), std::future_status::timeout);
+
+        limitTransfers(*session, {});
+
+        ASSERT_EQ(download.transfer.ended.wait_for(replyTimeout), std::future_status::ready);
+        EXPECT_EQ(download.transfer.context->outcome(), AsyncTransferContext::Outcome::Completed);
+        EXPECT_EQ(download.received, createAlphabetString(limitedFileSize));
+    }
+
+    TEST_F(SftpTests, ParallelDownloadsShareTheLimit)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto [session, sftp] = createSftpSession(serverStartResult->port);
+        const auto since = limitTransfers(*session, {.downloadBytesPerSecond = 64u * 1024u});
+
+        ObservedDownload first;
+        ObservedDownload second;
+        first.start(*this, *sftp);
+        second.start(*this, *sftp);
+        ASSERT_TRUE(first.transfer.context);
+        ASSERT_TRUE(second.transfer.context);
+        ASSERT_EQ(first.transfer.ended.wait_for(replyTimeout), std::future_status::ready);
+        ASSERT_EQ(second.transfer.ended.wait_for(replyTimeout), std::future_status::ready);
+        const auto took = std::chrono::steady_clock::now() - since;
+
+        EXPECT_EQ(first.received, createAlphabetString(limitedFileSize));
+        EXPECT_EQ(second.received, createAlphabetString(limitedFileSize));
+        // Each alone needs a second. Together they move 128 KiB less the last turn of 6553 bytes at 64 KiB/s.
+        EXPECT_GE(took, 1900ms);
+    }
 }
