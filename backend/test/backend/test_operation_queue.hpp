@@ -4503,4 +4503,74 @@ namespace Test
         EXPECT_EQ(counts->value("RENAME", 0) + counts->value("EXTENDED", 0), 1) << counts->dump();
         EXPECT_EQ(remoteNames(*sftp, "/home/test").count("first.bin.filepart"), 0u);
     }
+
+    TEST_F(OperationQueueTests, TheQueueSetsTheTransferRateLimitsOfItsConnection)
+    {
+        auto queue = makeQueue();
+        const auto limiter = RemoteIo::TransferRateLimiter::create();
+        queue->rateLimiter(limiter);
+
+        const auto taken = queue->transferRateLimits({
+            .enabled = true,
+            .downloadKibibytesPerSecond = 2048,
+            .uploadKibibytesPerSecond = 500,
+        });
+
+        ASSERT_TRUE(taken.has_value()) << taken.error();
+        EXPECT_EQ(
+            limiter->limits(),
+            (RemoteIo::TransferRateLimits{
+                .downloadBytesPerSecond = 2048u * 1024u,
+                .uploadBytesPerSecond = 500u * 1024u,
+            })
+        );
+        EXPECT_TRUE(queue->transferRateLimits().enabled);
+        EXPECT_EQ(queue->transferRateLimits().downloadKibibytesPerSecond, 2048);
+        EXPECT_EQ(queue->transferRateLimits().uploadKibibytesPerSecond, 500);
+    }
+
+    TEST_F(OperationQueueTests, ATransferRateLimitThatIsOffHoldsNothingBackAndKeepsItsRates)
+    {
+        auto queue = makeQueue();
+        const auto limiter = RemoteIo::TransferRateLimiter::create();
+        queue->rateLimiter(limiter);
+        ASSERT_TRUE(queue->transferRateLimits({.enabled = true, .downloadKibibytesPerSecond = 2048}).has_value());
+
+        ASSERT_TRUE(queue->transferRateLimits({.enabled = false, .downloadKibibytesPerSecond = 2048}).has_value());
+
+        EXPECT_EQ(limiter->limits(), RemoteIo::TransferRateLimits{});
+        EXPECT_FALSE(queue->transferRateLimits().enabled);
+        EXPECT_EQ(queue->transferRateLimits().downloadKibibytesPerSecond, 2048);
+    }
+
+    TEST_F(OperationQueueTests, ARateOutsideTheLimitsIsRefusedAndChangesNothing)
+    {
+        auto queue = makeQueue();
+        const auto limiter = RemoteIo::TransferRateLimiter::create();
+        queue->rateLimiter(limiter);
+        ASSERT_TRUE(queue->transferRateLimits({.enabled = true, .downloadKibibytesPerSecond = 2048}).has_value());
+
+        for (const int rate : {-1, 1, SharedData::minimumTransferRateLimit - 1, SharedData::maximumTransferRateLimit + 1})
+        {
+            SCOPED_TRACE(rate);
+            EXPECT_FALSE(queue->transferRateLimits({.enabled = true, .downloadKibibytesPerSecond = rate}).has_value());
+            EXPECT_FALSE(queue->transferRateLimits({.enabled = true, .uploadKibibytesPerSecond = rate}).has_value());
+        }
+
+        EXPECT_EQ(limiter->limits(), (RemoteIo::TransferRateLimits{.downloadBytesPerSecond = 2048u * 1024u}));
+        EXPECT_EQ(queue->transferRateLimits().downloadKibibytesPerSecond, 2048);
+    }
+
+    TEST_F(OperationQueueTests, TheLowestAndTheHighestTransferRateLimitAreTaken)
+    {
+        auto queue = makeQueue();
+
+        EXPECT_TRUE(queue
+                        ->transferRateLimits({
+                            .enabled = true,
+                            .downloadKibibytesPerSecond = SharedData::minimumTransferRateLimit,
+                            .uploadKibibytesPerSecond = SharedData::maximumTransferRateLimit,
+                        })
+                        .has_value());
+    }
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <shared_data/transfer_rate_limits.hpp>
+
 #include <script-nui-components/slider_scale.hpp>
 
 #include <fmt/format.h>
@@ -24,10 +26,10 @@ namespace TransferLimit
     inline constexpr int noLimit = 0;
 
     /** @brief The lowest limit, in KiB/s. */
-    inline constexpr int minimumRate = 10;
+    inline constexpr int minimumRate = SharedData::minimumTransferRateLimit;
 
     /** @brief The highest limit, in KiB/s: 2 GiB/s. */
-    inline constexpr int maximumRate = 2 * 1024 * 1024;
+    inline constexpr int maximumRate = SharedData::maximumTransferRateLimit;
 
     /** @brief The positions 0..steps of the slider run from the lowest to the highest limit. */
     inline constexpr ScriptNuiComponents::LogarithmicSliderScale sliderScale{

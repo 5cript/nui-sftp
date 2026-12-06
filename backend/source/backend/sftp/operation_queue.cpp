@@ -1568,6 +1568,64 @@ bool OperationQueue::unsafeFast() const
     return unsafeFast_->load();
 }
 
+namespace
+{
+    /**
+     * @brief Whether @p rate in KiB/s is no limit or a limit the queue takes.
+     */
+    bool isTransferRate(int rate)
+    {
+        return rate == 0 ||
+            (rate >= SharedData::minimumTransferRateLimit && rate <= SharedData::maximumTransferRateLimit);
+    }
+
+    /**
+     * @brief What the limiter gets for @p limits: bytes per second, nothing held back while they are off.
+     */
+    RemoteIo::TransferRateLimits limiterLimitsOf(SharedData::TransferRateLimits const& limits)
+    {
+        constexpr std::uint64_t bytesPerKibibyte = 1024u;
+        if (!limits.enabled)
+            return {};
+        return RemoteIo::TransferRateLimits{
+            .downloadBytesPerSecond = static_cast<std::uint64_t>(limits.downloadKibibytesPerSecond) * bytesPerKibibyte,
+            .uploadBytesPerSecond = static_cast<std::uint64_t>(limits.uploadKibibytesPerSecond) * bytesPerKibibyte,
+        };
+    }
+}
+
+void OperationQueue::rateLimiter(std::shared_ptr<RemoteIo::TransferRateLimiter> limiter)
+{
+    rateLimiter_ = std::move(limiter);
+}
+
+SharedData::TransferRateLimits const& OperationQueue::transferRateLimits() const
+{
+    return transferRateLimits_;
+}
+
+std::expected<void, std::string> OperationQueue::transferRateLimits(SharedData::TransferRateLimits const& limits)
+{
+    if (!isTransferRate(limits.downloadKibibytesPerSecond) || !isTransferRate(limits.uploadKibibytesPerSecond))
+    {
+        return std::unexpected(fmt::format(
+            "A transfer rate limit is 0 or {} to {} KiB/s",
+            SharedData::minimumTransferRateLimit,
+            SharedData::maximumTransferRateLimit
+        ));
+    }
+    transferRateLimits_ = limits;
+    rateLimiter_->set(limiterLimitsOf(limits), std::chrono::steady_clock::now());
+    Log::info(
+        "OperationQueue: transfer rate limit {} for '{}', download {} KiB/s, upload {} KiB/s.",
+        limits.enabled ? "on" : "off",
+        sessionId_.value(),
+        limits.downloadKibibytesPerSecond,
+        limits.uploadKibibytesPerSecond
+    );
+    return {};
+}
+
 void OperationQueue::unsafeFast(bool enabled)
 {
     if (unsafeFast_->exchange(enabled) != enabled)
@@ -3093,6 +3151,29 @@ void OperationQueue::registerRpc()
                 if (!self)
                     return reply(SharedData::error("OperationQueue no longer exists"));
                 self->unsafeFast(enabled);
+                return reply(SharedData::success());
+            }
+        );
+
+    on(rpcName("setTransferRateLimits"))
+        .perform(
+            [weak = weak_from_this()](
+                RpcHelper::RpcOnce&& reply,
+                bool enabled,
+                int downloadKibibytesPerSecond,
+                int uploadKibibytesPerSecond
+            )
+            {
+                auto self = weak.lock();
+                if (!self)
+                    return reply(SharedData::error("OperationQueue no longer exists"));
+                const auto taken = self->transferRateLimits({
+                    .enabled = enabled,
+                    .downloadKibibytesPerSecond = downloadKibibytesPerSecond,
+                    .uploadKibibytesPerSecond = uploadKibibytesPerSecond,
+                });
+                if (!taken)
+                    return reply(SharedData::error(taken.error()));
                 return reply(SharedData::success());
             }
         );
