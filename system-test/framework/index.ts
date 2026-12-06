@@ -6,7 +6,16 @@ export {shellSession, skipOnboarding, sshSession, terminalLayout, trustHostKeys}
 export type {ServerAddress, SessionConfiguration, SessionLayout, ShellSessionOptions} from "./configuration.ts";
 export {defaultLayout, Layouts} from "./controls/layouts.ts";
 export {SessionConfigurations} from "./controls/session_configurations.ts";
-export {CommandHistory, CommandSnippets, FileGrid, FileTracking, OperationQueue, SessionComponent, Terminal} from "./controls/session_components.ts";
+export {
+    CommandHistory,
+    CommandSnippets,
+    FileGrid,
+    FileTracking,
+    OperationQueue,
+    SessionComponent,
+    Terminal,
+    TransferLimit,
+} from "./controls/session_components.ts";
 export {defaultConnectTimeoutMilliseconds, defaultEndTimeoutMilliseconds, Session, Sessions} from "./controls/sessions.ts";
 export type {SessionState} from "./controls/sessions.ts";
 export {Settings} from "./controls/settings.ts";

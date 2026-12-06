@@ -1,7 +1,12 @@
 // The panels of a session. A session has those its layout contains, the accessors of Session resolve null for the
 // others. So far they say little more than that the panel is there, they are the places for what tests need next.
-import type {PageElement} from "../page.ts";
+import type {PageElement, WaitOptions} from "../page.ts";
 import type {Session} from "./sessions.ts";
+
+const transferLimitId = "transfer-limit";
+const transferLimitButtonId = "transfer-limit-button";
+const transferLimitSwitchId = "transfer-limit-switch";
+const enabledAttribute = "data-test-enabled";
 
 export class SessionComponent {
     readonly session: Session;
@@ -28,8 +33,47 @@ export class Terminal extends SessionComponent {
 /** The file explorer with its local and, for a server, its remote side. */
 export class FileGrid extends SessionComponent {}
 
+/** The transfer rate limit in the header of the operation queue: its button and the popup it opens. */
+export class TransferLimit {
+    readonly element: PageElement;
+
+    constructor(queue: PageElement) {
+        this.element = queue.byTestId(transferLimitId);
+    }
+
+    /** Whether the limit is switched on. */
+    isOn(options: WaitOptions = {}): Promise<boolean> {
+        return this.element.hasAttribute(enabledAttribute, options);
+    }
+
+    /** Waits until the limit is switched on, or off. */
+    waitForOn(expected: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.waitForAttribute(enabledAttribute, expected, options);
+    }
+
+    /** What the button says: the limited directions with their rates, or that the limit is off. */
+    async text(options: WaitOptions = {}): Promise<string> {
+        return (await this.element.byTestId(transferLimitButtonId).attribute("title", options)) ?? "";
+    }
+
+    /** The switch of the popup, there to click while the popup is open. */
+    switch(): PageElement {
+        return this.element.byTestId(transferLimitSwitchId);
+    }
+
+    /** Opens the popup with the button and clicks its switch. The popup stays open. */
+    async toggle(options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId(transferLimitButtonId).click(options);
+        await this.switch().click(options);
+    }
+}
+
 /** The queue of transfers and other file operations. */
-export class OperationQueue extends SessionComponent {}
+export class OperationQueue extends SessionComponent {
+    get transferLimit(): TransferLimit {
+        return new TransferLimit(this.element);
+    }
+}
 
 /** The File Tracking panel. */
 export class FileTracking extends SessionComponent {}
