@@ -61,6 +61,9 @@
 @import "../../../styles/5cript-nui-components/badge.css";
 @import "../../../styles/5cript-nui-components/tab_strip.css";
 @import "../../../styles/5cript-nui-components/list_row.css";
+@import "../../../styles/5cript-nui-components/split_button.css";
+@import "../../../styles/5cript-nui-components/popover.css";
+@import "../../../styles/5cript-nui-components/slider.css";
 
 *,
 *::before,
