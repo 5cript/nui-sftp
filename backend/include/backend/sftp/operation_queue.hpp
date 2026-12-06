@@ -32,6 +32,7 @@
 #include <shared_data/sync/scan_node.hpp>
 #include <shared_data/sync/sync_execution.hpp>
 
+#include <chrono>
 #include <deque>
 #include <expected>
 #include <filesystem>
@@ -180,6 +181,12 @@ class OperationQueue
      *        was added, cancelled, moved, paused or resumed, or a transfer progressed or ended.
      */
     void setWake(std::function<void()> wake);
+
+    /**
+     * @brief Wakes the queue at @p time, for an operation that waits for its turn at the transfer rate limit. An
+     *        earlier time that is asked for already stays. Callable from any thread.
+     */
+    void wakeAt(std::chrono::steady_clock::time_point time);
 
     std::expected<void, Operation::Error> addDownloadOperation(
         std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
@@ -783,6 +790,10 @@ class OperationQueue
 
     /** @brief Shared with the queues of the other sessions, see KeptTransferRegistry. */
     std::shared_ptr<KeptTransferRegistry> keptTransfers_;
+    /** @brief Wakes the queue for an operation that waits for its turn at the transfer rate limit. On the strand. */
+    boost::asio::steady_timer turnTimer_;
+    /** @brief When turnTimer_ wakes the queue, nothing while it is not set. */
+    std::optional<std::chrono::steady_clock::time_point> turnTimerExpiry_{};
 
     /** @brief The canonical home directory of the server, asked once for the delete guards. */
     std::optional<Paths::RemotePath> remoteHome_{};

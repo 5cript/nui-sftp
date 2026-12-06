@@ -180,7 +180,11 @@ std::expected<DownloadOperation::WorkStatus, DownloadOperation::Error> DownloadO
         {
             if (!options_.bigFileOptimized)
             {
-                const auto result = readOnceInStrand();
+                const auto permitted =
+                    permittedContent(fileSystem_, RemoteIo::TransferDirection::Download, nextReadBytes());
+                if (!permitted)
+                    return WorkStatus::Waiting;
+                const auto result = readOnceInStrand(*permitted);
                 if (!result.has_value())
                 {
                     Log::error("DownloadOperation: Failed to read file: {}", result.error().toString());
@@ -369,7 +373,7 @@ std::expected<bool, DownloadOperation::Error> DownloadOperation::readOnce()
     auto fut = fileSystem->performPromise(
         [this]()
         {
-            return readOnceInStrand();
+            return readOnceInStrand(nextReadBytes());
         }
     );
     if (fut.wait_for(options_.futureTimeout) != std::future_status::ready)
@@ -380,7 +384,15 @@ std::expected<bool, DownloadOperation::Error> DownloadOperation::readOnce()
     return fut.get();
 }
 
-std::expected<bool, DownloadOperation::Error> DownloadOperation::readOnceInStrand()
+std::size_t DownloadOperation::nextReadBytes() const
+{
+    const auto fileSize = options_.entry ? options_.entry->size : 0u;
+    if (bytesInFile_ >= fileSize)
+        return 0u;
+    return static_cast<std::size_t>(std::min<std::uint64_t>(buffer_.size(), fileSize - bytesInFile_));
+}
+
+std::expected<bool, DownloadOperation::Error> DownloadOperation::readOnceInStrand(std::size_t bytes)
 {
     if (state_ < OperationState::Prepared)
     {
@@ -407,7 +419,7 @@ std::expected<bool, DownloadOperation::Error> DownloadOperation::readOnceInStran
         return enterErrorState<bool>({.type = ErrorType::FileStreamExpired});
     }
 
-    const auto result = stream->readSomeInStrand(buffer_.data(), buffer_.size());
+    const auto result = stream->readSomeInStrand(buffer_.data(), bytes);
 
     if (!result.has_value())
     {
@@ -416,6 +428,7 @@ std::expected<bool, DownloadOperation::Error> DownloadOperation::readOnceInStran
     }
 
     const auto readAmount = result.value();
+    contentMoved(readAmount);
     const auto fileSize = options_.entry->size;
 
     if (readAmount == 0)

@@ -469,6 +469,7 @@ OperationQueue::OperationQueue(
     , parallelism_{parallelism}
     , bulkConcurrency_{sftpOpts_.bulkConcurrency.value_or(Persistence::defaultBulkConcurrency)}
     , keptTransfers_{std::move(keptTransfers)}
+    , turnTimer_{*strand}
 {
     limitParallelism(std::nullopt);
 }
@@ -1230,7 +1231,16 @@ bool OperationQueue::workQueue(QueuedOperations& queue)
         auto* operation = queue[item.index].second.get();
         operation->setParallelBudget(item.slots);
         if (!operation->hasWake())
+        {
             operation->setWake(wake_);
+            operation->setWakeAt(
+                [weak = weak_from_this()](std::chrono::steady_clock::time_point time)
+                {
+                    if (const auto self = weak.lock(); self)
+                        self->wakeAt(time);
+                }
+            );
+        }
         if (operation->usesStrand() && !strand)
         {
             strand = operation->strand();
@@ -1558,6 +1568,32 @@ void OperationQueue::wake() const
         wake_();
 }
 
+void OperationQueue::wakeAt(std::chrono::steady_clock::time_point time)
+{
+    boost::asio::post(
+        *strand_,
+        [weak = weak_from_this(), time]()
+        {
+            const auto self = weak.lock();
+            if (!self || (self->turnTimerExpiry_ && *self->turnTimerExpiry_ <= time))
+                return;
+            self->turnTimerExpiry_ = time;
+            // Setting the time ends the wait for a later one.
+            self->turnTimer_.expires_at(time);
+            self->turnTimer_.async_wait(
+                [weak](boost::system::error_code const& error)
+                {
+                    const auto self = weak.lock();
+                    if (!self || error)
+                        return;
+                    self->turnTimerExpiry_.reset();
+                    self->wake();
+                }
+            );
+        }
+    );
+}
+
 bool OperationQueue::paused() const
 {
     return paused_;
@@ -1616,6 +1652,8 @@ std::expected<void, std::string> OperationQueue::transferRateLimits(SharedData::
     }
     transferRateLimits_ = limits;
     rateLimiter_->set(limiterLimitsOf(limits), std::chrono::steady_clock::now());
+    // An operation that waits for its turn asks again.
+    wake();
     Log::info(
         "OperationQueue: transfer rate limit {} for '{}', download {} KiB/s, upload {} KiB/s.",
         limits.enabled ? "on" : "off",

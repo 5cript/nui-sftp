@@ -4561,6 +4561,44 @@ namespace Test
         EXPECT_EQ(queue->transferRateLimits().downloadKibibytesPerSecond, 2048);
     }
 
+    TEST_F(OperationQueueTests, ASmallDownloadThatWaitsForItsTurnIsWokenAtItsTime)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        // Below the size that takes the pipelined path: read with blocking calls, held back at the operation.
+        constexpr std::uint64_t size = 12u * 1024u;
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/small.bin"}, {"size", size}}));
+        auto [session, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        queue->rateLimiter(session->rateLimiter());
+        setPaused(false);
+
+        const auto since = std::chrono::steady_clock::now();
+        ASSERT_TRUE(runOnStrand([&]() {
+            return queue->transferRateLimits({.enabled = true, .downloadKibibytesPerSecond = 10});
+        }).has_value());
+        ASSERT_TRUE(runOnStrand([&]() {
+            return queue->addDownloadOperation(
+                sftp,
+                Ids::generateOperationId(),
+                toLocal(localDirectory_.path() / "small.bin"),
+                remote("/home/test/small.bin"),
+                false,
+                false,
+                false,
+                false
+            );
+        }).has_value());
+        // Nothing but the queue's own timer wakes it for the second and the third turn.
+        workByWakesUntilCompletions(1);
+        const auto took = std::chrono::steady_clock::now() - since;
+
+        ASSERT_EQ(completions().size(), 1u);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Completed);
+        EXPECT_EQ(std::filesystem::file_size(localDirectory_.path() / "small.bin"), size);
+        // Three turns of 4 KiB at 10 KiB/s, the last one is not waited out.
+        EXPECT_GE(took, 800ms);
+    }
+
     TEST_F(OperationQueueTests, TheLowestAndTheHighestTransferRateLimitAreTaken)
     {
         auto queue = makeQueue();

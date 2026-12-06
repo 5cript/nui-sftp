@@ -321,6 +321,7 @@ BulkTransferOperation::fillSlots(RemoteIo::IRemoteFileSystem& fileSystem)
                 }
             );
             child->setWake(wake_);
+            child->setWakeAt(wakeAt_);
             slots_.push_back(
                 Slot{.entryIndex = index, .paths = *paths, .child = std::move(child), .totalBytes = entry.size}
             );

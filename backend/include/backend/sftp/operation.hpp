@@ -8,10 +8,13 @@
 #include <remote_io/async/processing_strand.hpp>
 #include <remote_io/async/transfer_context.hpp>
 #include <remote_io/remote_file_system.hpp>
+#include <remote_io/transfer_rate_limiter.hpp>
 #include <log/log.hpp>
 #include <paths/remote_path.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <concepts>
 #include <expected>
 #include <filesystem>
@@ -166,6 +169,15 @@ class Operation
     }
 
     /**
+     * @brief Sets what the operation calls to be woken at a time, after it answered Waiting for its turn at the
+     *        transfer rate limit. Callable from any thread.
+     */
+    void setWakeAt(std::function<void(std::chrono::steady_clock::time_point)> wakeAt)
+    {
+        wakeAt_ = std::move(wakeAt);
+    }
+
+    /**
      * @brief Performs work for the operation depending on the operation type.
      *
      * Call site is free to run this from any thread — implementations that need the SFTP
@@ -257,6 +269,51 @@ class Operation
     }
 
   protected:
+    /**
+     * @brief How many of the next @p wanted bytes of content the transfer rate limit of @p fileSystem permits now,
+     *        for a step that moves them with blocking calls. The step moves no more than that and says with
+     *        contentMoved() how many it moved, what it did not move stays permitted for the next step. Without a
+     *        value the step has to wait: the queue wakes the operation at its turn and the caller answers
+     *        WorkStatus::Waiting.
+     *
+     * @param direction The way the content of this operation moves, the same in every call.
+     * @param now The time of the call, a test passes its own.
+     */
+    std::optional<std::size_t> permittedContent(
+        std::weak_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+        RemoteIo::TransferDirection direction,
+        std::size_t wanted,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()
+    )
+    {
+        if (wanted == 0u)
+            return 0u;
+        if (!contentThrottle_)
+        {
+            const auto locked = fileSystem.lock();
+            // The step reports the missing file system itself.
+            if (!locked)
+                return wanted;
+            // Every piece is a call of its own, the rest of a turn goes with the next one.
+            contentThrottle_.emplace(locked->rateLimiter(), direction, RemoteIo::TransferRateLimiter::smallestTurn);
+        }
+        const auto permitted = contentThrottle_->permit(wanted, now);
+        if (permitted > 0u)
+            return permitted;
+        if (wakeAt_)
+            wakeAt_(contentThrottle_->readyAt());
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Takes the @p bytes a step moved off what permittedContent() permitted.
+     */
+    void contentMoved(std::size_t bytes)
+    {
+        if (contentThrottle_)
+            contentThrottle_->moved(bytes);
+    }
+
     /**
      * @brief Lets @p context wake the queue when it progresses or ends.
      */
@@ -414,8 +471,12 @@ class Operation
     std::optional<Error> error_{std::nullopt};
     /** @brief Set by the queue before the first work step, see setWake. */
     std::function<void()> wake_{};
+    /** @brief Set by the queue before the first work step, see setWakeAt. */
+    std::function<void(std::chrono::steady_clock::time_point)> wakeAt_{};
 
   private:
+    /** @brief The turn of this operation at the transfer rate limit, see permittedContent. */
+    std::optional<RemoteIo::TransferThrottle> contentThrottle_{};
     /** @brief Set by the wake of the latest wakingOpen, from any thread. */
     std::shared_ptr<std::atomic_bool> connectionFreed_{};
     /** @brief The latest wakingOpen failed with Busy, see awaitConnection. */

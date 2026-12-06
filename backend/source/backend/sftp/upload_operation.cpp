@@ -226,7 +226,11 @@ std::expected<UploadOperation::WorkStatus, UploadOperation::Error> UploadOperati
         {
             if (!options_.bigFileOptimized)
             {
-                const auto result = writeOnceInStrand();
+                const auto permitted =
+                    permittedContent(fileSystem_, RemoteIo::TransferDirection::Upload, nextWriteBytes());
+                if (!permitted)
+                    return WorkStatus::Waiting;
+                const auto result = writeOnceInStrand(*permitted);
                 if (!result.has_value())
                 {
                     Log::error(
@@ -435,7 +439,7 @@ std::expected<bool, UploadOperation::Error> UploadOperation::writeOnce()
     auto fut = fileSystem->performPromise(
         [this]()
         {
-            return writeOnceInStrand();
+            return writeOnceInStrand(nextWriteBytes());
         }
     );
     if (fut.wait_for(options_.futureTimeout) != std::future_status::ready)
@@ -446,7 +450,12 @@ std::expected<bool, UploadOperation::Error> UploadOperation::writeOnce()
     return fut.get();
 }
 
-std::expected<bool, UploadOperation::Error> UploadOperation::writeOnceInStrand()
+std::size_t UploadOperation::nextWriteBytes() const
+{
+    return std::min(buffer_.size(), leftToUpload_);
+}
+
+std::expected<bool, UploadOperation::Error> UploadOperation::writeOnceInStrand(std::size_t bytes)
 {
     if (state_ < OperationState::Prepared)
     {
@@ -467,7 +476,7 @@ std::expected<bool, UploadOperation::Error> UploadOperation::writeOnceInStrand()
         return enterErrorState<bool>({.type = ErrorType::FileStreamExpired});
     }
 
-    localFile_.read(buffer_.data(), static_cast<std::streamsize>(std::min(buffer_.size(), leftToUpload_)));
+    localFile_.read(buffer_.data(), static_cast<std::streamsize>(std::min(bytes, nextWriteBytes())));
     const auto readCount = static_cast<std::size_t>(localFile_.gcount());
     if (readCount > leftToUpload_)
     {
@@ -489,6 +498,7 @@ std::expected<bool, UploadOperation::Error> UploadOperation::writeOnceInStrand()
         );
         return enterErrorState<bool>({.type = ErrorType::SftpError, .remoteError = result.error()});
     }
+    contentMoved(readCount);
 
     options_.progressCallback(0, totalSize_, totalSize_ - leftToUpload_, 0);
 

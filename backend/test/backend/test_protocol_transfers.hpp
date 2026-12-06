@@ -11,9 +11,12 @@
 #include <algorithm>
 #include <chrono>
 #include <compare>
+#include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -268,6 +271,192 @@ namespace Test
             ASSERT_TRUE(result.has_value()) << result.error().toString();
             EXPECT_EQ(remoteContentOf(name), content);
             EXPECT_FALSE(remoteExists(fmt::format("{}.filepart", name)));
+        }
+    }
+
+    TEST_P(ProtocolTransferTests, ALimitedDownloadTakesAsLongAsItsContentAtTheRate)
+    {
+        using namespace std::chrono_literals;
+
+        const auto content = patternedContent(64u * 1024u);
+        putRemoteFile("limited.bin", content);
+        for (const bool bigFileOptimized : {false, true})
+        {
+            SCOPED_TRACE(fmt::format("bigFileOptimized: {}", bigFileOptimized));
+            const auto local = localDirectory_.path() / fmt::format("limited{}.bin", bigFileOptimized);
+            DownloadOperation operation{fileSystem(), downloadOf("limited.bin", local, bigFileOptimized)};
+            const auto since = std::chrono::steady_clock::now();
+            fileSystem()->rateLimiter()->set({.downloadBytesPerSecond = 64u * 1024u}, since);
+
+            const auto result = runToEnd(operation, operationLimit);
+            const auto took = std::chrono::steady_clock::now() - since;
+
+            ASSERT_TRUE(result.has_value()) << result.error().toString();
+            EXPECT_EQ(localContentOf(local), content);
+            // A turn at this rate is 6553 bytes at most, the last one is not waited out.
+            EXPECT_GE(took, 900ms);
+        }
+    }
+
+    TEST_P(ProtocolTransferTests, ALimitedUploadTakesAsLongAsItsContentAtTheRate)
+    {
+        using namespace std::chrono_literals;
+
+        const auto content = patternedContent(64u * 1024u);
+        for (const bool bigFileOptimized : {false, true})
+        {
+            SCOPED_TRACE(fmt::format("bigFileOptimized: {}", bigFileOptimized));
+            const auto name = fmt::format("limited{}.bin", bigFileOptimized);
+            UploadOperation operation{fileSystem(), uploadOf(name, content, bigFileOptimized)};
+            const auto since = std::chrono::steady_clock::now();
+            fileSystem()->rateLimiter()->set({.uploadBytesPerSecond = 64u * 1024u}, since);
+
+            const auto result = runToEnd(operation, operationLimit);
+            const auto took = std::chrono::steady_clock::now() - since;
+
+            ASSERT_TRUE(result.has_value()) << result.error().toString();
+            EXPECT_EQ(remoteContentOf(name), content);
+            EXPECT_GE(took, 900ms);
+        }
+    }
+
+    namespace
+    {
+        /**
+         * @brief An operation whose test takes the steps itself.
+         */
+        class SteppedOperation : public Operation
+        {
+          public:
+            using Operation::contentMoved;
+            using Operation::permittedContent;
+
+            SharedData::OperationType type() const override
+            {
+                return SharedData::OperationType::CustomAction;
+            }
+
+            RemoteIo::ProcessingStrand* strand() const override
+            {
+                return nullptr;
+            }
+
+            bool isBarrier() const noexcept override
+            {
+                return false;
+            }
+
+            int parallelWorkDoable(int) const noexcept override
+            {
+                return 1;
+            }
+
+            std::expected<WorkStatus, Error> work() override
+            {
+                return WorkStatus::Complete;
+            }
+
+            std::expected<void, Error> cancel(bool) override
+            {
+                return {};
+            }
+        };
+    }
+
+    TEST_P(ProtocolTransferTests, AStepWithBlockingCallsMovesThePieceItsTurnPermits)
+    {
+        using namespace std::chrono_literals;
+
+        constexpr std::size_t buffer = 16u * 1024u;
+        constexpr std::size_t turn = 4096u;
+        constexpr std::size_t moved = 1024u;
+        const std::weak_ptr<RemoteIo::IRemoteFileSystem> limited{fileSystem()};
+        const auto since = std::chrono::steady_clock::now();
+        // A turn at this rate is 4096 bytes, which take 125 ms.
+        fileSystem()->rateLimiter()->set({.downloadBytesPerSecond = 32u * 1024u}, since);
+        SteppedOperation operation;
+        std::optional<std::chrono::steady_clock::time_point> wokenAt{};
+        operation.setWakeAt(
+            [&wokenAt](std::chrono::steady_clock::time_point time)
+            {
+                wokenAt = time;
+            }
+        );
+        const auto permittedAt = [&](std::chrono::steady_clock::time_point time)
+        {
+            return operation.permittedContent(limited, RemoteIo::TransferDirection::Download, buffer, time);
+        };
+
+        EXPECT_EQ(permittedAt(since), turn);
+        EXPECT_FALSE(wokenAt.has_value());
+        operation.contentMoved(moved);
+        // What the short step left is less than a call is worth, it goes with the next turn.
+        EXPECT_EQ(permittedAt(since), std::nullopt);
+        EXPECT_EQ(wokenAt, since + 125ms);
+        EXPECT_EQ(permittedAt(since + 125ms), turn - moved + turn);
+        operation.contentMoved(turn - moved + turn);
+        EXPECT_EQ(permittedAt(since + 125ms), std::nullopt);
+        EXPECT_EQ(wokenAt, since + 250ms);
+        EXPECT_EQ(permittedAt(since + 250ms), turn);
+    }
+
+    TEST_P(ProtocolTransferTests, AStepThatWantsNoContentWaitsForNoTurn)
+    {
+        const std::weak_ptr<RemoteIo::IRemoteFileSystem> limited{fileSystem()};
+        const auto since = std::chrono::steady_clock::now();
+        fileSystem()->rateLimiter()->set({.downloadBytesPerSecond = 32u * 1024u}, since);
+        SteppedOperation operation;
+        // Takes the turn of now.
+        ASSERT_TRUE(operation.permittedContent(limited, RemoteIo::TransferDirection::Download, 4096u, since));
+        operation.contentMoved(4096u);
+
+        EXPECT_EQ(operation.permittedContent(limited, RemoteIo::TransferDirection::Download, 0u, since), 0u);
+    }
+
+    TEST_P(ProtocolTransferTests, ALimitedDownloadWithBlockingCallsMovesNoMoreThanItsTurnPerStep)
+    {
+        const auto content = patternedContent(16u * 1024u);
+        putRemoteFile("pieces.bin", content);
+        const auto local = localDirectory_.path() / "pieces.bin";
+        std::uint64_t received{0u};
+        std::uint64_t largestStep{0u};
+        auto options = downloadOf("pieces.bin", local);
+        options.progressCallback = [&received, &largestStep](auto, auto, auto current, auto)
+        {
+            if (current <= received)
+                return;
+            largestStep = std::max<std::uint64_t>(largestStep, current - received);
+            received = current;
+        };
+        DownloadOperation operation{fileSystem(), std::move(options)};
+        // A turn at this rate is 6553 bytes.
+        fileSystem()->rateLimiter()->set({.downloadBytesPerSecond = 64u * 1024u}, std::chrono::steady_clock::now());
+
+        const auto result = runToEnd(operation, operationLimit);
+
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_EQ(localContentOf(local), content);
+        // The rest of a turn that is less than the smallest one moves with the next.
+        EXPECT_LT(largestStep, 6553u + RemoteIo::TransferRateLimiter::smallestTurn);
+        EXPECT_GT(largestStep, 0u);
+    }
+
+    TEST_P(ProtocolTransferTests, ALimitOfTheOtherDirectionHoldsNothingBack)
+    {
+        const auto content = patternedContent(64u * 1024u);
+        putRemoteFile("free.bin", content);
+        // At this rate either transfer would need two minutes.
+        fileSystem()->rateLimiter()->set({.uploadBytesPerSecond = 512u}, std::chrono::steady_clock::now());
+        for (const bool bigFileOptimized : {false, true})
+        {
+            SCOPED_TRACE(fmt::format("bigFileOptimized: {}", bigFileOptimized));
+            const auto local = localDirectory_.path() / fmt::format("free{}.bin", bigFileOptimized);
+            DownloadOperation operation{fileSystem(), downloadOf("free.bin", local, bigFileOptimized)};
+
+            const auto result = runToEnd(operation, operationLimit);
+
+            ASSERT_TRUE(result.has_value()) << result.error().toString();
+            EXPECT_EQ(localContentOf(local), content);
         }
     }
 

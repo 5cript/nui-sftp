@@ -247,7 +247,11 @@ ArchiveDownloadOperation::workInStrand()
             }
             else
             {
-                const auto readResult = readChunkInStrand();
+                const auto permitted =
+                    permittedContent(fileSystem_, RemoteIo::TransferDirection::Download, nextChunkBytes());
+                if (!permitted)
+                    return WorkStatus::Waiting;
+                const auto readResult = readChunkInStrand(*permitted);
                 if (!readResult.has_value())
                     return enterErrorState<WorkStatus>(readResult.error());
                 return WorkStatus::MoreWork;
@@ -535,7 +539,15 @@ ArchiveDownloadOperation::openNextEntryInStrand(RemoteIo::IRemoteFileSystem& fil
     return {};
 }
 
-std::expected<bool, Operation::Error> ArchiveDownloadOperation::readChunkInStrand()
+std::size_t ArchiveDownloadOperation::nextChunkBytes() const
+{
+    if (currentEntryIndex_ >= resolvedEntries_.size())
+        return 0u;
+    const std::uint64_t remaining = resolvedEntries_[currentEntryIndex_].header.size - currentEntryBytesRead_;
+    return static_cast<std::size_t>(std::min<std::uint64_t>(buffer_.size(), remaining));
+}
+
+std::expected<bool, Operation::Error> ArchiveDownloadOperation::readChunkInStrand(std::size_t bytes)
 {
     auto stream = currentStream_.lock();
     if (!stream)
@@ -559,10 +571,7 @@ std::expected<bool, Operation::Error> ArchiveDownloadOperation::readChunkInStran
         return true;
     }
 
-    const std::size_t requestBytes = static_cast<std::size_t>(
-        std::min<std::uint64_t>(buffer_.size(), remaining)
-    );
-    const auto readResult = stream->readSomeInStrand(buffer_.data(), requestBytes);
+    const auto readResult = stream->readSomeInStrand(buffer_.data(), bytes);
     if (!readResult.has_value())
     {
         Log::error(
@@ -608,6 +617,7 @@ std::expected<bool, Operation::Error> ArchiveDownloadOperation::readChunkInStran
         return std::unexpected(archiveErrorToOperationError(writeResult.error()));
     }
 
+    contentMoved(static_cast<std::size_t>(bytesRead));
     currentEntryBytesRead_ += static_cast<std::uint64_t>(bytesRead);
     totalBytesTransferred_ += static_cast<std::uint64_t>(bytesRead);
     throughputMeter_->addBytesTransferred(static_cast<RemoteIo::AsyncTransferContext::SignedSizeType>(bytesRead));
