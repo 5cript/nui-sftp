@@ -440,6 +440,11 @@ class OperationQueue
     void changeTransferLimit(TransferLimit::Limits const& limits);
 
     /**
+     * @brief Tells the backend the transfer rate limit of the session. Nothing before the queue has its session.
+     */
+    void sendTransferLimit(TransferLimit::Limits const& limits);
+
+    /**
      * @brief Turns the unsafe fast mode of the connection's queue on after the user accepted its warning, or off.
      */
     void changeUnsafeFast(bool enable);

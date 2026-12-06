@@ -783,6 +783,9 @@ void OperationQueue::activate(std::shared_ptr<FileEngine> fileEngine, Ids::Sessi
             }
         )
     );
+
+    // The connect request carries no queue options, so the limit of the server reaches the backend here.
+    sendTransferLimit(impl_->transferLimit.limits());
 }
 
 void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
@@ -2338,8 +2341,28 @@ void OperationQueue::changeAutoClean(bool doClean)
     );
 }
 
+void OperationQueue::sendTransferLimit(TransferLimit::Limits const& limits)
+{
+    if (impl_->sessionId.value().empty())
+        return;
+    Nui::RpcClient::callWithBackChannel(
+        fmt::format("OperationQueue::{}::setTransferRateLimits", impl_->sessionId.value()),
+        lifetime_.guarded(
+            [](SharedData::ErrorOrSuccess<> const& result)
+            {
+                if (!result)
+                    Log::error("Failed to set the transfer rate limit: {}", result.error.value());
+            }
+        ),
+        limits.enabled,
+        limits.download,
+        limits.upload
+    );
+}
+
 void OperationQueue::changeTransferLimit(TransferLimit::Limits const& limits)
 {
+    sendTransferLimit(limits);
     saveQueueOptions([limits](Persistence::QueueOptions& options) {
         options.transferLimitEnabled = limits.enabled;
         options.downloadLimitKibibytesPerSecond = limits.download;
