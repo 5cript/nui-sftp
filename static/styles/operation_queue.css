@@ -488,31 +488,8 @@ header.opq-controls {
     }
 }
 
-.opq-cancel-all-host {
-    display: contents;
-}
-
-.opq-cancel-all-split {
-    display: inline-flex;
+header.opq-controls>.script-nui-split-button {
     align-self: stretch;
-
-    .opq-cancel-all-more {
-        display: inline-flex;
-        align-items: center;
-        padding: 0 5px;
-        margin-left: -1px;
-        border: 1px solid var(--opq-border-faint);
-        border-radius: 0 4px 4px 0;
-        background: transparent;
-        color: var(--color);
-        cursor: pointer;
-
-        svg {
-            width: 10px;
-            height: 10px;
-            fill: currentColor;
-        }
-    }
 }
 
 /* dynamic content area */

@@ -35,9 +35,9 @@
 #include <script-nui-components/switch.hpp>
 #include <script-nui-components/pagination.hpp>
 #include <script-nui-components/popup_menu.hpp>
+#include <script-nui-components/split_button.hpp>
 
 #include <ui5-sap-icons/icons/synchronize.hpp>
-#include <ui5-sap-icons/icons/slim-arrow-down.hpp>
 
 #include <emscripten/val.h>
 
@@ -2535,6 +2535,8 @@ Nui::ElementRenderer OperationQueue::operator()()
         );
     };
 
+    const auto cancelAllMenuAnchorId = fmt::format("opq-cancel-all-more-{}", static_cast<void const*>(this));
+
     // clang-format off
     return div{
         TEST_ID("operation-queue")
@@ -2599,48 +2601,27 @@ Nui::ElementRenderer OperationQueue::operator()()
                     }
                 },
             }),
-            // A wrapper, not a fragment: a fragment renders anew at the end of the header.
-            div{
-                class_ = "opq-cancel-all-host"
-            }(
-                observe(impl_->offersToKeepPartialFiles),
-                [this]() -> Nui::ElementRenderer {
-                    namespace Snc = ScriptNuiComponents;
-                    auto cancelAllButton = Snc::button({
-                        .text = language->getObserved("operationQueue", "cancelAll"),
-                        .attributes = {
-                            onClick = [this](){
-                                askBackendToCancelAll();
-                            },
-                            style = "align-self: stretch"
-                        },
+            Snc::splitButton({
+                .text = language->getObserved("operationQueue", "cancelAll"),
+                .dropdownAttributes = {
+                    id = cancelAllMenuAnchorId,
+                },
+                .onClick = [this](Nui::WebApi::MouseEvent const&) {
+                    askBackendToCancelAll();
+                },
+                .onDropdownClick = [this, cancelAllMenuAnchorId](Nui::WebApi::MouseEvent const& event) {
+                    // The outside click listener of the menu opened before would close this one at once.
+                    event.val().call<void>("stopPropagation");
+                    openCancelMenu(cancelAllMenuAnchorId, true, [this](bool keepPartialFiles) {
+                        askBackendToCancelAll(
+                            keepPartialFiles ? CancelAll::Variant::KeepingPartialFiles
+                                             : CancelAll::Variant::DeletingPartialFiles
+                        );
                     });
-                    if (!impl_->offersToKeepPartialFiles.value())
-                        return cancelAllButton;
-                    const auto anchorId = fmt::format("opq-cancel-all-more-{}", static_cast<void const*>(this));
-                    return div{
-                        class_ = "opq-cancel-all-split"
-                    }(
-                        std::move(cancelAllButton),
-                        button{
-                            class_ = "opq-cancel-all-more",
-                            id = anchorId,
-                            Nui::Attributes::title = language->get("operationQueue", "moreCancelOptions"),
-                            "aria-label"_attr = language->get("operationQueue", "moreCancelOptions"),
-                            onClick = [this, anchorId](Nui::val event){
-                                // The outside click listener of the menu opened before would close this one at once.
-                                event.call<void>("stopPropagation");
-                                openCancelMenu(anchorId, true, [this](bool keepPartialFiles) {
-                                    askBackendToCancelAll(
-                                        keepPartialFiles ? CancelAll::Variant::KeepingPartialFiles
-                                                         : CancelAll::Variant::DeletingPartialFiles
-                                    );
-                                });
-                            }
-                        }(Ui5Icons::slim_arrow_down())
-                    );
-                }
-            ),
+                },
+                .dropdownTitle = language->get("operationQueue", "moreCancelOptions"),
+                .dropdown = impl_->offersToKeepPartialFiles,
+            }),
             impl_->cancelMenu(),
             // Conditional render: avoid creating the button in the DOM until
             // a minimize actually happens.  If we instead toggled visibility
