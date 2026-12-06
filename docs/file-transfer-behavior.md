@@ -70,6 +70,29 @@ so their downloads ask the same way. The unsafe fast mode skips that round trip 
 permissions and keeps the listed time. File Tracking relies on the exact time: it is what the server had when the copy
 was made, unless the file changed while it was read.
 
+## Transfer rate limit
+
+A session can limit how fast it downloads and how fast it uploads, each with a rate of its own between 10 KB/s and
+2 GB/s, counted in 1024 bytes like the speeds on the cards. All transfers of the session share a limit: two parallel
+downloads at a limit of 2 MB/s move 2 MB/s together, each takes its turns in the order it asked for them. Other
+sessions are not held back.
+
+The button next to Cancel All shows the limit and opens its editor. A change applies at once, to running transfers
+too, and is saved with the server, so the next session to it starts with the same limit. The switch turns the limit
+off and keeps the rates. A direct connect has no saved server and keeps the limit for its session alone. The settings
+hold the same values in KiB/s, per server and as the default of all servers.
+
+What counts is file content. Commands and listings, the overhead of SSH and TLS, and the headers and padding of an
+archive upload do not count, so the traffic on the wire is slightly above the limit.
+
+- SFTP: a transfer asks for, or sends, as much content as its turn permits and rests until the next one.
+- FTP: a download reads its data connection as far as its turn permits, which makes the server send slower. An upload
+  writes in the pieces its turns permit.
+- Small files and archives move with blocking calls, each call moves the piece its turn permits.
+- A direction that moved nothing for a while may move a quarter second of content at once.
+- The limit reaches the backend when the operation queue of a session opens. A transfer the session continues before
+  that runs without it until then.
+
 ## Sync
 
 A sync compares the files of both sides by size and modification time. Times compare at the coarser precision of
