@@ -13,6 +13,7 @@
 #include "test_selection_model.hpp"
 #include "test_side_paths.hpp"
 #include "test_tracking_model.hpp"
+#include "test_transfer_limit.hpp"
 #include "test_transfer_target.hpp"
 
 #include <gtest/gtest.h>
