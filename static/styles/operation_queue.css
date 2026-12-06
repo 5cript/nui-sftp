@@ -492,6 +492,95 @@ header.opq-controls>.script-nui-split-button {
     align-self: stretch;
 }
 
+/* Transfer rate limit: the button in the header and its popup. */
+.opq-transfer-limit {
+    display: inline-flex;
+    align-self: stretch;
+
+    /* The gaps between the directions are spaces. */
+    .script-nui-split-button-label {
+        white-space: pre;
+    }
+
+    /* The gauge is drawn in strokes, a button fills its icon. */
+    .script-nui-split-button-main>svg {
+        width: 16px;
+        height: 16px;
+        fill: none;
+    }
+
+    .script-nui-split-button:not([data-active])>.script-nui-split-button-main {
+        color: var(--opq-muted);
+    }
+}
+
+/* Below this width the button shows its icon alone, the tint still says that the limit is on. */
+@container operation-queue (max-width: 640px) {
+    .opq-transfer-limit .script-nui-split-button-label {
+        display: none;
+    }
+}
+
+.opq-transfer-limit-popup {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 340px;
+    max-width: 100%;
+}
+
+.opq-transfer-limit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.opq-transfer-limit-title {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.opq-transfer-limit-direction {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.opq-transfer-limit-popup:not([data-enabled]) .opq-transfer-limit-direction {
+    opacity: 0.45;
+}
+
+.opq-transfer-limit-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    &>.script-nui-text-input {
+        flex: none;
+        width: 84px;
+        text-align: right;
+    }
+
+    &>.script-nui-select {
+        flex: none;
+        min-width: 88px;
+    }
+}
+
+.opq-transfer-limit-name {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+
+    svg {
+        width: 16px;
+        height: 16px;
+        flex: none;
+    }
+}
+
 /* dynamic content area */
 .opq-body {
     overflow: hidden;

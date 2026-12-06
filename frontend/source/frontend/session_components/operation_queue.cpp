@@ -13,6 +13,7 @@
 #include <frontend/session_components/operation_queue/displayed_delete_operation.hpp>
 #include <frontend/session_components/operation_queue/displayed_rename_operation.hpp>
 #include <frontend/session_components/operation_queue/displayed_operation.hpp>
+#include <frontend/session_components/operation_queue/transfer_limit_control.hpp>
 
 #include <log/log.hpp>
 #include <utility/language.hpp>
@@ -91,6 +92,7 @@ struct OperationQueue::Implementation
     std::shared_ptr<Nui::Observed<bool>> unsafeFast{std::make_shared<Nui::Observed<bool>>(false)};
     /** @brief The cancel options of a card or of Cancel All, opened next to the button that asked for them. */
     ScriptNuiComponents::PopupMenu cancelMenu{};
+    TransferLimitControl transferLimit{{.id = fmt::format("{}", static_cast<void const*>(this))}};
     /** @brief A transfer of the connection deletes its partial files on cancel, so Cancel All offers to keep them. */
     Nui::Observed<bool> offersToKeepPartialFiles{false};
     ObservedRandomAccessMap<Ids::OperationId, DisplayedOperation, std::map> priorityOperations;
@@ -2623,6 +2625,7 @@ Nui::ElementRenderer OperationQueue::operator()()
                 .dropdown = impl_->offersToKeepPartialFiles,
             }),
             impl_->cancelMenu(),
+            impl_->transferLimit(),
             // Conditional render: avoid creating the button in the DOM until
             // a minimize actually happens.  If we instead toggled visibility
             // via `style=display:none`, the button's shine-color `style` and

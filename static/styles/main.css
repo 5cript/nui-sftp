@@ -173,6 +173,9 @@
     --script-nui-components-button-color-primary: color-mix(in srgb, var(--theme-color) 22%, black 78%);
     --script-nui-components-button-border-color-primary: color-mix(in srgb, var(--theme-color) 55%, black 45%);
 
+    /* Split button */
+    --script-nui-components-split-button-active-color: var(--theme-color);
+
     /* Badge */
     --script-nui-components-badge-warning-background: var(--script-nui-components-toast-warning, #e0a02e);
     --script-nui-components-badge-danger-background: var(--script-nui-components-toast-error, #d9534f);
@@ -302,6 +305,9 @@
     --sync-progress-color: rgba(56, 142, 60, 0.35);
     --sync-done-color: rgba(56, 142, 60, 0.32);
     --sync-error-color: rgba(198, 40, 40, 0.32);
+
+    /* Split button: repeated so the host color wins over light.css */
+    --script-nui-components-split-button-active-color: var(--theme-color);
 
     /* Badge, progress, tab strip and list row: repeated so the host colors win over light.css */
     --script-nui-components-badge-warning-background: var(--script-nui-components-toast-warning, #e0a02e);
