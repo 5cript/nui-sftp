@@ -1,6 +1,10 @@
 #include <ftp/engine/ring.hpp>
+#include "../client/client_support.hpp"
+
+#include <boost/asio/this_coro.hpp>
 
 #include <cassert>
+#include <chrono>
 #include <exception>
 #include <utility>
 
@@ -9,13 +13,22 @@ namespace FileTransferProtocol
     namespace
     {
         namespace asio = boost::asio;
+        using Detail::isCancelled;
+        using Detail::useTuple;
     }
 
-    Ring::Ring(std::shared_ptr<Engine> engine, Strand connectionStrand, RingOptions options)
+    Ring::Ring(
+        std::shared_ptr<Engine> engine,
+        Strand connectionStrand,
+        RingOptions options,
+        RemoteIo::TransferDirection direction
+    )
         : engine_{std::move(engine)}
         , strand_{std::move(connectionStrand)}
         , wakeTimer_{strand_, asio::steady_timer::time_point::max()}
         , chunkSize_{options.chunkSize}
+        , rateLimiter_{std::move(options.rateLimiter)}
+        , throttle_{rateLimiter_, direction}
     {
         assert(options.slots > 0u && options.chunkSize > 0u && "A ring needs a slot of at least one byte");
         // Not zeroed: every byte is written before it is read, and a small transfer touches few pages.
@@ -64,6 +77,13 @@ namespace FileTransferProtocol
         assert(self->strand_.running_in_this_thread() && !self->running_ && "A ring runs once, on its strand");
         self->running_ = true;
         self->paused_ = std::move(paused);
+        self->limitListener_ = self->rateLimiter_->onChange(
+            [weak = self->weak_from_this()]()
+            {
+                if (const auto ring = weak.lock(); ring)
+                    ring->wake();
+            }
+        );
         struct EndsRun
         {
             Ring& ring;
@@ -81,7 +101,28 @@ namespace FileTransferProtocol
     {
         finished_ = true;
         paused_ = nullptr;
+        limitListener_ = {};
         letGoWhenIdle();
+    }
+
+    std::size_t Ring::permitted(std::size_t wanted)
+    {
+        return throttle_.permit(wanted, std::chrono::steady_clock::now());
+    }
+
+    void Ring::moved(std::size_t bytes)
+    {
+        throttle_.moved(bytes);
+    }
+
+    asio::awaitable<void> Ring::awaitTurn()
+    {
+        wakeTimer_.expires_at(throttle_.readyAt());
+        co_await wakeTimer_.async_wait(useTuple);
+        // Every other wait on the timer ends by a cancel alone.
+        wakeTimer_.expires_at(asio::steady_timer::time_point::max());
+        if (isCancelled(co_await asio::this_coro::cancellation_state))
+            stopped_ = true;
     }
 
     bool Ring::isPaused() const
@@ -97,5 +138,10 @@ namespace FileTransferProtocol
     std::size_t Ring::slotCount() const
     {
         return slots_.size();
+    }
+
+    std::size_t Ring::chunkSize() const
+    {
+        return chunkSize_;
     }
 }

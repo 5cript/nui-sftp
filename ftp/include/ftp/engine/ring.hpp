@@ -19,8 +19,8 @@ namespace FileTransferProtocol
 {
     /**
      * @brief What the rings of an asynchronous transfer share: the slots that go between the connection strand and the
-     *        ProcessingThread, the wait on the strand while no slot is free or the transfer is paused, and the end of a
-     *        run, which lets go of what may hold the ring.
+     *        ProcessingThread, the wait on the strand while no slot is free, the transfer is paused or the transfer
+     *        rate limit holds it back, and the end of a run, which lets go of what may hold the ring.
      */
     class Ring : public std::enable_shared_from_this<Ring>
     {
@@ -55,7 +55,15 @@ namespace FileTransferProtocol
       protected:
         using Outcome = std::expected<void, RemoteIo::RemoteError>;
 
-        Ring(std::shared_ptr<Engine> engine, Strand connectionStrand, RingOptions options);
+        /**
+         * @param direction The way the content of the ring moves, the transfer rate limit has one for each.
+         */
+        Ring(
+            std::shared_ptr<Engine> engine,
+            Strand connectionStrand,
+            RingOptions options,
+            RemoteIo::TransferDirection direction
+        );
 
         /**
          * @brief Runs @p transfer once, on the connection strand, with @p self in the coroutine frame, which may start
@@ -73,10 +81,29 @@ namespace FileTransferProtocol
         bool isPaused() const;
 
         /**
+         * @brief How many of @p wanted bytes of content the transfer rate limit permits to move now. On the
+         *        connection strand.
+         */
+        std::size_t permitted(std::size_t wanted);
+
+        /**
+         * @brief Takes @p bytes that moved off what the transfer rate limit permitted.
+         */
+        void moved(std::size_t bytes);
+
+        /**
+         * @brief Waits on the connection strand until the transfer rate limit permits content again, or a wake or
+         *        a stop. Sets stopped_ when the coroutine was cancelled meanwhile.
+         */
+        boost::asio::awaitable<void> awaitTurn();
+
+        /**
          * @brief The bytes of @p slot, for the side that holds it. Uninitialized until a transfer fills them.
          */
         std::span<char> bytesOf(std::size_t slot);
         std::size_t slotCount() const;
+        /** @brief The bytes of one slot. */
+        std::size_t chunkSize() const;
 
         /**
          * @brief shared_from_this() as the ring @p RingT that derives from this one.
@@ -109,5 +136,10 @@ namespace FileTransferProtocol
         std::vector<std::unique_ptr<char[]>> slots_{};
         bool running_{false};
         Paused paused_{};
+        const std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter_;
+        /** @brief The connection strand's. */
+        RemoteIo::TransferThrottle throttle_;
+        /** @brief While the ring runs: a ring that waits for its turn looks again when the limits change. */
+        RemoteIo::TransferRateLimiter::ChangeListener limitListener_{};
     };
 }

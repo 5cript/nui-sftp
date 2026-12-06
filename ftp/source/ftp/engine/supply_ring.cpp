@@ -60,7 +60,7 @@ namespace FileTransferProtocol
     }
 
     SupplyRing::SupplyRing(Private, std::shared_ptr<Engine> engine, Strand connectionStrand, RingOptions options)
-        : Ring{std::move(engine), std::move(connectionStrand), options}
+        : Ring{std::move(engine), std::move(connectionStrand), std::move(options), RemoteIo::TransferDirection::Upload}
     {}
 
     asio::awaitable<std::expected<void, RemoteIo::RemoteError>> SupplyRing::run(Source source, Sink sink, Paused paused)
@@ -92,11 +92,33 @@ namespace FileTransferProtocol
             const auto next = filled_.front();
             filled_.pop_front();
             std::expected<void, RemoteIo::RemoteError> written{};
-            if (next.count > 0u)
-                written = co_await sink(asio::buffer(bytesOf(next.slot).data(), next.count));
+            // In the pieces the transfer rate limit permits, each waits for its turn.
+            std::size_t sent{0u};
+            while (written && sent < next.count && !stopped_ && !failure_)
+            {
+                if (isPaused())
+                {
+                    co_await wakeTimer_.async_wait(useTuple);
+                    if (isCancelled(co_await asio::this_coro::cancellation_state))
+                        stopped_ = true;
+                    continue;
+                }
+                const auto piece = permitted(next.count - sent);
+                if (piece == 0u)
+                {
+                    co_await awaitTurn();
+                    continue;
+                }
+                written = co_await sink(asio::buffer(bytesOf(next.slot).data() + sent, piece));
+                moved(piece);
+                sent += piece;
+            }
             free_.push_back(next.slot);
             if (!written)
                 co_return std::unexpected(written.error());
+            // A stop or a failed fill cut the slot short, the next round answers with it.
+            if (sent < next.count)
+                continue;
             ended = next.ended;
         }
         co_return std::expected<void, RemoteIo::RemoteError>{};

@@ -261,6 +261,11 @@ namespace FileTransferProtocol
         };
 
         std::shared_ptr<Context> makeContext(std::shared_ptr<Ring> const& ring) const;
+
+        /**
+         * @brief The options of a ring of this stream, with the transfer rate limiter of its connection.
+         */
+        RingOptions ringOptions() const;
         /**
          * @brief Hands the bytes of one slot to @p onRead in pieces of @p bufferSize, on the processing thread.
          */
@@ -272,7 +277,8 @@ namespace FileTransferProtocol
             std::span<char const> bytes
         );
         /**
-         * @brief Fills one slot with @p doRead through @p buffer, on the processing thread.
+         * @brief Fills one slot with @p doRead through @p buffer, on the processing thread. The bytes count as
+         *        transferred once the connection took them, see runUploadRing.
          */
         static Result<std::size_t> fill(
             Context& context,
@@ -289,10 +295,15 @@ namespace FileTransferProtocol
             DownloadRequest request,
             DeliveryRing::Sink sink
         );
+        /**
+         * @brief Writes the slots of @p ring to the connection. What a write took counts as transferred in a task
+         *        on the processing thread of @p engine.
+         */
         static boost::asio::awaitable<Result<void>> runUploadRing(
             std::shared_ptr<Transfer> transfer,
             std::shared_ptr<SupplyRing> ring,
             std::shared_ptr<Context> context,
+            std::shared_ptr<Engine> engine,
             UploadStart start,
             SupplyRing::Source source
         );

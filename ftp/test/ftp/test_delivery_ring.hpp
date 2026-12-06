@@ -662,6 +662,112 @@ namespace FileTransferProtocol::Test
         EXPECT_TRUE(closed) << "the cleanup task did not run on the closing thread";
     }
 
+    namespace
+    {
+        /**
+         * @brief Ring options with a limiter of their own, its limits count from the time in since.
+         */
+        struct LimitedRing
+        {
+            RingOptions options{};
+            std::chrono::steady_clock::time_point since{};
+
+            static LimitedRing with(RemoteIo::TransferRateLimits const& limits, std::size_t chunkSize)
+            {
+                LimitedRing limited{.options = RingOptions{.slots = 4u, .chunkSize = chunkSize}};
+                limited.since = std::chrono::steady_clock::now();
+                limited.options.rateLimiter->set(limits, limited.since);
+                return limited;
+            }
+        };
+    }
+
+    TEST_P(DeliveryRingTests, ALimitedRingTakesAsLongAsItsContentAtTheRate)
+    {
+        const auto engine = makeEngine();
+        const auto limited = LimitedRing::with({.downloadBytesPerSecond = 32u * 1024u}, 1024u);
+        const auto ring = DeliveryRing::create(engine, connectionStrand_, limited.options);
+        const auto download = std::make_shared<FakeDownload>();
+        download->size = 64u * 1024u;
+        download->piece = 700u;
+        const auto received = std::make_shared<Received>();
+        auto ran =
+            asio::co_spawn(connectionStrand_, ring->run(sourceOf(download), sinkInto(received)), asio::use_future);
+        const auto outcome = valueOf(ran);
+        const auto took = std::chrono::steady_clock::now() - limited.since;
+        ASSERT_TRUE(outcome) << outcome.error().toString();
+        flushTasks();
+
+        ASSERT_NO_FATAL_FAILURE(expectPattern(received->bytes, download->size));
+        // 64 turns of one slot of 1 KiB at 32 KiB/s, the last one is not waited out.
+        EXPECT_GE(took, std::chrono::microseconds{1'968'750});
+    }
+
+    TEST_P(DeliveryRingTests, ASlotGoesOnWithWhatItsTurnPermitted)
+    {
+        const auto engine = makeEngine();
+        const auto limited = LimitedRing::with({.downloadBytesPerSecond = 32u * 1024u}, 16u * 1024u);
+        const auto ring = DeliveryRing::create(engine, connectionStrand_, limited.options);
+        const auto download = std::make_shared<FakeDownload>();
+        download->size = 16u * 1024u;
+        download->piece = 700u;
+        const auto received = std::make_shared<Received>();
+        auto ran =
+            asio::co_spawn(connectionStrand_, ring->run(sourceOf(download), sinkInto(received)), asio::use_future);
+        const auto outcome = valueOf(ran);
+        ASSERT_TRUE(outcome) << outcome.error().toString();
+        flushTasks();
+
+        ASSERT_NO_FATAL_FAILURE(expectPattern(received->bytes, download->size));
+        // A turn at this rate is 4 KiB, a quarter of a slot.
+        ASSERT_EQ(received->sizes.size(), 4u);
+        for (const auto size : received->sizes)
+            EXPECT_EQ(size, 4u * 1024u);
+    }
+
+    TEST_P(DeliveryRingTests, LiftingTheLimitLetsAWaitingRingGoOn)
+    {
+        const auto engine = makeEngine();
+        // A turn of one slot every two seconds.
+        const auto limited = LimitedRing::with({.downloadBytesPerSecond = 512u}, 1024u);
+        const auto ring = DeliveryRing::create(engine, connectionStrand_, limited.options);
+        const auto download = std::make_shared<FakeDownload>();
+        download->size = 64u * 1024u;
+        download->piece = 700u;
+        const auto received = std::make_shared<Received>();
+        auto ran =
+            asio::co_spawn(connectionStrand_, ring->run(sourceOf(download), sinkInto(received)), asio::use_future);
+        ASSERT_EQ(ran.wait_for(300ms), std::future_status::timeout);
+
+        limited.options.rateLimiter->set({}, std::chrono::steady_clock::now());
+
+        const auto outcome = valueOf(ran);
+        ASSERT_TRUE(outcome) << outcome.error().toString();
+        flushTasks();
+        ASSERT_NO_FATAL_FAILURE(expectPattern(received->bytes, download->size));
+    }
+
+    TEST_P(DeliveryRingTests, AStopEndsARingThatWaitsForItsTurn)
+    {
+        const auto engine = makeEngine();
+        const auto limited = LimitedRing::with({.downloadBytesPerSecond = 512u}, 1024u);
+        const auto ring = DeliveryRing::create(engine, connectionStrand_, limited.options);
+        const auto download = std::make_shared<FakeDownload>();
+        download->size = 64u * 1024u;
+        download->piece = 700u;
+        const auto received = std::make_shared<Received>();
+        auto ran =
+            asio::co_spawn(connectionStrand_, ring->run(sourceOf(download), sinkInto(received)), asio::use_future);
+        ASSERT_EQ(ran.wait_for(300ms), std::future_status::timeout);
+
+        ring->stop();
+
+        const auto outcome = valueOf(ran);
+        ASSERT_FALSE(outcome);
+        EXPECT_EQ(outcome.error().kind, RemoteIo::RemoteErrorKind::Cancelled);
+        flushTasks();
+    }
+
     INSTANTIATE_TEST_SUITE_P(
         Executors,
         DeliveryRingTests,
