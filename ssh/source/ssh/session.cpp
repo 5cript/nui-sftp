@@ -61,6 +61,12 @@ namespace SecureShell
     Session::Session(std::function<void()> onConnectionLoss)
         : onConnectionLoss_(std::move(onConnectionLoss))
         , processingThread_{}
+        , rateLimiterListener_{rateLimiter_->onChange(
+              [this]()
+              {
+                  processingThread_.wake();
+              }
+          )}
         , session_{}
         , channels_{}
     {}
@@ -318,6 +324,11 @@ namespace SecureShell
                 return createSftpSessionInThread();
             }
         );
+    }
+
+    std::shared_ptr<RemoteIo::TransferRateLimiter> Session::rateLimiter() const
+    {
+        return rateLimiter_;
     }
 
     std::future<std::expected<std::weak_ptr<RemoteIo::IRemoteFileSystem>, RemoteIo::RemoteError>>

@@ -65,7 +65,9 @@ namespace SecureShell
         , bufferProvider_{RemoteIo::DefaultBufferProvider::create()}
         , fileStreams_{}
         , capabilities_{capabilitiesOf(session_.get())}
-    {}
+    {
+        rateLimiter(owner_->rateLimiter());
+    }
     SftpSession::~SftpSession()
     {
         /* close makes no sense, since this lives in a shared_ptr and will only ever end here when it was already

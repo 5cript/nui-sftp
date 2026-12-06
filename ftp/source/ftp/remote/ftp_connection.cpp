@@ -378,6 +378,11 @@ namespace FileTransferProtocol
         shared_->start();
     }
 
+    std::shared_ptr<RemoteIo::TransferRateLimiter> FtpConnection::rateLimiter() const
+    {
+        return rateLimiter_;
+    }
+
     std::future<std::expected<std::weak_ptr<RemoteIo::IRemoteFileSystem>, RemoteError>>
     FtpConnection::createFileSystem()
     {
@@ -402,6 +407,7 @@ namespace FileTransferProtocol
                 .homeDirectory = std::move(*homeDirectory),
                 .parallelTransfers = options_.pool.transferConnections,
                 .probesEntries = dialect_->probesEntries(),
+                .rateLimiter = rateLimiter_,
             },
             strandKeeping(thread_),
             options_.fileSystem

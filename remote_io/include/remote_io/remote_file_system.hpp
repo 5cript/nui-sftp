@@ -5,6 +5,7 @@
 #include <remote_io/async/unfinished_task_result.hpp>
 #include <remote_io/remote_error.hpp>
 #include <remote_io/remote_file_system_operations.hpp>
+#include <remote_io/transfer_rate_limiter.hpp>
 
 #include <array>
 #include <cassert>
@@ -228,6 +229,16 @@ namespace RemoteIo
 
         virtual Capabilities capabilities() const = 0;
         virtual ProcessingStrand* strand() const = 0;
+
+        /**
+         * @brief The transfer rate limiter the transfers of this file system share with the others of its
+         *        connection.
+         */
+        std::shared_ptr<TransferRateLimiter> const& rateLimiter() const noexcept
+        {
+            return rateLimiter_;
+        }
+
         /**
          * @brief The buffer pool the transfers of this file system share.
          */
@@ -258,6 +269,15 @@ namespace RemoteIo
         virtual void awaitInStrand(CompletionSignal& completed)
         {
             completed.wait();
+        }
+
+        /**
+         * @brief Takes the limiter of the connection. Until then the file system has one of its own, which nothing
+         *        sets a limit on.
+         */
+        void rateLimiter(std::shared_ptr<TransferRateLimiter> limiter)
+        {
+            rateLimiter_ = std::move(limiter);
         }
 
       private:
@@ -308,6 +328,7 @@ namespace RemoteIo
         }
 
         Trampolines const* trampolines_;
+        std::shared_ptr<TransferRateLimiter> rateLimiter_{TransferRateLimiter::create()};
     };
 
     /**

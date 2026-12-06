@@ -137,6 +137,8 @@ namespace FileTransferProtocol
         std::future<std::expected<std::weak_ptr<RemoteIo::IRemoteFileSystem>, RemoteIo::RemoteError>>
         createFileSystem() override;
 
+        std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter() const override;
+
       private:
         struct Shared;
 
@@ -150,6 +152,7 @@ namespace FileTransferProtocol
         std::shared_ptr<ServerDialect> dialect_;
         std::shared_ptr<Shared> shared_;
         std::shared_ptr<Engine> engine_;
+        const std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter_ = RemoteIo::TransferRateLimiter::create();
         std::mutex fileSystemsMutex_{};
         std::vector<std::shared_ptr<FtpFileSystem>> fileSystems_{};
     };

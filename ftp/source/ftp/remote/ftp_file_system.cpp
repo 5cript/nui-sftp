@@ -107,7 +107,9 @@ namespace FileTransferProtocol
         , strand_{std::move(strand)}
         , options_{std::move(options)}
         , bufferProvider_{RemoteIo::DefaultBufferProvider::create()}
-    {}
+    {
+        rateLimiter(session_.rateLimiter);
+    }
 
     FtpFileSystem::~FtpFileSystem() = default;
 
