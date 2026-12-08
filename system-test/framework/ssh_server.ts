@@ -17,6 +17,8 @@ const user = "test";
 const password = "test";
 /** The image's start script lets this public key log in. */
 const authorizedKeyVariable = "AUTHORIZED_KEY";
+/** The image's start script makes this the .profile of the user. */
+const loginScriptVariable = "LOGIN_SCRIPT";
 const keyFileName = "id_ed25519";
 const keyType = "ed25519";
 const bannerStart = "SSH-";
@@ -31,6 +33,11 @@ export interface SshServerOptions {
     directory: string;
     /** Tells the servers of a test apart, in messages and file names. */
     name?: string;
+    /**
+     * Shell commands that every login shell of the user runs first, so also the shell of a terminal. A command that
+     * is run over SSH and the file transfer do not run them.
+     */
+    loginScript?: string;
     startupTimeoutMilliseconds?: number;
 }
 
@@ -57,6 +64,7 @@ export class SshServer {
     readonly password: string = password;
     /** A private key without a passphrase that logs in as the user. */
     readonly privateKeyFile: string;
+    private readonly loginScript: string | undefined;
     private readonly startupTimeoutMilliseconds: number;
     private container: Container | null = null;
     /** A stop that arrives while a start is under way ends that start. */
@@ -73,6 +81,7 @@ export class SshServer {
     constructor(options: SshServerOptions) {
         this.name = options.name ?? defaultSshServerName;
         this.privateKeyFile = path.join(options.directory, keyFileName);
+        this.loginScript = options.loginScript;
         this.startupTimeoutMilliseconds = options.startupTimeoutMilliseconds ?? defaultStartupTimeoutMilliseconds;
     }
 
@@ -87,7 +96,10 @@ export class SshServer {
             image,
             imageDirectory,
             port: sshPort,
-            environment: {[authorizedKeyVariable]: this.createKeyPair()},
+            environment: {
+                [authorizedKeyVariable]: this.createKeyPair(),
+                ...(this.loginScript === undefined ? {} : {[loginScriptVariable]: this.loginScript}),
+            },
         });
         if (this.stopRequested) {
             await container.stop();

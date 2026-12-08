@@ -26,6 +26,23 @@ async function runOver(server: SshServer, command: string): Promise<string> {
     return stdout.trim();
 }
 
+/** The lines a login shell on the server prints until it ends, as a terminal would show them: the greeting first. */
+async function loginShellLinesOf(server: SshServer): Promise<string[]> {
+    const {stdout} = await execute("ssh", [
+        ...isolatedClientOptions,
+        ...unattendedOptions,
+        "-o",
+        "LogLevel=ERROR",
+        "-tt",
+        "-i",
+        server.privateKeyFile,
+        "-p",
+        String(server.port),
+        `${server.user}@${server.host}`,
+    ]);
+    return stdout.trim().split(/\r?\n/);
+}
+
 /** The host keys the server shows to a client. */
 async function hostKeysOf(server: SshServer): Promise<string> {
     return (await server.knownHostsLines()).replaceAll(`[${server.host}]:${server.port} `, "").trim();
@@ -48,6 +65,12 @@ new Suite("SSH server").define((suite) => {
     suite.test(StartedSshServer, "the server of a finished test cannot start again", async (fixture) => {
         await fixture.finish();
         await assert.rejects(fixture.server.start(), /stopped for good/);
+    });
+
+    suite.test(Fixture, "a login shell runs the login script of the test, a command does not", async (fixture) => {
+        const server = await fixture.startSshServer({loginScript: "echo from the login script; exit"});
+        assert.equal((await loginShellLinesOf(server)).at(-1), "from the login script");
+        assert.equal(await runOver(server, "whoami"), server.user);
     });
 
     suite.test(Fixture, "two servers run at the same time with host keys of their own", async (fixture) => {
