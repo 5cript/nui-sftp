@@ -47,11 +47,6 @@ if (EMSCRIPTEN)
             target_link_options(nui-file-explorer PRIVATE
                 -sMEMORY64=1
             )
-        else()
-            # No support for WASM64 in webkit
-            target_link_options(nui-file-explorer PRIVATE
-                -sWASM_BIGINT=1
-            )
         endif()
     endif()
 

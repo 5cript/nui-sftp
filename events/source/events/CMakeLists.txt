@@ -9,12 +9,5 @@ if (EMSCRIPTEN)
     if (WIN32)
         target_compile_options(nui-events PRIVATE -sMEMORY64=1)
         target_link_options(nui-events PRIVATE -sMEMORY64=1)
-    else()
-        # No support for WASM64 in webkit
-        target_link_options(
-            nui-events
-            PRIVATE
-                -sWASM_BIGINT=1
-        )
     endif()
 endif()
