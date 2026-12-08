@@ -44,6 +44,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <set>
@@ -60,137 +61,137 @@ namespace
     // clang-format off
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
-    constexpr char apkPreset[] = {
+    constexpr unsigned char apkPreset[] = {
 #embed "../../../../command-store/presets/apk.json"
         ,
         '\0',
     };
-    constexpr char aptPreset[] = {
+    constexpr unsigned char aptPreset[] = {
 #embed "../../../../command-store/presets/apt.json"
         ,
         '\0',
     };
-    constexpr char archivesPreset[] = {
+    constexpr unsigned char archivesPreset[] = {
 #embed "../../../../command-store/presets/archives.json"
         ,
         '\0',
     };
-    constexpr char certificatesPreset[] = {
+    constexpr unsigned char certificatesPreset[] = {
 #embed "../../../../command-store/presets/certificates.json"
         ,
         '\0',
     };
-    constexpr char cronPreset[] = {
+    constexpr unsigned char cronPreset[] = {
 #embed "../../../../command-store/presets/cron.json"
         ,
         '\0',
     };
-    constexpr char databasesPreset[] = {
+    constexpr unsigned char databasesPreset[] = {
 #embed "../../../../command-store/presets/databases.json"
         ,
         '\0',
     };
-    constexpr char disksAndFilesPreset[] = {
+    constexpr unsigned char disksAndFilesPreset[] = {
 #embed "../../../../command-store/presets/disks-and-files.json"
         ,
         '\0',
     };
-    constexpr char dnfPreset[] = {
+    constexpr unsigned char dnfPreset[] = {
 #embed "../../../../command-store/presets/dnf.json"
         ,
         '\0',
     };
-    constexpr char dockerPreset[] = {
+    constexpr unsigned char dockerPreset[] = {
 #embed "../../../../command-store/presets/docker.json"
         ,
         '\0',
     };
-    constexpr char dockerComposePreset[] = {
+    constexpr unsigned char dockerComposePreset[] = {
 #embed "../../../../command-store/presets/docker-compose.json"
         ,
         '\0',
     };
-    constexpr char fileTransferPreset[] = {
+    constexpr unsigned char fileTransferPreset[] = {
 #embed "../../../../command-store/presets/file-transfer.json"
         ,
         '\0',
     };
-    constexpr char firewallPreset[] = {
+    constexpr unsigned char firewallPreset[] = {
 #embed "../../../../command-store/presets/firewall.json"
         ,
         '\0',
     };
-    constexpr char gitPreset[] = {
+    constexpr unsigned char gitPreset[] = {
 #embed "../../../../command-store/presets/git.json"
         ,
         '\0',
     };
-    constexpr char kubernetesPreset[] = {
+    constexpr unsigned char kubernetesPreset[] = {
 #embed "../../../../command-store/presets/kubernetes.json"
         ,
         '\0',
     };
-    constexpr char logsPreset[] = {
+    constexpr unsigned char logsPreset[] = {
 #embed "../../../../command-store/presets/logs.json"
         ,
         '\0',
     };
-    constexpr char networkingPreset[] = {
+    constexpr unsigned char networkingPreset[] = {
 #embed "../../../../command-store/presets/networking.json"
         ,
         '\0',
     };
-    constexpr char nginxPreset[] = {
+    constexpr unsigned char nginxPreset[] = {
 #embed "../../../../command-store/presets/nginx.json"
         ,
         '\0',
     };
-    constexpr char pacmanPreset[] = {
+    constexpr unsigned char pacmanPreset[] = {
 #embed "../../../../command-store/presets/pacman.json"
         ,
         '\0',
     };
-    constexpr char podmanPreset[] = {
+    constexpr unsigned char podmanPreset[] = {
 #embed "../../../../command-store/presets/podman.json"
         ,
         '\0',
     };
-    constexpr char processesPreset[] = {
+    constexpr unsigned char processesPreset[] = {
 #embed "../../../../command-store/presets/processes.json"
         ,
         '\0',
     };
-    constexpr char screenPreset[] = {
+    constexpr unsigned char screenPreset[] = {
 #embed "../../../../command-store/presets/screen.json"
         ,
         '\0',
     };
-    constexpr char systemPreset[] = {
+    constexpr unsigned char systemPreset[] = {
 #embed "../../../../command-store/presets/system.json"
         ,
         '\0',
     };
-    constexpr char sshPreset[] = {
+    constexpr unsigned char sshPreset[] = {
 #embed "../../../../command-store/presets/ssh.json"
         ,
         '\0',
     };
-    constexpr char systemdPreset[] = {
+    constexpr unsigned char systemdPreset[] = {
 #embed "../../../../command-store/presets/systemd.json"
         ,
         '\0',
     };
-    constexpr char tmuxPreset[] = {
+    constexpr unsigned char tmuxPreset[] = {
 #embed "../../../../command-store/presets/tmux.json"
         ,
         '\0',
     };
-    constexpr char usersAndPermissionsPreset[] = {
+    constexpr unsigned char usersAndPermissionsPreset[] = {
 #embed "../../../../command-store/presets/users-and-permissions.json"
         ,
         '\0',
     };
-    constexpr char zypperPreset[] = {
+    constexpr unsigned char zypperPreset[] = {
 #embed "../../../../command-store/presets/zypper.json"
         ,
         '\0',
@@ -198,39 +199,46 @@ namespace
 #pragma clang diagnostic pop
     // clang-format on
 
+    /// #embed yields bytes up to 255, which a signed char array may not hold.
+    template <std::size_t Size>
+    std::string_view asText(unsigned char const (&bytes)[Size])
+    {
+        return {reinterpret_cast<char const*>(bytes), Size - 1};
+    }
+
     /**
      * @brief The shipped presets in the order the cards show them.
      */
     std::vector<Preset> loadPresets()
     {
-        constexpr std::string_view documents[] = {
-            dockerPreset,
-            dockerComposePreset,
-            podmanPreset,
-            kubernetesPreset,
-            sshPreset,
-            tmuxPreset,
-            screenPreset,
-            gitPreset,
-            systemdPreset,
-            cronPreset,
-            logsPreset,
-            processesPreset,
-            systemPreset,
-            networkingPreset,
-            firewallPreset,
-            disksAndFilesPreset,
-            fileTransferPreset,
-            archivesPreset,
-            aptPreset,
-            dnfPreset,
-            pacmanPreset,
-            zypperPreset,
-            apkPreset,
-            usersAndPermissionsPreset,
-            certificatesPreset,
-            nginxPreset,
-            databasesPreset,
+        std::string_view const documents[] = {
+            asText(dockerPreset),
+            asText(dockerComposePreset),
+            asText(podmanPreset),
+            asText(kubernetesPreset),
+            asText(sshPreset),
+            asText(tmuxPreset),
+            asText(screenPreset),
+            asText(gitPreset),
+            asText(systemdPreset),
+            asText(cronPreset),
+            asText(logsPreset),
+            asText(processesPreset),
+            asText(systemPreset),
+            asText(networkingPreset),
+            asText(firewallPreset),
+            asText(disksAndFilesPreset),
+            asText(fileTransferPreset),
+            asText(archivesPreset),
+            asText(aptPreset),
+            asText(dnfPreset),
+            asText(pacmanPreset),
+            asText(zypperPreset),
+            asText(apkPreset),
+            asText(usersAndPermissionsPreset),
+            asText(certificatesPreset),
+            asText(nginxPreset),
+            asText(databasesPreset),
         };
 
         std::vector<Preset> presets{};
