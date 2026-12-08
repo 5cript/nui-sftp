@@ -195,6 +195,11 @@ has no such panel, a local shell for example has no operation queue:
 So far a panel says little more than that it is there, with `session` and its root `element`. They are the places
 for what tests need next.
 
+A session is open before it has everything it asks its server for. `session.terminals()` waits for the channels of
+the terminals, `fileGrid.waitForRemoteListing()` until the remote side of the file explorer shows a listing, the
+first one being that of the home directory. A test that takes the server away waits for both first, or a request of
+the opening session fails and its error dialog decides the test.
+
 Actions are real mouse clicks on the page: a click waits until its element is visible, enabled, not covered and no
 longer moving. State is read from the test attributes. An action or wait that runs into its timeout (5 s, 15 s for a
 connect and for the end of a session) names the dialogs that are open, which usually explains it.

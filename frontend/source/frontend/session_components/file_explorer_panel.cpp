@@ -183,6 +183,7 @@ struct FileExplorerPanel::Implementation
     LanguageChangeListener languageListener{};
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     bool uploadsNeedUnsafeFastMode{false};
+    TEST_ONLY(Nui::Observed<bool> noRemoteListing{false};)
 
     explicit Implementation(Params&& params)
         : stateHolder{params.stateHolder}
@@ -197,6 +198,17 @@ struct FileExplorerPanel::Implementation
         , isInLostConnectionState{params.isInLostConnectionState}
         , fileGrid{buildFileGrid(params, engineOptions)}
     {}
+
+#ifdef NUI_SFTP_TEST_INJECTIONS
+    /**
+     * @brief Whether the remote side shows a listing, never true without a remote side.
+     */
+    Nui::Observed<bool>& remoteHasListing()
+    {
+        auto* const remote = static_cast<RemoteSideModel*>(fileGrid.rightModel());
+        return remote ? remote->hasListing() : noRemoteListing;
+    }
+#endif
 
     /**
      * @brief Shows on the remote side whether its uploads need the unsafe fast mode, in the current language.
@@ -356,6 +368,7 @@ Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
     // working; primary SSH terminals are locked at the engine level).
     return div{
         TEST_ID("file-explorer")
+        TEST_ATTRIBUTE("remote-listed", impl_->remoteHasListing())
         style = "width: 100%; height: 100%; position: relative; display: block",
     }(
         impl_->fileGrid(),

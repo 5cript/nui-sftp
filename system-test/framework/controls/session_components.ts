@@ -7,6 +7,8 @@ const transferLimitId = "transfer-limit";
 const transferLimitButtonId = "transfer-limit-button";
 const transferLimitSwitchId = "transfer-limit-switch";
 const enabledAttribute = "data-test-enabled";
+/** On the file explorer once its remote side shows a listing, the first one arrives a moment after the session opened. */
+const remoteListedAttribute = "data-test-remote-listed";
 
 export class SessionComponent {
     readonly session: Session;
@@ -31,7 +33,12 @@ export class Terminal extends SessionComponent {
 }
 
 /** The file explorer with its local and, for a server, its remote side. */
-export class FileGrid extends SessionComponent {}
+export class FileGrid extends SessionComponent {
+    /** Waits until the remote side shows a listing: its first one, of the home directory, unless a test went on. */
+    waitForRemoteListing(options: WaitOptions = {}): Promise<void> {
+        return this.element.waitForAttribute(remoteListedAttribute, true, options);
+    }
+}
 
 /** The transfer rate limit in the header of the operation queue: its button and the popup it opens. */
 export class TransferLimit {

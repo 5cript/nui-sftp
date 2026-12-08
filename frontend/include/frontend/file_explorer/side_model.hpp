@@ -8,6 +8,7 @@
 #include <frontend/file_explorer/overwrite_decisions.hpp>
 #include <frontend/file_explorer/side_paths.hpp>
 #include <frontend/terminal/file_engine.hpp>
+#include <frontend/test_injections.hpp>
 #include <frontend/session_components/operation_queue.hpp>
 #include <persistence/state_holder.hpp>
 #include <shared_data/opener_capabilities.hpp>
@@ -107,6 +108,15 @@ class SideModel
     {
         return currentPath_;
     }
+#ifdef NUI_SFTP_TEST_INJECTIONS
+    /**
+     * @brief Whether the side shows a listing, false until its first one arrived.
+     */
+    Nui::Observed<bool>& hasListing()
+    {
+        return hasListing_;
+    }
+#endif
     void goBack() override
     {
         if (preNavigatePath_.empty())
@@ -601,6 +611,7 @@ class SideModel
     Nui::Observed<std::filesystem::path> currentPath_{};
     /** @brief The directory the shown items were listed from, currentPath_ runs ahead while a listing loads. */
     std::filesystem::path listedPath_{};
+    TEST_ONLY(Nui::Observed<bool> hasListing_{false};)
     std::filesystem::path preNavigatePath_{};
     std::function<void(bool, bool)> refreshCallback_{nullptr};
     std::function<void(std::vector<std::filesystem::path> const&)> pendingDeleteCallback_{};
