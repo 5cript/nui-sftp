@@ -4,6 +4,8 @@ import type {Application, Relay, Session, SshServer, WaitOptions} from "../frame
 
 const serverSession = "silent server";
 const shell = "laptop";
+/** A page that shows output without end answers late. */
+const busyPageOptions = {timeoutMilliseconds: 15_000};
 /** What the backend logs when a connect to an SSH server fails. */
 const connectFailureLine = "Failed to connect to SSH server";
 const creationFailureHeader = "Session Creation Failed";
@@ -64,9 +66,11 @@ class ApplicationWithServerBehindRelay extends Fixture {
     server!: SshServer;
     relay!: Relay;
     application!: Application;
+    /** What the login shells of the server run first, nothing unless a fixture that derives from this one says so. */
+    protected readonly loginScript: string | undefined = undefined;
 
     override async setup(): Promise<void> {
-        this.server = await this.startSshServer();
+        this.server = await this.startSshServer({loginScript: this.loginScript});
         this.relay = await this.startRelay(this.server);
         const home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
@@ -107,6 +111,11 @@ class ApplicationWithServerBehindRelay extends Fixture {
         await this.relay.waitForConnections(connections + 1);
         return session;
     }
+}
+
+/** The same, but the terminal of a session never falls silent: its shell prints without end. */
+class ApplicationWithPrintingServer extends ApplicationWithServerBehindRelay {
+    protected override readonly loginScript = "yes printing";
 }
 
 new Suite("Connecting session").define((suite) => {
@@ -151,6 +160,15 @@ new Suite("Connecting session").define((suite) => {
 
         await session.element.waitForCount(0);
         await application.page.waitFor(creationFailureShown, "the dialog about the session that failed to open");
+    });
+
+    suite.test(ApplicationWithPrintingServer, "output on its way when the server goes away does no harm", async (fixture) => {
+        const {application} = fixture;
+        const session = await fixture.connectCompletely(busyPageOptions);
+
+        await fixture.loseServer(session, busyPageOptions);
+
+        assert.deepEqual((await application.sessions.list()).map((open) => open.id), [session.id]);
     });
 
     suite.test(ApplicationWithServerBehindRelay, "the failing connect of an ended reconnect does no harm", async (fixture) => {
