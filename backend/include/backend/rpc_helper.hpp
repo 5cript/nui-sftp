@@ -130,13 +130,17 @@ namespace RpcHelper
         callRemoteSafely<nlohmann::json>(hub, name, json);
     }
 
+    /**
+     * @brief Calls one function of the frontend from any thread, any number of times. A call that waits for the
+     *        JavaScript thread owns what it sends, it may run after this object is gone.
+     */
     class RpcInCorrectThread
     {
       public:
         RpcInCorrectThread(Nui::Window& wnd, Nui::RpcHub& hub, std::string const& responseId)
             : wnd_{&wnd}
             , hub_{&hub}
-            , responseId_{responseId}
+            , responseId_{std::make_shared<const std::string>(responseId)}
         {}
         RpcInCorrectThread(RpcInCorrectThread&&) = default;
         RpcInCorrectThread& operator=(RpcInCorrectThread&&) = default;
@@ -147,9 +151,9 @@ namespace RpcHelper
         void operator()(nlohmann::json&& json) const
         {
             wnd_->runInJavascriptThread(
-                [this, json = std::move(json)]()
+                [hub = hub_, responseId = responseId_, json = std::move(json)]()
                 {
-                    callRemoteSafely(*hub_, responseId_, json);
+                    callRemoteSafely(*hub, *responseId, json);
                 }
             );
         }
@@ -157,7 +161,7 @@ namespace RpcHelper
       protected:
         Nui::Window* wnd_;
         Nui::RpcHub* hub_;
-        std::string responseId_;
+        std::shared_ptr<const std::string> responseId_;
     };
 
     class RpcOnce
