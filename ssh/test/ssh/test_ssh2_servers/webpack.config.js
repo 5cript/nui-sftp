@@ -19,6 +19,7 @@ export default {
     output: {
         filename: '[name].mjs',
         path: path.resolve(__dirname, 'dist'),
+        module: true,
         devtoolModuleFilenameTemplate: '[absolute-resource-path]'
     },
     experiments: {
