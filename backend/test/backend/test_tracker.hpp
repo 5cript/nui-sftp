@@ -1559,8 +1559,8 @@ namespace Test
         EXPECT_EQ(view_->conflictRemovals, std::vector<std::size_t>{2u}) << "one message for all answered conflicts";
         const auto uploads = remote_->sourcesOf("upload");
         ASSERT_EQ(uploads.size(), uploadsBefore + 2u);
-        EXPECT_EQ(uploads[uploadsBefore], main_.string());
-        EXPECT_EQ(uploads[uploadsBefore + 1u], util_.string());
+        EXPECT_EQ(uploads[uploadsBefore], local(main_).toUtf8());
+        EXPECT_EQ(uploads[uploadsBefore + 1u], local(util_).toUtf8());
         EXPECT_FALSE(lastUploadTo("/srv/project/src/main.cpp")->upload.expectedDestination.has_value());
         EXPECT_FALSE(lastUploadTo("/srv/project/src/util.cpp")->upload.expectedDestination.has_value());
         completeUploads();
@@ -4695,8 +4695,8 @@ namespace Test
             }
         ));
         const auto uploads = remote_->sourcesOf("upload");
-        EXPECT_EQ(uploads[uploadsBefore], main_.string());
-        EXPECT_EQ(uploads[uploadsBefore + 1u], util_.string());
+        EXPECT_EQ(uploads[uploadsBefore], local(main_).toUtf8());
+        EXPECT_EQ(uploads[uploadsBefore + 1u], local(util_).toUtf8());
         completeUploads();
         EXPECT_EQ(remote_->server.at("/srv/project/src/main.cpp"), stateOf(main_));
         ASSERT_EQ(view_->conflicts.size(), 1u);
