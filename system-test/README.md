@@ -242,6 +242,10 @@ const server = await fixture.startSshServer();
 // await server.knownHostsLines()          also knownHostsLines(relay) for the address of a relay
 ```
 
+`startSshServer({loginScript: "yes printing"})` gives the user shell commands that each of its login shells runs
+first, so the terminal of a session shows their output. A command that is run over SSH and the file transfer do not
+run them.
+
 Each call starts a new container from the image in `containers/openssh` (Alpine with OpenSSH and its sftp-server),
 which takes about 0.8 s. The container makes its host key at its start and publishes its port on a free port of
 `127.0.0.1`. The server accepts the password and a key pair that is made for the test in its directory. A stopped
