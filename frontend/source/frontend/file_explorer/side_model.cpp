@@ -339,4 +339,11 @@ void SideModel::onDirectoryListing(
         refreshCallback_(true, reapplySelectionOnce_);
         reapplySelectionOnce_ = false;
     }
+#ifdef NUI_SFTP_TEST_INJECTIONS
+    if (!hasListing_.value())
+    {
+        hasListing_ = true;
+        Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+#endif
 }
