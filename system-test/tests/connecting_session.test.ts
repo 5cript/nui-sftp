@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {Fixture, shellSession, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
-import type {Application, Relay, Session, SshServer} from "../framework/index.ts";
+import type {Application, Relay, Session, SshServer, WaitOptions} from "../framework/index.ts";
 
 const serverSession = "silent server";
 const shell = "laptop";
@@ -78,13 +78,31 @@ class ApplicationWithServerBehindRelay extends Fixture {
         await this.application.sessionConfigurations.select(serverSession);
     }
 
-    /** An open session that lost its server and reconnects: the connect of the reconnect waits at the relay. */
-    async beginReconnect(): Promise<Session> {
+    /**
+     * An open session that has all it asks the server for while it opens: its terminal has its channel and its file
+     * explorer the first listing. A server that goes away after that fails no request of the session's own.
+     */
+    async connectCompletely(options: WaitOptions = {}): Promise<Session> {
         const session = await this.application.connect();
-        const connections = this.relay.connectionCount;
+        await session.terminals(options);
+        const fileGrid = await session.fileGrid();
+        assert.ok(fileGrid, "the session has a file explorer");
+        await fileGrid.waitForRemoteListing(options);
+        return session;
+    }
+
+    /** Takes the server away from the session and resolves once the session noticed. */
+    async loseServer(session: Session, options: WaitOptions = {}): Promise<void> {
         this.relay.hold();
         this.relay.drop();
-        await session.waitForConnectionLoss();
+        await session.waitForConnectionLoss(options);
+    }
+
+    /** An open session that lost its server and reconnects: the connect of the reconnect waits at the relay. */
+    async beginReconnect(): Promise<Session> {
+        const session = await this.connectCompletely();
+        const connections = this.relay.connectionCount;
+        await this.loseServer(session);
         await session.reconnect();
         await this.relay.waitForConnections(connections + 1);
         return session;
