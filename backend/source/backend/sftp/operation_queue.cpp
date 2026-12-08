@@ -469,6 +469,7 @@ OperationQueue::OperationQueue(
     , parallelism_{parallelism}
     , bulkConcurrency_{sftpOpts_.bulkConcurrency.value_or(Persistence::defaultBulkConcurrency)}
     , keptTransfers_{std::move(keptTransfers)}
+    , turnTimer_{*strand}
 {
     limitParallelism(std::nullopt);
 }
@@ -1230,7 +1231,16 @@ bool OperationQueue::workQueue(QueuedOperations& queue)
         auto* operation = queue[item.index].second.get();
         operation->setParallelBudget(item.slots);
         if (!operation->hasWake())
+        {
             operation->setWake(wake_);
+            operation->setWakeAt(
+                [weak = weak_from_this()](std::chrono::steady_clock::time_point time)
+                {
+                    if (const auto self = weak.lock(); self)
+                        self->wakeAt(time);
+                }
+            );
+        }
         if (operation->usesStrand() && !strand)
         {
             strand = operation->strand();
@@ -1558,6 +1568,32 @@ void OperationQueue::wake() const
         wake_();
 }
 
+void OperationQueue::wakeAt(std::chrono::steady_clock::time_point time)
+{
+    boost::asio::post(
+        *strand_,
+        [weak = weak_from_this(), time]()
+        {
+            const auto self = weak.lock();
+            if (!self || (self->turnTimerExpiry_ && *self->turnTimerExpiry_ <= time))
+                return;
+            self->turnTimerExpiry_ = time;
+            // Setting the time ends the wait for a later one.
+            self->turnTimer_.expires_at(time);
+            self->turnTimer_.async_wait(
+                [weak](boost::system::error_code const& error)
+                {
+                    const auto self = weak.lock();
+                    if (!self || error)
+                        return;
+                    self->turnTimerExpiry_.reset();
+                    self->wake();
+                }
+            );
+        }
+    );
+}
+
 bool OperationQueue::paused() const
 {
     return paused_;
@@ -1566,6 +1602,66 @@ bool OperationQueue::paused() const
 bool OperationQueue::unsafeFast() const
 {
     return unsafeFast_->load();
+}
+
+namespace
+{
+    /**
+     * @brief Whether @p rate in KiB/s is no limit or a limit the queue takes.
+     */
+    bool isTransferRate(int rate)
+    {
+        return rate == 0 ||
+            (rate >= SharedData::minimumTransferRateLimit && rate <= SharedData::maximumTransferRateLimit);
+    }
+
+    /**
+     * @brief What the limiter gets for @p limits: bytes per second, nothing held back while they are off.
+     */
+    RemoteIo::TransferRateLimits limiterLimitsOf(SharedData::TransferRateLimits const& limits)
+    {
+        constexpr std::uint64_t bytesPerKibibyte = 1024u;
+        if (!limits.enabled)
+            return {};
+        return RemoteIo::TransferRateLimits{
+            .downloadBytesPerSecond = static_cast<std::uint64_t>(limits.downloadKibibytesPerSecond) * bytesPerKibibyte,
+            .uploadBytesPerSecond = static_cast<std::uint64_t>(limits.uploadKibibytesPerSecond) * bytesPerKibibyte,
+        };
+    }
+}
+
+void OperationQueue::rateLimiter(std::shared_ptr<RemoteIo::TransferRateLimiter> limiter)
+{
+    rateLimiter_ = std::move(limiter);
+}
+
+SharedData::TransferRateLimits const& OperationQueue::transferRateLimits() const
+{
+    return transferRateLimits_;
+}
+
+std::expected<void, std::string> OperationQueue::transferRateLimits(SharedData::TransferRateLimits const& limits)
+{
+    if (!isTransferRate(limits.downloadKibibytesPerSecond) || !isTransferRate(limits.uploadKibibytesPerSecond))
+    {
+        return std::unexpected(fmt::format(
+            "A transfer rate limit is 0 or {} to {} KiB/s",
+            SharedData::minimumTransferRateLimit,
+            SharedData::maximumTransferRateLimit
+        ));
+    }
+    transferRateLimits_ = limits;
+    rateLimiter_->set(limiterLimitsOf(limits), std::chrono::steady_clock::now());
+    // An operation that waits for its turn asks again.
+    wake();
+    Log::info(
+        "OperationQueue: transfer rate limit {} for '{}', download {} KiB/s, upload {} KiB/s.",
+        limits.enabled ? "on" : "off",
+        sessionId_.value(),
+        limits.downloadKibibytesPerSecond,
+        limits.uploadKibibytesPerSecond
+    );
+    return {};
 }
 
 void OperationQueue::unsafeFast(bool enabled)
@@ -3093,6 +3189,29 @@ void OperationQueue::registerRpc()
                 if (!self)
                     return reply(SharedData::error("OperationQueue no longer exists"));
                 self->unsafeFast(enabled);
+                return reply(SharedData::success());
+            }
+        );
+
+    on(rpcName("setTransferRateLimits"))
+        .perform(
+            [weak = weak_from_this()](
+                RpcHelper::RpcOnce&& reply,
+                bool enabled,
+                int downloadKibibytesPerSecond,
+                int uploadKibibytesPerSecond
+            )
+            {
+                auto self = weak.lock();
+                if (!self)
+                    return reply(SharedData::error("OperationQueue no longer exists"));
+                const auto taken = self->transferRateLimits({
+                    .enabled = enabled,
+                    .downloadKibibytesPerSecond = downloadKibibytesPerSecond,
+                    .uploadKibibytesPerSecond = uploadKibibytesPerSecond,
+                });
+                if (!taken)
+                    return reply(SharedData::error(taken.error()));
                 return reply(SharedData::success());
             }
         );

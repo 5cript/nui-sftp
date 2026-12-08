@@ -10,6 +10,7 @@
 #include <log/toast.hpp>
 #include <persistence/state/state.hpp>
 #include <remote_io/remote_file_system.hpp>
+#include <remote_io/transfer_rate_limiter.hpp>
 #include <nui/rpc.hpp>
 #include <ids/ids.hpp>
 #include <backend/rpc_helper.hpp>
@@ -22,6 +23,7 @@
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
 #include <shared_data/file_operations/transfer_progress.hpp>
+#include <shared_data/transfer_rate_limits.hpp>
 #include <paths/remote_path.hpp>
 #include <shared_data/directory_entry.hpp>
 #include <shared_data/sync/diff.hpp>
@@ -30,6 +32,7 @@
 #include <shared_data/sync/scan_node.hpp>
 #include <shared_data/sync/sync_execution.hpp>
 
+#include <chrono>
 #include <deque>
 #include <expected>
 #include <filesystem>
@@ -178,6 +181,12 @@ class OperationQueue
      *        was added, cancelled, moved, paused or resumed, or a transfer progressed or ended.
      */
     void setWake(std::function<void()> wake);
+
+    /**
+     * @brief Wakes the queue at @p time, for an operation that waits for its turn at the transfer rate limit. An
+     *        earlier time that is asked for already stays. Callable from any thread.
+     */
+    void wakeAt(std::chrono::steady_clock::time_point time);
 
     std::expected<void, Operation::Error> addDownloadOperation(
         std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
@@ -435,6 +444,23 @@ class OperationQueue
      */
     bool unsafeFast() const;
     void unsafeFast(bool enabled);
+
+    /**
+     * @brief Takes the transfer rate limiter of the session's connection, which transferRateLimits() sets. Before
+     *        registerRpc().
+     */
+    void rateLimiter(std::shared_ptr<RemoteIo::TransferRateLimiter> limiter);
+
+    /**
+     * @brief The transfer rate limit of the session as it was set last, off for every new queue.
+     */
+    SharedData::TransferRateLimits const& transferRateLimits() const;
+
+    /**
+     * @brief Sets the transfer rate limit, running transfers follow at once. Refuses a rate that is neither 0 nor
+     *        within the lowest and the highest limit, with the reason. On the strand.
+     */
+    std::expected<void, std::string> transferRateLimits(SharedData::TransferRateLimits const& limits);
 
     /**
      * @brief Test hook: @p observer sees every completion right before it is sent to the frontend. The application
@@ -732,6 +758,9 @@ class OperationQueue
     std::atomic_bool paused_{true};
     /** @brief Shared with the transfers, which read it on the processing thread when they open a file. */
     std::shared_ptr<std::atomic_bool> unsafeFast_{std::make_shared<std::atomic_bool>(false)};
+    /** @brief The connection's. One of its own until rateLimiter() hands it over, which nothing transfers by. */
+    std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter_{RemoteIo::TransferRateLimiter::create()};
+    SharedData::TransferRateLimits transferRateLimits_{};
     std::function<void(OperationCompleted const&)> completionObserver_{};
     std::unordered_map<Ids::OperationId, std::function<void(OperationCompleted const&)>, Ids::IdHash>
         completionCallbacks_{};
@@ -761,6 +790,10 @@ class OperationQueue
 
     /** @brief Shared with the queues of the other sessions, see KeptTransferRegistry. */
     std::shared_ptr<KeptTransferRegistry> keptTransfers_;
+    /** @brief Wakes the queue for an operation that waits for its turn at the transfer rate limit. On the strand. */
+    boost::asio::steady_timer turnTimer_;
+    /** @brief When turnTimer_ wakes the queue, nothing while it is not set. */
+    std::optional<std::chrono::steady_clock::time_point> turnTimerExpiry_{};
 
     /** @brief The canonical home directory of the server, asked once for the delete guards. */
     std::optional<Paths::RemotePath> remoteHome_{};

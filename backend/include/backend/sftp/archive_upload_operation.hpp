@@ -171,7 +171,18 @@ class ArchiveUploadOperation : public Operation
         Paths::RelativePath const& archivePrefix
     );
     std::expected<void, Error> openNextEntryInStrand();
-    std::expected<bool, Error> readChunkInStrand();
+
+    /**
+     * @brief Reads at most @p bytes of the entry, what the transfer rate limit permits of nextChunkBytes(). Ends
+     *        an entry nothing is left of.
+     */
+    std::expected<bool, Error> readChunkInStrand(std::size_t bytes);
+
+    /**
+     * @brief How much content of the entry the next readChunkInStrand moves at most. The headers and the padding
+     *        of the archive do not count.
+     */
+    std::size_t nextChunkBytes() const;
     std::expected<void, Error> finaliseEntryInStrand();
     std::expected<void, Error> finaliseArchiveInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
     bool isPayloadEntry(ResolvedEntry const& entry) const noexcept;

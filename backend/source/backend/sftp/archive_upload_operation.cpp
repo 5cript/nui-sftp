@@ -253,7 +253,11 @@ std::expected<Operation::WorkStatus, Operation::Error> ArchiveUploadOperation::w
             }
             else
             {
-                const auto chunkResult = readChunkInStrand();
+                const auto permitted =
+                    permittedContent(fileSystem_, RemoteIo::TransferDirection::Upload, nextChunkBytes());
+                if (!permitted)
+                    return WorkStatus::Waiting;
+                const auto chunkResult = readChunkInStrand(*permitted);
                 if (!chunkResult.has_value())
                     return enterErrorState<WorkStatus>(chunkResult.error());
                 return WorkStatus::MoreWork;
@@ -549,7 +553,15 @@ std::expected<void, Operation::Error> ArchiveUploadOperation::openNextEntryInStr
     return {};
 }
 
-std::expected<bool, Operation::Error> ArchiveUploadOperation::readChunkInStrand()
+std::size_t ArchiveUploadOperation::nextChunkBytes() const
+{
+    if (currentEntryIndex_ >= resolvedEntries_.size())
+        return 0u;
+    const std::uint64_t remaining = resolvedEntries_[currentEntryIndex_].header.size - currentEntryBytesRead_;
+    return static_cast<std::size_t>(std::min<std::uint64_t>(buffer_.size(), remaining));
+}
+
+std::expected<bool, Operation::Error> ArchiveUploadOperation::readChunkInStrand(std::size_t bytes)
 {
     auto const& resolved = resolvedEntries_[currentEntryIndex_];
     const std::uint64_t remaining = resolved.header.size - currentEntryBytesRead_;
@@ -561,10 +573,7 @@ std::expected<bool, Operation::Error> ArchiveUploadOperation::readChunkInStrand(
         return true;
     }
 
-    const std::size_t requestBytes = static_cast<std::size_t>(
-        std::min<std::uint64_t>(buffer_.size(), remaining)
-    );
-    currentLocalFile_.read(buffer_.data(), static_cast<std::streamsize>(requestBytes));
+    currentLocalFile_.read(buffer_.data(), static_cast<std::streamsize>(bytes));
     const auto bytesRead = static_cast<std::size_t>(currentLocalFile_.gcount());
     if (bytesRead == 0u)
     {
@@ -594,6 +603,7 @@ std::expected<bool, Operation::Error> ArchiveUploadOperation::readChunkInStrand(
         return std::unexpected(archiveErrorToOperationError(writeResult.error()));
     }
 
+    contentMoved(bytesRead);
     currentEntryBytesRead_ += bytesRead;
     totalBytesTransferred_ += bytesRead;
     throughputMeter_->addBytesTransferred(static_cast<RemoteIo::AsyncTransferContext::SignedSizeType>(bytesRead));

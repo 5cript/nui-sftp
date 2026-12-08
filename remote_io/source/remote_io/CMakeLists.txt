@@ -13,6 +13,7 @@ function(add_remote_io_library name)
             ${REMOTE_IO_SOURCE_DIRECTORY}/async/socket_wait.cpp
             ${REMOTE_IO_SOURCE_DIRECTORY}/async/transfer_context.cpp
             ${REMOTE_IO_SOURCE_DIRECTORY}/remote_file_system_helpers.cpp
+            ${REMOTE_IO_SOURCE_DIRECTORY}/transfer_rate_limiter.cpp
     )
 
     target_include_directories(

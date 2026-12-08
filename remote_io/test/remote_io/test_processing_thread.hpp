@@ -1361,6 +1361,68 @@ namespace RemoteIo::Test
         processingThread.stop();
     }
 
+    TEST_F(ProcessingThreadTest, AnIdleTaskIsWokenAtTheTimeItAskedFor)
+    {
+        constexpr auto pause = 40ms;
+        std::atomic_int turns = 0;
+        std::atomic_int timesDue = 0;
+        std::chrono::steady_clock::time_point due{};
+        ProcessingThread processingThread;
+        processingThread.pushPermanentTask(
+            [&](auto)
+            {
+                ++turns;
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= due)
+                {
+                    ++timesDue;
+                    due = now + pause;
+                }
+                processingThread.wakeAt(due);
+                return TaskStatus::Idle;
+            }
+        );
+        processingThread.start(1ms);
+
+        // Nobody calls wake: every further turn comes from the time the task asked for.
+        ASSERT_TRUE(waitUntil(
+            [&timesDue]
+            {
+                return timesDue.load() >= 4;
+            }
+        ));
+        processingThread.stop();
+
+        // The thread slept until then, a spinning one takes thousands of turns.
+        EXPECT_LT(turns.load(), 100);
+    }
+
+    TEST_F(ProcessingThreadTest, ATimeAskedForHoldsForOneWaitAlone)
+    {
+        std::atomic_int turns = 0;
+        ProcessingThread processingThread;
+        processingThread.pushPermanentTask(
+            [&](auto)
+            {
+                if (++turns == 1)
+                    processingThread.wakeAt(std::chrono::steady_clock::now() + 20ms);
+                return TaskStatus::Idle;
+            }
+        );
+        processingThread.start(1ms);
+        ASSERT_TRUE(waitUntil(
+            [&turns]
+            {
+                return turns.load() >= 2;
+            }
+        ));
+
+        const auto asleep = turns.load();
+        std::this_thread::sleep_for(150ms);
+        EXPECT_EQ(turns.load(), asleep);
+        processingThread.stop();
+    }
+
     TEST_F(ProcessingThreadTest, ThreadWithoutTasksDoesNotCycle)
     {
         std::atomic_int turns = 0;

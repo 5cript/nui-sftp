@@ -13,6 +13,7 @@
 #include <frontend/session_components/operation_queue/displayed_delete_operation.hpp>
 #include <frontend/session_components/operation_queue/displayed_rename_operation.hpp>
 #include <frontend/session_components/operation_queue/displayed_operation.hpp>
+#include <frontend/session_components/operation_queue/transfer_limit_control.hpp>
 
 #include <log/log.hpp>
 #include <utility/language.hpp>
@@ -35,9 +36,9 @@
 #include <script-nui-components/switch.hpp>
 #include <script-nui-components/pagination.hpp>
 #include <script-nui-components/popup_menu.hpp>
+#include <script-nui-components/split_button.hpp>
 
 #include <ui5-sap-icons/icons/synchronize.hpp>
-#include <ui5-sap-icons/icons/slim-arrow-down.hpp>
 
 #include <emscripten/val.h>
 
@@ -119,6 +120,7 @@ struct OperationQueue::Implementation
     int liveQueuePageSize{200};
 
     Nui::TimerHandle autoCleanTimer;
+    TransferLimitControl transferLimit;
     std::unordered_map<std::string, std::function<void(bool)>> completionCallbacks;
     std::unordered_map<std::string, OperationQueue::FailedEntriesCallback> failedEntriesCallbacks;
     std::unordered_map<std::string, std::function<void(double)>> transferProgressCallbacks;
@@ -375,7 +377,8 @@ struct OperationQueue::Implementation
         std::optional<std::string> persistenceSessionName,
         ConfirmDialog* confirmDialog,
         LocalSideModel* localModel,
-        RemoteSideModel* remoteModel
+        RemoteSideModel* remoteModel,
+        std::function<void(TransferLimit::Limits const&)> onTransferLimitChange
     )
         : stateHolder{stateHolder}
         , events{events}
@@ -388,6 +391,10 @@ struct OperationQueue::Implementation
         , onUpdate{}
         , operations{}
         , autoCleanTimer{}
+        , transferLimit{{
+              .id = fmt::format("{}", static_cast<void const*>(this)),
+              .onChange = std::move(onTransferLimitChange),
+          }}
     {}
 };
 
@@ -407,7 +414,10 @@ OperationQueue::OperationQueue(
               std::move(persistenceSessionName),
               confirmDialog,
               localModel,
-              remoteModel
+              remoteModel,
+              [this](TransferLimit::Limits const& limits) {
+                  changeTransferLimit(limits);
+              }
           ),
       }
 {
@@ -415,6 +425,11 @@ OperationQueue::OperationQueue(
     impl_->paused = impl_->startsPaused;
     *impl_->autoClean = queueOptions.autoRemoveCompletedOperations.value_or(false);
     impl_->liveQueuePageSize = std::clamp(queueOptions.liveQueuePageSize.value_or(200), 1, 1000);
+    impl_->transferLimit.limits({
+        .enabled = queueOptions.transferLimitEnabled.value_or(false),
+        .download = TransferLimit::storedRate(queueOptions.downloadLimitKibibytesPerSecond),
+        .upload = TransferLimit::storedRate(queueOptions.uploadLimitKibibytesPerSecond),
+    });
 
     Nui::setInterval(
         1000,
@@ -768,6 +783,9 @@ void OperationQueue::activate(std::shared_ptr<FileEngine> fileEngine, Ids::Sessi
             }
         )
     );
+
+    // The connect request carries no queue options, so the limit of the server reaches the backend here.
+    sendTransferLimit(impl_->transferLimit.limits());
 }
 
 void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
@@ -2314,41 +2332,82 @@ void OperationQueue::changeAutoClean(bool doClean)
         );
         impl_->recomputePageCount();
     }
+    saveQueueOptions(
+        [autoRemove = impl_->autoClean->value(), pageSize = impl_->liveQueuePageSize](Persistence::QueueOptions& options)
+        {
+            options.autoRemoveCompletedOperations = autoRemove;
+            options.liveQueuePageSize = pageSize;
+        }
+    );
+}
+
+void OperationQueue::sendTransferLimit(TransferLimit::Limits const& limits)
+{
+    if (impl_->sessionId.value().empty())
+        return;
+    Nui::RpcClient::callWithBackChannel(
+        fmt::format("OperationQueue::{}::setTransferRateLimits", impl_->sessionId.value()),
+        lifetime_.guarded(
+            [](SharedData::ErrorOrSuccess<> const& result)
+            {
+                if (!result)
+                    Log::error("Failed to set the transfer rate limit: {}", result.error.value());
+            }
+        ),
+        limits.enabled,
+        limits.download,
+        limits.upload
+    );
+}
+
+void OperationQueue::changeTransferLimit(TransferLimit::Limits const& limits)
+{
+    sendTransferLimit(limits);
+    saveQueueOptions([limits](Persistence::QueueOptions& options) {
+        options.transferLimitEnabled = limits.enabled;
+        options.downloadLimitKibibytesPerSecond = limits.download;
+        options.uploadLimitKibibytesPerSecond = limits.upload;
+    });
+}
+
+void OperationQueue::saveQueueOptions(std::function<void(Persistence::QueueOptions&)> change)
+{
     if (!impl_->persistenceSessionName)
         return;
+    // Not bound to the queue: a session that ends right after the change still saves it. The state holder and the
+    // dialog are those of the main page.
     loadState(
         *impl_->stateHolder,
         impl_->confirmDialog,
-        lifetime_.guarded(
-            [this, name = *impl_->persistenceSessionName](bool success, Persistence::State const&)
-            {
-                if (!success)
-                    return;
+        [stateHolder = impl_->stateHolder,
+         confirmDialog = impl_->confirmDialog,
+         name = *impl_->persistenceSessionName,
+         change = std::move(change)](bool success, Persistence::State const&)
+        {
+            if (!success)
+                return;
 
-                auto iter = impl_->stateHolder->stateCache().sessions.find(name);
-                if (iter == impl_->stateHolder->stateCache().sessions.end())
-                    return;
-                iter->second.queueOptions->autoRemoveCompletedOperations = impl_->autoClean->value();
-                iter->second.queueOptions->liveQueuePageSize = impl_->liveQueuePageSize;
-                impl_->stateHolder->save(lifetime_.guarded(
-                    [this](std::optional<std::string> const& error)
+            auto iter = stateHolder->stateCache().sessions.find(name);
+            if (iter == stateHolder->stateCache().sessions.end())
+                return;
+            change(*iter->second.queueOptions);
+            stateHolder->save(
+                [confirmDialog](std::optional<std::string> const& error)
+                {
+                    if (error)
                     {
-                        if (error)
-                        {
-                            impl_->confirmDialog->open({
-                                .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                                .headerText = language->get("persistence", "errorSavingState"),
-                                .text = fmt::format(
-                                    fmt::runtime(language->get("persistence", "saveFailed")),
-                                    language->translate(*error)
-                                ),
-                                .buttons = ConfirmDialog::Button::Ok,
-                            });
-                        }
+                        confirmDialog->open({
+                            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+                            .headerText = language->get("persistence", "errorSavingState"),
+                            .text = fmt::format(
+                                fmt::runtime(language->get("persistence", "saveFailed")), language->translate(*error)
+                            ),
+                            .buttons = ConfirmDialog::Button::Ok,
+                        });
                     }
-                ));
-            }
-        )
+                }
+            );
+        }
     );
 }
 
@@ -2535,6 +2594,8 @@ Nui::ElementRenderer OperationQueue::operator()()
         );
     };
 
+    const auto cancelAllMenuAnchorId = fmt::format("opq-cancel-all-more-{}", static_cast<void const*>(this));
+
     // clang-format off
     return div{
         TEST_ID("operation-queue")
@@ -2599,49 +2660,29 @@ Nui::ElementRenderer OperationQueue::operator()()
                     }
                 },
             }),
-            // A wrapper, not a fragment: a fragment renders anew at the end of the header.
-            div{
-                class_ = "opq-cancel-all-host"
-            }(
-                observe(impl_->offersToKeepPartialFiles),
-                [this]() -> Nui::ElementRenderer {
-                    namespace Snc = ScriptNuiComponents;
-                    auto cancelAllButton = Snc::button({
-                        .text = language->getObserved("operationQueue", "cancelAll"),
-                        .attributes = {
-                            onClick = [this](){
-                                askBackendToCancelAll();
-                            },
-                            style = "align-self: stretch"
-                        },
+            Snc::splitButton({
+                .text = language->getObserved("operationQueue", "cancelAll"),
+                .dropdownAttributes = {
+                    id = cancelAllMenuAnchorId,
+                },
+                .onClick = [this](Nui::WebApi::MouseEvent const&) {
+                    askBackendToCancelAll();
+                },
+                .onDropdownClick = [this, cancelAllMenuAnchorId](Nui::WebApi::MouseEvent const& event) {
+                    // The outside click listener of the menu opened before would close this one at once.
+                    event.val().call<void>("stopPropagation");
+                    openCancelMenu(cancelAllMenuAnchorId, true, [this](bool keepPartialFiles) {
+                        askBackendToCancelAll(
+                            keepPartialFiles ? CancelAll::Variant::KeepingPartialFiles
+                                             : CancelAll::Variant::DeletingPartialFiles
+                        );
                     });
-                    if (!impl_->offersToKeepPartialFiles.value())
-                        return cancelAllButton;
-                    const auto anchorId = fmt::format("opq-cancel-all-more-{}", static_cast<void const*>(this));
-                    return div{
-                        class_ = "opq-cancel-all-split"
-                    }(
-                        std::move(cancelAllButton),
-                        button{
-                            class_ = "opq-cancel-all-more",
-                            id = anchorId,
-                            Nui::Attributes::title = language->get("operationQueue", "moreCancelOptions"),
-                            "aria-label"_attr = language->get("operationQueue", "moreCancelOptions"),
-                            onClick = [this, anchorId](Nui::val event){
-                                // The outside click listener of the menu opened before would close this one at once.
-                                event.call<void>("stopPropagation");
-                                openCancelMenu(anchorId, true, [this](bool keepPartialFiles) {
-                                    askBackendToCancelAll(
-                                        keepPartialFiles ? CancelAll::Variant::KeepingPartialFiles
-                                                         : CancelAll::Variant::DeletingPartialFiles
-                                    );
-                                });
-                            }
-                        }(Ui5Icons::slim_arrow_down())
-                    );
-                }
-            ),
+                },
+                .dropdownTitle = language->get("operationQueue", "moreCancelOptions"),
+                .dropdown = impl_->offersToKeepPartialFiles,
+            }),
             impl_->cancelMenu(),
+            impl_->transferLimit(),
             // Conditional render: avoid creating the button in the DOM until
             // a minimize actually happens.  If we instead toggled visibility
             // via `style=display:none`, the button's shine-color `style` and

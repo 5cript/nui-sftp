@@ -183,6 +183,13 @@ namespace RemoteIo
         void wake();
 
         /**
+         * @brief Asks for a cycle at @p time, for a permanent task that returns Idle until then. Called by the task
+         *        on the processing thread. It holds for the wait after the current cycle alone, so a task that
+         *        still waits asks again in every cycle.
+         */
+        void wakeAt(std::chrono::steady_clock::time_point time);
+
+        /**
          * @brief Sets the socket the thread waits on while a permanent task awaits input.
          *
          * @param watched Called on the processing thread before every such wait, so it may ask libssh for the
@@ -449,6 +456,8 @@ namespace RemoteIo
         std::atomic_bool processingPermanents_{false};
         // Written by the processing thread at the start of each cycle, read by tasks on it.
         std::chrono::steady_clock::time_point cycleStart_{};
+        /** @brief The earliest time a task of the current cycle asked to be woken at. The processing thread's. */
+        std::chrono::steady_clock::time_point cycleWakeAt_{std::chrono::steady_clock::time_point::max()};
         // Permanent tasks start at a different position each cycle so tasks late in the map
         // are not starved when earlier ones exhaust the cycle.
         std::size_t permanentRotation_{0};

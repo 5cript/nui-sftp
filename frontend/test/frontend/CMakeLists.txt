@@ -12,6 +12,7 @@ target_include_directories(
     PRIVATE
         "${CMAKE_SOURCE_DIR}/frontend/include"
         "${CMAKE_SOURCE_DIR}/nui-file-explorer/include"
+        "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/script-nui-components/include"
 )
 
 target_link_libraries(

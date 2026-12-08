@@ -501,6 +501,182 @@ namespace FileTransferProtocol::Test
         EXPECT_TRUE(closed) << "the cleanup task did not run on the closing thread";
     }
 
+    TEST_P(SupplyRingTests, ALimitedRingTakesAsLongAsItsContentAtTheRate)
+    {
+        const auto engine = makeEngine();
+        const auto limited = LimitedRing::with({.uploadBytesPerSecond = 32u * 1024u}, 1024u);
+        const auto ring = SupplyRing::create(engine, connectionStrand_, limited.options);
+        const auto file = std::make_shared<FakeFile>();
+        file->size = 64u * 1024u;
+        file->piece = 700u;
+        const auto written = std::make_shared<Written>();
+        auto ran = asio::co_spawn(
+            connectionStrand_, ring->run(sourceOf(file, gate_), sinkInto(written, connectionStrand_)), asio::use_future
+        );
+        const auto outcome = valueOf(ran);
+        const auto took = std::chrono::steady_clock::now() - limited.since;
+        ASSERT_TRUE(outcome) << outcome.error().toString();
+        flushTasks();
+
+        ASSERT_NO_FATAL_FAILURE(expectPattern(written->bytes, file->size));
+        // 64 turns of one slot of 1 KiB at 32 KiB/s, the last one is not waited out.
+        EXPECT_GE(took, std::chrono::microseconds{1'968'750});
+    }
+
+    TEST_P(SupplyRingTests, ASlotIsWrittenInThePiecesItsTurnsPermit)
+    {
+        const auto engine = makeEngine();
+        const auto limited = LimitedRing::with({.uploadBytesPerSecond = 32u * 1024u}, 16u * 1024u);
+        const auto ring = SupplyRing::create(engine, connectionStrand_, limited.options);
+        const auto file = std::make_shared<FakeFile>();
+        file->size = 16u * 1024u;
+        file->piece = 700u;
+        const auto written = std::make_shared<Written>();
+        auto ran = asio::co_spawn(
+            connectionStrand_, ring->run(sourceOf(file, gate_), sinkInto(written, connectionStrand_)), asio::use_future
+        );
+        const auto outcome = valueOf(ran);
+        ASSERT_TRUE(outcome) << outcome.error().toString();
+        flushTasks();
+
+        ASSERT_NO_FATAL_FAILURE(expectPattern(written->bytes, file->size));
+        // A turn at this rate is 4 KiB, a quarter of the slot.
+        ASSERT_EQ(written->sizes.size(), 4u);
+        for (const auto size : written->sizes)
+            EXPECT_EQ(size, 4u * 1024u);
+    }
+
+    TEST_P(SupplyRingTests, LiftingTheLimitLetsAWaitingRingGoOn)
+    {
+        const auto engine = makeEngine();
+        // A turn of one slot every two seconds.
+        const auto limited = LimitedRing::with({.uploadBytesPerSecond = 512u}, 1024u);
+        const auto ring = SupplyRing::create(engine, connectionStrand_, limited.options);
+        const auto file = std::make_shared<FakeFile>();
+        file->size = 64u * 1024u;
+        file->piece = 700u;
+        const auto written = std::make_shared<Written>();
+        auto ran = asio::co_spawn(
+            connectionStrand_, ring->run(sourceOf(file, gate_), sinkInto(written, connectionStrand_)), asio::use_future
+        );
+        ASSERT_EQ(ran.wait_for(300ms), std::future_status::timeout);
+
+        limited.options.rateLimiter->set({}, std::chrono::steady_clock::now());
+
+        const auto outcome = valueOf(ran);
+        ASSERT_TRUE(outcome) << outcome.error().toString();
+        flushTasks();
+        ASSERT_NO_FATAL_FAILURE(expectPattern(written->bytes, file->size));
+    }
+
+    TEST_P(SupplyRingTests, APauseHoldsTheRestOfASlotBack)
+    {
+        const auto engine = makeEngine();
+        // Four turns of 4 KiB for the one slot, 125 ms apart.
+        const auto limited = LimitedRing::with({.uploadBytesPerSecond = 32u * 1024u}, 16u * 1024u);
+        const auto ring = SupplyRing::create(engine, connectionStrand_, limited.options);
+        const auto file = std::make_shared<FakeFile>();
+        file->size = 16u * 1024u;
+        file->piece = 700u;
+        const auto written = std::make_shared<Written>();
+        const auto paused = std::make_shared<std::atomic<bool>>(false);
+        SupplyRing::Sink pausingAfterTheFirstWrite =
+            [write = sinkInto(written, connectionStrand_),
+             written,
+             paused](asio::const_buffer buffer) -> asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
+        {
+            auto outcome = co_await write(buffer);
+            if (written->writes.load() == 1u)
+                *paused = true;
+            co_return outcome;
+        };
+        auto ran = asio::co_spawn(
+            connectionStrand_,
+            ring->run(
+                sourceOf(file, gate_),
+                std::move(pausingAfterTheFirstWrite),
+                [paused]()
+                {
+                    return paused->load();
+                }
+            ),
+            asio::use_future
+        );
+        // Without the pause the slot is written after 375 ms.
+        ASSERT_EQ(ran.wait_for(700ms), std::future_status::timeout);
+        EXPECT_EQ(written->writes.load(), 1u);
+
+        *paused = false;
+        ring->wake();
+        const auto outcome = valueOf(ran);
+        ASSERT_TRUE(outcome) << outcome.error().toString();
+        flushTasks();
+        ASSERT_NO_FATAL_FAILURE(expectPattern(written->bytes, file->size));
+    }
+
+    TEST_P(SupplyRingTests, AStopEndsARingThatWaitsForItsTurn)
+    {
+        const auto engine = makeEngine();
+        const auto limited = LimitedRing::with({.uploadBytesPerSecond = 512u}, 1024u);
+        const auto ring = SupplyRing::create(engine, connectionStrand_, limited.options);
+        const auto file = std::make_shared<FakeFile>();
+        file->size = 64u * 1024u;
+        file->piece = 700u;
+        const auto written = std::make_shared<Written>();
+        auto ran = asio::co_spawn(
+            connectionStrand_, ring->run(sourceOf(file, gate_), sinkInto(written, connectionStrand_)), asio::use_future
+        );
+        ASSERT_EQ(ran.wait_for(300ms), std::future_status::timeout);
+
+        ring->stop();
+
+        const auto outcome = valueOf(ran);
+        ASSERT_FALSE(outcome);
+        EXPECT_EQ(outcome.error().kind, RemoteIo::RemoteErrorKind::Cancelled);
+        flushTasks();
+    }
+
+    TEST_P(SupplyRingTests, AFailedFillEndsARingThatWaitsForItsTurn)
+    {
+        const auto engine = makeEngine();
+        // Four turns of 4 KiB for a slot, eight seconds apart.
+        const auto limited = LimitedRing::with({.uploadBytesPerSecond = 512u}, 16u * 1024u);
+        const auto ring = SupplyRing::create(engine, connectionStrand_, limited.options);
+        const auto file = std::make_shared<FakeFile>();
+        file->size = 64u * 1024u;
+        file->piece = 16u * 1024u;
+        file->failingRead = 1u;
+        const auto written = std::make_shared<Written>();
+        const auto firstPieceWritten = std::make_shared<std::promise<void>>();
+        // The read fails once the ring waits for the second turn of the first slot.
+        file->beforeRead = [afterTheFirstPiece = firstPieceWritten->get_future().share()](std::size_t number)
+        {
+            if (number == 1u)
+                EXPECT_EQ(afterTheFirstPiece.wait_for(10s), std::future_status::ready);
+        };
+        SupplyRing::Sink tellingTheFirstWrite =
+            [write = sinkInto(written, connectionStrand_),
+             written,
+             firstPieceWritten](asio::const_buffer buffer) -> asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
+        {
+            auto outcome = co_await write(buffer);
+            if (written->writes.load() == 1u)
+                firstPieceWritten->set_value();
+            co_return outcome;
+        };
+        auto ran = asio::co_spawn(
+            connectionStrand_, ring->run(sourceOf(file, gate_), std::move(tellingTheFirstWrite)), asio::use_future
+        );
+
+        // The rest of the slot would take 24 seconds.
+        ASSERT_EQ(ran.wait_for(5s), std::future_status::ready) << "the ring wrote on after the failed fill";
+        const auto outcome = ran.get();
+        ASSERT_FALSE(outcome);
+        EXPECT_EQ(outcome.error().message, "The local file could not be read");
+        EXPECT_EQ(written->bytes.size(), 4u * 1024u);
+        flushTasks();
+    }
+
     INSTANTIATE_TEST_SUITE_P(
         Executors,
         SupplyRingTests,

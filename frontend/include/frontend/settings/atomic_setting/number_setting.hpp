@@ -51,6 +51,8 @@ class NumberSetting : public Setting<Disengageable, ValueType>
         std::optional<ValueType> stepValue{std::nullopt};
         std::optional<NumberBase> numberBase{std::nullopt};
         bool asRangeType = false;
+        /** @brief A value that is valid although it lies outside the range, like a 0 for no limit. */
+        std::optional<ValueType> validOutsideRange{std::nullopt};
     };
 
     explicit NumberSetting(
@@ -133,6 +135,8 @@ class NumberSetting : public Setting<Disengageable, ValueType>
     {
         const auto val = convertValue(value);
 
+        if (args_.validOutsideRange && val == *args_.validOutsideRange)
+            return {};
         if (args_.minValue && val < *args_.minValue)
             return fmt::format(
                 fmt::runtime(language->get("settings", "numberSetting", "validationErrorTooSmall")),

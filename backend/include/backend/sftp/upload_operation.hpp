@@ -194,7 +194,18 @@ class UploadOperation : public Operation
   private:
     /// Returns true if there is more data to write, false if the operation is complete.
     std::expected<bool, Error> writeOnce();
-    std::expected<bool, Error> writeOnceInStrand();
+
+    /**
+     * @brief Writes at most @p bytes, what the transfer rate limit permits of nextWriteBytes().
+     *
+     * @return Whether there is more to write.
+     */
+    std::expected<bool, Error> writeOnceInStrand(std::size_t bytes);
+
+    /**
+     * @brief How much content the next writeOnceInStrand moves at most: a buffer, or what is left of the file.
+     */
+    std::size_t nextWriteBytes() const;
 
     RemoteIo::IRemoteFileStream::SignedSizeType commitFileToBuffer(RemoteIo::IRemoteFileStream::SignedSizeType bytes);
 

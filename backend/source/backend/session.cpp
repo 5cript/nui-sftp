@@ -174,6 +174,7 @@ void Session::start()
             self->registerRpcSftpStat();
             self->registerRpcSftpPreDeleteChecks();
             self->registerRpcQueuedRemoves();
+            self->operationQueue_->rateLimiter(self->connection_->rateLimiter());
             self->operationQueue_->registerRpc();
             self->startFileTracking();
             self->registerRpcFileTracker();

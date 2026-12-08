@@ -104,7 +104,7 @@ namespace FileTransferProtocol
     }
 
     DeliveryRing::DeliveryRing(Private, std::shared_ptr<Engine> engine, Strand connectionStrand, RingOptions options)
-        : Ring{std::move(engine), std::move(connectionStrand), options}
+        : Ring{std::move(engine), std::move(connectionStrand), std::move(options), RemoteIo::TransferDirection::Download}
     {}
 
     asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
@@ -129,18 +129,32 @@ namespace FileTransferProtocol
                 if (isCancelled(co_await asio::this_coro::cancellation_state))
                     stopped_ = true;
             }
+            // The transfer rate limit holds a ring back that could read. A wake looks at both again.
+            if (!stopped_ && permitted(chunkSize()) == 0u)
+            {
+                co_await awaitTurn();
+                continue;
+            }
             if (stopped_)
                 co_return std::unexpected(stopReason());
 
             SlotLoan loan{free_};
             const auto bytes = bytesOf(loan.slot());
             std::size_t filled{0u};
-            while (!ended && filled < bytes.size())
+            // A slot the limit lets fill in part goes on as it is, the next piece comes with the next turn.
+            const auto nextPiece = [&]() -> std::size_t
             {
-                const auto received = co_await source(asio::buffer(bytes.data() + filled, bytes.size() - filled));
+                if (ended || filled == bytes.size())
+                    return 0u;
+                return permitted(bytes.size() - filled);
+            };
+            for (auto piece = nextPiece(); piece > 0u; piece = nextPiece())
+            {
+                const auto received = co_await source(asio::buffer(bytes.data() + filled, piece));
                 if (!received)
                     co_return std::unexpected(received.error());
-                assert(*received <= bytes.size() - filled && "A source put more bytes into the buffer than it holds");
+                assert(*received <= piece && "A source put more bytes into the buffer than it holds");
+                moved(*received);
                 ended = *received == 0u;
                 filled += *received;
                 if (isCancelled(co_await asio::this_coro::cancellation_state))

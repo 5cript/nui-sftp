@@ -70,63 +70,20 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* The component library publishes no slider stylesheet, so the range input is styled here. */
+/* The slider is the one of the component library, the dialog adds the fill of its track and the marks under it. */
 .archive-transfer-dialog-track {
     --archive-transfer-dialog-thumb: 14px;
-    --archive-transfer-dialog-track-height: 4px;
+    --script-nui-components-slider-thumb-size: var(--archive-transfer-dialog-thumb);
+    --script-nui-components-slider-track-color: var(--border-color-fields);
 
     position: relative;
     padding-bottom: 6px;
 
     &>.script-nui-slider {
-        -webkit-appearance: none;
-        appearance: none;
+        --fill-stop: calc(var(--thumb-size) / 2 + (100% - var(--thumb-size)) * var(--archive-transfer-dialog-value));
+
         display: block;
-        width: 100%;
-        height: var(--archive-transfer-dialog-thumb);
         margin: 0;
-        background: transparent;
-        outline: none;
-        cursor: pointer;
-    }
-
-    &>.script-nui-slider::-webkit-slider-runnable-track {
-        height: var(--archive-transfer-dialog-track-height);
-        border-radius: 9999px;
-        background: linear-gradient(to right,
-                var(--theme-color) calc(var(--archive-transfer-dialog-thumb) / 2 + (100% - var(--archive-transfer-dialog-thumb)) * var(--archive-transfer-dialog-value)),
-                var(--border-color-fields) 0);
-    }
-
-    &>.script-nui-slider::-moz-range-track {
-        height: var(--archive-transfer-dialog-track-height);
-        border-radius: 9999px;
-        background: var(--border-color-fields);
-    }
-
-    &>.script-nui-slider::-moz-range-progress {
-        height: var(--archive-transfer-dialog-track-height);
-        border-radius: 9999px;
-        background: var(--theme-color);
-    }
-
-    &>.script-nui-slider::-webkit-slider-thumb {
-        -webkit-appearance: none;
-        appearance: none;
-        width: var(--archive-transfer-dialog-thumb);
-        height: var(--archive-transfer-dialog-thumb);
-        margin-top: calc((var(--archive-transfer-dialog-track-height) - var(--archive-transfer-dialog-thumb)) / 2);
-        border: 1px solid rgba(0, 0, 0, 0.25);
-        border-radius: 9999px;
-        background: var(--color-fields);
-    }
-
-    &>.script-nui-slider::-moz-range-thumb {
-        width: var(--archive-transfer-dialog-thumb);
-        height: var(--archive-transfer-dialog-thumb);
-        border: 1px solid rgba(0, 0, 0, 0.25);
-        border-radius: 9999px;
-        background: var(--color-fields);
     }
 
     &>.script-nui-slider:focus-visible::-webkit-slider-thumb {

@@ -225,6 +225,14 @@ namespace RemoteIo
             processingThread_->wake();
         }
 
+        /**
+         * @brief Asks for a cycle at @p time, see ProcessingThread::wakeAt.
+         */
+        void wakeAt(std::chrono::steady_clock::time_point time)
+        {
+            processingThread_->wakeAt(time);
+        }
+
         bool isFinalized() const noexcept
         {
             return finalized_;

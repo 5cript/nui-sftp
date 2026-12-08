@@ -97,6 +97,8 @@ namespace SecureShell
         std::future<std::expected<std::weak_ptr<RemoteIo::IRemoteFileSystem>, RemoteIo::RemoteError>>
         createFileSystem() override;
 
+        std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter() const override;
+
         std::string getErrorMessage();
 
       private:
@@ -127,6 +129,9 @@ namespace SecureShell
         std::atomic_bool connectionLossReported_{false};
         std::chrono::microseconds callTimeout_{std::chrono::microseconds::max()};
         RemoteIo::ProcessingThread processingThread_;
+        std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter_{RemoteIo::TransferRateLimiter::create()};
+        /** @brief A transfer that waits for its turn looks again when the limits change. */
+        RemoteIo::TransferRateLimiter::ChangeListener rateLimiterListener_;
         ssh::Session session_;
         std::shared_ptr<Channel> hiddenChannel_;
         std::vector<std::shared_ptr<Channel>> channels_;

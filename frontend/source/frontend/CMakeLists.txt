@@ -166,6 +166,7 @@ target_sources(
         session_components/file_tracking/watch_row.cpp
         session_components/session_options.cpp
         session_components/operation_queue.cpp
+        session_components/operation_queue/transfer_limit_control.cpp
         session_components/local_operation_router.cpp
         session_components/terminal_panel.cpp
         session_components/file_explorer_panel.cpp

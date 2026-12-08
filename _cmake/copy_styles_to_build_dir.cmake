@@ -29,6 +29,9 @@ if (NOT OMIT_FRONTEND_BUILD)
             "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/badge.css"
             "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/tab_strip.css"
             "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/list_row.css"
+            "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/split_button.css"
+            "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/popover.css"
+            "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/slider.css"
             "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/themes/light.css"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/styles/nui-file-explorer"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/styles/5cript-nui-components"
@@ -61,6 +64,9 @@ if (NOT OMIT_FRONTEND_BUILD)
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/badge.css" "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/badge.css"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/tab_strip.css" "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/tab_strip.css"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/list_row.css" "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/list_row.css"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/split_button.css" "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/split_button.css"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/popover.css" "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/popover.css"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/slider.css" "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/slider.css"
         COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/themes/light.css" "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/themes/light.css"
         DEPENDS
             "${CMAKE_SOURCE_DIR}/nui-file-explorer/styles/file_grid.css"
@@ -91,6 +97,9 @@ if (NOT OMIT_FRONTEND_BUILD)
             "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/badge.css"
             "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/tab_strip.css"
             "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/list_row.css"
+            "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/split_button.css"
+            "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/popover.css"
+            "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/slider.css"
             "${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components/styles/themes/light.css"
     )
 
@@ -125,6 +134,9 @@ if (NOT OMIT_FRONTEND_BUILD)
             "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/badge.css"
             "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/tab_strip.css"
             "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/list_row.css"
+            "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/split_button.css"
+            "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/popover.css"
+            "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/slider.css"
             "${CMAKE_BINARY_DIR}/styles/5cript-nui-components/themes/light.css"
     )
 endif()

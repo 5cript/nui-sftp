@@ -12,6 +12,7 @@
 #include <ftp/remote/file_system_operations.hpp>
 #include <remote_io/remote_error.hpp>
 #include <remote_io/remote_file_system_operations.hpp>
+#include <remote_io/transfer_rate_limiter.hpp>
 
 #include <boost/asio/as_tuple.hpp>
 #include <boost/asio/awaitable.hpp>
@@ -69,6 +70,8 @@ namespace FileTransferProtocol
         std::size_t parallelTransfers{1u};
         /** @brief ProbeEntry answers, ServerDialect::probesEntries() when the file system was created. */
         bool probesEntries{false};
+        /** @brief Shared by the transfers of the connection. One of its own without a connection, nothing limits it. */
+        std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter = RemoteIo::TransferRateLimiter::create();
     };
 
     /**

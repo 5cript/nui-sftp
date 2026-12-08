@@ -4503,4 +4503,112 @@ namespace Test
         EXPECT_EQ(counts->value("RENAME", 0) + counts->value("EXTENDED", 0), 1) << counts->dump();
         EXPECT_EQ(remoteNames(*sftp, "/home/test").count("first.bin.filepart"), 0u);
     }
+
+    TEST_F(OperationQueueTests, TheQueueSetsTheTransferRateLimitsOfItsConnection)
+    {
+        auto queue = makeQueue();
+        const auto limiter = RemoteIo::TransferRateLimiter::create();
+        queue->rateLimiter(limiter);
+
+        const auto taken = queue->transferRateLimits({
+            .enabled = true,
+            .downloadKibibytesPerSecond = 2048,
+            .uploadKibibytesPerSecond = 500,
+        });
+
+        ASSERT_TRUE(taken.has_value()) << taken.error();
+        EXPECT_EQ(
+            limiter->limits(),
+            (RemoteIo::TransferRateLimits{
+                .downloadBytesPerSecond = 2048u * 1024u,
+                .uploadBytesPerSecond = 500u * 1024u,
+            })
+        );
+        EXPECT_TRUE(queue->transferRateLimits().enabled);
+        EXPECT_EQ(queue->transferRateLimits().downloadKibibytesPerSecond, 2048);
+        EXPECT_EQ(queue->transferRateLimits().uploadKibibytesPerSecond, 500);
+    }
+
+    TEST_F(OperationQueueTests, ATransferRateLimitThatIsOffHoldsNothingBackAndKeepsItsRates)
+    {
+        auto queue = makeQueue();
+        const auto limiter = RemoteIo::TransferRateLimiter::create();
+        queue->rateLimiter(limiter);
+        ASSERT_TRUE(queue->transferRateLimits({.enabled = true, .downloadKibibytesPerSecond = 2048}).has_value());
+
+        ASSERT_TRUE(queue->transferRateLimits({.enabled = false, .downloadKibibytesPerSecond = 2048}).has_value());
+
+        EXPECT_EQ(limiter->limits(), RemoteIo::TransferRateLimits{});
+        EXPECT_FALSE(queue->transferRateLimits().enabled);
+        EXPECT_EQ(queue->transferRateLimits().downloadKibibytesPerSecond, 2048);
+    }
+
+    TEST_F(OperationQueueTests, ARateOutsideTheLimitsIsRefusedAndChangesNothing)
+    {
+        auto queue = makeQueue();
+        const auto limiter = RemoteIo::TransferRateLimiter::create();
+        queue->rateLimiter(limiter);
+        ASSERT_TRUE(queue->transferRateLimits({.enabled = true, .downloadKibibytesPerSecond = 2048}).has_value());
+
+        for (const int rate : {-1, 1, SharedData::minimumTransferRateLimit - 1, SharedData::maximumTransferRateLimit + 1})
+        {
+            SCOPED_TRACE(rate);
+            EXPECT_FALSE(queue->transferRateLimits({.enabled = true, .downloadKibibytesPerSecond = rate}).has_value());
+            EXPECT_FALSE(queue->transferRateLimits({.enabled = true, .uploadKibibytesPerSecond = rate}).has_value());
+        }
+
+        EXPECT_EQ(limiter->limits(), (RemoteIo::TransferRateLimits{.downloadBytesPerSecond = 2048u * 1024u}));
+        EXPECT_EQ(queue->transferRateLimits().downloadKibibytesPerSecond, 2048);
+    }
+
+    TEST_F(OperationQueueTests, ASmallDownloadThatWaitsForItsTurnIsWokenAtItsTime)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        // Below the size that takes the pipelined path: read with blocking calls, held back at the operation.
+        constexpr std::uint64_t size = 12u * 1024u;
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/small.bin"}, {"size", size}}));
+        auto [session, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        queue->rateLimiter(session->rateLimiter());
+        setPaused(false);
+
+        const auto since = std::chrono::steady_clock::now();
+        ASSERT_TRUE(runOnStrand([&]() {
+            return queue->transferRateLimits({.enabled = true, .downloadKibibytesPerSecond = 10});
+        }).has_value());
+        ASSERT_TRUE(runOnStrand([&]() {
+            return queue->addDownloadOperation(
+                sftp,
+                Ids::generateOperationId(),
+                toLocal(localDirectory_.path() / "small.bin"),
+                remote("/home/test/small.bin"),
+                false,
+                false,
+                false,
+                false
+            );
+        }).has_value());
+        // Nothing but the queue's own timer wakes it for the second and the third turn.
+        workByWakesUntilCompletions(1);
+        const auto took = std::chrono::steady_clock::now() - since;
+
+        ASSERT_EQ(completions().size(), 1u);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Completed);
+        EXPECT_EQ(std::filesystem::file_size(localDirectory_.path() / "small.bin"), size);
+        // Three turns of 4 KiB at 10 KiB/s, the last one is not waited out.
+        EXPECT_GE(took, 800ms);
+    }
+
+    TEST_F(OperationQueueTests, TheLowestAndTheHighestTransferRateLimitAreTaken)
+    {
+        auto queue = makeQueue();
+
+        EXPECT_TRUE(queue
+                        ->transferRateLimits({
+                            .enabled = true,
+                            .downloadKibibytesPerSecond = SharedData::minimumTransferRateLimit,
+                            .uploadKibibytesPerSecond = SharedData::maximumTransferRateLimit,
+                        })
+                        .has_value());
+    }
 }

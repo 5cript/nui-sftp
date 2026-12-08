@@ -230,6 +230,10 @@ namespace RemoteIo
         }
         notifyWake(interruptSocketWait);
     }
+    void ProcessingThread::wakeAt(std::chrono::steady_clock::time_point time)
+    {
+        cycleWakeAt_ = std::min(cycleWakeAt_, time);
+    }
     void ProcessingThread::notifyWake(bool interruptSocketWait)
     {
         wakePending_.store(true, std::memory_order_release);
@@ -368,6 +372,7 @@ namespace RemoteIo
                     wakePending_.store(false, std::memory_order_relaxed);
                 }
                 cycleStart_ = std::chrono::steady_clock::now();
+                cycleWakeAt_ = std::chrono::steady_clock::time_point::max();
                 CycleNeeds needs{};
 
                 if (permanentTasksAvailable_)
@@ -571,6 +576,8 @@ namespace RemoteIo
         std::optional<std::chrono::steady_clock::time_point> deadline{};
         if (needs.mostUrgent == PermanentTaskStatus::Poll)
             deadline = needs.nextPoll;
+        if (cycleWakeAt_ != std::chrono::steady_clock::time_point::max())
+            deadline = std::min(deadline.value_or(cycleWakeAt_), cycleWakeAt_);
         if (needs.awaitsInput)
         {
             const auto watched = socketWait_ && watchedSocket_ ? watchedSocket_() : SocketWait::Watched{};

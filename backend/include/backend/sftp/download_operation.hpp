@@ -146,7 +146,18 @@ class DownloadOperation : public Operation
   private:
     /// Returns true if there is more data to read, false if the operation is complete.
     std::expected<bool, Error> readOnce();
-    std::expected<bool, Error> readOnceInStrand();
+
+    /**
+     * @brief Reads at most @p bytes, what the transfer rate limit permits of nextReadBytes().
+     *
+     * @return Whether there is more to read.
+     */
+    std::expected<bool, Error> readOnceInStrand(std::size_t bytes);
+
+    /**
+     * @brief How much content the next readOnceInStrand moves at most: a buffer, or what is left of the file.
+     */
+    std::size_t nextReadBytes() const;
 
     std::expected<void, Error> handleSymlink();
     std::expected<void, Error> handleSymlinkInStrand(RemoteIo::IRemoteFileSystem& fileSystem);

@@ -19,6 +19,9 @@ struct QueueOptions : public GroupKeys
     BoolSetting<true> autoRemoveCompletedOperations;
     BoolSetting<true> startInPausedState;
     NumberSetting<int, true> liveQueuePageSize;
+    BoolSetting<true> transferLimitEnabled;
+    NumberSetting<int, true> downloadLimitKibibytesPerSecond;
+    NumberSetting<int, true> uploadLimitKibibytesPerSecond;
 
     QueueOptions(SettingFactory const& factory, std::function<void()> const& onChange);
 

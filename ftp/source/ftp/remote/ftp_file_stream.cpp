@@ -282,7 +282,7 @@ namespace FileTransferProtocol
         if (bufferSize <= 0)
             return std::unexpected(errorOf(RemoteErrorKind::Failure, "The buffer of an asynchronous read is empty"));
         auto const& control = transfer_->session.control;
-        const auto ring = DeliveryRing::create(session_.engine, control->strand(), options_.ring);
+        const auto ring = DeliveryRing::create(session_.engine, control->strand(), ringOptions());
         auto context = makeContext(ring);
         DeliveryRing::Sink sink = [context,
                                       buffer,
@@ -329,7 +329,7 @@ namespace FileTransferProtocol
         if (bufferSize <= 0)
             return std::unexpected(errorOf(RemoteErrorKind::Failure, "The buffer of an asynchronous write is empty"));
         auto const& control = transfer_->session.control;
-        const auto ring = SupplyRing::create(session_.engine, control->strand(), options_.ring);
+        const auto ring = SupplyRing::create(session_.engine, control->strand(), ringOptions());
         auto context = makeContext(ring);
         SupplyRing::Source source =
             [context,
@@ -353,7 +353,7 @@ namespace FileTransferProtocol
             session_.engine,
             control,
             context,
-            runUploadRing(transfer_, ring, context, uploadStart(), std::move(source)),
+            runUploadRing(transfer_, ring, context, session_.engine, uploadStart(), std::move(source)),
             std::nullopt
         ));
         if (!spawned)
@@ -665,6 +665,13 @@ namespace FileTransferProtocol
         );
     }
 
+    RingOptions FtpFileStream::ringOptions() const
+    {
+        auto options = options_.ring;
+        options.rateLimiter = session_.rateLimiter;
+        return options;
+    }
+
     std::shared_ptr<FtpFileStream::Context> FtpFileStream::makeContext(std::shared_ptr<Ring> const& ring) const
     {
         const auto links = std::make_shared<AsyncLinks>(AsyncLinks{
@@ -743,10 +750,7 @@ namespace FileTransferProtocol
             std::memcpy(slot.data() + filled, buffer, static_cast<std::size_t>(got));
             filled += static_cast<std::size_t>(got);
             remaining -= got;
-            context.addBytesTransferred(got);
         }
-        context.calculateBytesPerSecond();
-        context.reportProgress();
         return filled;
     }
 
@@ -788,6 +792,7 @@ namespace FileTransferProtocol
         std::shared_ptr<Transfer> transfer,
         std::shared_ptr<SupplyRing> ring,
         std::shared_ptr<Context> context,
+        std::shared_ptr<Engine> engine,
         UploadStart start,
         SupplyRing::Source source
     )
@@ -796,9 +801,22 @@ namespace FileTransferProtocol
             co_return started;
         const auto ran = co_await ring->run(
             std::move(source),
-            [transfer](asio::const_buffer data)
+            [transfer, context, engine](asio::const_buffer data) -> asio::awaitable<Result<void>>
             {
-                return transfer->upload->write(data);
+                auto written = co_await transfer->upload->write(data);
+                if (written)
+                {
+                    // A refused task is the end of the session, which fails the context.
+                    engine->pushTask(
+                        [context, sent = static_cast<SignedSizeType>(data.size())]()
+                        {
+                            context->addBytesTransferred(sent);
+                            context->calculateBytesPerSecond();
+                            context->reportProgress();
+                        }
+                    );
+                }
+                co_return written;
             },
             [context]()
             {
