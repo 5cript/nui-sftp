@@ -1,10 +1,21 @@
 set(NUISCP_NPM_INSTALL_ARGS "" CACHE STRING "Arguments to pass to npm install for nui-sftp")
 
+# The committed lock decides the installed versions, so GitHub's dependency graph shows what ships.
+add_custom_command(
+    OUTPUT "${CMAKE_BINARY_DIR}/package-lock.json"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/package-lock.json" "${CMAKE_BINARY_DIR}/package-lock.json"
+    DEPENDS "${CMAKE_SOURCE_DIR}/package-lock.json"
+    COMMENT "Copying package-lock.json"
+)
+
 add_npm_install(
     TARGET_NAME ${PROJECT_NAME}-npm-install
     NPM_EXECUTABLE "${NUI_NPM}"
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     INSTALL_ARGS ${NUISCP_NPM_INSTALL_ARGS}
+    DEPENDS
+        "${CMAKE_BINARY_DIR}/package.json"
+        "${CMAKE_BINARY_DIR}/package-lock.json"
 )
 
 # ── Embedded license bundle ────────────────────────────────────────────────
