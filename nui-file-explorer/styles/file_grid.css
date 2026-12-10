@@ -899,6 +899,13 @@
 }
 
 /* Visible separator */
+/* Above the positioned content of the side in the right column, which paints later once the sides have an order.
+   Below the selection box, suggestions and menus. */
+.nui-file-grid-divider,
+.nui-file-grid-grabber {
+    z-index: 3;
+}
+
 .nui-file-grid-divider {
     position: absolute;
     top: 0;
