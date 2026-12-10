@@ -17,6 +17,7 @@ export {
     Terminal,
     TransferLimit,
 } from "./controls/session_components.ts";
+export type {Origin} from "./controls/session_components.ts";
 export {ConfirmDialog, confirmDialog} from "./controls/confirm_dialog.ts";
 export type {ConfirmButton} from "./controls/confirm_dialog.ts";
 export {DocumentEditor, documentEditor, documentEditors} from "./controls/editor.ts";
