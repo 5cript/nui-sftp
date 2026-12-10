@@ -128,8 +128,8 @@ namespace NuiFileExplorer
         bool displayedOnLeft{true};
 
         /**
-         * @brief The menus of the origin card and the origin chip that choose what this side shows. Only made while
-         * the sides can be swapped.
+         * @brief The menus of the origin card and the origin chip that choose what this side shows. Made once both
+         * sides have an origin and a swap callback, then kept for as long as the side lives.
          */
         std::optional<ScriptNuiComponents::Popover> originCardMenu{};
         std::optional<ScriptNuiComponents::Popover> originChipMenu{};

@@ -146,7 +146,8 @@ namespace NuiFileExplorer
 
         /**
          * @brief Lets the origin card and the origin chip open a menu that chooses what this side shows. Picking the
-         * origin of the other side calls @p requestSwap. Does nothing unless both sides have an origin.
+         * origin of the other side calls @p requestSwap. Does nothing unless both sides have an origin. An empty
+         * callback renders the card and the chip without the menu again.
          *
          * @param requestSwap Swaps the columns of both sides.
          */

@@ -872,10 +872,10 @@ namespace NuiFileExplorer
     void Side::onSwapRequested(std::function<void()> requestSwap)
     {
         impl_->onSwapRequested = std::move(requestSwap);
-        impl_->originCardMenu.reset();
-        impl_->originChipMenu.reset();
+        // Rendered menu items keep pointing at the menus, so they are never replaced.
         auto const* other = impl_->otherSide;
-        if (!impl_->onSwapRequested || !impl_->settings.origin || !other || !other->impl_->settings.origin)
+        if (impl_->originCardMenu || !impl_->onSwapRequested || !impl_->settings.origin || !other ||
+            !other->impl_->settings.origin)
             return;
         impl_->originCardMenu.emplace(
             ScriptNuiComponents::Popover::Options{.id = nextOriginMenuId("card")}, originMenu(&impl_->originCardMenu)
@@ -971,7 +971,7 @@ namespace NuiFileExplorer
         };
 
         // clang-format off
-        if (!impl_->originChipMenu)
+        if (!impl_->originChipMenu || !impl_->onSwapRequested)
         {
             return span{
                 class_ = originClass("nui-file-grid-origin-chip"),
@@ -1068,7 +1068,7 @@ namespace NuiFileExplorer
             return Nui::nil();
 
         // clang-format off
-        if (!impl_->originCardMenu)
+        if (!impl_->originCardMenu || !impl_->onSwapRequested)
         {
             return div{
                 class_ = originClass("nui-file-grid-origin-card"),
