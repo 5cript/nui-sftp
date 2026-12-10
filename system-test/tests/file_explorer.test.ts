@@ -3,6 +3,7 @@ import {Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../fram
 import type {Application, FileGrid, Session, SshServer} from "../framework/index.ts";
 
 const sessionName = "test server";
+const remoteOnLeftSetting = "setting-general-general-userInterface-fileGridRemoteOnLeft";
 
 /** One application whose settings have a session on an SSH server of the test. */
 class ApplicationWithServer extends Fixture {
@@ -69,5 +70,18 @@ new Suite("File explorer").define((suite) => {
         await first.select();
 
         assert.deepEqual(await (await fileGridOf(first)).originsByColumn(), ["remote", "local"]);
+    });
+
+    suite.test(ApplicationWithServer, "the setting moves the remote side of an open session to the left", async (fixture) => {
+        const {settings, sessionConfigurations} = fixture.application;
+        const fileGrid = await fileGridOf(await fixture.application.connect());
+
+        await settings.open();
+        await settings.toggle(remoteOnLeftSetting);
+        // The toolbar loads the session configurations after the save, the file explorers follow the same change.
+        await sessionConfigurations.waitForLoads(2);
+        await settings.close();
+
+        assert.deepEqual(await fileGrid.originsByColumn(), ["remote", "local"]);
     });
 });
