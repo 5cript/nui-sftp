@@ -287,6 +287,9 @@ namespace NuiFileExplorer
                 impl_->sideElement = ref;
                 if (!impl_->resizeObserver.isNull() && !impl_->resizeObserver.isUndefined())
                 {
+                    // A side rendered again, as by swapping the columns, must not keep watching its removed
+                    // element, which reports a width of 0.
+                    impl_->resizeObserver.call<void>("disconnect");
                     if (auto elem = ref.lock(); elem)
                         impl_->resizeObserver.call<void>("observe", elem->val());
                 }
