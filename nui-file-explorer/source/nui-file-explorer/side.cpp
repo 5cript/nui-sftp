@@ -326,11 +326,11 @@ namespace NuiFileExplorer
                         impl_->resizeObserver.call<void>("observe", elem->val());
                 }
             },
-            style = [this]() -> std::optional<std::string> {
-                if (impl_->displayedOnLeft)
-                    return "border-right: 1px solid var(--nui-file-grid-border-color);";
-                return std::nullopt;
-            }(),
+            style = observe(impl_->displayedOnLeft).generate([this]() -> std::string {
+                if (impl_->displayedOnLeft.value())
+                    return "order: 0; border-right: 1px solid var(--nui-file-grid-border-color);";
+                return "order: 1;";
+            }),
             "keydown"_event = [this](Nui::WebApi::KeyboardEvent event) {
                 processKeyboardEvent(event);
             },
@@ -352,11 +352,11 @@ namespace NuiFileExplorer
                 placesPanel(),
                 div{
                     class_ = "nui-file-grid-side-content",
-                    style = [this]() -> std::string {
-                        if (impl_->displayedOnLeft)
+                    style = observe(impl_->displayedOnLeft).generate([this]() -> std::string {
+                        if (impl_->displayedOnLeft.value())
                             return "padding-right: 1px;";
                         return "padding-left: 1px;";
-                    }(),
+                    }),
                     reference = [this](std::weak_ptr<Nui::Dom::BasicElement> const& ref) {
                         impl_->scrollContainer = ref;
                     }

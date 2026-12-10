@@ -125,7 +125,7 @@ namespace NuiFileExplorer
         /**
          * @brief The side is shown in the left column, which puts the border between the sides on its right.
          */
-        bool displayedOnLeft{true};
+        Nui::Observed<bool> displayedOnLeft{true};
 
         /**
          * @brief The menus of the origin card and the origin chip that choose what this side shows. Made once both

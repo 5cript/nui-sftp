@@ -154,7 +154,8 @@ namespace NuiFileExplorer
         void onSwapRequested(std::function<void()> requestSwap);
 
         /**
-         * @brief Tells the side whether it is shown in the left column, the next render follows it.
+         * @brief Tells the side whether it is shown in the left column. It moves there on the next sync of events,
+         * without being rendered again.
          */
         void displayedOnLeft(bool value);
 
