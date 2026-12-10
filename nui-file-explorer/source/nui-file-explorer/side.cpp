@@ -1530,7 +1530,7 @@ namespace NuiFileExplorer
         }(
             Ui5Icons::search(),
             ScriptNuiComponents::textInput({
-                .value = "",
+                .value = impl_->filterQuery.value(),
                 .attributes = {
                     placeHolder = observe(impl_->texts).generate([this]() {
                         return impl_->texts.value().toolbar.searchPlaceholder;
