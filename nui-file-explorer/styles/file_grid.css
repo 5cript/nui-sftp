@@ -510,7 +510,12 @@
     }
 }
 
+/* A menu, so it takes the colors of the popup menus that themes set */
 .script-nui-popover[id^="nfe-origin-"] {
+    --script-nui-components-popover-background-color: var(--script-nui-popup-menu-bg-color, #202020);
+    --script-nui-components-popover-color: var(--script-nui-popup-menu-text-color, #e4e4f0);
+    --script-nui-components-popover-border-color: var(--script-nui-popup-menu-border-color, #3f3f3f);
+    --script-nui-components-popover-box-shadow: 0 12px 28px var(--script-nui-popup-menu-shadow-color, rgba(0, 0, 0, 0.55));
     padding: 4px;
 }
 
