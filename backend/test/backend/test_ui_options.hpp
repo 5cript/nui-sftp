@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 namespace Test
 {
@@ -73,5 +74,39 @@ namespace Test
 
         EXPECT_EQ(json["fileGridTileSize"], "Compact");
         EXPECT_EQ(readBack.fileGridTileSize, SharedData::FileGridTileSize::Compact);
+    }
+
+    TEST(UiOptionsTests, AConfigBeforeTheOriginMenuShowsTheRemoteSideOnTheRightWithoutAWarning)
+    {
+        auto before = nlohmann::json(Persistence::UiOptions{});
+        before.erase("fileGridRemoteOnLeft");
+
+        auto options = before.get<Persistence::UiOptions>();
+
+        EXPECT_FALSE(options.fileGridRemoteOnLeft);
+        EXPECT_EQ(options.collectMissingMembers(options), std::vector<std::string>{});
+    }
+
+    TEST(UiOptionsTests, OtherMissingMembersAreStillReported)
+    {
+        auto before = nlohmann::json(Persistence::UiOptions{});
+        before.erase("fileGridPathBarOnTop");
+
+        auto options = before.get<Persistence::UiOptions>();
+
+        EXPECT_EQ(options.collectMissingMembers(options), std::vector<std::string>{"fileGridPathBarOnTop"});
+    }
+
+    TEST(UiOptionsTests, TheRemoteSideOnTheLeftIsWrittenAndReadBack)
+    {
+        auto options = Persistence::UiOptions{};
+        options.fileGridRemoteOnLeft = true;
+
+        const auto written = nlohmann::json(options);
+        auto read = written.get<Persistence::UiOptions>();
+
+        EXPECT_EQ(written["fileGridRemoteOnLeft"], true);
+        EXPECT_TRUE(read.fileGridRemoteOnLeft);
+        EXPECT_EQ(read.collectMissingMembers(read), std::vector<std::string>{});
     }
 }
