@@ -208,6 +208,15 @@ GeneralSettings::GeneralSettings(
                 onChange();
             },
         },
+        .fileGridRemoteOnLeft = BoolSetting<>{
+            userInterfaceFactory_.identity({"general", "userInterface", "fileGridRemoteOnLeft"}),
+            onChange,
+            [this, onChange]()
+            {
+                userInterface.fileGridRemoteOnLeft.value(Persistence::UiOptions{}.fileGridRemoteOnLeft);
+                onChange();
+            },
+        },
         .fileGridPageSize = NumberSetting<int, true>{
             userInterfaceFactory_.identity({"general", "userInterface", "fileGridPageSize"}),
             onChange,
@@ -668,6 +677,7 @@ void GeneralSettings::applyToState(Persistence::State& state) const
     state.uiOptions.showHiddenFilesLocally = userInterface.showHiddenFilesLocally.value();
     state.uiOptions.showHiddenFilesRemotely = userInterface.showHiddenFilesRemotely.value();
     state.uiOptions.fileGridPathBarOnTop = userInterface.fileGridPathBarOnTop.value();
+    state.uiOptions.fileGridRemoteOnLeft = userInterface.fileGridRemoteOnLeft.value();
     if (userInterface.fileGridPageSize.valueIsValid())
         state.uiOptions.fileGridPageSize = userInterface.fileGridPageSize.value().value_or(
             Persistence::UiOptions{}.fileGridPageSize
@@ -738,6 +748,7 @@ void GeneralSettings::loadFromState(Persistence::State const& state)
     userInterface.showHiddenFilesLocally.value(state.uiOptions.showHiddenFilesLocally);
     userInterface.showHiddenFilesRemotely.value(state.uiOptions.showHiddenFilesRemotely);
     userInterface.fileGridPathBarOnTop.value(state.uiOptions.fileGridPathBarOnTop);
+    userInterface.fileGridRemoteOnLeft.value(state.uiOptions.fileGridRemoteOnLeft);
     userInterface.fileGridPageSize.value(state.uiOptions.fileGridPageSize);
     userInterface.fileGridTileSize.value(
         state.uiOptions.fileGridTileSize.value_or(SharedData::defaultFileGridTileSize)
@@ -838,6 +849,7 @@ Nui::ElementRenderer GeneralSettings::render(
             userInterface.showHiddenFilesLocally(),
             userInterface.showHiddenFilesRemotely(),
             userInterface.fileGridPathBarOnTop(),
+            userInterface.fileGridRemoteOnLeft(),
             userInterface.fileGridPageSize(),
             userInterface.fileGridTileSize(),
             userInterface.fileGridLeftSideViewMode(),

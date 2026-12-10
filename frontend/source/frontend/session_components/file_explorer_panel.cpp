@@ -5,10 +5,10 @@
 #include <frontend/dialog/input_dialog.hpp>
 #include <frontend/dialog/file_property_dialog.hpp>
 #include <frontend/dialog/archive_transfer_dialog.hpp>
+#include <frontend/events/frontend_events.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/remote_side_model.hpp>
-#include <frontend/events/frontend_events.hpp>
 #include <persistence/state_holder.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
@@ -300,6 +300,7 @@ struct FileExplorerPanel::Implementation
     TwoSidedGridRegistration gridRegistration{fileGrid};
     Nui::Observed<std::shared_ptr<Nui::Dom::Element>> fileExplorerElement{};
     LanguageChangeListener languageListener{};
+    Nui::ListenRemover<decltype(FrontendEvents::onSettingsChanged)> settingsListener{};
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     bool uploadsNeedUnsafeFastMode{false};
     TEST_ONLY(Nui::Observed<bool> noRemoteListing{false};)
@@ -453,6 +454,23 @@ void FileExplorerPanel::setup()
                     [swapped](Persistence::State& state)
                     {
                         state.uiOptions.fileGridRemoteOnLeft = swapped;
+                    }
+                );
+            }
+        );
+        // The settings page changes the column order too.
+        impl_->settingsListener = Nui::smartListen(
+            impl_->events->onSettingsChanged,
+            [impl = impl_.get(), aliveWeak = std::weak_ptr<bool>{impl_->alive}](auto const&)
+            {
+                Nui::globalEventContext.delayToAfterProcessing(
+                    [impl, aliveWeak]()
+                    {
+                        if (!aliveWeak.lock())
+                            return;
+                        const bool remoteOnLeft = impl->stateHolder->stateCache().uiOptions.fileGridRemoteOnLeft;
+                        if (remoteOnLeft != impl->fileGrid.sidesSwapped())
+                            impl->fileGrid.swapSides(remoteOnLeft);
                     }
                 );
             }
