@@ -405,6 +405,22 @@ FileExplorerPanel& FileExplorerPanel::operator=(FileExplorerPanel&&) = default;
 
 void FileExplorerPanel::setup()
 {
+    if (impl_->fileGrid.rightSide())
+    {
+        impl_->fileGrid.swapSides(impl_->uiOptions.fileGridRemoteOnLeft);
+        impl_->fileGrid.onSidesSwapped(
+            [stateHolder = impl_->stateHolder](bool swapped)
+            {
+                stateHolder->loadModifySave(
+                    [swapped](Persistence::State& state)
+                    {
+                        state.uiOptions.fileGridRemoteOnLeft = swapped;
+                    }
+                );
+            }
+        );
+    }
+
     // Persist favorites changes through StateHolder.  Local-side favorites
     // live in uiOptions; remote-side favorites live inside the remote session's
     // engine config, so the remote callback has to look up the session by

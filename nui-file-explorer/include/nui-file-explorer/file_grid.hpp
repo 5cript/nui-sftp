@@ -7,6 +7,7 @@
 #include <nui/frontend/element_renderer.hpp>
 #include <nui/frontend/attributes/impl/attribute.hpp>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -51,6 +52,17 @@ namespace NuiFileExplorer
          * @brief Only visually, does not change what the methods leftSide and rightSide return.
          */
         void swapSides(bool doSwap);
+
+        /**
+         * @brief Whether the right side is shown in the left column.
+         */
+        bool sidesSwapped() const;
+
+        /**
+         * @brief Sets a callback called when the user swaps the sides through the origin menu of a side, with whether
+         * they are swapped now. Not called by swapSides.
+         */
+        void onSidesSwapped(std::function<void(bool)> callback);
 
         /**
          * @brief Replaces the texts of both sides, for example after a language change. Syncing the change is

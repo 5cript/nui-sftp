@@ -8,6 +8,7 @@
 #include <nui/frontend/api/keyboard_event.hpp>
 #include <nui/frontend/api/mouse_event.hpp>
 #include <nui/frontend/api/drag_event.hpp>
+#include <nui/frontend/api/event.hpp>
 #include <nui/frontend/api/dom_rect.hpp>
 
 #include <utility/enum_string_convert.hpp>
@@ -31,6 +32,11 @@
 #include <ui5-sap-icons/icons/laptop.hpp>
 #include <ui5-sap-icons/icons/it-host.hpp>
 #include <ui5-sap-icons/icons/warning.hpp>
+#include <ui5-sap-icons/icons/slim-arrow-down.hpp>
+#include <ui5-sap-icons/icons/accept.hpp>
+
+#include <string>
+#include <string_view>
 
 using namespace std::string_literals;
 
@@ -43,6 +49,30 @@ namespace NuiFileExplorer
         constexpr int typeAheadIdleTimeoutMs = 750;
 
         std::uint64_t clipboardSequence = 0;
+
+        /**
+         * @brief A document-wide unique id for an origin menu, several file explorers can be open at once.
+         */
+        std::string nextOriginMenuId(std::string_view where)
+        {
+            static unsigned int originMenuCount = 0u;
+            return fmt::format("nfe-origin-{}-{}", where, ++originMenuCount);
+        }
+
+        /**
+         * @brief The arrow that shows the origin opens a menu.
+         */
+        Nui::ElementRenderer originChevron()
+        {
+            using namespace Nui::Attributes;
+            using namespace Nui::Attributes::Literals;
+            using Nui::Elements::span;
+
+            return span{
+                class_ = "nui-file-grid-origin-chevron",
+                "aria-hidden"_attr = "true",
+            }(Ui5Icons::slim_arrow_down());
+        }
     }
 
     Side::Side(SideSettings settings, std::unique_ptr<ISideModel> model)
@@ -51,7 +81,9 @@ namespace NuiFileExplorer
         , tilesFlavor_{}
         , tableFlavor_{}
         , places_{}
-    {}
+    {
+        impl_->displayedOnLeft = impl_->model->isLeft();
+    }
     void Side::initialize(Side* otherSide)
     {
         iconFlavor_ = std::make_unique<IconFlavor>(*this, otherSide, IconFlavor::Layout::Icons);
@@ -295,7 +327,7 @@ namespace NuiFileExplorer
                 }
             },
             style = [this]() -> std::optional<std::string> {
-                if (model().isLeft())
+                if (impl_->displayedOnLeft)
                     return "border-right: 1px solid var(--nui-file-grid-border-color);";
                 return std::nullopt;
             }(),
@@ -321,7 +353,7 @@ namespace NuiFileExplorer
                 div{
                     class_ = "nui-file-grid-side-content",
                     style = [this]() -> std::string {
-                        if (model().isLeft())
+                        if (impl_->displayedOnLeft)
                             return "padding-right: 1px;";
                         return "padding-left: 1px;";
                     }(),
@@ -837,6 +869,27 @@ namespace NuiFileExplorer
         impl_->originWarning = std::move(value);
     }
 
+    void Side::onSwapRequested(std::function<void()> requestSwap)
+    {
+        impl_->onSwapRequested = std::move(requestSwap);
+        impl_->originCardMenu.reset();
+        impl_->originChipMenu.reset();
+        auto const* other = impl_->otherSide;
+        if (!impl_->onSwapRequested || !impl_->settings.origin || !other || !other->impl_->settings.origin)
+            return;
+        impl_->originCardMenu.emplace(
+            ScriptNuiComponents::Popover::Options{.id = nextOriginMenuId("card")}, originMenu(&impl_->originCardMenu)
+        );
+        impl_->originChipMenu.emplace(
+            ScriptNuiComponents::Popover::Options{.id = nextOriginMenuId("chip")}, originMenu(&impl_->originChipMenu)
+        );
+    }
+
+    void Side::displayedOnLeft(bool value)
+    {
+        impl_->displayedOnLeft = value;
+    }
+
     void Side::setOnSynchronize(
         std::function<void(std::filesystem::path, std::filesystem::path)> callback
     )
@@ -902,20 +955,54 @@ namespace NuiFileExplorer
     Nui::ElementRenderer Side::originChip()
     {
         using namespace Nui::Attributes;
+        using namespace Nui::Attributes::Literals;
+        using Nui::Elements::button;
+        using Nui::Elements::fragment;
         using Nui::Elements::span;
 
         if (!impl_->settings.origin)
             return Nui::nil();
 
-        // clang-format off
-        return span{
-            class_ = originClass("nui-file-grid-origin-chip"),
-            Nui::Attributes::title = observe(impl_->originHost).generate([this]() {
+        const auto hostTitle = [this]()
+        {
+            return Nui::Attributes::title = observe(impl_->originHost).generate([this]() {
                 return impl_->originHost.value();
-            }),
-        }(
-            originIconAndKind(),
-            originChipWarning()
+            });
+        };
+
+        // clang-format off
+        if (!impl_->originChipMenu)
+        {
+            return span{
+                class_ = originClass("nui-file-grid-origin-chip"),
+                hostTitle(),
+            }(
+                originIconAndKind(),
+                originChipWarning()
+            );
+        }
+
+        // The menu goes first, so the chip stays right before the path input.
+        return fragment(
+            (*impl_->originChipMenu)(),
+            button{
+                type = "button",
+                class_ = originClass("nui-file-grid-origin-chip nui-file-grid-origin-select"),
+                hostTitle(),
+                "aria-haspopup"_attr = "menu",
+                impl_->originChipMenu->target(),
+                impl_->originChipMenu->anchor(),
+                onClick = [](Nui::WebApi::Event event) {
+                    event.stopPropagation();
+                },
+                "keydown"_event = [](Nui::WebApi::Event event) {
+                    event.stopPropagation();
+                },
+            }(
+                originIconAndKind(),
+                originChevron(),
+                originChipWarning()
+            )
         );
         // clang-format on
     }
@@ -948,17 +1035,16 @@ namespace NuiFileExplorer
     Nui::ElementRenderer Side::originCardWarning()
     {
         using namespace Nui::Attributes;
-        using Nui::Elements::div;
         using Nui::Elements::span;
 
         // clang-format off
-        return div{class_ = "nui-file-grid-origin-warning-host"}(
+        return span{class_ = "nui-file-grid-origin-warning-host"}(
             observe(impl_->originWarning),
             [this]() -> Nui::ElementRenderer {
                 auto const& warning = impl_->originWarning.value();
                 if (!warning)
                     return Nui::nil();
-                return div{
+                return span{
                     class_ = "nui-file-grid-origin-card-warning",
                     Nui::Attributes::title = warning->description,
                 }(
@@ -973,19 +1059,58 @@ namespace NuiFileExplorer
     Nui::ElementRenderer Side::originCard()
     {
         using namespace Nui::Attributes;
+        using namespace Nui::Attributes::Literals;
+        using Nui::Elements::button;
         using Nui::Elements::div;
+        using Nui::Elements::fragment;
 
         if (!impl_->settings.origin)
             return Nui::nil();
 
         // clang-format off
-        return div{
-            class_ = originClass("nui-file-grid-origin-card"),
-        }(
-            div{class_ = "nui-file-grid-origin-card-kind"}(
-                originIconAndKind()
+        if (!impl_->originCardMenu)
+        {
+            return div{
+                class_ = originClass("nui-file-grid-origin-card"),
+            }(
+                originCardContent(false)
+            );
+        }
+
+        return fragment(
+            button{
+                type = "button",
+                class_ = originClass("nui-file-grid-origin-card nui-file-grid-origin-select"),
+                "aria-haspopup"_attr = "menu",
+                impl_->originCardMenu->target(),
+                impl_->originCardMenu->anchor(),
+                onClick = [](Nui::WebApi::Event event) {
+                    event.stopPropagation();
+                },
+                "keydown"_event = [](Nui::WebApi::Event event) {
+                    event.stopPropagation();
+                },
+            }(
+                originCardContent(true)
             ),
-            div{
+            (*impl_->originCardMenu)()
+        );
+        // clang-format on
+    }
+
+    Nui::ElementRenderer Side::originCardContent(bool withChevron)
+    {
+        using namespace Nui::Attributes;
+        using Nui::Elements::fragment;
+        using Nui::Elements::span;
+
+        // clang-format off
+        return fragment(
+            span{class_ = "nui-file-grid-origin-card-kind"}(
+                originIconAndKind(),
+                withChevron ? originChevron() : Nui::nil()
+            ),
+            span{
                 class_ = "nui-file-grid-origin-host",
                 Nui::Attributes::title = observe(impl_->originHost).generate([this]() {
                     return impl_->originHost.value();
@@ -999,13 +1124,96 @@ namespace NuiFileExplorer
                     const auto at = userAndHost.find('@');
                     const auto user = at == std::string::npos ? noBreakSpace : userAndHost.substr(0, at + 1);
                     const auto host = at == std::string::npos ? userAndHost : userAndHost.substr(at + 1);
-                    return Nui::Elements::fragment(
-                        div{}(user),
-                        div{}(host.empty() ? noBreakSpace : host)
+                    return fragment(
+                        span{}(user),
+                        span{}(host.empty() ? noBreakSpace : host)
                     );
                 }
             ),
             originCardWarning()
+        );
+        // clang-format on
+    }
+
+    Nui::ElementRenderer Side::originMenu(std::optional<ScriptNuiComponents::Popover>* menu)
+    {
+        using namespace Nui::Attributes;
+        using namespace Nui::Attributes::Literals;
+        using Nui::Elements::div;
+
+        Side& local = *impl_->settings.origin == SideOrigin::Local ? *this : *impl_->otherSide;
+        Side& remote = &local == this ? *impl_->otherSide : *this;
+        const auto heading = [this]()
+        {
+            return observe(impl_->texts).generate([this]() {
+                return impl_->texts.value().origin.showOnThisSide;
+            });
+        };
+
+        // clang-format off
+        return div{
+            class_ = "nui-file-grid-origin-menu",
+            role = "menu",
+            "aria-label"_attr = heading(),
+            onClick = [](Nui::WebApi::Event event) {
+                event.stopPropagation();
+            },
+            "keydown"_event = [](Nui::WebApi::Event event) {
+                event.stopPropagation();
+            },
+        }(
+            div{
+                class_ = "nui-file-grid-origin-menu-heading",
+                "aria-hidden"_attr = "true",
+            }(
+                heading()
+            ),
+            originMenuItem(local, menu),
+            originMenuItem(remote, menu)
+        );
+        // clang-format on
+    }
+
+    Nui::ElementRenderer Side::originMenuItem(Side& shown, std::optional<ScriptNuiComponents::Popover>* menu)
+    {
+        using namespace Nui::Attributes;
+        using namespace Nui::Attributes::Literals;
+        using Nui::Elements::button;
+        using Nui::Elements::span;
+
+        const bool isCurrent = &shown == this;
+        const bool isLocal = *shown.impl_->settings.origin == SideOrigin::Local;
+        auto* const impl = impl_.get();
+        auto* const shownImpl = shown.impl_.get();
+
+        // clang-format off
+        return button{
+            type = "button",
+            class_ = isCurrent ? "nui-file-grid-origin-menu-item nui-file-grid-origin-menu-item-current"
+                               : "nui-file-grid-origin-menu-item",
+            role = "menuitemradio",
+            "aria-checked"_attr = isCurrent ? "true" : "false",
+            onClick = [impl, menu, isCurrent](Nui::WebApi::Event event) {
+                event.stopPropagation();
+                (*menu)->close();
+                if (!isCurrent && impl->onSwapRequested)
+                    impl->onSwapRequested();
+            },
+        }(
+            isLocal ? Ui5Icons::laptop() : Ui5Icons::it_host(),
+            span{class_ = "nui-file-grid-origin-menu-item-text"}(
+                span{class_ = "nui-file-grid-origin-menu-item-label"}(
+                    observe(impl->texts).generate([impl, isLocal]() {
+                        return isLocal ? impl->texts.value().origin.local : impl->texts.value().origin.remote;
+                    })
+                ),
+                span{class_ = "nui-file-grid-origin-host"}(
+                    observe(shownImpl->originHost).generate([shownImpl]() {
+                        return shownImpl->originHost.value();
+                    })
+                )
+            ),
+            isCurrent ? Ui5Icons::accept() : span{class_ = "nui-file-grid-origin-menu-item-check-space"}()
         );
         // clang-format on
     }

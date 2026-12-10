@@ -103,6 +103,7 @@ fileExplorer:
   origin:
     local: "Lokal"
     remote: "Remote"
+    showOnThisSide: "Auf dieser Seite zeigen"
   errors:
     dropOnSameSide: "Das Verschieben von Elementen per Drag and Drop innerhalb derselben Seite wird nicht unterstützt."
     dropDataUnreadable: "Die Drag-and-Drop-Daten konnten nicht gelesen werden: {}"

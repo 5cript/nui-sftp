@@ -102,6 +102,7 @@ namespace NuiFileExplorer
         {
             std::string local{"Local"};
             std::string remote{"Remote"};
+            std::string showOnThisSide{"Show on this side"};
         };
 
         Toolbar toolbar{};

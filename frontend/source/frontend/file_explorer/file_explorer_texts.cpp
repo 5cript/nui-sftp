@@ -97,6 +97,7 @@ NuiFileExplorer::Texts fileExplorerTexts()
             {
                 .local = language->get("fileExplorer", "origin", "local"),
                 .remote = language->get("fileExplorer", "origin", "remote"),
+                .showOnThisSide = language->get("fileExplorer", "origin", "showOnThisSide"),
             },
     };
 }

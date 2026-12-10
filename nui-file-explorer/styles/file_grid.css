@@ -434,12 +434,17 @@
 }
 
 .nui-file-grid-origin-host {
+    display: block;
     font-family: ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
     font-size: 11px;
     line-height: 1.3;
     white-space: normal;
     overflow-wrap: anywhere;
     color: var(--nui-file-grid-color, var(--color));
+
+    &>span {
+        display: block;
+    }
 }
 
 /* Adds no box of its own, so an origin without a warning keeps its gaps */
@@ -462,6 +467,108 @@
     white-space: normal;
     color: var(--nui-file-grid-origin-warning-color, #e0a02e);
     cursor: help;
+}
+
+/* Card and chip as the button that opens the origin menu */
+.nui-file-grid-origin-select {
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+        background-color: color-mix(in srgb, var(--nui-file-grid-origin-color) 14%, var(--nui-file-grid-filter-background));
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--nui-file-grid-origin-color);
+        outline-offset: 1px;
+    }
+}
+
+.nui-file-grid-origin-card.nui-file-grid-origin-select {
+    width: calc(100% - 16px);
+    box-sizing: border-box;
+    background-color: transparent;
+
+    &:hover,
+    &:has(+ :popover-open) {
+        background-color: color-mix(in srgb, var(--nui-file-grid-origin-color) 14%, transparent);
+    }
+}
+
+:popover-open+.nui-file-grid-origin-chip.nui-file-grid-origin-select {
+    background-color: color-mix(in srgb, var(--nui-file-grid-origin-color) 14%, var(--nui-file-grid-filter-background));
+}
+
+.nui-file-grid-origin-chevron {
+    display: inline-flex;
+    margin-left: auto;
+
+    & svg {
+        width: 12px;
+        height: 12px;
+    }
+}
+
+.script-nui-popover[id^="nfe-origin-"] {
+    padding: 4px;
+}
+
+.nui-file-grid-origin-menu {
+    display: flex;
+    flex-direction: column;
+    min-width: 220px;
+    max-width: 320px;
+}
+
+.nui-file-grid-origin-menu-heading {
+    padding: 6px 8px 4px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    opacity: 0.7;
+}
+
+.nui-file-grid-origin-menu-item {
+    display: grid;
+    grid-template-columns: 16px 1fr 16px;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    & svg {
+        width: 16px;
+        height: 16px;
+        fill: var(--nui-file-grid-origin-accent, currentColor);
+    }
+
+    &:hover {
+        background-color: color-mix(in srgb, var(--nui-file-grid-origin-accent, currentColor) 20%, transparent);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--nui-file-grid-origin-accent, currentColor);
+        outline-offset: -2px;
+    }
+}
+
+.nui-file-grid-origin-menu-item-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.nui-file-grid-origin-menu-item-label {
+    font-weight: 600;
 }
 
 .nui-file-grid-head {
@@ -503,7 +610,7 @@
     background-color: var(--nui-file-grid-background-color);
 
     /* Refresh Button */
-    &>div {
+    &>div:not([popover]) {
         cursor: pointer;
         fill: var(--nui-file-grid-filter-color);
         width: 32px;

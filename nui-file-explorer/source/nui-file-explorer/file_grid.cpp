@@ -18,6 +18,7 @@ namespace NuiFileExplorer
         std::optional<Side> rightSide;
 
         Nui::Observed<bool> swapSides{false};
+        std::function<void(bool)> onSidesSwapped{};
         std::weak_ptr<Nui::Dom::BasicElement> grabber{};
         std::weak_ptr<Nui::Dom::BasicElement> grid{};
         std::weak_ptr<Nui::Dom::BasicElement> divider{};
@@ -49,6 +50,27 @@ namespace NuiFileExplorer
             : leftSide{leftSettings, std::move(leftModel)}
             , rightSide{std::nullopt}
         {}
+
+        /**
+         * @brief Shows the sides in swapped columns or not. The columns follow on the next sync of events.
+         */
+        void showSwapped(bool doSwap)
+        {
+            swapSides = doSwap;
+            leftSide.displayedOnLeft(!doSwap);
+            if (rightSide)
+                rightSide->displayedOnLeft(doSwap);
+        }
+
+        /**
+         * @brief The user picked the origin of the other side in the origin menu of a side.
+         */
+        void swapByUser()
+        {
+            showSwapped(!swapSides.value());
+            if (onSidesSwapped)
+                onSidesSwapped(swapSides.value());
+        }
     };
 
     FileGrid::FileGrid(
@@ -63,6 +85,15 @@ namespace NuiFileExplorer
     {
         impl_->leftSide.initialize(&impl_->rightSide.value());
         impl_->rightSide->initialize(&impl_->leftSide);
+
+        // The swap is applied by the event sync after the click handler of the menu, so the handler is done before
+        // its element is replaced.
+        const auto swapByUser = [impl = impl_.get()]()
+        {
+            impl->swapByUser();
+        };
+        impl_->leftSide.onSwapRequested(swapByUser);
+        impl_->rightSide->onSwapRequested(swapByUser);
     }
     FileGrid::FileGrid(SideSettings const& leftSettings, std::unique_ptr<ISideModel> leftModel)
         : impl_(std::make_unique<Implementation>(leftSettings, std::move(leftModel)))
@@ -105,8 +136,18 @@ namespace NuiFileExplorer
 
     void FileGrid::swapSides(bool doSwap)
     {
-        impl_->swapSides = doSwap;
+        impl_->showSwapped(doSwap);
         Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
+    bool FileGrid::sidesSwapped() const
+    {
+        return impl_->swapSides.value();
+    }
+
+    void FileGrid::onSidesSwapped(std::function<void(bool)> callback)
+    {
+        impl_->onSidesSwapped = std::move(callback);
     }
 
     void FileGrid::texts(Texts const& value)
