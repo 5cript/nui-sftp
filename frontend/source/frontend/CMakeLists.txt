@@ -417,6 +417,7 @@ target_link_libraries(
         nui-file-explorer
         roar-include-only
         shared-data
+        text-document
         utility
         log
         persistence
