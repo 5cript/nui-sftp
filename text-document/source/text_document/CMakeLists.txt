@@ -1,6 +1,7 @@
 add_library(
     text-document
     STATIC
+        detect.cpp
         escape_codec.cpp
         line_endings.cpp
         terminator_table.cpp
