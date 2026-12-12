@@ -1,0 +1,115 @@
+#pragma once
+
+#include <frontend/documents/monaco_model.hpp>
+#include <ids/ids.hpp>
+#include <paths/local_path.hpp>
+#include <shared_data/documents/document_failures.hpp>
+#include <text_document/detect.hpp>
+#include <text_document/open_documents.hpp>
+#include <utility/lifetime_token.hpp>
+
+#include <nui/event_system/observed_value.hpp>
+
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+
+namespace Documents
+{
+    /**
+     * @brief A document open in the editor. Sessions only show it, it belongs to the store.
+     */
+    struct Document
+    {
+        Ids::DocumentId id;
+        Paths::LocalPath origin;
+        /** @brief The tab id of the session slot it was opened from. */
+        int owner{0};
+        TextDocument::Detection detection{};
+        /** @brief The file starts with a UTF-8 byte order mark, which the text leaves out. */
+        bool byteOrderMark{false};
+        /** @brief The bytes as last opened or saved. */
+        std::string savedBytes{};
+        /** @brief Why it is read-only, nothing when it is editable. */
+        std::optional<SharedData::DocumentReadOnlyReason> readOnly{};
+        Nui::Observed<bool> dirty{false};
+        /** @brief The text of a document in Text mode, none in the other modes yet. */
+        std::unique_ptr<MonacoModel> model{};
+    };
+
+    struct OpenFailure
+    {
+        /** @brief Empty when the request itself failed. */
+        std::optional<SharedData::DocumentOpenFailure> failure{};
+        std::string message{};
+        /** @brief The file's size, for TooLarge. */
+        std::uintmax_t size{0u};
+    };
+
+    struct SaveFailure
+    {
+        /** @brief Empty when the request itself failed or the document has no text to save. */
+        std::optional<SharedData::DocumentSaveFailure> failure{};
+        std::string message{};
+    };
+
+    /**
+     * @brief The documents open in the editor, outside the sessions, with the backend's DocumentStore behind them.
+     *        Every way out that could lose unsaved text asks openDocuments().
+     */
+    class DocumentStore
+    {
+      public:
+        DocumentStore() = default;
+        ~DocumentStore() = default;
+        DocumentStore(DocumentStore const&) = delete;
+        DocumentStore& operator=(DocumentStore const&) = delete;
+        DocumentStore(DocumentStore&&) = delete;
+        DocumentStore& operator=(DocumentStore&&) = delete;
+
+        /**
+         * @brief Makes the backend forget the documents of a frontend that loaded before this one.
+         */
+        void reset();
+
+        /**
+         * @brief Opens the local file at @p path for the session slot @p owner, in the mode its bytes call for.
+         */
+        void openLocal(
+            Paths::LocalPath const& path,
+            int owner,
+            std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
+        );
+
+        /**
+         * @brief Saves the text of the document. Only documents in Text mode have one yet.
+         */
+        void save(Ids::DocumentId const& id, std::function<void(std::expected<void, SaveFailure>)> onSaved);
+
+        /**
+         * @brief Closes the document here and in the backend, unsaved changes included.
+         */
+        void close(Ids::DocumentId const& id);
+
+        /**
+         * @brief Closes every document of the session slot @p owner.
+         */
+        void closeDocumentsOf(int owner);
+
+        /**
+         * @return Nothing for an unknown document.
+         */
+        Document* find(Ids::DocumentId const& id);
+
+        TextDocument::OpenDocuments const& openDocuments() const;
+
+      private:
+        std::unordered_map<Ids::DocumentId, std::unique_ptr<Document>, Ids::IdHash> documents_{};
+        TextDocument::OpenDocuments openDocuments_{};
+        Utility::LifetimeToken lifetime_{};
+    };
+}

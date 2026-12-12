@@ -1,5 +1,6 @@
 
 #include <frontend/main_page.hpp>
+#include <frontend/documents/document_store.hpp>
 #include <frontend/sidebar.hpp>
 #include <frontend/toolbar.hpp>
 #include <frontend/classes.hpp>
@@ -69,6 +70,8 @@ struct MainPage::Implementation
     CommandStoreClient commandStoreClient;
     SnippetImportDialog snippetImportDialog;
     SnippetPresetsDialog snippetPresetsDialog;
+    /** @brief Outlives the sessions, which only show its documents. */
+    Documents::DocumentStore documentStore;
     SessionArea sessionArea;
     Settings settings;
     Licenses licenses;
@@ -161,7 +164,8 @@ MainPage::MainPage(Persistence::StateHolder* stateHolder, FrontendEvents* events
 void MainPage::onSetupComplete()
 {
     Log::info("Setup is complete.");
-    // The watches of a frontend that loaded before this one (a reload) are not shown anywhere any more.
+    // The watches and documents of a frontend that loaded before this one (a reload) are not shown anywhere any more.
+    impl_->documentStore.reset();
     Nui::RpcClient::callWithBackChannel(
         "FileTracker::stopAll",
         [](Nui::val response)

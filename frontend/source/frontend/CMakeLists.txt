@@ -197,6 +197,7 @@ target_sources(
         terminal/ssh_engine.cpp
         terminal/ssh_channel.cpp
         components/code_editor.cpp
+        documents/document_store.cpp
         documents/monaco_model.cpp
         onboarding/onboarding.cpp
         file_explorer/side_model.cpp
