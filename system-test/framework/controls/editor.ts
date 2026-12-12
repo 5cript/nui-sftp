@@ -255,7 +255,7 @@ export class DocumentEditor {
         return this.hexView().waitForAttribute("data-test-bytes-per-row", String(count), options);
     }
 
-    /** The rows the Hex view shows, each as its offset, hex digits and ASCII column. */
+    /** The rows the Hex view shows, in the order of their offsets, each as its offset, hex digits and ASCII column. */
     hexRows(): Promise<HexRow[]> {
         return this.owner.page.evaluate<HexRow[]>(this.hexRowsExpression());
     }
@@ -286,8 +286,38 @@ export class DocumentEditor {
             const view = document.querySelector(${JSON.stringify(view)});
             const text = (row, id) => row.querySelector(\`[data-test-id="\${id}"]\`).textContent;
             return [...(view?.querySelectorAll('[data-test-id="hex-row"]') ?? [])].filter((row) => !row.hidden)
-                .map((row) => ({offset: text(row, "hex-row-offset"), hex: text(row, "hex-row-bytes"), ascii: text(row, "hex-row-ascii")}));
+                .map((row) => ({offset: text(row, "hex-row-offset"), hex: text(row, "hex-row-bytes"), ascii: text(row, "hex-row-ascii")}))
+                .sort((first, second) => parseInt(first.offset, 16) - parseInt(second.offset, 16));
         })()`;
+    }
+
+    /** Whether the Hex view's row at the offset lies wholly inside the view's box. */
+    hexRowInView(offset: string): Promise<boolean> {
+        const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        return this.owner.page.evaluate<boolean>(`(() => {
+            const view = document.querySelector(${JSON.stringify(view)});
+            const row = [...(view?.querySelectorAll('[data-test-id="hex-row"]') ?? [])]
+                .find((row) => !row.hidden && row.querySelector('[data-test-id="hex-row-offset"]').textContent === ${JSON.stringify(offset)});
+            if (!row) return false;
+            const box = row.getBoundingClientRect();
+            const bounds = view.getBoundingClientRect();
+            return box.top >= bounds.top && box.bottom <= bounds.top + view.clientHeight; })()`);
+    }
+
+    /** Waits until the focus is on the mode strip's tab of the mode. */
+    async waitForModeTabFocused(mode: Mode, options: WaitOptions = {}): Promise<void> {
+        const tab = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(`document-mode-${mode}`)}`;
+        await this.owner.page.waitFor<boolean>(
+            `document.activeElement === document.querySelector(${JSON.stringify(tab)}) ? true : null`,
+            `the focus on the ${mode} tab`,
+            options,
+        );
+    }
+
+    /** Puts the focus on the mode strip's tab of the mode without selecting it, as Tab would. */
+    async focusModeTab(mode: Mode): Promise<void> {
+        const tab = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(`document-mode-${mode}`)}`;
+        await this.owner.page.evaluate(`document.querySelector(${JSON.stringify(tab)}).focus()`);
     }
 
     /** How many row elements the Hex view has, shown or not. */

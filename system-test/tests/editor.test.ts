@@ -919,11 +919,18 @@ new Suite("Editor").define((suite) => {
 
     suite.test(OpenLocalShell, "from Hex the mode of the model comes back at once, the other one asks first", async (fixture) => {
         const document = await fixture.open("notes.txt");
+        await document.typeAtEnd("x");
+        await document.waitForDirty(true);
+        await document.waitForBarText("cursor", "Ln 3, Col 2");
         await document.chooseMode("hex");
         await document.waitForMode("hex");
+        await document.waitForHexRows(hexRows(`${script}x`, 16));
         await document.chooseMode("text");
         await document.waitForMode("text");
         await document.waitForTextFocused();
+        await document.waitForBarText("cursor", "Ln 3, Col 2");
+        await document.press("Control+Z");
+        await document.waitForDirty(false);
 
         await document.chooseMode("hex");
         await document.waitForMode("hex");
@@ -988,7 +995,64 @@ new Suite("Editor").define((suite) => {
         await document.waitForHexCursor(1048576);
         const rows = await document.hexRows();
         assert.deepEqual(rows.at(-1), {offset: "00100000", hex: "21", ascii: "!"});
+        assert.equal(await document.hexRowInView("00100000"), true);
         assert.ok(await document.hexRowElementCount() < 100);
+    });
+
+    suite.test(OpenLocalShell, "an empty file in Hex shows no rows, the keys keep the cursor at 0", async (fixture) => {
+        // The file is listed already; its bytes are read when it opens.
+        fixture.write("readme", "");
+        const document = await fixture.open("readme");
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.waitForHexFocused();
+        await document.press("ArrowRight");
+        await document.press("Control+End");
+        await document.waitForHexCursor(0);
+        assert.deepEqual(await document.hexRows(), []);
+    });
+
+    suite.test(OpenLocalShell, "a read-only document's Hex shows the file's bytes, also after Text changed the endings", async (fixture) => {
+        fs.chmodSync(fixture.pathOf("locked.txt"), 0o644);
+        fixture.writeBytes("locked.txt", mixedEndings);
+        fs.chmodSync(fixture.pathOf("locked.txt"), 0o444);
+        const document = await fixture.open("locked.txt");
+        await document.switchMode("text");
+
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.waitForHexRows(hexRows(mixedEndings, 16));
+        assert.equal(await document.isDirty(), false);
+    });
+
+    suite.test(OpenLocalShell, "the arrow keys walk the mode strip to Hex and back, the focus stays on the strip", async (fixture) => {
+        const document = await fixture.open("mixed.txt");
+        await document.focusModeTab("raw");
+        await document.press("ArrowRight");
+        await document.waitForMode("hex");
+        await document.waitForModeTabFocused("hex");
+
+        await document.press("ArrowLeft");
+        await document.waitForMode("raw");
+        await document.waitForModeTabFocused("raw");
+    });
+
+    suite.test(OpenLocalShell, "the lone CR banner's Go to line in Hex shows the text at that line", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+        await document.typeAtEnd("\nz");
+        // Line 4 loses its text "end" and keeps its LF, after line 3's lone CR.
+        await document.pressInText("Control+Home");
+        for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "End", "Backspace", "Backspace", "Backspace"])
+            await document.press(key);
+        await document.waitForLoneCrBanner(true);
+        await document.pressInText("Control+Home");
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+
+        await document.goToLoneCr();
+        await document.waitForMode("raw");
+        await document.waitForTextFocused();
+        await document.waitForBarText("cursor", "Ln 3, Col 12");
     });
 
     suite.test(OpenLocalShell, "Reload in Hex shows the file's bytes", async (fixture) => {
