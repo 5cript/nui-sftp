@@ -1531,6 +1531,7 @@ documentEditor:
   readOnlyWriteProtected: "The file is write-protected."
   saveFailed: "Could not save: {}"
   lineEndingsLost: "the line endings no longer match the text. Copy your edits and open the file again."
+  escapedByteHover: "Byte 0x{}, not valid UTF-8. Saved unchanged."
   retry: "Retry"
   tooLargeHeader: "Too Large for the Editor"
   tooLargeText: "'{}' ({} bytes) is too large for the editor. Open it externally instead?"

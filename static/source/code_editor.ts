@@ -183,6 +183,62 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     },
 
     /**
+     * Calls callback whenever the lines editor shows may need other markers: it scrolled, its size or its text
+     * changed, or it shows another model.
+     */
+    onShownLinesChange(editor: monaco.editor.IStandaloneCodeEditor, callback: () => void): monaco.IDisposable {
+        const subscriptions = [
+            editor.onDidScrollChange((event) => {
+                if (event.scrollTopChanged)
+                    callback();
+            }),
+            editor.onDidLayoutChange(() => callback()),
+            editor.onDidChangeModelContent(() => callback()),
+            editor.onDidChangeModel(() => callback()),
+        ];
+        return { dispose() { subscriptions.forEach((subscription) => subscription.dispose()); } };
+    },
+
+    /**
+     * Sets the Raw text markers of editor in collection: a label after the end of each line in endings, a box with
+     * the byte in place of each escape in escapes.
+     */
+    setRawTextMarkers(
+        editor: monaco.editor.IStandaloneCodeEditor,
+        collection: monaco.editor.IEditorDecorationsCollection,
+        endings: { line: number; label: string; className: string }[],
+        escapes: { line: number; column: number; label: string; hover: string }[],
+    ) {
+        const model = editor.getModel();
+        if (!model)
+            return collection.clear();
+        const none = monaco.editor.InjectedTextCursorStops.None;
+        const decorations: monaco.editor.IModelDeltaDecoration[] = [];
+        for (const ending of endings) {
+            const column = model.getLineMaxColumn(ending.line);
+            decorations.push({
+                range: new monaco.Range(ending.line, column, ending.line, column),
+                options: {
+                    showIfCollapsed: true,
+                    after: { content: ending.label, inlineClassName: ending.className, cursorStops: none },
+                },
+            });
+        }
+        for (const escape of escapes) {
+            decorations.push({
+                range: new monaco.Range(escape.line, escape.column, escape.line, escape.column + 1),
+                options: {
+                    inlineClassName: "raw-text-escape",
+                    inlineClassNameAffectsLetterSpacing: true,
+                    hoverMessage: { value: escape.hover },
+                    before: { content: escape.label, inlineClassName: "raw-text-escape-label", cursorStops: none },
+                },
+            });
+        }
+        collection.set(decorations);
+    },
+
+    /**
      * Calls callback with the line and the column of the cursor whenever it moves.
      */
     onCursorChange(editor: monaco.editor.IStandaloneCodeEditor, callback: (line: number, column: number) => void): monaco.IDisposable {

@@ -327,3 +327,42 @@
         animation: none;
     }
 }
+
+/* Above Monaco's token colours. */
+.monaco-editor .raw-text-ending {
+    margin-left: 4px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--color-fields) 9%, transparent);
+    color: color-mix(in srgb, var(--color-fields) 50%, transparent);
+    font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.62em;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    vertical-align: 0.15em;
+}
+
+.monaco-editor .raw-text-ending-cr {
+    background: color-mix(in srgb, var(--document-editor-danger-color) 20%, transparent);
+    color: var(--document-editor-danger-color);
+}
+
+.monaco-editor .raw-text-ending-ambiguous {
+    text-decoration: underline wavy var(--document-editor-warning-color);
+    text-underline-offset: 3px;
+}
+
+.monaco-editor .raw-text-escape {
+    font-size: 0;
+}
+
+.monaco-editor .raw-text-escape-label {
+    margin: 0 1px;
+    padding: 0 2px;
+    border: 1px solid color-mix(in srgb, var(--document-editor-danger-color) 70%, transparent);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--document-editor-danger-color) 18%, transparent);
+    color: color-mix(in srgb, var(--document-editor-danger-color) 60%, var(--color-fields) 40%);
+    font-size: 0.68em;
+    vertical-align: 0.12em;
+}

@@ -110,6 +110,20 @@ namespace Documents
             return SaveProblem::None;
         }
 
+        /**
+         * @brief Takes the facts of a Raw text document's lines, once they changed.
+         */
+        void updateRawTextFacts(Document& document)
+        {
+            if (!document.rawText)
+                return;
+            auto facts = document.rawText->facts();
+            if (facts == document.rawTextFacts.value())
+                return;
+            document.rawTextFacts = std::move(facts);
+            Nui::globalEventContext.executeActiveEventsImmediately();
+        }
+
         void setSaveState(Document& document, SaveState state)
         {
             document.saveState = state;
@@ -253,8 +267,13 @@ namespace Documents
                         {
                             showLinesLost(*rawDocument);
                         }
-                    )
+                    ),
+                    [rawDocument = &document]()
+                    {
+                        updateRawTextFacts(*rawDocument);
+                    }
                 );
+                updateRawTextFacts(document);
                 return;
             }
             case TextDocument::DocumentMode::Hex:
