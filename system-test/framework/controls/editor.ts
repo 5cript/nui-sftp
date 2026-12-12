@@ -6,6 +6,9 @@ const documentEditorId = "document-editor";
 const textId = "document-text";
 const saveButtonId = "document-save";
 const readOnlyId = "document-read-only";
+const saveConflictId = "document-save-conflict";
+const overwriteId = "document-overwrite";
+const reloadId = "document-reload";
 const pathAttribute = "path";
 const dirtyAttribute = "data-test-dirty";
 /** Lumino puts the path of a document tab into its title attribute and the dirty mark into data-dirty. */
@@ -60,8 +63,13 @@ export class DocumentEditor {
 
     /** Closes the document with the × of its tab and waits until its view is gone. */
     async close(options: WaitOptions = {}): Promise<void> {
-        await this.tab().element(tabCloseSelector).click(options);
+        await this.requestClose(options);
         await this.element.waitForCount(0, options);
+    }
+
+    /** Clicks the × of its tab, which asks first when the document has unsaved changes. */
+    requestClose(options: WaitOptions = {}): Promise<void> {
+        return this.tab().element(tabCloseSelector).click(options);
     }
 
     /** The labels of the tabs in the tab area of the document's tab, in their order. */
@@ -93,6 +101,26 @@ export class DocumentEditor {
     /** Saves with Ctrl+S, which goes to the editor that has the focus. */
     pressSave(): Promise<void> {
         return this.owner.page.press("Control+S");
+    }
+
+    /** Waits until a save conflict's banner took the header's place. */
+    waitForSaveConflict(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(saveConflictId).waitForCount(1, options);
+    }
+
+    /** Whether a save conflict's banner is shown. */
+    hasSaveConflict(): Promise<boolean> {
+        return this.element.byTestId(saveConflictId).exists();
+    }
+
+    /** Answers a save conflict with Overwrite, which writes the editor's text over the file. */
+    overwrite(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(overwriteId).click(options);
+    }
+
+    /** Answers a save conflict with Reload, which replaces the editor's text with the file's. */
+    reload(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(reloadId).click(options);
     }
 
     /** The Save button of the header. */
