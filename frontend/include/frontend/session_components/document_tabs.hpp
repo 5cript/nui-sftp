@@ -53,7 +53,8 @@ class DocumentTabs
     void dropView(std::string const& documentId);
 
     /**
-     * @brief The user wants to close the tab of a document: closes it and the document.
+     * @brief The user wants to close the tab of a document: closes it and the document, after asking whether to save
+     *        or discard its unsaved changes. Cancel and a failing save keep both.
      */
     void requestClose(std::string const& documentId);
 

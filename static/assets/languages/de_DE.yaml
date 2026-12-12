@@ -1539,6 +1539,8 @@ documentEditor:
   reloadFailedHeader: "'{}' konnte nicht neu geladen werden"
   reloadTooLarge: "Die Datei ist jetzt {} Bytes groß, zu groß für den Editor. Ihre Fassung bleibt im Editor."
   reloadNotText: "Die Datei auf der Festplatte ist kein reiner Text mehr. Ihre Fassung bleibt im Editor."
+  unsavedHeader: "Änderungen an '{}' speichern?"
+  discard: "Verwerfen"
 sessionArea:
   cannotAddDirectConnectSession: "Die Direktverbindung kann nicht hinzugefügt werden."
   cannotAddSession: "Die Sitzung kann nicht hinzugefügt werden."
