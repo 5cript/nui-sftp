@@ -52,6 +52,8 @@ class OpenLocalShell extends Fixture {
         this.writeBytes("items.txt", manyItems);
         this.writeBytes("lone-crs.txt", loneCrs);
         this.writeBytes("mixed.txt", mixedEndings);
+        this.writeBytes("image.bin", "\x89PNG\r\n\x1A\n\0\0\0\rIHDR");
+        this.writeBytes("bom.txt", `${byteOrderMark}hello\n`);
         this.write("locked.txt", script);
         fs.chmodSync(this.pathOf("locked.txt"), 0o444);
         // Sparse: only its size counts.
@@ -637,7 +639,7 @@ new Suite("Editor").define((suite) => {
         for (const key of ["ArrowDown", "End", "Backspace", "ArrowDown", "ArrowDown", "End", "Backspace", "ArrowDown", "ArrowDown", "End", "Backspace"])
             await document.press(key);
         await document.waitForLoneCrBannerText(
-            "Line 1 ends with a lone CR and line 2 is empty, and 2 more like it. Saved, each such pair reads back as one CRLF.",
+            "Line 1 ends with a lone CR before the empty line 2, and 2 more like it. Saved, each such pair reads back as one CRLF.",
         );
 
         // From line 6 it goes to the first again, then on to the next each time.
@@ -660,7 +662,7 @@ new Suite("Editor").define((suite) => {
         await document.press("ArrowDown");
         await document.type("x");
         await document.waitForLoneCrBannerText(
-            "Line 1 ends with a lone CR and line 2 is empty, and 1 more like it. Saved, each such pair reads back as one CRLF.",
+            "Line 1 ends with a lone CR before the empty line 2, and 1 more like it. Saved, each such pair reads back as one CRLF.",
         );
     });
 
@@ -684,12 +686,15 @@ new Suite("Editor").define((suite) => {
         await document.waitForBarText("cursor", "Ln 3, Col 3");
         await document.waitForMarkers([], []);
         await document.waitForDirty(true);
+
+        // The switch is not a step an undo takes back.
+        await document.pressInText("Control+Z");
         await document.pressSave();
         await document.waitForDirty(false);
         assert.equal(fixture.readBytes("mixed.txt"), mixedEndings.replaceAll("\r\n", "\n"));
     });
 
-    suite.test(OpenLocalShell, "Stay in Raw text and Escape keep Raw text and its text", async (fixture) => {
+    suite.test(OpenLocalShell, "Stay in Raw text and Escape keep Raw text, Escape gives the focus back to the text", async (fixture) => {
         const document = await fixture.open("mixed.txt");
 
         await document.chooseMode("text");
@@ -705,6 +710,11 @@ new Suite("Editor").define((suite) => {
         await document.waitForMode("raw");
         await document.waitForMarkers(["1:CRLF", "2:CRLF"], []);
         await document.waitForDirty(false);
+
+        // Escape gives the focus back to the text.
+        await document.waitForTextFocused();
+        await document.type("x");
+        await document.waitForDirty(true);
     });
 
     suite.test(OpenLocalShell, "Text goes to Raw text after its confirm and back without changes, clean", async (fixture) => {
@@ -802,9 +812,70 @@ new Suite("Editor").define((suite) => {
         await document.waitForSwitchToTextEffect("2 lines change their ending to LF.");
         await document.confirmSwitch("text");
         await document.waitForMode("text");
+        await document.waitForBarText("line-ending", "LF");
         await document.switchMode("raw");
         await document.waitForDirty(false);
+
+        // Raw text shows the file again, not the endings Text gave the lines.
+        await document.waitForMarkers(["1:CRLF", "2:CRLF"], []);
+        await document.waitForBarText("new-line-ending", "LF 4 · CRLF 2");
         assert.equal(fixture.readBytes("locked.txt"), mixedEndings);
+    });
+
+    suite.test(OpenLocalShell, "a binary file shows Hex in the mode strip", async (fixture) => {
+        const document = await fixture.open("image.bin");
+        assert.equal(await document.mode(), "hex");
+        assert.equal(await document.selectedModeTab(), "hex");
+    });
+
+    suite.test(OpenLocalShell, "a byte order mark stays through Raw text and back, the document clean", async (fixture) => {
+        const document = await fixture.open("bom.txt");
+        await document.waitForBarText("encoding", "UTF-8 with BOM");
+
+        await document.switchMode("raw");
+        await document.waitForBarText("encoding", "UTF-8 with BOM");
+        await document.switchMode("text");
+        await document.waitForBarText("encoding", "UTF-8 with BOM");
+        await document.waitForDirty(false);
+    });
+
+    suite.test(OpenLocalShell, "the mode strip waits while a save or a reload is under way", async (fixture) => {
+        const document = await fixture.conflicting("deploy.sh", "# typed", "changed on disk\n");
+        await document.recordModeTabDisabled("raw");
+        await fixture.saveIntoConflict(document);
+        await document.waitForModeDisabled("raw", false);
+        assert.equal(await document.modeTabWasDisabled(), true);
+
+        await document.recordModeTabDisabled("raw");
+        await document.reload();
+        await document.waitForDirty(false);
+        await document.waitForModeDisabled("raw", false);
+        assert.equal(await document.modeTabWasDisabled(), true);
+    });
+
+    suite.test(OpenLocalShell, "in a conflict Raw text takes a reload that Text refuses", async (fixture) => {
+        const onDisk = "a\r\nb\n";
+        const document = await fixture.conflicting("deploy.sh", "# typed", onDisk);
+        await fixture.saveIntoConflict(document);
+
+        await document.switchMode("raw");
+        await document.reload();
+        await document.waitForDirty(false);
+        assert.equal(await document.hasSaveConflict(), false);
+        await document.waitForBarText("new-line-ending", "LF 1 · CRLF 1");
+    });
+
+    suite.test(OpenLocalShell, "the line ending menus work after a switch there and back", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+
+        await document.switchMode("raw");
+        await document.switchMode("text");
+        await document.chooseLineEnding("crlf");
+        await document.waitForBarText("line-ending", "CRLF");
+
+        await document.switchMode("raw");
+        await document.chooseNewLineEnding("cr");
+        await document.waitForNewLineEnding("cr");
     });
 
     suite.test(OpenLocalShell, "Raw text markers follow the lines the editor shows", async (fixture) => {

@@ -137,8 +137,13 @@ export class DocumentEditor {
         await this.owner.page.press("Enter");
     }
 
-    /** The mode the bar's mode strip shows: "text", "raw" or "hex". */
-    async mode(): Promise<string | null> {
+    /** The mode the document is shown in: "text", "raw" or "hex". */
+    mode(): Promise<string | null> {
+        return this.element.attribute("data-test-mode");
+    }
+
+    /** The mode whose tab the bar's mode strip selects: "text", "raw" or "hex". */
+    async selectedModeTab(): Promise<string | null> {
         for (const mode of modes) {
             if ((await this.element.byTestId(`document-mode-${mode}`).attribute("aria-selected")) === "true")
                 return mode;
@@ -151,9 +156,9 @@ export class DocumentEditor {
         return this.element.byTestId(`document-mode-${mode}`).click(options);
     }
 
-    /** Waits until the mode strip shows the mode. */
+    /** Waits until the document is shown in the mode. */
     waitForMode(mode: "text" | "raw", options: WaitOptions = {}): Promise<void> {
-        return this.element.byTestId(`document-mode-${mode}`).waitForAttribute("aria-selected", "true", options);
+        return this.element.waitForAttribute("data-test-mode", mode, options);
     }
 
     /** Whether the mode strip's tab of the mode is disabled. */
@@ -164,6 +169,29 @@ export class DocumentEditor {
     /** Waits until the mode strip's tab of the mode is disabled, or enabled. */
     waitForModeDisabled(mode: "text" | "raw" | "hex", disabled: boolean, options: WaitOptions = {}): Promise<void> {
         return this.element.byTestId(`document-mode-${mode}`).waitForAttribute("disabled", disabled, options);
+    }
+
+    /** Starts noting whether the mode strip's tab of the mode is ever disabled, for modeTabWasDisabled. */
+    async recordModeTabDisabled(mode: "text" | "raw"): Promise<void> {
+        const tab = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(`document-mode-${mode}`)}`;
+        await this.owner.page.evaluate(`(() => {
+            const tab = document.querySelector(${JSON.stringify(tab)});
+            globalThis.__modeTabWasDisabled = false;
+            globalThis.__modeTabObserver?.disconnect();
+            globalThis.__modeTabObserver = new MutationObserver(() => {
+                if (tab.hasAttribute("disabled"))
+                    globalThis.__modeTabWasDisabled = true;
+            });
+            globalThis.__modeTabObserver.observe(tab, {attributes: true, attributeFilter: ["disabled"]});
+        })()`);
+    }
+
+    /** Whether the tab was disabled since recordModeTabDisabled, which stops noting it. */
+    modeTabWasDisabled(): Promise<boolean> {
+        return this.owner.page.evaluate<boolean>(`(() => {
+            globalThis.__modeTabObserver?.disconnect();
+            return globalThis.__modeTabWasDisabled === true;
+        })()`);
     }
 
     /** The tooltip of the mode strip's tab of the mode. */
@@ -184,6 +212,16 @@ export class DocumentEditor {
     /** Whether the confirm before Raw text goes to Text says nothing about the line endings. */
     switchToTextEffectHidden(): Promise<boolean> {
         return this.element.byTestId("document-switch-to-text-effect").hasAttribute("hidden");
+    }
+
+    /** Waits until the focus is in the document's text. */
+    async waitForTextFocused(options: WaitOptions = {}): Promise<void> {
+        const text = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(textId)}`;
+        await this.owner.page.waitFor<boolean>(
+            `document.querySelector(${JSON.stringify(text)})?.contains(document.activeElement) ? true : null`,
+            "the focus in the text",
+            options,
+        );
     }
 
     /** Clicks the button of the confirm that switches to the mode. */
@@ -285,10 +323,13 @@ export class DocumentEditor {
                         viewLine.dataset.testLine = line;
                 }
             };
-            // Monaco renders lines anew at any time: keep their numbers on them for selectors by line.
-            if (!editor.__testLineMarker) {
+            // Monaco renders lines anew at any time: keep their numbers on them for selectors by line. Only the lines
+            // and the gutter are watched, not the blinking cursor; the observer goes with the editor's elements.
+            const watched = editor.querySelectorAll(".view-lines, .margin-view-overlays");
+            if (!editor.__testLineMarker && watched.length === 2) {
                 editor.__testLineMarker = new MutationObserver(markLines);
-                editor.__testLineMarker.observe(editor, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["style"]});
+                for (const element of watched)
+                    editor.__testLineMarker.observe(element, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["style"]});
             }
             markLines();
             const lineOfView = (viewLine) => Number(viewLine.dataset.testLine);
