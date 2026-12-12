@@ -107,7 +107,7 @@ namespace Components
                     if (document.saveState.value() == Documents::SaveState::Saving)
                         return span{class_ = "document-editor-save-state-saving"}(
                             Snc::spinner({.size = "12px", .thickness = "2px", .color = std::nullopt}),
-                            span{}(language->get("documentEditor", "saving"))
+                            span{class_ = "document-editor-save-state-text"}(language->get("documentEditor", "saving"))
                         );
                     if (document.dirty.value())
                         return span{class_ = "document-editor-save-state-unsaved"}(
