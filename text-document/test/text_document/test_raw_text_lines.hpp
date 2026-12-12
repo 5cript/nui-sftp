@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -428,11 +429,11 @@ namespace TextDocument::Test
         EXPECT_FALSE(isEscape(0xF800u));
     }
 
-    TEST(RawTextLinesTests, TextGivesEveryLineTheEndingOfNewLinesAndLfForALoneCr)
+    TEST(RawTextLinesTests, TextGivesEveryLineTheEndingOfNewLinesAndHasNoneForALoneCr)
     {
         EXPECT_EQ(textEndingFor(LineEnding::Lf), LineEnding::Lf);
         EXPECT_EQ(textEndingFor(LineEnding::CrLf), LineEnding::CrLf);
-        EXPECT_EQ(textEndingFor(LineEnding::Cr), LineEnding::Lf);
+        EXPECT_EQ(textEndingFor(LineEnding::Cr), std::nullopt);
     }
 
     TEST(RawTextLinesTests, TheLinesWithAnotherEndingAreCounted)

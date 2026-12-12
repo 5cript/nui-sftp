@@ -209,11 +209,18 @@ namespace TextDocument
         table_.defaultEnding(ending);
     }
 
-    LineEnding textEndingFor(LineEnding newLineEnding)
+    std::optional<LineEnding> textEndingFor(LineEnding newLineEnding)
     {
-        if (newLineEnding == LineEnding::CrLf)
-            return LineEnding::CrLf;
-        return LineEnding::Lf;
+        switch (newLineEnding)
+        {
+            case LineEnding::Lf:
+            case LineEnding::CrLf:
+                return newLineEnding;
+            case LineEnding::Cr:
+            case LineEnding::None:
+                break;
+        }
+        return std::nullopt;
     }
 
     std::size_t endingsOtherThan(EndingCounts const& counts, LineEnding ending)
