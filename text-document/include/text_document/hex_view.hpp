@@ -1,0 +1,78 @@
+#pragma once
+
+#include <text_document/hex_rows.hpp>
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace TextDocument
+{
+    /**
+     * @brief The width of a hex view row of @p bytesPerRow bytes in characters: the offset with its margins, the hex
+     *        digits with their spaces, the gap and the ASCII column.
+     */
+    double hexRowWidth(BytesPerRow bytesPerRow);
+
+    /**
+     * @brief Sixteen bytes per row when such a row fits @p widthInCharacters, else eight.
+     */
+    BytesPerRow bytesPerRowFor(double widthInCharacters);
+
+    /**
+     * @brief The markup of one hex view row, one string per pane: every byte in a span, classed by its kind, the
+     *        cursor's marked.
+     */
+    struct HexRowMarkup
+    {
+        /**
+         * @brief The hex digits of each byte in a span, separated as HexRow::hex separates them, so the pane's text
+         *        is that row's hex.
+         */
+        std::string hex;
+        /**
+         * @brief Each byte's ASCII character in a span, so the pane's text is that row's ascii.
+         */
+        std::string ascii;
+    };
+
+    /**
+     * @brief The markup of row @p row of the hex view of @p bytes, nothing when the bytes have no such row. CR and LF
+     *        get the class hex-line-break, bytes from 0x80 hex-high, NUL hex-nul, unprintable ASCII hex-dim in the
+     *        ASCII pane; the byte at @p cursor gets hex-cursor in the hex pane and hex-cursor-ghost in the ASCII one.
+     */
+    std::optional<HexRowMarkup>
+    formatHexRowMarkup(std::string_view bytes, std::size_t row, BytesPerRow bytesPerRow, std::size_t cursor);
+
+    /**
+     * @brief A step of the hex view's cursor.
+     */
+    enum class HexMove
+    {
+        Left,
+        Right,
+        Up,
+        Down,
+        RowStart,
+        RowEnd,
+        PageUp,
+        PageDown,
+        DocumentStart,
+        DocumentEnd
+    };
+
+    /**
+     * @brief Where the cursor at @p cursor goes on @p move, kept on the bytes: at most at the last byte, at 0 when
+     *        there are none. Up, Down and the pages keep the column and stop at the first or last row; in a last
+     *        row too short for the column the cursor goes to its last byte.
+     * @param pageRows The rows PageUp and PageDown move by, at least one.
+     */
+    std::size_t movedHexCursor(
+        std::size_t cursor,
+        std::size_t byteCount,
+        BytesPerRow bytesPerRow,
+        HexMove move,
+        std::size_t pageRows
+    );
+}

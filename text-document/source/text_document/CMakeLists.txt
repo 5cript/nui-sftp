@@ -6,6 +6,7 @@ add_library(
         detect.cpp
         escape_codec.cpp
         hex_rows.cpp
+        hex_view.cpp
         language_match.cpp
         line_endings.cpp
         open_documents.cpp
