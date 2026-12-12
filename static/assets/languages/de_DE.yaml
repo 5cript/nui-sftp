@@ -1549,6 +1549,13 @@ documentEditor:
   tooLargeHeader: "Zu groß für den Editor"
   tooLargeText: "'{}' ({} Bytes) ist zu groß für den Editor. Stattdessen extern öffnen?"
   openFailedHeader: "'{}' konnte nicht geöffnet werden"
+  saveConflict: "Nicht gespeichert: Die Datei wurde auf der Festplatte geändert. Neu laden verwirft Ihre Änderungen."
+  saveConflictTooltip: "Überschreiben schreibt Ihre Fassung darüber. Neu laden lädt die Datei von der Festplatte in den Editor und verwirft Ihre Änderungen. Ohne Auswahl bleiben Ihre Änderungen hier, nicht gespeichert."
+  overwrite: "Überschreiben"
+  reload: "Neu laden"
+  reloadFailedHeader: "'{}' konnte nicht neu geladen werden"
+  reloadTooLarge: "Die Datei ist jetzt {} Bytes groß, zu groß für den Editor. Ihre Fassung bleibt im Editor."
+  reloadNotText: "Die Datei auf der Festplatte ist kein reiner Text mehr. Ihre Fassung bleibt im Editor."
 sessionArea:
   cannotAddDirectConnectSession: "Die Direktverbindung kann nicht hinzugefügt werden."
   cannotAddSession: "Die Sitzung kann nicht hinzugefügt werden."

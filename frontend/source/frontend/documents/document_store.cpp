@@ -2,6 +2,7 @@
 #include <log/log.hpp>
 #include <text_document/byte_order_mark.hpp>
 #include <utility/enum_string_convert.hpp>
+#include <utility/language.hpp>
 
 #include <nui/base64/base64.hpp>
 #include <nui/frontend/rpc_client.hpp>
@@ -78,12 +79,35 @@ namespace Documents
                 closeInBackend(Ids::makeDocumentId(reply["documentId"].as<std::string>()));
         }
 
+        SaveProblem problemOf(SaveState state)
+        {
+            switch (state)
+            {
+                case SaveState::Failed:
+                    return SaveProblem::Failed;
+                case SaveState::Conflict:
+                    return SaveProblem::Conflict;
+                case SaveState::Idle:
+                case SaveState::Saving:
+                    return SaveProblem::None;
+            }
+            return SaveProblem::None;
+        }
+
         void setSaveState(Document& document, SaveState state)
         {
             document.saveState = state;
-            const auto failed = state == SaveState::Failed;
-            if (document.saveFailed.value() != failed)
-                document.saveFailed = failed;
+            if (const auto problem = problemOf(state); document.saveProblem.value() != problem)
+                document.saveProblem = problem;
+        }
+
+        OpenFailure openFailureOf(Nui::val const& reply)
+        {
+            return OpenFailure{
+                .failure = enumeratorOf<SharedData::DocumentOpenFailure>(reply, "failure"),
+                .message = errorOf(reply),
+                .size = reply.hasOwnProperty("size") ? static_cast<std::uintmax_t>(reply["size"].as<double>()) : 0u,
+            };
         }
 
         std::unexpected<OpenFailure> openFailure(std::string message)
@@ -123,19 +147,7 @@ namespace Documents
                     if (pendingOpens_.erase(request) == 0u)
                         return closeAnswered(reply);
                     if (!succeeded(reply))
-                    {
-                        return onOpened(
-                            std::unexpected(
-                                OpenFailure{
-                                    .failure = enumeratorOf<SharedData::DocumentOpenFailure>(reply, "failure"),
-                                    .message = errorOf(reply),
-                                    .size = reply.hasOwnProperty("size")
-                                        ? static_cast<std::uintmax_t>(reply["size"].as<double>())
-                                        : 0u,
-                                }
-                            )
-                        );
-                    }
+                        return onOpened(std::unexpected(openFailureOf(reply)));
                     onOpened(add(reply, path, owner));
                 }
             ),
@@ -184,8 +196,8 @@ namespace Documents
                     [this, rawDocument = document.get()](bool dirty)
                     {
                         rawDocument->dirty = dirty;
-                        // Back at the saved text, a failed save has nothing left to retry.
-                        if (!dirty && rawDocument->saveState.value() == SaveState::Failed)
+                        // Back at the saved text, a failed save has nothing left to retry or overwrite.
+                        if (!dirty && problemOf(rawDocument->saveState.value()) != SaveProblem::None)
                             setSaveState(*rawDocument, SaveState::Idle);
                         openDocuments_.setUnsaved(rawDocument->id, dirty);
                         Nui::globalEventContext.executeActiveEventsImmediately();
@@ -198,7 +210,11 @@ namespace Documents
         return id;
     }
 
-    void DocumentStore::save(Ids::DocumentId const& id, std::function<void(std::expected<void, SaveFailure>)> onSaved)
+    void DocumentStore::save(
+        Ids::DocumentId const& id,
+        std::function<void(std::expected<void, SaveFailure>)> onSaved,
+        SaveCheck check
+    )
     {
         auto* const document = mutableDocument(id);
         if (document == nullptr || !document->model)
@@ -210,6 +226,7 @@ namespace Documents
         const auto version = document->model->version();
         auto parameters = parametersOf(id);
         parameters.set("data", Nui::base64Encode(bytes));
+        parameters.set("overwrite", check == SaveCheck::Overwrite);
         Nui::RpcClient::callWithBackChannel(
             "DocumentStore::save",
             lifetime_.guarded(
@@ -230,7 +247,11 @@ namespace Documents
                         if (saved != nullptr)
                         {
                             saved->lastSaveFailure = failure;
-                            setSaveState(*saved, SaveState::Failed);
+                            setSaveState(
+                                *saved,
+                                failure.failure == SharedData::DocumentSaveFailure::Conflict ? SaveState::Conflict
+                                                                                             : SaveState::Failed
+                            );
                             Nui::globalEventContext.executeActiveEventsImmediately();
                         }
                         return onSaved(std::unexpected(std::move(failure)));
@@ -248,6 +269,53 @@ namespace Documents
                 }
             ),
             parameters
+        );
+    }
+
+    void DocumentStore::reload(
+        Ids::DocumentId const& id,
+        std::function<void(std::expected<void, OpenFailure>)> onReloaded
+    )
+    {
+        auto const* const document = find(id);
+        if (document == nullptr || !document->model)
+            return onReloaded(std::unexpected(OpenFailure{.message = "The document has no text to reload"}));
+        Nui::RpcClient::callWithBackChannel(
+            "DocumentStore::reload",
+            lifetime_.guarded(
+                [this, id, model = document->model.get(), onReloaded = std::move(onReloaded)](Nui::val reply)
+                {
+                    if (!succeeded(reply))
+                        return onReloaded(std::unexpected(openFailureOf(reply)));
+                    auto* const reloaded = mutableDocument(id);
+                    // A document closed or given another model meanwhile keeps its own state.
+                    if (reloaded == nullptr || reloaded->model.get() != model)
+                        return onReloaded({});
+                    auto bytes = reply.hasOwnProperty("data") && reply["data"].isString()
+                        ? decodedBase64(reply["data"].as<std::string>())
+                        : std::nullopt;
+                    if (!bytes)
+                        return onReloaded(std::unexpected(OpenFailure{.message = "The answer holds no text"}));
+                    const auto detection = TextDocument::detect(*bytes);
+                    if (detection.mode != TextDocument::DocumentMode::Text)
+                    {
+                        return onReloaded(
+                            std::unexpected(OpenFailure{.message = language->get("documentEditor", "reloadNotText")})
+                        );
+                    }
+                    const auto split = TextDocument::splitByteOrderMark(*bytes);
+                    reloaded->detection = detection;
+                    reloaded->byteOrderMark = split.byteOrderMark;
+                    reloaded->model->replaceSaved(
+                        std::string{split.text}, detection.lineEnding.value_or(TextDocument::LineEnding::Lf)
+                    );
+                    reloaded->savedBytes = std::move(*bytes);
+                    setSaveState(*reloaded, SaveState::Idle);
+                    Nui::globalEventContext.executeActiveEventsImmediately();
+                    onReloaded({});
+                }
+            ),
+            parametersOf(id)
         );
     }
 

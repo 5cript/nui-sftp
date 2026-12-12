@@ -90,6 +90,11 @@
     border-radius: 0;
 }
 
+.document-editor-banner-actions {
+    display: flex;
+    gap: 4px;
+}
+
 .document-editor-text {
     flex: 1 1 auto;
     min-height: 0;
