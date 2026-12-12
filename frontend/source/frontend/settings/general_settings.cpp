@@ -3,6 +3,8 @@
 #include <frontend/settings/nullopt_reset.hpp>
 #include <frontend/dialog/input_dialog.hpp>
 
+#include <fmt/format.h>
+
 using namespace std::string_literals;
 
 GeneralSettings::GeneralSettings(
@@ -165,6 +167,56 @@ GeneralSettings::GeneralSettings(
             NumberSetting<int, true>::ConstructionArgs{
                 .minValue = 50,
                 .maxValue = 10000,
+            },
+        },
+        .fileGridTileSize = ComboSetting<SharedData::FileGridTileSize, std::string>{
+            {
+                SharedData::FileGridTileSize::Tiny,
+                SharedData::FileGridTileSize::Smaller,
+                SharedData::FileGridTileSize::Small,
+                SharedData::FileGridTileSize::Compact,
+                SharedData::FileGridTileSize::Medium,
+                SharedData::FileGridTileSize::Large,
+                SharedData::FileGridTileSize::Huge,
+            },
+            userInterfaceFactory_.identity({"general", "userInterface", "fileGridTileSize"}),
+            [this, events, onChange]()
+            {
+                events->fileGridTileSize = userInterface.fileGridTileSize.value();
+                onChange();
+            },
+            [this, events, onChange]()
+            {
+                userInterface.fileGridTileSize.value(SharedData::defaultFileGridTileSize);
+                events->fileGridTileSize = userInterface.fileGridTileSize.value();
+                onChange();
+            },
+            [](SharedData::FileGridTileSize size) -> std::string
+            {
+                const auto name = [size]() -> std::string
+                {
+                    switch (size)
+                    {
+                        case SharedData::FileGridTileSize::Tiny:
+                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "tiny");
+                        case SharedData::FileGridTileSize::Smaller:
+                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "smaller");
+                        case SharedData::FileGridTileSize::Small:
+                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "small");
+                        case SharedData::FileGridTileSize::Compact:
+                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "compact");
+                        case SharedData::FileGridTileSize::Medium:
+                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "medium");
+                        case SharedData::FileGridTileSize::Large:
+                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "large");
+                        case SharedData::FileGridTileSize::Huge:
+                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "huge");
+                    }
+                    return "???";
+                }();
+                if (size == SharedData::defaultFileGridTileSize)
+                    return fmt::format("{} ({})", name, language->get("fileExplorer", "viewMenu", "defaultTileSize"));
+                return name;
             },
         },
         .fileGridExtensionIcons = MapSetting<>{
@@ -391,6 +443,15 @@ GeneralSettings::GeneralSettings(
             }
         )
     }
+    , fileGridTileSizeListener{
+        Nui::smartListen(
+            events->fileGridTileSize,
+            [this](SharedData::FileGridTileSize value)
+            {
+                userInterface.fileGridTileSize.value(value);
+            }
+        )
+    }
 {
     connections.ftpEngineThreads.fallback(Persistence::ftpEngineThreadsOf(Persistence::State{}));
 }
@@ -425,6 +486,7 @@ void GeneralSettings::applyToState(Persistence::State& state) const
         state.uiOptions.fileGridPageSize = userInterface.fileGridPageSize.value().value_or(
             Persistence::UiOptions{}.fileGridPageSize
         );
+    state.uiOptions.fileGridTileSize = userInterface.fileGridTileSize.value();
     state.uiOptions.fileGridExtensionIcons = userInterface.fileGridExtensionIcons.value();
     state.uiOptions.neverShowAgainDialogs = userInterface.neverShowAgainDialogs.value();
     state.uiOptions.localFavorites = userInterface.localFavorites.value();
@@ -470,6 +532,9 @@ void GeneralSettings::loadFromState(Persistence::State const& state)
     userInterface.showHiddenFilesRemotely.value(state.uiOptions.showHiddenFilesRemotely);
     userInterface.fileGridPathBarOnTop.value(state.uiOptions.fileGridPathBarOnTop);
     userInterface.fileGridPageSize.value(state.uiOptions.fileGridPageSize);
+    userInterface.fileGridTileSize.value(
+        state.uiOptions.fileGridTileSize.value_or(SharedData::defaultFileGridTileSize)
+    );
     userInterface.fileGridExtensionIcons.value(state.uiOptions.fileGridExtensionIcons);
     userInterface.neverShowAgainDialogs.value(state.uiOptions.neverShowAgainDialogs);
     userInterface.localFavorites.value(state.uiOptions.localFavorites);
@@ -544,6 +609,7 @@ Nui::ElementRenderer GeneralSettings::render(
             userInterface.showHiddenFilesRemotely(),
             userInterface.fileGridPathBarOnTop(),
             userInterface.fileGridPageSize(),
+            userInterface.fileGridTileSize(),
             userInterface.fileGridExtensionIcons(),
             userInterface.neverShowAgainDialogs(),
             userInterface.localFavorites()

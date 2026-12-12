@@ -49,6 +49,8 @@ void loadState()
             frontendEvents->onLanguageChanged.value() = persistence->stateCache().localizationOptions.languageCode;
             frontendEvents->selectedTheme.value() = persistence->stateCache().uiOptions.theme;
             frontendEvents->darkLightMode.value() = persistence->stateCache().uiOptions.darkLightMode;
+            frontendEvents->fileGridTileSize.value() =
+                persistence->stateCache().uiOptions.fileGridTileSize.value_or(SharedData::defaultFileGridTileSize);
 
             themeController = std::make_unique<ThemeController>(*frontendEvents);
 

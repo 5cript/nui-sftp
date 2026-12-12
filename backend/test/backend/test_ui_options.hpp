@@ -2,6 +2,7 @@
 
 #include <persistence/state/ui_options.hpp>
 
+#include <nlohmann/json.hpp>
 #include <gtest/gtest.h>
 
 namespace Test
@@ -46,5 +47,27 @@ namespace Test
         EXPECT_EQ(options.fileGridExtensionIcons.at(".md"), "icons/custom/markdown.svg");
         options.fileGridExtensionIcons.erase(".md");
         EXPECT_EQ(options.fileGridExtensionIcons, defaults);
+    }
+
+    TEST(UiOptionsTests, AProfileWithoutATileSizeLoadsWithoutOne)
+    {
+        auto json = nlohmann::json(Persistence::UiOptions{});
+        json.erase("fileGridTileSize");
+
+        const auto options = json.get<Persistence::UiOptions>();
+
+        EXPECT_FALSE(options.fileGridTileSize.has_value());
+    }
+
+    TEST(UiOptionsTests, TheTileSizeIsWrittenAndReadByName)
+    {
+        Persistence::UiOptions options{};
+        options.fileGridTileSize = SharedData::FileGridTileSize::Compact;
+
+        const auto json = nlohmann::json(options);
+        const auto readBack = json.get<Persistence::UiOptions>();
+
+        EXPECT_EQ(json["fileGridTileSize"], "Compact");
+        EXPECT_EQ(readBack.fileGridTileSize, SharedData::FileGridTileSize::Compact);
     }
 }

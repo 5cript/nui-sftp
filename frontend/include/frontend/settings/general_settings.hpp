@@ -6,6 +6,7 @@
 #include <frontend/settings/layout_setting.hpp>
 #include <frontend/settings/log_options.hpp>
 #include <frontend/settings/search/setting_factory.hpp>
+#include <shared_data/file_grid_tile_size.hpp>
 #include <shared_data/theme.hpp>
 
 #include <frontend/settings/atomic_setting/bool_setting.hpp>
@@ -82,6 +83,7 @@ struct GeneralSettings
         BoolSetting<> showHiddenFilesRemotely;
         BoolSetting<> fileGridPathBarOnTop;
         NumberSetting<int, true> fileGridPageSize;
+        ComboSetting<SharedData::FileGridTileSize, std::string> fileGridTileSize;
         MapSetting<> fileGridExtensionIcons;
         ListSetting<false, std::set> neverShowAgainDialogs;
         ListSetting<> localFavorites;
@@ -125,6 +127,7 @@ struct GeneralSettings
     Nui::ListenRemover<decltype(AppWideEvents::availableThemes)> availableThemesListener;
     bool darkLightEventOriginatesHere{false};
     Nui::ListenRemover<decltype(FrontendEvents::darkLightMode)> darkLightModeListener;
+    Nui::ListenRemover<decltype(FrontendEvents::fileGridTileSize)> fileGridTileSizeListener;
 
     GeneralSettings(
         SettingFactory const& factory,
