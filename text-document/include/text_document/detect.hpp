@@ -44,7 +44,7 @@ namespace TextDocument
      * Hex when the first binarySampleSize bytes hold a NUL, or when more than a tenth of them are control bytes: below
      * 0x20 except tab, LF, CR and form feed, and 0x7F. Invalid UTF-8 never makes it Hex, Raw text shows it. Text when
      * all bytes are valid UTF-8 and the line breaks are all LF or all CRLF. Raw text for everything else: mixed
-     * endings, a lone CR, invalid UTF-8.
+     * endings, a lone CR, invalid UTF-8, and two byte order marks at the start, as the editor would drop the second.
      */
     Detection detect(std::string_view bytes);
 }
