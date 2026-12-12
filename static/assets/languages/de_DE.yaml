@@ -1575,6 +1575,10 @@ documentEditor:
   lineEndingCrLfHint: "Windows"
   encoding: "Kodierung"
   utf8WithBom: "UTF-8 mit BOM"
+  language: "Sprache"
+  plainText: "Nur Text"
+  moreLanguages: "Weitere Sprachen..."
+  filterLanguages: "Sprachen filtern"
   find: "Suchen"
   findTooltip: "Suchen (Strg+F)"
 sessionArea:

@@ -78,6 +78,8 @@ namespace Documents
         bool savedByteOrderMark{false};
         /** @brief The ending of every line of the text in Text mode, undo included. */
         Nui::Observed<TextDocument::LineEnding> lineEnding{TextDocument::LineEnding::Lf};
+        /** @brief The Monaco id of the language the text is shown in. */
+        Nui::Observed<std::string> language{};
         /** @brief The bytes as last opened or saved. */
         std::string savedBytes{};
         /** @brief Why it is read-only, nothing when it is editable. */
@@ -172,6 +174,12 @@ namespace Documents
          * @brief Makes saves start the file with a byte order mark, or not. Refused for read-only documents.
          */
         void setByteOrderMark(Ids::DocumentId const& id, bool byteOrderMark);
+
+        /**
+         * @brief Shows the text in the language with the Monaco id @p language. Read-only documents too: it changes
+         *        no bytes.
+         */
+        void setLanguage(Ids::DocumentId const& id, std::string const& language);
 
         /**
          * @brief Closes the document here and in the backend, unsaved changes included.

@@ -1,4 +1,5 @@
 #include <frontend/documents/document_store.hpp>
+#include <frontend/documents/languages.hpp>
 #include <log/log.hpp>
 #include <text_document/byte_order_mark.hpp>
 #include <utility/enum_string_convert.hpp>
@@ -195,9 +196,10 @@ namespace Documents
             document->byteOrderMark = split.byteOrderMark;
             document->savedByteOrderMark = split.byteOrderMark;
             document->lineEnding = document->detection.lineEnding.value_or(TextDocument::LineEnding::Lf);
+            document->language = languageOf(path, split.text);
             document->model = std::make_unique<MonacoModel>(
                 std::string{split.text},
-                "plaintext",
+                document->language.value(),
                 document->lineEnding.value(),
                 lifetime_.guarded(
                     [this, rawDocument = document.get()](bool)
@@ -359,6 +361,15 @@ namespace Documents
         if (document == nullptr || !document->model || document->readOnly || document->lineEnding.value() == lineEnding)
             return;
         document->model->pushLineEnding(lineEnding);
+    }
+
+    void DocumentStore::setLanguage(Ids::DocumentId const& id, std::string const& language)
+    {
+        auto* const document = mutableDocument(id);
+        if (document == nullptr || !document->model || document->language.value() == language)
+            return;
+        document->language = language;
+        document->model->setLanguage(language);
     }
 
     void DocumentStore::setByteOrderMark(Ids::DocumentId const& id, bool byteOrderMark)

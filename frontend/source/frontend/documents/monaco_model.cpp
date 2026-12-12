@@ -76,6 +76,11 @@ namespace Documents
         markSaved(version());
     }
 
+    void MonacoModel::setLanguage(std::string const& language)
+    {
+        codeEditorUtility().call<void>("setModelLanguage", model_, language);
+    }
+
     void MonacoModel::pushLineEnding(TextDocument::LineEnding lineEnding)
     {
         codeEditorUtility().call<void>("pushEndOfLine", model_, endOfLineOf(lineEnding));

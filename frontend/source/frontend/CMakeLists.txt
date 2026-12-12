@@ -201,6 +201,7 @@ target_sources(
         components/document_bottom_bar.cpp
         components/document_editor.cpp
         documents/document_store.cpp
+        documents/languages.cpp
         documents/monaco_model.cpp
         documents/unsaved_sequence.cpp
         onboarding/onboarding.cpp

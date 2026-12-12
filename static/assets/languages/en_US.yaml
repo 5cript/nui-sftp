@@ -1577,6 +1577,10 @@ documentEditor:
   lineEndingCrLfHint: "Windows"
   encoding: "Encoding"
   utf8WithBom: "UTF-8 with BOM"
+  language: "Language"
+  plainText: "Plain text"
+  moreLanguages: "More languages..."
+  filterLanguages: "Filter languages"
   find: "Find"
   findTooltip: "Find (Ctrl+F)"
 sessionArea:
