@@ -11,6 +11,12 @@ const commonLanguages = ["plaintext", "shell", "powershell", "json", "yaml", "in
 const pythonScript = "#!/usr/bin/env python3\nprint('hello')\n";
 /** U+2028 and U+2029, which Monaco offers to remove unless told not to. */
 const unusualTerminators = "a b c\n";
+/** Mixed line endings, a lone CR and a byte that is not UTF-8 (a Latin-1 "é"): the file opens in Raw text. */
+const legacyIni = "[core]\r\nname = Caf\xE9\nretries = 3\rend";
+/** Monaco merges the edits of a replace all with this many matches into one change. */
+const mergedMatchCount = 1_200;
+/** CRLF on every third line, LF on the others, and one "item" per line. */
+const manyItems = Array.from({length: mergedMatchCount}, (_, index) => `item ${index}${index % 3 === 0 ? "\r\n" : "\n"}`).join("");
 /** One byte more than the editor opens. */
 const tooLargeSize = 10 * 1024 * 1024 + 1;
 const tooLargeHeader = "Too Large for the Editor";
@@ -36,6 +42,8 @@ class OpenLocalShell extends Fixture {
         this.write("run", pythonScript);
         this.write("readme", "no hints here\n");
         this.write("separators.txt", unusualTerminators);
+        this.writeBytes("legacy.ini", legacyIni);
+        this.writeBytes("items.txt", manyItems);
         this.write("locked.txt", script);
         fs.chmodSync(this.pathOf("locked.txt"), 0o444);
         // Sparse: only its size counts.
@@ -59,6 +67,16 @@ class OpenLocalShell extends Fixture {
 
     read(name: string): string {
         return fs.readFileSync(this.pathOf(name), "utf8");
+    }
+
+    /** Writes the bytes of content, one per character (Latin-1). */
+    writeBytes(name: string, content: string): void {
+        fs.writeFileSync(this.pathOf(name), Buffer.from(content, "latin1"));
+    }
+
+    /** The bytes of the file, one character each (Latin-1). */
+    readBytes(name: string): string {
+        return fs.readFileSync(this.pathOf(name)).toString("latin1");
     }
 
     async open(name: string): Promise<DocumentEditor> {
@@ -481,5 +499,62 @@ new Suite("Editor").define((suite) => {
         await document.waitForDirty(false);
         assert.equal(fixture.read("separators.txt"), `${unusualTerminators}d`);
         assert.equal(await fixture.dialog.element.count(), 0);
+    });
+
+    suite.test(OpenLocalShell, "a file with mixed endings, a lone CR and a Latin-1 byte keeps every byte nobody edited", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+        assert.equal(await document.mode(), "raw");
+
+        await document.typeAtEnd("!\nmore");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        // The new line break takes the file's most frequent ending, LF.
+        assert.equal(fixture.readBytes("legacy.ini"), `${legacyIni}!\nmore`);
+    });
+
+    suite.test(OpenLocalShell, "undoing back to the opened text in Raw text saves the file's bytes again", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+
+        // One edit over every line break, saved.
+        await document.pressInText("Control+A");
+        await document.type("x");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("legacy.ini"), "x");
+
+        await document.press("Control+Z");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("legacy.ini"), legacyIni);
+    });
+
+    suite.test(OpenLocalShell, "a replace all with more than a thousand matches keeps every line's ending in Raw text", async (fixture) => {
+        const document = await fixture.open("items.txt");
+        assert.equal(await document.mode(), "raw");
+
+        await document.replaceAll("item", "entry");
+        await document.waitForDirty(true);
+        await document.press("Escape");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("items.txt"), manyItems.replaceAll("item", "entry"));
+    });
+
+    suite.test(OpenLocalShell, "Reload puts the file's bytes into a Raw text document, endings and all", async (fixture) => {
+        const onDisk = "first\r\nsecond\rthird\n";
+        const document = await fixture.conflicting("legacy.ini", "!", onDisk);
+        await fixture.saveIntoConflict(document);
+
+        await document.reload();
+        await document.waitForDirty(false);
+        assert.equal(await document.hasSaveConflict(), false);
+        await document.typeAtEnd("fourth");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("legacy.ini"), `${onDisk}fourth`);
     });
 });

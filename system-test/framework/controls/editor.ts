@@ -102,6 +102,43 @@ export class DocumentEditor {
         await this.owner.page.insertText(text);
     }
 
+    /** Types where the focus is, without moving it. */
+    type(text: string): Promise<void> {
+        return this.owner.page.insertText(text);
+    }
+
+    /** Presses the keys where the focus is, a chord like "Enter" or "Control+Z". */
+    press(chord: string): Promise<void> {
+        return this.owner.page.press(chord);
+    }
+
+    /** Clicks into the text and presses the keys there, a chord like "Control+Z". */
+    async pressInText(chord: string, options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId(textId).click(options);
+        await this.owner.page.press(chord);
+    }
+
+    /**
+     * Replaces every match of find with replacement through Monaco's find widget: Ctrl+H, the find text, Tab to the
+     * replacement, Ctrl+Alt+Enter for Replace All.
+     */
+    async replaceAll(find: string, replacement: string, options: WaitOptions = {}): Promise<void> {
+        await this.pressInText("Control+H", options);
+        await this.owner.page.insertText(find);
+        await this.owner.page.press("Tab");
+        await this.owner.page.insertText(replacement);
+        await this.owner.page.press("Control+Alt+Enter");
+    }
+
+    /** The mode the bar's mode strip shows: "text", "raw" or "hex". */
+    async mode(): Promise<string | null> {
+        for (const mode of modes) {
+            if ((await this.element.byTestId(`document-mode-${mode}`).attribute("aria-selected")) === "true")
+                return mode;
+        }
+        return null;
+    }
+
     /** Saves with Ctrl+S, which goes to the editor that has the focus. */
     pressSave(): Promise<void> {
         return this.owner.page.press("Control+S");
@@ -274,6 +311,9 @@ export class DocumentEditor {
         return this.element.byTestId(findId).waitForAttribute("aria-expanded", String(open), options);
     }
 }
+
+/** The keys of the mode strip's tabs. */
+const modes = ["text", "raw", "hex"];
 
 /** The items of the bottom bar that tests read or use. */
 export type BarItem = "cursor" | "line-ending" | "encoding" | "language";
