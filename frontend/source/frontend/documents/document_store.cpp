@@ -360,7 +360,8 @@ namespace Documents
         auto& document = *mutableDocument(id);
         if (mode == TextDocument::DocumentMode::Hex)
         {
-            if (monacoModelOf(document) != nullptr)
+            // A read-only document's Hex shows the file, not the endings Text gave it.
+            if (!document.readOnly && monacoModelOf(document) != nullptr)
                 document.hexBytes = bytesOf(document).value();
             clampHexCursor(document);
             document.hexBytesChanges = document.hexBytesChanges.value() + 1u;
@@ -720,7 +721,7 @@ namespace Documents
 
     std::string_view hexBytesOf(Document const& document)
     {
-        if (monacoModelOf(document) == nullptr)
+        if (document.readOnly || monacoModelOf(document) == nullptr)
             return document.savedBytes;
         return document.hexBytes;
     }

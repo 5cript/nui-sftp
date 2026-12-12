@@ -126,7 +126,9 @@ namespace Documents
          *        show them. Monaco's own change events can come before that.
          */
         Nui::Observed<std::uint64_t> rawTextChanges{0u};
-        /** @brief The bytes Hex shows of a document with a model: its text's when Hex was chosen or reloaded. */
+        /**
+         * @brief The bytes Hex shows of an editable document with a model: its text's when Hex was chosen or reloaded.
+         */
         std::string hexBytes{};
         /** @brief Counts the changes of the bytes Hex shows, for views that show them. */
         Nui::Observed<std::uint64_t> hexBytesChanges{0u};
@@ -135,7 +137,7 @@ namespace Documents
     };
 
     /**
-     * @brief The bytes Hex shows of @p document, its file's when it has no model.
+     * @brief The bytes Hex shows of @p document, its file's when it has no model or is read-only.
      */
     std::string_view hexBytesOf(Document const& document);
 
