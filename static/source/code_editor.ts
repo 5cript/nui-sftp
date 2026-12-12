@@ -152,6 +152,13 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
         return monaco.editor.create(host, { ...editorOptions(options.readOnly ?? false), model });
     },
 
+    /**
+     * Runs callback on Ctrl+S (Cmd+S on macOS) in the editor, instead of the browser's save.
+     */
+    onSaveKey(editor: monaco.editor.IStandaloneCodeEditor, callback: () => void) {
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => callback());
+    },
+
     getLanguages() {
         return monaco.languages.getLanguages();
     },
