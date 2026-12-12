@@ -219,9 +219,29 @@ namespace Components
                 return {};
             if (busy(document))
                 return language->get("documentEditor", "modeBusy");
+            if (mode == TextDocument::DocumentMode::Text && !document.model && !document.rawText)
+                return language->get("documentEditor", "textNotAvailableBinary");
             if (mode == TextDocument::DocumentMode::Text)
                 return textTabTooltip(document);
             return {};
+        }
+
+        /**
+         * @brief Whether showing the document in @p mode gives it a new model, which its confirm asks about: Text for
+         *        a Raw text model, Raw text for a Text model. Hex, the way back from it and a first model do not.
+         */
+        bool replacesModel(Documents::Document const& document, TextDocument::DocumentMode mode)
+        {
+            switch (mode)
+            {
+                case TextDocument::DocumentMode::Text:
+                    return document.rawText != nullptr;
+                case TextDocument::DocumentMode::RawText:
+                    return document.model != nullptr;
+                case TextDocument::DocumentMode::Hex:
+                    break;
+            }
+            return false;
         }
 
         /**
@@ -291,6 +311,8 @@ namespace Components
         Ids::DocumentId id;
         /** @brief Called with the mode the user chose to show the document in, after its confirm. */
         std::function<void(TextDocument::DocumentMode)> onSwitchMode;
+        /** @brief Gives the focus back to what shows the document. */
+        std::function<void()> onFocus;
         /** @brief The Monaco editor that shows the document, undefined until attach. */
         Nui::val editor{Nui::val::undefined()};
         /** @brief Follows the cursor of the editor until detach. */
@@ -339,11 +361,13 @@ namespace Components
         Implementation(
             Documents::DocumentStore* store,
             Ids::DocumentId id,
-            std::function<void(TextDocument::DocumentMode)> onSwitchMode
+            std::function<void(TextDocument::DocumentMode)> onSwitchMode,
+            std::function<void()> onFocus
         )
             : store{store}
             , id{std::move(id)}
             , onSwitchMode{std::move(onSwitchMode)}
+            , onFocus{std::move(onFocus)}
         {
             auto const* const document = store->find(this->id);
             if (document == nullptr)
@@ -408,10 +432,10 @@ namespace Components
             );
         }
 
-        void focusText()
+        void focusShown()
         {
-            if (isSet(editor))
-                editor.call<void>("focus");
+            if (onFocus)
+                onFocus();
         }
 
         /**
@@ -440,8 +464,8 @@ namespace Components
         }
 
         /**
-         * @brief Opens the confirm before a switch to the mode of the tab @p key, where the document can switch to
-         *        it.
+         * @brief Shows the document in the mode of the tab @p key, where it can switch to it; first asks in the
+         *        confirm where that gives it a new model.
          */
         void selectMode(Documents::Document const& document, std::string const& key)
         {
@@ -449,6 +473,11 @@ namespace Components
             // The arrow keys reach the disabled tabs too.
             if (!mode || *mode == document.mode.value() || !store->canSwitchMode(id, *mode))
                 return showMode(document);
+            if (!replacesModel(document, *mode))
+            {
+                onSwitchMode(*mode);
+                return showMode(document);
+            }
             auto& confirm = confirmOf(*mode);
             confirm.popover->open();
             if (const auto button = confirm.confirmButton.lock())
@@ -504,7 +533,11 @@ namespace Components
                     {
                         .key = "hex",
                         .title = language->get("documentEditor", "modeHex"),
-                        .attributes = {TEST_ID("document-mode-hex") disabled = true},
+                        .attributes = {
+                            TEST_ID("document-mode-hex")
+                            disabled = disabledUnlessSwitchable(DocumentMode::Hex),
+                            title = tooltip(DocumentMode::Hex),
+                        },
                     },
                 },
                 .selected = shownMode,
@@ -548,7 +581,7 @@ namespace Components
                         showMode(document);
                         // A click elsewhere keeps the focus where it went.
                         if (focusLeftOnModes())
-                            focusText();
+                            focusShown();
                     },
                 },
                 div{class_ = "document-editor-menu", role = "group", "aria-label"_attr = texts.title}(
@@ -573,14 +606,19 @@ namespace Components
                             .styleVariant = Snc::StyleVariant::Primary,
                         }),
                         Snc::button({
-                            .text = texts.cancel,
+                            // From Hex the document stays there.
+                            .text = observe(document.mode).generate([cancel = texts.cancel](TextDocument::DocumentMode shown) {
+                                if (shown == TextDocument::DocumentMode::Hex)
+                                    return language->get("documentEditor", "stayInHex");
+                                return cancel;
+                            }),
                             .attributes = {
                                 TEST_ID(fmt::format("document-switch-to-{}-cancel", texts.key))
                                 type = "button",
                                 onClick = [this, &document, &confirm]() {
                                     confirm.popover->close();
                                     showMode(document);
-                                    focusText();
+                                    focusShown();
                                 },
                             },
                         })
@@ -718,7 +756,7 @@ namespace Components
             {
                 choose(value);
                 popover->close();
-                focusText();
+                focusShown();
                 Nui::globalEventContext.executeActiveEventsImmediately();
             };
             popover = std::make_unique<Snc::Popover>(
@@ -817,7 +855,7 @@ namespace Components
         {
             store->setLanguage(id, chosen);
             languageMenu->close();
-            focusText();
+            focusShown();
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
 
@@ -1214,11 +1252,20 @@ namespace Components
                 (*switchToText.popover)(),
                 (*switchToRawText.popover)(),
                 span{class_ = "document-editor-bar-spacer"}(),
-                cursorItem(),
-                lineItems(document),
-                menuItem(encodingItem(), document.byteOrderMark, encodingMenu.get()),
-                menuItem(languageItem(), document.language, languageMenu.get()),
-                findButton()
+                span{class_ = "document-editor-bar-items"}(
+                    observe(document.mode),
+                    [this, &document]() -> Nui::ElementRenderer {
+                        if (document.mode.value() == TextDocument::DocumentMode::Hex)
+                            return Nui::nil();
+                        return fragment(
+                            cursorItem(),
+                            lineItems(document),
+                            menuItem(encodingItem(), document.byteOrderMark, encodingMenu.get()),
+                            menuItem(languageItem(), document.language, languageMenu.get()),
+                            findButton()
+                        );
+                    }
+                )
             );
             // clang-format on
         }
@@ -1227,9 +1274,10 @@ namespace Components
     DocumentBottomBar::DocumentBottomBar(
         Documents::DocumentStore* store,
         Ids::DocumentId id,
-        std::function<void(TextDocument::DocumentMode)> onSwitchMode
+        std::function<void(TextDocument::DocumentMode)> onSwitchMode,
+        std::function<void()> onFocus
     )
-        : impl_{std::make_unique<Implementation>(store, std::move(id), std::move(onSwitchMode))}
+        : impl_{std::make_unique<Implementation>(store, std::move(id), std::move(onSwitchMode), std::move(onFocus))}
     {}
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(DocumentBottomBar);

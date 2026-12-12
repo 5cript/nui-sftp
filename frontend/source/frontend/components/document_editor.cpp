@@ -1,5 +1,6 @@
 #include <frontend/components/document_bottom_bar.hpp>
 #include <frontend/components/document_editor.hpp>
+#include <frontend/components/hex_view.hpp>
 #include <frontend/components/raw_text_decorations.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
@@ -29,6 +30,7 @@
 #include <chrono>
 #include <cstddef>
 #include <ctime>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -172,7 +174,12 @@ namespace Components
         Nui::val saveAction{Nui::val::undefined()};
         /** @brief The markers of a document in Raw text, removed before the editor. */
         std::unique_ptr<RawTextDecorations> rawTextDecorations{};
+        /** @brief Where the Monaco editor goes, undefined until it is on the page. */
+        Nui::val textHost{Nui::val::undefined()};
+        /** @brief What Ctrl+S calls, in the text and in Hex. */
+        std::function<void()> onSaveKey{};
         DocumentBottomBar bottomBar;
+        HexView hexView;
         Utility::LifetimeToken lifetime{};
 
         Implementation(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id)
@@ -185,6 +192,19 @@ namespace Components
                   [this](TextDocument::DocumentMode mode)
                   {
                       switchMode(mode);
+                  },
+                  [this]()
+                  {
+                      focusShown();
+                  }
+              }
+            , hexView{
+                  store,
+                  this->id,
+                  [this]()
+                  {
+                      if (onSaveKey)
+                          onSaveKey();
                   }
               }
         {}
@@ -204,39 +224,85 @@ namespace Components
         Implementation& operator=(Implementation const&) = delete;
         Implementation& operator=(Implementation&&) = delete;
 
-        void attach(Nui::val host, Documents::Document const& document, std::function<void()> onSaveKey)
+        void attach(Nui::val host, Documents::Document const& document)
+        {
+            textHost = std::move(host);
+            attachEditor(document);
+        }
+
+        /**
+         * @brief Makes the Monaco editor of the document's model, where there is one and no editor yet.
+         */
+        void attachEditor(Documents::Document const& document)
         {
             auto const* const model = Documents::monacoModelOf(document);
-            if (model == nullptr || isSet(editor))
+            if (model == nullptr || isSet(editor) || !isSet(textHost))
                 return;
-            editor = model->attach(host, document.readOnly.has_value());
-            saveAction = codeEditorUtility().call<Nui::val>("onSaveKey", editor, Nui::bind(std::move(onSaveKey)));
+            editor = model->attach(textHost, document.readOnly.has_value());
+            saveAction = codeEditorUtility().call<Nui::val>(
+                "onSaveKey",
+                editor,
+                Nui::bind(
+                    [this]()
+                    {
+                        if (onSaveKey)
+                            onSaveKey();
+                    }
+                )
+            );
             bottomBar.attach(editor);
             if (document.rawText)
                 rawTextDecorations = std::make_unique<RawTextDecorations>(editor, document);
         }
 
         /**
-         * @brief Shows the document in @p mode in the same editor, with the cursor and the scroll position kept.
+         * @brief Shows the document in @p mode. Between Text and Raw text in the same editor, with the cursor and the
+         *        scroll position kept; Hex and back from it keep the model and the editor as they are.
          */
         void switchMode(TextDocument::DocumentMode mode)
         {
-            if (!store->canSwitchMode(id, mode))
-                return;
-            const auto viewState = isSet(editor) ? editor.call<Nui::val>("saveViewState") : Nui::val::undefined();
-            // The markers follow the old model, which goes.
-            rawTextDecorations.reset();
-            store->switchMode(id, mode);
+            using TextDocument::DocumentMode;
             auto const* const document = store->find(id);
-            auto const* const model = document == nullptr ? nullptr : Documents::monacoModelOf(*document);
-            if (!isSet(editor) || model == nullptr)
+            if (document == nullptr || !store->canSwitchMode(id, mode))
                 return;
-            editor.call<void>("setModel", model->handle());
-            if (isSet(viewState))
-                editor.call<void>("restoreViewState", viewState);
-            if (document->rawText)
-                rawTextDecorations = std::make_unique<RawTextDecorations>(editor, *document);
-            editor.call<void>("focus");
+            const auto keepsModel = mode == DocumentMode::Hex || (mode == DocumentMode::RawText && document->rawText) ||
+                (mode == DocumentMode::Text && document->model);
+            const auto viewState =
+                !keepsModel && isSet(editor) ? editor.call<Nui::val>("saveViewState") : Nui::val::undefined();
+            // The markers follow the old model, which goes.
+            if (!keepsModel)
+                rawTextDecorations.reset();
+            store->switchMode(id, mode);
+            if (mode == DocumentMode::Hex)
+                return hexView.show();
+            auto const* const model = Documents::monacoModelOf(*document);
+            if (model == nullptr)
+                return;
+            if (!isSet(editor))
+            {
+                attachEditor(*document);
+            }
+            else if (!keepsModel)
+            {
+                editor.call<void>("setModel", model->handle());
+                if (isSet(viewState))
+                    editor.call<void>("restoreViewState", viewState);
+                if (document->rawText)
+                    rawTextDecorations = std::make_unique<RawTextDecorations>(editor, *document);
+            }
+            focusShown();
+        }
+
+        /**
+         * @brief Gives the focus to what shows the document: the text, or the Hex view.
+         */
+        void focusShown()
+        {
+            auto const* const document = store->find(id);
+            if (document != nullptr && document->mode.value() == TextDocument::DocumentMode::Hex)
+                return hexView.focus();
+            if (isSet(editor))
+                editor.call<void>("focus");
         }
 
         Nui::ElementRenderer saveStateMark(Documents::Document const& document)
@@ -587,6 +653,7 @@ namespace Components
             reload();
         };
 
+        impl_->onSaveKey = onSave;
         // clang-format off
         return div{
             class_ = "document-editor",
@@ -619,10 +686,14 @@ namespace Components
             div{
                 class_ = "document-editor-text",
                 TEST_ID("document-text")
-                reference.onMaterialize([this, document, onSave](Nui::val element) {
-                    impl_->attach(std::move(element), *document, onSave);
+                "hidden"_prop = observe(document->mode).generate([](TextDocument::DocumentMode mode) {
+                    return mode == TextDocument::DocumentMode::Hex;
+                }),
+                reference.onMaterialize([this, document](Nui::val element) {
+                    impl_->attach(std::move(element), *document);
                 }),
             }(),
+            impl_->hexView(*document),
             impl_->bottomBar(*document)
         );
         // clang-format on

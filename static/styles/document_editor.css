@@ -236,7 +236,8 @@
     padding: 4px 6px 2px;
 }
 
-.document-editor-bar-lines {
+.document-editor-bar-lines,
+.document-editor-bar-items {
     display: contents;
 }
 
@@ -288,6 +289,97 @@
 .document-editor-text {
     flex: 1 1 auto;
     min-height: 0;
+}
+
+.hex-view {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+    overflow: auto;
+    padding-top: 4px;
+    font-family: Inconsolata, Hack, JetBrains Mono, Terminus, Fixed, monospace;
+    font-size: 14px;
+    white-space: pre;
+    outline: none;
+    cursor: default;
+}
+
+.hex-view-row {
+    display: flex;
+    height: 19px;
+    line-height: 19px;
+}
+
+.hex-view-row[hidden] {
+    display: none;
+}
+
+.hex-view-probe {
+    position: absolute;
+    width: max-content;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.hex-view-sizer {
+    position: relative;
+}
+
+.hex-view-rows {
+    position: absolute;
+    top: 0;
+    left: 0;
+}
+
+.hex-view-offset {
+    flex: none;
+    box-sizing: border-box;
+    width: 11ch;
+    padding: 0 2ch 0 1ch;
+    color: var(--color-secondary);
+}
+
+.hex-view-bytes {
+    flex: none;
+    box-sizing: border-box;
+    width: 25ch;
+    padding-right: 2ch;
+}
+
+.hex-view-sixteen .hex-view-bytes {
+    width: 50ch;
+}
+
+.hex-view-ascii {
+    flex: none;
+    padding: 0 1ch 0 1.5ch;
+    border-left: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.hex-view .hex-line-break {
+    color: var(--document-editor-warning-color);
+}
+
+.hex-view .hex-high {
+    color: var(--document-editor-info-color);
+}
+
+.hex-view .hex-nul,
+.hex-view .hex-dim {
+    color: var(--color-secondary);
+}
+
+.hex-view .hex-cursor {
+    border-radius: 2px;
+    outline: 1px solid color-mix(in srgb, var(--theme-color) 60%, transparent);
+}
+
+.hex-view:focus .hex-cursor {
+    outline: 2px solid var(--theme-color);
+}
+
+.hex-view .hex-cursor-ghost {
+    box-shadow: inset 0 -2px color-mix(in srgb, var(--theme-color) 60%, transparent);
 }
 
 .script-nui-button[data-class="document-editor-save"] {
