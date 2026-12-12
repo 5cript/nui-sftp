@@ -1,0 +1,264 @@
+#pragma once
+
+#include <backend/documents/document_store.hpp>
+#include <utility/temporary_directory.hpp>
+
+#include <gtest/gtest.h>
+
+#ifndef _WIN32
+#    include <sys/stat.h>
+#    include <unistd.h>
+#endif
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+extern std::filesystem::path temporaryRoot;
+
+namespace Test
+{
+    class DocumentStoreTests : public ::testing::Test
+    {
+      protected:
+        using DocumentOpenFailure = SharedData::DocumentOpenFailure;
+        using DocumentReadOnlyReason = SharedData::DocumentReadOnlyReason;
+        using DocumentSaveFailure = SharedData::DocumentSaveFailure;
+
+        static constexpr std::uintmax_t sizeLimit = 16u;
+
+        std::filesystem::path write(std::string const& name, std::string const& bytes) const
+        {
+            const auto path = root_.path() / name;
+            std::ofstream{path, std::ios::binary} << bytes;
+            return path;
+        }
+
+        static std::string read(std::filesystem::path const& path)
+        {
+            std::ifstream stream{path, std::ios::binary};
+            return {std::istreambuf_iterator<char>{stream}, {}};
+        }
+
+        static Paths::LocalPath local(std::filesystem::path const& path)
+        {
+            return Paths::LocalPath::make(path).value();
+        }
+
+        std::size_t entriesInRoot() const
+        {
+            return static_cast<std::size_t>(
+                std::distance(std::filesystem::directory_iterator{root_.path()}, std::filesystem::directory_iterator{})
+            );
+        }
+
+        Utility::TemporaryDirectory root_{temporaryRoot, true};
+        Documents::DocumentStore store_{sizeLimit};
+    };
+
+    TEST_F(DocumentStoreTests, OpensFilesUpToTheSizeLimit)
+    {
+        const auto atLimit = store_.openLocal(local(write("limit.txt", std::string(sizeLimit, 'a'))));
+        ASSERT_TRUE(atLimit.has_value());
+        EXPECT_EQ(atLimit->bytes, std::string(sizeLimit, 'a'));
+        EXPECT_FALSE(atLimit->readOnly.has_value());
+
+        const std::string binary{"\0\r\n\xFF", 4u};
+        const auto small = store_.openLocal(local(write("small.bin", binary)));
+        ASSERT_TRUE(small.has_value());
+        EXPECT_EQ(small->bytes, binary);
+        EXPECT_NE(small->id, atLimit->id);
+
+        const auto over = store_.openLocal(local(write("over.txt", std::string(sizeLimit + 1u, 'a'))));
+        ASSERT_FALSE(over.has_value());
+        EXPECT_EQ(over.error().failure, DocumentOpenFailure::TooLarge);
+        EXPECT_EQ(over.error().size, sizeLimit + 1u);
+    }
+
+    TEST_F(DocumentStoreTests, RefusesMissingFilesAndDirectories)
+    {
+        const auto missing = store_.openLocal(local(root_.path() / "missing.txt"));
+        ASSERT_FALSE(missing.has_value());
+        EXPECT_EQ(missing.error().failure, DocumentOpenFailure::NotFound);
+
+        std::filesystem::create_directory(root_.path() / "directory");
+        const auto directory = store_.openLocal(local(root_.path() / "directory"));
+        ASSERT_FALSE(directory.has_value());
+        EXPECT_EQ(directory.error().failure, DocumentOpenFailure::NotAFile);
+    }
+
+    TEST_F(DocumentStoreTests, SavesThroughATemporaryFileAndKeepsThePermissions)
+    {
+        const auto path = write("file.txt", "before");
+        using enum std::filesystem::perms;
+        const auto permissions = owner_read | owner_write | group_read;
+        std::filesystem::permissions(path, permissions);
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+#ifndef _WIN32
+        struct ::stat before{};
+        ASSERT_EQ(::stat(path.c_str(), &before), 0);
+#endif
+
+        ASSERT_TRUE(store_.save(opened->id, "after").has_value());
+        EXPECT_EQ(read(path), "after");
+        EXPECT_EQ(std::filesystem::status(path).permissions(), permissions);
+        EXPECT_EQ(entriesInRoot(), 1u) << "no temporary file is left";
+#ifndef _WIN32
+        struct ::stat after{};
+        ASSERT_EQ(::stat(path.c_str(), &after), 0);
+        EXPECT_NE(after.st_ino, before.st_ino) << "a new file took the place of the old one";
+#endif
+
+        ASSERT_TRUE(store_.save(opened->id, "after a second time").has_value()) << "the saved state is the new one";
+        EXPECT_EQ(read(path), "after a second time");
+    }
+
+    TEST_F(DocumentStoreTests, RefusesASaveAfterTheFileChanged)
+    {
+        const auto path = write("file.txt", "before");
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+
+        write("file.txt", "longer elsewhere");
+        const auto longer = store_.save(opened->id, "mine");
+        ASSERT_FALSE(longer.has_value());
+        EXPECT_EQ(longer.error().failure, DocumentSaveFailure::Conflict);
+        EXPECT_EQ(read(path), "longer elsewhere");
+
+        const auto reopened = store_.openLocal(local(path));
+        ASSERT_TRUE(reopened.has_value());
+        write("file.txt", "same size elsewh");
+        std::filesystem::last_write_time(path, std::filesystem::last_write_time(path) + std::chrono::seconds{1});
+        const auto sameSize = store_.save(reopened->id, "mine");
+        ASSERT_FALSE(sameSize.has_value());
+        EXPECT_EQ(sameSize.error().failure, DocumentSaveFailure::Conflict);
+        EXPECT_EQ(read(path), "same size elsewh");
+    }
+
+    TEST_F(DocumentStoreTests, RefusesASaveOfAVanishedFile)
+    {
+        const auto path = write("file.txt", "before");
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        std::filesystem::remove(path);
+
+        const auto saved = store_.save(opened->id, "after");
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::Vanished);
+        EXPECT_FALSE(std::filesystem::exists(path));
+    }
+
+    TEST_F(DocumentStoreTests, WritesTheTargetOfALink)
+    {
+        const auto target = write("target.txt", "before");
+        std::filesystem::create_symlink(target, root_.path() / "link.txt");
+        const auto opened = store_.openLocal(local(root_.path() / "link.txt"));
+        ASSERT_TRUE(opened.has_value());
+
+        ASSERT_TRUE(store_.save(opened->id, "after").has_value());
+        EXPECT_EQ(read(target), "after");
+        EXPECT_TRUE(std::filesystem::is_symlink(root_.path() / "link.txt"));
+    }
+
+    TEST_F(DocumentStoreTests, WriteProtectedFilesOpenReadOnly)
+    {
+        const auto path = write("file.txt", "before");
+        std::filesystem::permissions(path, std::filesystem::perms::owner_write, std::filesystem::perm_options::remove);
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        EXPECT_EQ(opened->readOnly, DocumentReadOnlyReason::WriteProtected);
+
+        const auto saved = store_.save(opened->id, "after");
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::ReadOnly);
+        EXPECT_EQ(read(path), "before");
+    }
+
+    TEST_F(DocumentStoreTests, FilesOfAnotherUserOpenReadOnly)
+    {
+        Documents::DocumentStore store{
+            sizeLimit,
+            [](std::filesystem::path const& path)
+            {
+                return Documents::statLocalFile(path).transform(
+                    [](Documents::LocalFileFacts facts)
+                    {
+                        facts.ownedByAnotherUser = true;
+                        return facts;
+                    }
+                );
+            }
+        };
+        const auto path = write("file.txt", "before");
+        const auto opened = store.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        EXPECT_EQ(opened->readOnly, DocumentReadOnlyReason::OwnedByAnotherUser);
+
+        const auto saved = store.save(opened->id, "after");
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::ReadOnly);
+        EXPECT_EQ(read(path), "before");
+    }
+
+    TEST_F(DocumentStoreTests, RefusesASaveOfAFileWriteProtectedSinceItOpened)
+    {
+        const auto path = write("file.txt", "before");
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        ASSERT_FALSE(opened->readOnly.has_value());
+        std::filesystem::permissions(path, std::filesystem::perms::owner_write, std::filesystem::perm_options::remove);
+
+        const auto saved = store_.save(opened->id, "after");
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::ReadOnly);
+        EXPECT_EQ(read(path), "before");
+    }
+
+#ifndef _WIN32
+    TEST_F(DocumentStoreTests, AFolderWithoutWriteAccessFailsTheSave)
+    {
+        if (::geteuid() == 0)
+            GTEST_SKIP() << "root writes into any folder";
+        std::filesystem::create_directory(root_.path() / "folder");
+        const auto path = root_.path() / "folder" / "file.txt";
+        std::ofstream{path} << "before";
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        std::filesystem::permissions(
+            root_.path() / "folder", std::filesystem::perms::owner_write, std::filesystem::perm_options::remove
+        );
+
+        const auto saved = store_.save(opened->id, "after");
+        std::filesystem::permissions(
+            root_.path() / "folder", std::filesystem::perms::owner_write, std::filesystem::perm_options::add
+        );
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::WriteFailed);
+        EXPECT_FALSE(saved.error().message.empty());
+        EXPECT_EQ(read(path), "before");
+    }
+#endif
+
+    TEST_F(DocumentStoreTests, ClosedAndResetDocumentsAreUnknown)
+    {
+        const auto first = store_.openLocal(local(write("first.txt", "first")));
+        const auto second = store_.openLocal(local(write("second.txt", "second")));
+        ASSERT_TRUE(first.has_value());
+        ASSERT_TRUE(second.has_value());
+
+        EXPECT_TRUE(store_.close(first->id));
+        EXPECT_FALSE(store_.close(first->id));
+        const auto closed = store_.save(first->id, "after");
+        ASSERT_FALSE(closed.has_value());
+        EXPECT_EQ(closed.error().failure, DocumentSaveFailure::UnknownDocument);
+
+        store_.reset();
+        const auto reset = store_.save(second->id, "after");
+        ASSERT_FALSE(reset.has_value());
+        EXPECT_EQ(reset.error().failure, DocumentSaveFailure::UnknownDocument);
+        EXPECT_EQ(read(root_.path() / "second.txt"), "second");
+    }
+}
