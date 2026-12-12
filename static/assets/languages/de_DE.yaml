@@ -1599,6 +1599,7 @@ documentEditor:
   switchToRawText: "Zu Rohtext wechseln"
   stayInText: "Bei Text bleiben"
   textNotAvailableBinary: "Nicht verfügbar: Die Datei sieht binär aus. Rohtext zeigt jedes ihrer Bytes."
+  hexNotAvailableLost: "Nicht verfügbar, solange die Zeilenenden verloren sind."
   stayInHex: "Bei Hex bleiben"
   hexView: "Hex-Ansicht"
   cursor: "Z. {}, Sp. {}"
