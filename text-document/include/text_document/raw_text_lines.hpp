@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -158,9 +159,9 @@ namespace TextDocument
 
     /**
      * @brief The line ending Text gives every line of a Raw text whose new lines end in @p newLineEnding: that
-     *        ending, LF for a lone CR, which Text does not have.
+     *        ending. Nothing for a lone CR, which Text does not have.
      */
-    LineEnding textEndingFor(LineEnding newLineEnding);
+    std::optional<LineEnding> textEndingFor(LineEnding newLineEnding);
 
     /**
      * @brief How many of the lines @p counts counts end in another ending than @p ending.
