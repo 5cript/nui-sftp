@@ -12,6 +12,7 @@
 #include <nui/event_system/observed_value.hpp>
 #include <nui/frontend/val.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -71,8 +72,12 @@ namespace Documents
         /** @brief The tab id of the session slot it was opened from. */
         int owner{0};
         TextDocument::Detection detection{};
-        /** @brief The file starts with a UTF-8 byte order mark, which the text leaves out. */
-        bool byteOrderMark{false};
+        /** @brief Saves start the file with a UTF-8 byte order mark, which the text leaves out. */
+        Nui::Observed<bool> byteOrderMark{false};
+        /** @brief Whether the file as last opened or saved starts with one. */
+        bool savedByteOrderMark{false};
+        /** @brief The ending of every line of the text in Text mode, undo included. */
+        Nui::Observed<TextDocument::LineEnding> lineEnding{TextDocument::LineEnding::Lf};
         /** @brief The bytes as last opened or saved. */
         std::string savedBytes{};
         /** @brief Why it is read-only, nothing when it is editable. */
@@ -86,6 +91,9 @@ namespace Documents
         Nui::Observed<SaveProblem> saveProblem{SaveProblem::None};
         /** @brief Why the last save failed, while saveState is Failed, Conflict or Reloading. */
         SaveFailure lastSaveFailure{};
+        /** @brief A save succeeded a moment ago, at savedAt. */
+        Nui::Observed<bool> justSaved{false};
+        std::chrono::system_clock::time_point savedAt{};
         /** @brief How many saves got an answer, for tests to wait on one whose answer looks like the state before. */
         TEST_ONLY(Nui::Observed<std::size_t> answeredSaves{0u};)
         /** @brief The text of a document in Text mode, none in the other modes yet. */
@@ -152,6 +160,17 @@ namespace Documents
         void reload(Ids::DocumentId const& id, std::function<void(std::expected<void, OpenFailure>)> onReloaded);
 
         /**
+         * @brief Gives every line of the text @p lineEnding, as a step of its undo history. Refused for read-only
+         *        documents.
+         */
+        void setLineEnding(Ids::DocumentId const& id, TextDocument::LineEnding lineEnding);
+
+        /**
+         * @brief Makes saves start the file with a byte order mark, or not. Refused for read-only documents.
+         */
+        void setByteOrderMark(Ids::DocumentId const& id, bool byteOrderMark);
+
+        /**
          * @brief Closes the document here and in the backend, unsaved changes included.
          */
         void close(Ids::DocumentId const& id);
@@ -170,6 +189,16 @@ namespace Documents
 
       private:
         Document* mutableDocument(Ids::DocumentId const& id);
+
+        /**
+         * @brief Follows the text and the byte order mark: dirty when either differs from what was last saved.
+         */
+        void updateDirty(Document& document);
+
+        /**
+         * @brief Shows a successful save for a moment.
+         */
+        void showSaved(Document& document);
 
         /**
          * @brief Puts the file of a successful reload reply into the document and makes the backend check saves

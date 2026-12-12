@@ -22,12 +22,14 @@ namespace Documents
          * @param language A Monaco language id, "plaintext" for none.
          * @param lineEnding Lf or CrLf, what new lines get.
          * @param onDirtyChange Called with the new state each time it flips.
+         * @param onLineEndingChange Called with the new line ending each time it changes, an undo included.
          */
         MonacoModel(
             std::string const& text,
             std::string const& language,
             TextDocument::LineEnding lineEnding,
-            std::function<void(bool dirty)> onDirtyChange
+            std::function<void(bool dirty)> onDirtyChange,
+            std::function<void(TextDocument::LineEnding)> onLineEndingChange
         );
         ~MonacoModel();
         MonacoModel(MonacoModel const&) = delete;
@@ -62,6 +64,11 @@ namespace Documents
         void replaceSaved(std::string const& text, TextDocument::LineEnding lineEnding);
 
         /**
+         * @brief Gives every line @p lineEnding, as one step an undo takes back.
+         */
+        void pushLineEnding(TextDocument::LineEnding lineEnding);
+
+        /**
          * @brief Creates an editor in @p host that shows the model. Dispose it with codeEditor.dispose, the model
          *        stays.
          */
@@ -69,11 +76,14 @@ namespace Documents
 
       private:
         void updateDirty();
+        void updateLineEnding(Nui::val const& event);
 
         Nui::val model_;
         Nui::val changeSubscription_{Nui::val::undefined()};
         std::function<void(bool)> onDirtyChange_;
+        std::function<void(TextDocument::LineEnding)> onLineEndingChange_;
         int savedVersion_{0};
         bool dirty_{false};
+        TextDocument::LineEnding lineEnding_;
     };
 }

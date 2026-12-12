@@ -23,17 +23,21 @@ namespace Documents
         std::string const& text,
         std::string const& language,
         TextDocument::LineEnding lineEnding,
-        std::function<void(bool dirty)> onDirtyChange
+        std::function<void(bool dirty)> onDirtyChange,
+        std::function<void(TextDocument::LineEnding)> onLineEndingChange
     )
         : model_{codeEditorUtility().call<Nui::val>("createModel", text, language, endOfLineOf(lineEnding))}
         , onDirtyChange_{std::move(onDirtyChange)}
+        , onLineEndingChange_{std::move(onLineEndingChange)}
         , savedVersion_{version()}
+        , lineEnding_{lineEnding}
     {
         changeSubscription_ = model_.call<Nui::val>(
             "onDidChangeContent",
             Nui::bind(
-                [this](Nui::val const&)
+                [this](Nui::val const& event)
                 {
+                    updateLineEnding(event);
                     updateDirty();
                 },
                 std::placeholders::_1
@@ -74,11 +78,27 @@ namespace Documents
         markSaved(version());
     }
 
+    void MonacoModel::pushLineEnding(TextDocument::LineEnding lineEnding)
+    {
+        codeEditorUtility().call<void>("pushEndOfLine", model_, endOfLineOf(lineEnding));
+    }
+
     Nui::val MonacoModel::attach(Nui::val const& host, bool readOnly) const
     {
         auto options = Nui::val::object();
         options.set("readOnly", readOnly);
         return codeEditorUtility().call<Nui::val>("attach", host, model_, options);
+    }
+
+    void MonacoModel::updateLineEnding(Nui::val const& event)
+    {
+        const auto lineEnding =
+            event["eol"].as<std::string>() == "\r\n" ? TextDocument::LineEnding::CrLf : TextDocument::LineEnding::Lf;
+        if (lineEnding == lineEnding_)
+            return;
+        lineEnding_ = lineEnding;
+        if (onLineEndingChange_)
+            onLineEndingChange_(lineEnding_);
     }
 
     void MonacoModel::updateDirty()
