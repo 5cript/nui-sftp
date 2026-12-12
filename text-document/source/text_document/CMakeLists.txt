@@ -9,6 +9,7 @@ add_library(
         language_match.cpp
         line_endings.cpp
         open_documents.cpp
+        raw_text_lines.cpp
         terminator_table.cpp
         unsaved_sequence.cpp
 )
