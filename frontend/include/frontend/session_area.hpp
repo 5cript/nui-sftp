@@ -31,7 +31,8 @@ class SessionArea
         SnippetImportDialog* snippetImportDialog,
         SnippetPresetsDialog* snippetPresetsDialog,
         Toolbar* toolbar,
-        CommandStoreClient* commandStoreClient
+        CommandStoreClient* commandStoreClient,
+        Documents::DocumentStore* documentStore
     );
     ROAR_PIMPL_SPECIAL_FUNCTIONS(SessionArea);
 

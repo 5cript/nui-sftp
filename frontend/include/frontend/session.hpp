@@ -24,6 +24,10 @@
 
 class ProtoSession;
 class TerminalEngine;
+namespace Documents
+{
+    class DocumentStore;
+}
 
 #include <nui/frontend/element_renderer.hpp>
 #include <nui/frontend/utility/stabilize.hpp>
@@ -56,6 +60,8 @@ class Session
         SnippetPresetsDialog* snippetPresetsDialog = nullptr;
         /** @brief The process global command store; commands executed in this session are recorded there. */
         CommandStoreClient* commandStoreClient = nullptr;
+        /** @brief The documents open in the editor, which the session shows those of its slot of. */
+        Documents::DocumentStore* documentStore = nullptr;
 
         /* Configuration captured at add-time */
         Persistence::SessionOptions sessionOptions{};
@@ -139,6 +145,9 @@ class Session
      */
     void openLocalShellChannel(std::string const& shellName);
 
+    /**
+     * @brief The layout as the user saves it, without documents.
+     */
     std::optional<nlohmann::json> getLayout() const;
     int tabId() const;
 

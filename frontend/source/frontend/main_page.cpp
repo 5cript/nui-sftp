@@ -102,7 +102,7 @@ struct MainPage::Implementation
         , commandStoreClient{}
         , snippetImportDialog{"SnippetImportDialog", &commandStoreClient}
         , snippetPresetsDialog{"SnippetPresetsDialog", &commandStoreClient, &snippetImportDialog}
-        , sessionArea{stateHolder, events, &newItemAskDialog, &confirmDialog, &filePropertyDialog, &archiveTransferDialog, &snippetImportDialog, &snippetPresetsDialog, &toolbar, &commandStoreClient}
+        , sessionArea{stateHolder, events, &newItemAskDialog, &confirmDialog, &filePropertyDialog, &archiveTransferDialog, &snippetImportDialog, &snippetPresetsDialog, &toolbar, &commandStoreClient, &documentStore}
         , settings{stateHolder, events, [this](Persistence::TerminalEngineType type) -> std::optional<nlohmann::json> {
             Session* session = sessionArea.getActiveSession();
             if (!session || session->engineOptions().type != type)

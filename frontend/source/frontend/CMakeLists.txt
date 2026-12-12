@@ -154,6 +154,7 @@ target_sources(
         session_components/command_panel_helpers.cpp
         session_components/command_history_panel.cpp
         session_components/command_snippets_panel.cpp
+        session_components/document_tabs.cpp
         session_components/file_tracking.cpp
         session_components/file_tracking/conflicts_tab.cpp
         session_components/file_tracking/detail_tabs.cpp

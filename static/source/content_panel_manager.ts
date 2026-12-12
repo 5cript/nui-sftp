@@ -1,4 +1,5 @@
-import { ContentPanel, PanelFactories } from './content_panel';
+import { ContentPanel, LayoutPurpose, PanelFactories } from './content_panel';
+import { DocumentTitle } from './content_panels/document_tab';
 import {
     DockPanel,
     Widget,
@@ -31,6 +32,9 @@ interface addPanelArguments {
     commandHistoryDelete: () => any;
     commandSnippetsFactory: () => HTMLElement;
     commandSnippetsDelete: () => any;
+    documentFactory: (documentId: string) => { node: HTMLElement; title: DocumentTitle } | undefined;
+    documentDelete: (documentId: string) => any;
+    documentCloseRequest: (documentId: string) => any;
     openAddContextMenu: (id: string | undefined) => void;
 }
 
@@ -72,6 +76,7 @@ class ContentPanelManager {
             !args.fileTrackingFactory || !args.fileTrackingDelete ||
             !args.commandHistoryFactory || !args.commandHistoryDelete ||
             !args.commandSnippetsFactory || !args.commandSnippetsDelete ||
+            !args.documentFactory || !args.documentDelete || !args.documentCloseRequest ||
             !args.openAddContextMenu) {
             console.error("Missing one function argument to addPanel");
             return false;
@@ -95,6 +100,9 @@ class ContentPanelManager {
             commandHistoryDelete: args.commandHistoryDelete,
             commandSnippetsFactory: args.commandSnippetsFactory,
             commandSnippetsDelete: args.commandSnippetsDelete,
+            documentFactory: args.documentFactory,
+            documentDelete: args.documentDelete,
+            documentCloseRequest: args.documentCloseRequest,
         };
 
         const panelId = args.id;
@@ -173,9 +181,21 @@ class ContentPanelManager {
         return this.panels.get(id)?.dock;
     }
 
-    getPanelLayout(id: string): any | undefined {
-        return this.panels.get(id)?.saveLayout();
+    getPanelLayout(id: string, purpose: LayoutPurpose): any | undefined {
+        return this.panels.get(id)?.saveLayout(purpose);
     }
+
+    addDocumentTab = (panelId: string, documentId: string): boolean =>
+        this.panels.get(panelId)?.addDocumentTab(documentId) ?? false;
+
+    closeDocumentTab = (panelId: string, documentId: string): boolean =>
+        this.panels.get(panelId)?.closeDocumentTab(documentId) ?? false;
+
+    activateDocumentTab = (panelId: string, documentId: string): boolean =>
+        this.panels.get(panelId)?.activateDocumentTab(documentId) ?? false;
+
+    setDocumentTitle = (panelId: string, documentId: string, title: DocumentTitle): boolean =>
+        this.panels.get(panelId)?.setDocumentTitle(documentId, title) ?? false;
 
     /**
      * Completes a pending "+ click → context menu" request by fabricating the
