@@ -173,7 +173,7 @@ namespace Documents
         );
     }
 
-    std::expected<std::string, OpenError> DocumentStore::reload(Ids::DocumentId const& id)
+    std::expected<ReloadedDocument, OpenError> DocumentStore::reload(Ids::DocumentId const& id)
     {
         const auto found = entries_.find(id);
         if (found == entries_.end())
@@ -182,11 +182,26 @@ namespace Documents
         return readFile(entry.path).transform(
             [&entry](ReadFile read)
             {
-                entry.size = read.facts.size;
-                entry.modified = read.facts.modified;
-                return std::move(read.bytes);
+                auto revision = Ids::generateId().value();
+                entry.pendingReload =
+                    PendingReload{.revision = revision, .size = read.facts.size, .modified = read.facts.modified};
+                return ReloadedDocument{.bytes = std::move(read.bytes), .revision = std::move(revision)};
             }
         );
+    }
+
+    bool DocumentStore::adoptReload(Ids::DocumentId const& id, std::string const& revision)
+    {
+        const auto found = entries_.find(id);
+        if (found == entries_.end())
+            return false;
+        auto& entry = found->second;
+        if (!entry.pendingReload || entry.pendingReload->revision != revision)
+            return false;
+        entry.size = entry.pendingReload->size;
+        entry.modified = entry.pendingReload->modified;
+        entry.pendingReload.reset();
+        return true;
     }
 
     std::expected<void, SaveError>
@@ -232,6 +247,8 @@ namespace Documents
         const auto saved = stat_(target);
         entry.size = saved ? saved->size : bytes.size();
         entry.modified = saved ? saved->modified : std::filesystem::file_time_type{};
+        // What a reload read is no longer the file.
+        entry.pendingReload.reset();
         return {};
     }
 

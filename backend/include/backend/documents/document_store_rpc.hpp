@@ -20,14 +20,20 @@ namespace Documents
     nlohmann::json answerSave(DocumentStore& store, nlohmann::json const& parameters);
 
     /**
-     * @brief The answer to "DocumentStore::reload" with {documentId}: {success, data (base64)}, or {success: false,
-     *        failure (a DocumentOpenFailure), error, size}.
+     * @brief The answer to "DocumentStore::reload" with {documentId}: {success, data (base64), revision}, or
+     *        {success: false, failure (a DocumentOpenFailure), error, size}.
      */
     nlohmann::json answerReload(DocumentStore& store, nlohmann::json const& parameters);
 
     /**
-     * @brief Registers "DocumentStore::open", "::save", "::reload", "::close" with {documentId} and "::reset" on the
-     *        strand of @p rpc. Parameters that do not parse are answered with {error}.
+     * @brief The answer to "DocumentStore::adoptReload" with {documentId, revision}: {success}, false when the
+     *        reload was not adopted.
+     */
+    nlohmann::json answerAdoptReload(DocumentStore& store, nlohmann::json const& parameters);
+
+    /**
+     * @brief Registers "DocumentStore::open", "::save", "::reload", "::adoptReload", "::close" with {documentId} and
+     *        "::reset" on the strand of @p rpc. Parameters that do not parse are answered with {error}.
      */
     void registerDocumentStoreRpc(RpcHelper::StrandRpc& rpc, DocumentStore& store);
 }
