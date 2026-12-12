@@ -180,7 +180,9 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
      * Calls callback whenever the find widget opens or closes.
      */
     onFindChange(editor: monaco.editor.IStandaloneCodeEditor, callback: (open: boolean) => void): monaco.IDisposable {
-        const state = (editor.getContribution("editor.contrib.findController") as any).getState();
+        const state = (editor.getContribution("editor.contrib.findController") as any)?.getState();
+        if (!state)
+            return { dispose() {} };
         return state.onFindReplaceStateChange((event: { isRevealed: boolean }) => {
             if (event.isRevealed)
                 callback(state.isRevealed);

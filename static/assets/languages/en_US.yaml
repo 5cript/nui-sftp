@@ -1549,7 +1549,7 @@ documentEditor:
   discard: "Discard"
   saved: "Saved"
   savedAt: "Saved {}"
-  sizeBytes: "{} bytes"
+  sizeBytes: "{} bytes on disk"
   mode: "Show as"
   modeText: "Text"
   modeRawText: "Raw text"

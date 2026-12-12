@@ -93,7 +93,10 @@ namespace Documents
         SaveFailure lastSaveFailure{};
         /** @brief A save succeeded a moment ago, at savedAt. */
         Nui::Observed<bool> justSaved{false};
+        /** @brief When the last successful save was answered. */
         std::chrono::system_clock::time_point savedAt{};
+        /** @brief Counts the successful saves, so the end of a save's moment leaves a later save's alone. */
+        std::uint64_t savesShown{0u};
         /** @brief How many saves got an answer, for tests to wait on one whose answer looks like the state before. */
         TEST_ONLY(Nui::Observed<std::size_t> answeredSaves{0u};)
         /** @brief The text of a document in Text mode, none in the other modes yet. */

@@ -1547,7 +1547,7 @@ documentEditor:
   discard: "Verwerfen"
   saved: "Gespeichert"
   savedAt: "Gespeichert {}"
-  sizeBytes: "{} Bytes"
+  sizeBytes: "{} Bytes auf dem Datenträger"
   mode: "Anzeigen als"
   modeText: "Text"
   modeRawText: "Rohtext"

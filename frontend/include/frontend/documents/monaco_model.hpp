@@ -76,14 +76,20 @@ namespace Documents
 
       private:
         void updateDirty();
+
+        /**
+         * @brief Takes the line ending a content change @p event reports, and tells when it changed.
+         */
         void updateLineEnding(Nui::val const& event);
 
         Nui::val model_;
         Nui::val changeSubscription_{Nui::val::undefined()};
         std::function<void(bool)> onDirtyChange_;
+        /** @brief Called with the new line ending each time it changes. */
         std::function<void(TextDocument::LineEnding)> onLineEndingChange_;
         int savedVersion_{0};
         bool dirty_{false};
+        /** @brief The line ending of every line, as the last content change reported it. */
         TextDocument::LineEnding lineEnding_;
     };
 }
