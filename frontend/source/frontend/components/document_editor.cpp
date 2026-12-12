@@ -26,6 +26,7 @@
 #include <nui/frontend/val.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <ctime>
 #include <optional>
 #include <string>
@@ -390,6 +391,75 @@ namespace Components
             // clang-format on
         }
 
+        /**
+         * @brief Puts the cursor at the end of @p line, in the middle of the view, and the focus into the text.
+         */
+        void goToLineEnd(std::size_t line)
+        {
+            if (!isSet(editor))
+                return;
+            auto position = Nui::val::object();
+            position.set("lineNumber", line);
+            position.set("column", editor.call<Nui::val>("getModel").call<Nui::val>("getLineMaxColumn", line));
+            editor.call<void>("setPosition", position);
+            editor.call<void>("revealLineInCenter", line);
+            editor.call<void>("focus");
+        }
+
+        /**
+         * @brief The banner under the header about the lone CR at the end of @p line before an empty line: saved,
+         *        the two read back as one CRLF.
+         */
+        Nui::ElementRenderer loneCrBanner(std::size_t line)
+        {
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+
+            // clang-format off
+            return Snc::messageStrip({
+                .text = fmt::format(fmt::runtime(language->get("documentEditor", "loneCr")), line, line + 1u),
+                .styleVariant = Snc::StyleVariant::Warning,
+                .actions = Snc::button({
+                    .text = language->get("documentEditor", "goToLine"),
+                    .attributes = {
+                        TEST_ID("document-lone-cr-go-to-line")
+                        type = "button",
+                        onClick = [this, line]() {
+                            goToLineEnd(line);
+                        },
+                    },
+                }),
+                .attributes = {
+                    TEST_ID("document-lone-cr")
+                    "data-class"_attr = "document-editor-banner",
+                    title = language->get("documentEditor", "loneCrTooltip"),
+                },
+            });
+            // clang-format on
+        }
+
+        /**
+         * @brief The banners under the header, which stay while saving goes on: a lone CR before an empty line.
+         */
+        Nui::ElementRenderer notices(Documents::Document const& document)
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Elements::div;
+
+            // clang-format off
+            return div{class_ = "document-editor-notices"}(
+                observe(document.rawTextFacts),
+                [this, &document]() -> Nui::ElementRenderer {
+                    auto const& ambiguous = document.rawTextFacts.value().ambiguousLines;
+                    if (ambiguous.empty())
+                        return Nui::nil();
+                    return loneCrBanner(ambiguous.front());
+                }
+            );
+            // clang-format on
+        }
+
         void showReloadFailure(Documents::Document const& document, Documents::OpenFailure const& failure)
         {
             confirmDialog->open({
@@ -458,6 +528,7 @@ namespace Components
                     return impl_->header(*document, onSave);
                 }
             ),
+            impl_->notices(*document),
             div{
                 class_ = "document-editor-text",
                 TEST_ID("document-text")

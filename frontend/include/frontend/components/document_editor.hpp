@@ -17,7 +17,8 @@ namespace Components
 {
     /**
      * @brief The view of a document in a tab: a header with where the document is from, its save state and Save, and
-     *        the editor. A failed save or a save conflict takes the header's place until it is answered. The document
+     *        the editor. A failed save or a save conflict takes the header's place until it is answered; a lone CR
+     *        before an empty line shows a banner under it. The document
      *        belongs to the store, the view only shows it; it shows nothing for a document the store does not have.
      */
     class DocumentEditor
