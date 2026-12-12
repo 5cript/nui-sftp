@@ -24,6 +24,7 @@ else()
         checked_symlink_status.cpp
         error_message.cpp
         extended_length_path.cpp
+        flush_to_disk.cpp
         permissions.cpp
         rename.cpp
         shared_input_file_stream.cpp
