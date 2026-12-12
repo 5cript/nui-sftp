@@ -17,6 +17,7 @@ namespace NuiFileExplorer::Test
         EXPECT_EQ(medium->iconSize, 64u);
         EXPECT_EQ(medium->tileWidth, 112u);
         EXPECT_EQ(medium->verticalPadding, 12u);
+        EXPECT_EQ(medium->fontSize, 13u);
         EXPECT_EQ(medium->borderRadius, 10u);
         EXPECT_EQ(medium->labelInset, 0u);
         EXPECT_EQ(SharedData::defaultFileGridTileSize, TileSize::Medium);
@@ -31,7 +32,7 @@ namespace NuiFileExplorer::Test
         EXPECT_GT(smallerCount, largerCount);
     }
 
-    TEST(TileSizeTests, IconsAndTilesGrowWithEverySize)
+    TEST(TileSizeTests, IconsTilesAndNamesGrowWithEverySize)
     {
         for (std::size_t index = 1u; index < tileSizeCount; ++index)
         {
@@ -41,7 +42,7 @@ namespace NuiFileExplorer::Test
             ASSERT_TRUE(larger.has_value());
             EXPECT_LT(smaller->iconSize, larger->iconSize) << "at index " << index;
             EXPECT_LT(smaller->tileWidth, larger->tileWidth) << "at index " << index;
-            EXPECT_LE(smaller->fontSize, larger->fontSize) << "at index " << index;
+            EXPECT_LT(smaller->fontSize, larger->fontSize) << "at index " << index;
         }
     }
 
