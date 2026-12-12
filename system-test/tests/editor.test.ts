@@ -13,6 +13,8 @@ const pythonScript = "#!/usr/bin/env python3\nprint('hello')\n";
 const unusualTerminators = "a b c\n";
 /** Mixed line endings, a lone CR and a byte that is not UTF-8 (a Latin-1 "é"): the file opens in Raw text. */
 const legacyIni = "[core]\r\nname = Caf\xE9\nretries = 3\rend";
+/** Three lines ending in a lone CR, each before a line of one letter. */
+const loneCrs = "a\rb\nc\rd\ne\rf\n";
 /** A UTF-8 byte order mark, one character per byte. */
 const byteOrderMark = "\xEF\xBB\xBF";
 /** Monaco merges the edits of a replace all with this many matches into one change. */
@@ -46,6 +48,7 @@ class OpenLocalShell extends Fixture {
         this.write("separators.txt", unusualTerminators);
         this.writeBytes("legacy.ini", legacyIni);
         this.writeBytes("items.txt", manyItems);
+        this.writeBytes("lone-crs.txt", loneCrs);
         this.write("locked.txt", script);
         fs.chmodSync(this.pathOf("locked.txt"), 0o444);
         // Sparse: only its size counts.
@@ -621,6 +624,41 @@ new Suite("Editor").define((suite) => {
         await document.press("ArrowDown");
         await document.type("x");
         await document.waitForLoneCrBanner(false);
+    });
+
+    suite.test(OpenLocalShell, "several lone CRs before an empty line are counted and Go to line steps through them", async (fixture) => {
+        const document = await fixture.open("lone-crs.txt");
+
+        // Lines 2, 4 and 6 lose their letter and keep their LF, after the lone CRs of lines 1, 3 and 5.
+        await document.pressInText("Control+Home");
+        for (const key of ["ArrowDown", "End", "Backspace", "ArrowDown", "ArrowDown", "End", "Backspace", "ArrowDown", "ArrowDown", "End", "Backspace"])
+            await document.press(key);
+        await document.waitForLoneCrBannerText(
+            "Line 1 ends with a lone CR and line 2 is empty, and 2 more like it. Saved, each such pair reads back as one CRLF.",
+        );
+
+        // From line 6 it goes to the first again, then on to the next each time.
+        await document.goToLoneCr();
+        await document.waitForBarText("cursor", "Ln 1, Col 2");
+        await document.goToLoneCr();
+        await document.waitForBarText("cursor", "Ln 3, Col 2");
+        await document.goToLoneCr();
+        await document.waitForBarText("cursor", "Ln 5, Col 2");
+        await document.goToLoneCr();
+        await document.waitForBarText("cursor", "Ln 1, Col 2");
+
+        // Before the end of a line with a lone CR, that line's end comes next.
+        await document.pressInText("Control+Home");
+        await document.press("ArrowDown");
+        await document.press("ArrowDown");
+        await document.goToLoneCr();
+        await document.waitForBarText("cursor", "Ln 3, Col 2");
+
+        await document.press("ArrowDown");
+        await document.type("x");
+        await document.waitForLoneCrBannerText(
+            "Line 1 ends with a lone CR and line 2 is empty, and 1 more like it. Saved, each such pair reads back as one CRLF.",
+        );
     });
 
     suite.test(OpenLocalShell, "Raw text markers follow the lines the editor shows", async (fixture) => {

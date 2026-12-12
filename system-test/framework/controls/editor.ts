@@ -270,6 +270,13 @@ export class DocumentEditor {
         return (await this.element.byTestId("document-lone-cr").texts())[0] ?? "";
     }
 
+    /** Waits until the banner about a lone CR before an empty line says exactly this. */
+    waitForLoneCrBannerText(text: string, options: WaitOptions = {}): Promise<void> {
+        return this.element
+            .element(`${byTestId("document-lone-cr")} > span:not(.script-nui-message-strip-actions)`, text)
+            .waitForCount(1, options);
+    }
+
     /** Clicks Go to line in the banner about a lone CR before an empty line. */
     goToLoneCr(options: WaitOptions = {}): Promise<void> {
         return this.element.byTestId("document-lone-cr-go-to-line").click(options);
