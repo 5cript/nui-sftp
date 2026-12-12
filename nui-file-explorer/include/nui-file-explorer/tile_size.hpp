@@ -29,7 +29,7 @@ namespace NuiFileExplorer
          */
         unsigned int verticalPadding;
         /**
-         * @brief Font size of the name.
+         * @brief Font size of the name, one per tile size.
          */
         unsigned int fontSize;
         unsigned int borderRadius;
@@ -46,13 +46,13 @@ namespace NuiFileExplorer
      * could be changed.
      */
     constexpr std::array<TileMetrics, tileSizeCount> tileMetricsTable{{
-        {.iconSize = 24u, .tileWidth = 64u, .verticalPadding = 6u, .fontSize = 11u, .borderRadius = 6u, .labelInset = 2u},
-        {.iconSize = 32u, .tileWidth = 76u, .verticalPadding = 8u, .fontSize = 11u, .borderRadius = 7u, .labelInset = 2u},
-        {.iconSize = 40u, .tileWidth = 84u, .verticalPadding = 8u, .fontSize = 12u, .borderRadius = 8u, .labelInset = 2u},
+        {.iconSize = 24u, .tileWidth = 64u, .verticalPadding = 6u, .fontSize = 9u, .borderRadius = 6u, .labelInset = 2u},
+        {.iconSize = 32u, .tileWidth = 76u, .verticalPadding = 8u, .fontSize = 10u, .borderRadius = 7u, .labelInset = 2u},
+        {.iconSize = 40u, .tileWidth = 84u, .verticalPadding = 8u, .fontSize = 11u, .borderRadius = 8u, .labelInset = 2u},
         {.iconSize = 48u, .tileWidth = 96u, .verticalPadding = 10u, .fontSize = 12u, .borderRadius = 9u, .labelInset = 2u},
         {.iconSize = 64u, .tileWidth = 112u, .verticalPadding = 12u, .fontSize = 13u, .borderRadius = 10u, .labelInset = 0u},
-        {.iconSize = 80u, .tileWidth = 132u, .verticalPadding = 12u, .fontSize = 13u, .borderRadius = 10u, .labelInset = 0u},
-        {.iconSize = 96u, .tileWidth = 152u, .verticalPadding = 14u, .fontSize = 13u, .borderRadius = 10u, .labelInset = 0u},
+        {.iconSize = 80u, .tileWidth = 132u, .verticalPadding = 12u, .fontSize = 14u, .borderRadius = 10u, .labelInset = 0u},
+        {.iconSize = 96u, .tileWidth = 152u, .verticalPadding = 14u, .fontSize = 15u, .borderRadius = 10u, .labelInset = 0u},
     }};
     static_assert(static_cast<std::size_t>(TileSize::Tiny) == 0u);
     static_assert(static_cast<std::size_t>(TileSize::Medium) == 4u);
