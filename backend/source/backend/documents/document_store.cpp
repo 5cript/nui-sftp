@@ -1,5 +1,6 @@
 #include <backend/documents/document_store.hpp>
 #include <utility/error_message.hpp>
+#include <utility/permissions.hpp>
 
 #include <cerrno>
 #include <fstream>
@@ -71,35 +72,54 @@ namespace Documents
         }
 
         /**
-         * @brief Writes @p bytes to a new file next to @p target with @p permissions and renames it over @p target.
+         * @brief Creates @p path, readable by its owner alone (POSIX), and writes @p bytes to it.
          */
-        std::expected<void, std::error_code>
-        writeReplacing(std::filesystem::path const& target, std::string_view bytes, std::filesystem::perms permissions)
+        std::expected<void, std::error_code> writeOwnerOnly(std::filesystem::path const& path, std::string_view bytes)
         {
-            std::filesystem::path name{"."};
-            name += target.filename();
-            name += "." + Ids::generateId().value() + ".save";
-            const auto temporary = target.parent_path() / name;
-
+            if (const auto restricted = Utility::restrictToOwner(path); !restricted)
+                return restricted;
             errno = 0;
-            std::ofstream stream{temporary, std::ios::binary | std::ios::noreplace};
+            std::ofstream stream{path, std::ios::binary | std::ios::trunc};
             if (!stream.is_open())
                 return std::unexpected(lastErrorOr(std::errc::io_error));
-            RemovedUnlessKept removal{temporary};
             stream.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
             stream.close();
             if (stream.fail())
                 return std::unexpected(lastErrorOr(std::errc::io_error));
-
-            std::error_code error{};
-            std::filesystem::permissions(temporary, permissions, error);
-            if (error)
-                return std::unexpected(error);
-            std::filesystem::rename(temporary, target, error);
-            if (error)
-                return std::unexpected(error);
-            removal.keep();
             return {};
+        }
+
+        SaveError saveErrorOf(std::error_code const& error)
+        {
+            return SaveError{
+                .failure = isNotFound(error) ? DocumentSaveFailure::Vanished : DocumentSaveFailure::WriteFailed,
+                .message = Utility::errorMessage(error),
+            };
+        }
+
+        /**
+         * @brief The facts of @p target, refused when its size or modification time differ from the kept ones or
+         *        it became read-only.
+         */
+        std::expected<LocalFileFacts, SaveError> unchangedFacts(
+            LocalFileStat const& stat,
+            std::filesystem::path const& target,
+            std::uintmax_t size,
+            std::filesystem::file_time_type modified
+        )
+        {
+            return stat(target)
+                .transform_error(saveErrorOf)
+                .and_then(
+                    [size, modified](LocalFileFacts facts) -> std::expected<LocalFileFacts, SaveError>
+                    {
+                        if (facts.size != size || facts.modified != modified)
+                            return std::unexpected(SaveError{.failure = DocumentSaveFailure::Conflict});
+                        if (readOnlyReasonOf(facts))
+                            return std::unexpected(SaveError{.failure = DocumentSaveFailure::ReadOnly});
+                        return facts;
+                    }
+                );
         }
     }
 
@@ -159,30 +179,28 @@ namespace Documents
         if (entry.readOnly)
             return std::unexpected(SaveError{.failure = DocumentSaveFailure::ReadOnly});
 
-        const auto failure = [](std::error_code const& error)
-        {
-            return std::unexpected(
-                SaveError{
-                    .failure = isNotFound(error) ? DocumentSaveFailure::Vanished : DocumentSaveFailure::WriteFailed,
-                    .message = Utility::errorMessage(error),
-                }
-            );
-        };
         std::error_code error{};
         const auto target = std::filesystem::canonical(entry.path.native(), error);
         if (error)
-            return failure(error);
-        const auto facts = stat_(target);
-        if (!facts)
-            return failure(facts.error());
-        if (facts->size != entry.size || facts->modified != entry.modified)
-            return std::unexpected(SaveError{.failure = DocumentSaveFailure::Conflict});
-        if (readOnlyReasonOf(*facts))
-            return std::unexpected(SaveError{.failure = DocumentSaveFailure::ReadOnly});
+            return std::unexpected(saveErrorOf(error));
+        if (const auto before = unchangedFacts(stat_, target, entry.size, entry.modified); !before)
+            return std::unexpected(before.error());
 
-        const auto written = writeReplacing(target, bytes, facts->permissions);
-        if (!written)
-            return failure(written.error());
+        // A name of its own length, so long names stay savable.
+        const auto temporary = target.parent_path() / (".nui-sftp-" + Ids::generateId().value() + ".save");
+        RemovedUnlessKept removal{temporary};
+        if (const auto written = writeOwnerOnly(temporary, bytes); !written)
+            return std::unexpected(saveErrorOf(written.error()));
+        // Changes made elsewhere while it was written.
+        const auto current = unchangedFacts(stat_, target, entry.size, entry.modified);
+        if (!current)
+            return std::unexpected(current.error());
+        std::filesystem::permissions(temporary, current->permissions, error);
+        if (!error)
+            std::filesystem::rename(temporary, target, error);
+        if (error)
+            return std::unexpected(saveErrorOf(error));
+        removal.keep();
 
         // Without the new state the next save finds a conflict, which is the safe side.
         const auto saved = stat_(target);
