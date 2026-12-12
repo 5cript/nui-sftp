@@ -72,6 +72,7 @@ fileExplorer:
     modificationTimeAscending: "Modification Time Ascending"
     modificationTimeDescending: "Modification Time Descending"
   viewMenu:
+    style: "Style"
     icons: "Icons"
     table: "Table"
     tileSize: "Tile size"
