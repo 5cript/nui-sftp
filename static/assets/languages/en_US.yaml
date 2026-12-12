@@ -1584,6 +1584,7 @@ documentEditor:
   switchToRawText: "Switch to Raw text"
   stayInText: "Stay in Text"
   textNotAvailableBinary: "Not available: the file looks binary. Raw text shows every byte of it."
+  hexNotAvailableLost: "Not available while the line endings are lost."
   stayInHex: "Stay in Hex"
   hexView: "Hex view"
   cursor: "Ln {}, Col {}"

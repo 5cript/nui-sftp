@@ -221,9 +221,20 @@ namespace Components
                 return language->get("documentEditor", "modeBusy");
             if (mode == TextDocument::DocumentMode::Text && !document.model && !document.rawText)
                 return language->get("documentEditor", "textNotAvailableBinary");
+            if (mode == TextDocument::DocumentMode::Hex && document.rawText && !document.rawText->lines().tracking())
+                return language->get("documentEditor", "hexNotAvailableLost");
             if (mode == TextDocument::DocumentMode::Text)
                 return textTabTooltip(document);
             return {};
+        }
+
+        /**
+         * @brief Whether the event being handled is a key press, not a click.
+         */
+        bool byKey()
+        {
+            const auto event = Nui::val::global("event");
+            return isSet(event) && event["type"].as<std::string>() == "keydown";
         }
 
         /**
@@ -475,8 +486,13 @@ namespace Components
                 return showMode(document);
             if (!replacesModel(document, *mode))
             {
+                // The arrow keys walk the strip: the focus stays on the tab they reached.
+                const auto keptFocus = byKey() ? Nui::val::global("document")["activeElement"] : Nui::val::undefined();
                 onSwitchMode(*mode);
-                return showMode(document);
+                showMode(document);
+                if (isSet(keptFocus))
+                    keptFocus.call<void>("focus");
+                return;
             }
             auto& confirm = confirmOf(*mode);
             confirm.popover->open();

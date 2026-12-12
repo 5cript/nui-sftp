@@ -525,10 +525,13 @@ namespace Components
 
         /**
          * @brief Goes to the end of the first of @p lines whose end comes after the cursor, from the first again after
-         *        the last.
+         *        the last. From Hex it shows the text first.
          */
         void goToNextLineEnd(std::vector<std::size_t> const& lines)
         {
+            auto const* const document = store->find(id);
+            if (document != nullptr && document->mode.value() == TextDocument::DocumentMode::Hex)
+                switchMode(TextDocument::DocumentMode::RawText);
             if (!isSet(editor))
                 return;
             const auto position = editor.call<Nui::val>("getPosition");
@@ -626,7 +629,12 @@ namespace Components
 
     DocumentEditor::DocumentEditor(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id)
         : impl_{std::make_unique<Implementation>(store, confirmDialog, std::move(id))}
-    {}
+    {
+        impl_->onSaveKey = [this]()
+        {
+            save();
+        };
+    }
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(DocumentEditor);
 
@@ -653,7 +661,6 @@ namespace Components
             reload();
         };
 
-        impl_->onSaveKey = onSave;
         // clang-format off
         return div{
             class_ = "document-editor",
