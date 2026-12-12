@@ -203,6 +203,78 @@ namespace Test
     }
 
 #ifndef _WIN32
+    TEST_F(DocumentStoreTests, OverwriteWritesOverAChangeMadeElsewhere)
+    {
+        const auto path = write("file.txt", "before");
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        write("file.txt", "changed elsewhere");
+
+        const auto saved = store_.save(opened->id, "mine", Documents::SaveCheck::Overwrite);
+        ASSERT_TRUE(saved.has_value()) << saved.error().message;
+        EXPECT_EQ(read(path), "mine");
+        EXPECT_TRUE(store_.save(opened->id, "mine again").has_value()) << "the overwritten file is the expected one";
+        EXPECT_EQ(read(path), "mine again");
+    }
+
+    // Calls of the stat: 1 opens, 2 looks before the write, 3 checks before the rename.
+    TEST_F(DocumentStoreTests, OverwriteRefusesAChangeDuringTheWrite)
+    {
+        const auto path = write("file.txt", "before");
+        auto store = storeActingOnStat(
+            3u,
+            [&path]()
+            {
+                std::ofstream{path, std::ios::binary} << "written elsewhere";
+            }
+        );
+        const auto opened = store.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+
+        const auto saved = store.save(opened->id, "after", Documents::SaveCheck::Overwrite);
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::Conflict);
+        EXPECT_EQ(read(path), "written elsewhere");
+        EXPECT_EQ(entriesInRoot(), 1u) << "no temporary file is left";
+    }
+
+    TEST_F(DocumentStoreTests, AReloadReadsTheFileTheNextSaveChecksAgainst)
+    {
+        const auto path = write("file.txt", "before");
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        write("file.txt", "changed outside");
+
+        const auto reloaded = store_.reload(opened->id);
+        ASSERT_TRUE(reloaded.has_value()) << reloaded.error().message;
+        EXPECT_EQ(*reloaded, "changed outside");
+        EXPECT_TRUE(store_.save(opened->id, "mine").has_value());
+        EXPECT_EQ(read(path), "mine");
+    }
+
+    TEST_F(DocumentStoreTests, AReloadIsRefusedLikeAnOpen)
+    {
+        const auto path = write("file.txt", "before");
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+
+        write("file.txt", std::string(sizeLimit + 1u, 'a'));
+        const auto tooLarge = store_.reload(opened->id);
+        ASSERT_FALSE(tooLarge.has_value());
+        EXPECT_EQ(tooLarge.error().failure, DocumentOpenFailure::TooLarge);
+        EXPECT_EQ(tooLarge.error().size, sizeLimit + 1u);
+
+        std::filesystem::remove(path);
+        const auto missing = store_.reload(opened->id);
+        ASSERT_FALSE(missing.has_value());
+        EXPECT_EQ(missing.error().failure, DocumentOpenFailure::NotFound);
+
+        store_.close(opened->id);
+        const auto unknown = store_.reload(opened->id);
+        ASSERT_FALSE(unknown.has_value());
+        EXPECT_EQ(unknown.error().failure, DocumentOpenFailure::UnknownDocument);
+    }
+
     TEST_F(DocumentStoreTests, TheNewContentIsTheOwnersAloneUntilItReplacesTheFile)
     {
         const auto path = write("file.txt", "before");
@@ -384,6 +456,28 @@ namespace Test
         EXPECT_EQ(read(path), std::string("\xFE\0", 2u));
     }
 
+    TEST_F(DocumentStoreTests, AnswersReloadAndOverwrite)
+    {
+        const auto path = write("file.txt", "before");
+        const auto opened = Documents::answerOpen(store_, {{"path", Paths::nativeToUtf8(path)}});
+        ASSERT_TRUE(opened.at("success").get<bool>()) << opened.dump();
+        write("file.txt", "elsewhere");
+        const auto data = Nui::base64Encode(std::string{"mine"});
+
+        const auto conflict = Documents::answerSave(store_, {{"documentId", opened.at("documentId")}, {"data", data}});
+        EXPECT_EQ(conflict.at("failure"), "Conflict");
+        const auto overwritten = Documents::answerSave(
+            store_, {{"documentId", opened.at("documentId")}, {"data", data}, {"overwrite", true}}
+        );
+        EXPECT_EQ(overwritten, (nlohmann::json{{"success", true}}));
+        EXPECT_EQ(read(path), "mine");
+
+        write("file.txt", "again elsewhere");
+        const auto reloaded = Documents::answerReload(store_, {{"documentId", opened.at("documentId")}});
+        ASSERT_TRUE(reloaded.at("success").get<bool>()) << reloaded.dump();
+        EXPECT_EQ(Nui::base64Decode(reloaded.at("data").get<std::string>()), "again elsewhere");
+    }
+
     TEST_F(DocumentStoreTests, FailedAnswersNameTheFailure)
     {
         const auto path = write("over.txt", std::string(sizeLimit + 1u, 'a'));
@@ -396,6 +490,10 @@ namespace Test
         EXPECT_FALSE(unknown.at("success").get<bool>());
         EXPECT_EQ(unknown.at("failure"), "UnknownDocument");
         EXPECT_FALSE(unknown.at("error").get<std::string>().empty());
+
+        const auto reloadUnknown = Documents::answerReload(store_, {{"documentId", "unknown"}});
+        EXPECT_FALSE(reloadUnknown.at("success").get<bool>());
+        EXPECT_EQ(reloadUnknown.at("failure"), "UnknownDocument");
 
         EXPECT_THROW(Documents::answerOpen(store_, {{"path", "relative/path"}}), std::invalid_argument);
         EXPECT_THROW(

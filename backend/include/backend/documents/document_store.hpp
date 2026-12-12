@@ -38,6 +38,16 @@ namespace Documents
         std::uintmax_t size{0u};
     };
 
+    /**
+     * @brief What a save checks before it writes: Unchanged refuses a file changed since it was opened, reloaded or
+     *        last saved, Overwrite writes over such changes. Both refuse a change made while the bytes are written.
+     */
+    enum class SaveCheck
+    {
+        Unchanged,
+        Overwrite
+    };
+
     struct SaveError
     {
         SharedData::DocumentSaveFailure failure{SharedData::DocumentSaveFailure::WriteFailed};
@@ -77,7 +87,14 @@ namespace Documents
          * @brief Writes @p bytes to the file of the document. Refused for read-only documents, and for files that are
          *        read-only by now.
          */
-        std::expected<void, SaveError> save(Ids::DocumentId const& id, std::string_view bytes);
+        std::expected<void, SaveError>
+        save(Ids::DocumentId const& id, std::string_view bytes, SaveCheck check = SaveCheck::Unchanged);
+
+        /**
+         * @brief Reads the file of the document again, which a save then checks against. Refused like an open. The
+         *        document stays read-only or editable as it opened.
+         */
+        std::expected<std::string, OpenError> reload(Ids::DocumentId const& id);
 
         /**
          * @brief Forgets the document.
@@ -92,6 +109,17 @@ namespace Documents
         void reset();
 
       private:
+        struct ReadFile
+        {
+            LocalFileFacts facts;
+            std::string bytes;
+        };
+
+        /**
+         * @brief Examines and reads the file at @p path like an open does.
+         */
+        std::expected<ReadFile, OpenError> readFile(Paths::LocalPath const& path) const;
+
         struct Entry
         {
             Paths::LocalPath path;
