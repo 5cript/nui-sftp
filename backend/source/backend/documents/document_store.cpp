@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <fstream>
 #include <ios>
+#include <optional>
 #include <utility>
 
 namespace Documents
@@ -99,28 +100,35 @@ namespace Documents
         }
 
         /**
-         * @brief The facts of @p target, refused when its size or modification time differ from the kept ones or
-         *        it became read-only.
+         * @brief The facts of @p target, refused when it became read-only, or when its size or modification time
+         *        differ from @p expected, if given.
          */
-        std::expected<LocalFileFacts, SaveError> unchangedFacts(
+        std::expected<LocalFileFacts, SaveError> writableFacts(
             LocalFileStat const& stat,
             std::filesystem::path const& target,
-            std::uintmax_t size,
-            std::filesystem::file_time_type modified
+            std::optional<LocalFileFacts> const& expected
         )
         {
             return stat(target)
                 .transform_error(saveErrorOf)
                 .and_then(
-                    [size, modified](LocalFileFacts facts) -> std::expected<LocalFileFacts, SaveError>
+                    [&expected](LocalFileFacts facts) -> std::expected<LocalFileFacts, SaveError>
                     {
-                        if (facts.size != size || facts.modified != modified)
+                        if (expected && (facts.size != expected->size || facts.modified != expected->modified))
                             return std::unexpected(SaveError{.failure = DocumentSaveFailure::Conflict});
                         if (readOnlyReasonOf(facts))
                             return std::unexpected(SaveError{.failure = DocumentSaveFailure::ReadOnly});
                         return facts;
                     }
                 );
+        }
+
+        OpenError openErrorOf(std::error_code const& error)
+        {
+            return OpenError{
+                .failure = isNotFound(error) ? DocumentOpenFailure::NotFound : DocumentOpenFailure::ReadFailed,
+                .message = Utility::errorMessage(error),
+            };
         }
     }
 
@@ -129,49 +137,60 @@ namespace Documents
         , stat_{std::move(stat)}
     {}
 
-    std::expected<OpenedDocument, OpenError> DocumentStore::openLocal(Paths::LocalPath const& path)
+    std::expected<DocumentStore::ReadFile, OpenError> DocumentStore::readFile(Paths::LocalPath const& path) const
     {
         const auto native = Utility::extendedLengthPath(path.native());
         const auto facts = stat_(native);
         if (!facts)
-        {
-            return std::unexpected(
-                OpenError{
-                    .failure =
-                        isNotFound(facts.error()) ? DocumentOpenFailure::NotFound : DocumentOpenFailure::ReadFailed,
-                    .message = Utility::errorMessage(facts.error()),
-                }
-            );
-        }
+            return std::unexpected(openErrorOf(facts.error()));
         if (!facts->regularFile)
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::NotAFile});
         if (facts->size > sizeLimit_)
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::TooLarge, .size = facts->size});
-
         return readBytes(native, facts->size)
-            .transform_error(
-                [](std::error_code const& error)
-                {
-                    return OpenError{
-                        .failure = isNotFound(error) ? DocumentOpenFailure::NotFound : DocumentOpenFailure::ReadFailed,
-                        .message = Utility::errorMessage(error),
-                    };
-                }
-            )
+            .transform_error(openErrorOf)
             .transform(
-                [this, &path, &facts](std::string bytes)
+                [&facts](std::string bytes)
                 {
-                    const auto readOnly = readOnlyReasonOf(*facts);
-                    auto id = Ids::generateDocumentId();
-                    entries_.insert_or_assign(
-                        id, Entry{.path = path, .size = facts->size, .modified = facts->modified, .readOnly = readOnly}
-                    );
-                    return OpenedDocument{.id = std::move(id), .bytes = std::move(bytes), .readOnly = readOnly};
+                    return ReadFile{.facts = *facts, .bytes = std::move(bytes)};
                 }
             );
     }
 
-    std::expected<void, SaveError> DocumentStore::save(Ids::DocumentId const& id, std::string_view bytes)
+    std::expected<OpenedDocument, OpenError> DocumentStore::openLocal(Paths::LocalPath const& path)
+    {
+        return readFile(path).transform(
+            [this, &path](ReadFile read)
+            {
+                const auto readOnly = readOnlyReasonOf(read.facts);
+                auto id = Ids::generateDocumentId();
+                entries_.insert_or_assign(
+                    id,
+                    Entry{.path = path, .size = read.facts.size, .modified = read.facts.modified, .readOnly = readOnly}
+                );
+                return OpenedDocument{.id = std::move(id), .bytes = std::move(read.bytes), .readOnly = readOnly};
+            }
+        );
+    }
+
+    std::expected<std::string, OpenError> DocumentStore::reload(Ids::DocumentId const& id)
+    {
+        const auto found = entries_.find(id);
+        if (found == entries_.end())
+            return std::unexpected(OpenError{.failure = DocumentOpenFailure::UnknownDocument});
+        auto& entry = found->second;
+        return readFile(entry.path).transform(
+            [&entry](ReadFile read)
+            {
+                entry.size = read.facts.size;
+                entry.modified = read.facts.modified;
+                return std::move(read.bytes);
+            }
+        );
+    }
+
+    std::expected<void, SaveError>
+    DocumentStore::save(Ids::DocumentId const& id, std::string_view bytes, SaveCheck check)
     {
         const auto found = entries_.find(id);
         if (found == entries_.end())
@@ -187,7 +206,10 @@ namespace Documents
         );
         if (error)
             return std::unexpected(saveErrorOf(error));
-        if (const auto before = unchangedFacts(stat_, target, entry.size, entry.modified); !before)
+        const auto kept = LocalFileFacts{.size = entry.size, .modified = entry.modified};
+        const auto before =
+            writableFacts(stat_, target, check == SaveCheck::Unchanged ? std::optional{kept} : std::nullopt);
+        if (!before)
             return std::unexpected(before.error());
 
         // A name of its own length, so long names stay savable.
@@ -196,7 +218,7 @@ namespace Documents
         if (const auto written = writeOwnerOnly(temporary, bytes); !written)
             return std::unexpected(saveErrorOf(written.error()));
         // Changes made elsewhere while it was written.
-        const auto current = unchangedFacts(stat_, target, entry.size, entry.modified);
+        const auto current = writableFacts(stat_, target, *before);
         if (!current)
             return std::unexpected(current.error());
         std::filesystem::permissions(temporary, current->permissions, error);

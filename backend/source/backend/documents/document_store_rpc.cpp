@@ -17,6 +17,13 @@ namespace Documents
             const auto name = Utility::enumToString(failure);
             return {{"success", false}, {"failure", name}, {"error", message.empty() ? name : message}};
         }
+
+        nlohmann::json openFailed(OpenError const& error)
+        {
+            auto answer = failed(error.failure, error.message);
+            answer["size"] = error.size;
+            return answer;
+        }
     }
 
     nlohmann::json answerOpen(DocumentStore& store, nlohmann::json const& parameters)
@@ -26,11 +33,7 @@ namespace Documents
             throw std::invalid_argument{path.error()};
         const auto opened = store.openLocal(*path);
         if (!opened)
-        {
-            auto answer = failed(opened.error().failure, opened.error().message);
-            answer["size"] = opened.error().size;
-            return answer;
-        }
+            return openFailed(opened.error());
         return {
             {"success", true},
             {"documentId", opened->id},
@@ -42,10 +45,19 @@ namespace Documents
     nlohmann::json answerSave(DocumentStore& store, nlohmann::json const& parameters)
     {
         const auto id = parameters.at("documentId").get<Ids::DocumentId>();
-        const auto saved = store.save(id, Nui::base64Decode(parameters.at("data").get<std::string>()));
+        const auto check = parameters.value("overwrite", false) ? SaveCheck::Overwrite : SaveCheck::Unchanged;
+        const auto saved = store.save(id, Nui::base64Decode(parameters.at("data").get<std::string>()), check);
         if (!saved)
             return failed(saved.error().failure, saved.error().message);
         return {{"success", true}};
+    }
+
+    nlohmann::json answerReload(DocumentStore& store, nlohmann::json const& parameters)
+    {
+        const auto reloaded = store.reload(parameters.at("documentId").get<Ids::DocumentId>());
+        if (!reloaded)
+            return openFailed(reloaded.error());
+        return {{"success", true}, {"data", Nui::base64Encode(*reloaded)}};
     }
 
     void registerDocumentStoreRpc(RpcHelper::StrandRpc& rpc, DocumentStore& store)
@@ -62,6 +74,13 @@ namespace Documents
                 [&store](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
                 {
                     reply(answerSave(store, parameters));
+                }
+            );
+        rpc.on("DocumentStore::reload")
+            .perform(
+                [&store](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                {
+                    reply(answerReload(store, parameters));
                 }
             );
         rpc.on("DocumentStore::close")
