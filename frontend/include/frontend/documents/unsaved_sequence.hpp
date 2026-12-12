@@ -11,24 +11,34 @@ namespace Documents
 {
     class DocumentStore;
 
+    /**
+     * @brief A way out that asks about unsaved documents: where they are, how to show them and what follows.
+     */
     struct UnsavedSequenceParams
     {
+        /** @brief Must outlive the sequence, as the application's store does. */
         DocumentStore* store = nullptr;
+        /** @brief Asks the questions. Must outlive the sequence, as the application's dialog does. */
         ConfirmDialog* confirmDialog = nullptr;
-        /** @brief The documents to ask about, in this order. Those without unsaved changes by their turn are skipped. */
+        /** @brief The documents to ask about, in this order. Those without unsaved changes by their turn are skipped.
+         */
         std::vector<Ids::DocumentId> documents{};
-        /** @brief Brings the tab of a document to the front before it is asked about. */
+        /**
+         * @brief Brings the tab of a document to the front before it is asked about. Called after saves too, so guard
+         *        it when its owner can go meanwhile.
+         */
         std::function<void(Ids::DocumentId const&)> show{};
         /**
          * @brief Every document is answered: the way out goes ahead and closes @p discarded. Not called when it
-         *        stops at a Cancel or at a save that fails or ends in a conflict, which its tab then shows.
+         *        stops at a Cancel or at a save that fails or ends in a conflict, which its tab then shows. Guard it
+         *        like show.
          */
         std::function<void(std::vector<Ids::DocumentId> discarded)> onAnswered{};
     };
 
     /**
-     * @brief Asks about the unsaved documents of a way out, one at a time: Save (saves and waits), Discard or Cancel.
-     *        Answers given before a stop keep their effect, saved stays saved, nothing is discarded.
+     * @brief Asks about the unsaved documents of a way out, one at a time: Save (saves and waits), Discard or Cancel
+     *        (TextDocument::askAboutUnsaved, with the confirm dialog and the store).
      */
     void askAboutUnsaved(UnsavedSequenceParams params);
 }

@@ -37,13 +37,6 @@ namespace Components
             return !value.isUndefined() && !value.isNull();
         }
 
-        std::string fileNameOf(Paths::LocalPath const& path)
-        {
-            if (const auto name = path.filename(); name)
-                return name->value();
-            return path.toUtf8();
-        }
-
         std::string readOnlyTooltip(SharedData::DocumentReadOnlyReason reason)
         {
             switch (reason)
@@ -56,11 +49,44 @@ namespace Components
             return {};
         }
 
+        /**
+         * @brief What a refused reload left: the reason, with the system's message as a second line where it has one.
+         */
         std::string reloadFailureText(Documents::OpenFailure const& failure)
         {
-            if (failure.failure == SharedData::DocumentOpenFailure::TooLarge)
-                return fmt::format(fmt::runtime(language->get("documentEditor", "reloadTooLarge")), failure.size);
-            return failure.message;
+            using SharedData::DocumentOpenFailure;
+            const auto withMessage = [&failure](std::string const& text)
+            {
+                return failure.message.empty() ? text : fmt::format("{}\n{}", text, failure.message);
+            };
+            if (!failure.failure)
+                return withMessage(language->get("documentEditor", "reloadFailed"));
+            switch (*failure.failure)
+            {
+                case DocumentOpenFailure::TooLarge:
+                    return fmt::format(fmt::runtime(language->get("documentEditor", "reloadTooLarge")), failure.size);
+                case DocumentOpenFailure::NotText:
+                    return language->get("documentEditor", "reloadNotText");
+                case DocumentOpenFailure::NotAFile:
+                    return language->get("documentEditor", "reloadNotAFile");
+                case DocumentOpenFailure::NotFound:
+                    return withMessage(language->get("documentEditor", "reloadNotFound"));
+                case DocumentOpenFailure::ReadFailed:
+                    return withMessage(language->get("documentEditor", "reloadReadFailed"));
+                case DocumentOpenFailure::UnknownDocument:
+                    break;
+            }
+            return language->get("documentEditor", "reloadFailed");
+        }
+
+        /**
+         * @brief Whether a save or a reload of the document is under way, which the header's and the banner's
+         *        buttons wait for.
+         */
+        bool busy(Documents::Document const& document)
+        {
+            const auto state = document.saveState.value();
+            return state == Documents::SaveState::Saving || state == Documents::SaveState::Reloading;
         }
     }
 
@@ -150,7 +176,7 @@ namespace Components
                     "aria-label"_attr = tooltip,
                     "aria-keyshortcuts"_attr = "Control+S",
                     disabled = observe(document.dirty, document.saveState).generate([&document]() {
-                        return !document.dirty.value() || document.saveState.value() == Documents::SaveState::Saving;
+                        return !document.dirty.value() || busy(document);
                     }),
                     onClick = std::move(onSave),
                 },
@@ -190,7 +216,7 @@ namespace Components
             using Nui::Elements::span;
 
             auto const& path = document.origin.toUtf8();
-            const auto name = fileNameOf(document.origin);
+            const auto name = Documents::fileNameOf(document.origin);
             const auto directories = path.substr(0, path.size() - name.size());
 
             // clang-format off
@@ -245,8 +271,11 @@ namespace Components
             // clang-format on
         }
 
-        Nui::ElementRenderer
-        saveConflictBanner(Documents::Document const& document, std::function<void()> onOverwrite, std::function<void()> onReload)
+        Nui::ElementRenderer saveConflictBanner(
+            Documents::Document const& document,
+            std::function<void()> onOverwrite,
+            std::function<void()> onReload
+        )
         {
             using namespace Nui::Attributes;
             using Nui::Attributes::title;
@@ -261,6 +290,7 @@ namespace Components
                         .attributes = {
                             TEST_ID("document-overwrite")
                             type = "button",
+                            disabled = observe(document.saveState).generate([&document]() { return busy(document); }),
                             onClick = std::move(onOverwrite),
                         },
                         .styleVariant = Snc::StyleVariant::Warning,
@@ -270,6 +300,7 @@ namespace Components
                         .attributes = {
                             TEST_ID("document-reload")
                             type = "button",
+                            disabled = observe(document.saveState).generate([&document]() { return busy(document); }),
                             onClick = std::move(onReload),
                         },
                     })
@@ -288,7 +319,8 @@ namespace Components
             confirmDialog->open({
                 .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
                 .headerText = fmt::format(
-                    fmt::runtime(language->get("documentEditor", "reloadFailedHeader")), fileNameOf(document.origin)
+                    fmt::runtime(language->get("documentEditor", "reloadFailedHeader")),
+                    Documents::fileNameOf(document.origin)
                 ),
                 .text = reloadFailureText(failure),
                 .buttons = ConfirmDialog::Button::Ok,
@@ -363,11 +395,8 @@ namespace Components
     void DocumentEditor::save()
     {
         auto const* const document = impl_->store->find(impl_->id);
-        if (document == nullptr || document->readOnly || !document->dirty.value() ||
-            document->saveState.value() == Documents::SaveState::Saving)
-        {
+        if (document == nullptr || document->readOnly || !document->dirty.value() || busy(*document))
             return;
-        }
         // The header follows the document's save state, nothing else waits for the result.
         impl_->store->save(impl_->id, [](std::expected<void, Documents::SaveFailure> const&) {});
         Nui::globalEventContext.executeActiveEventsImmediately();
@@ -394,9 +423,9 @@ namespace Components
             impl_->lifetime.guarded(
                 [this](std::expected<void, Documents::OpenFailure> const& reloaded)
                 {
-                    auto const* const failed = impl_->store->find(impl_->id);
-                    if (!reloaded && failed != nullptr)
-                        impl_->showReloadFailure(*failed, reloaded.error());
+                    auto const* const document = impl_->store->find(impl_->id);
+                    if (!reloaded && document != nullptr)
+                        impl_->showReloadFailure(*document, reloaded.error());
                 }
             )
         );
