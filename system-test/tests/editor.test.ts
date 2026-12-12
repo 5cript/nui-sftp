@@ -6,6 +6,8 @@ import type {Application, ConfirmDialog, DocumentEditor, FileGrid, Home} from ".
 
 const sessionName = "workstation";
 const script = "#!/bin/sh\necho hello\n";
+/** The languages the language menu lists before "More languages...", in its order. */
+const commonLanguages = ["plaintext", "shell", "powershell", "json", "yaml", "ini", "python", "bat", "javascript"];
 const pythonScript = "#!/usr/bin/env python3\nprint('hello')\n";
 /** U+2028 and U+2029, which Monaco offers to remove unless told not to. */
 const unusualTerminators = "a b c\n";
@@ -433,11 +435,11 @@ new Suite("Editor").define((suite) => {
 
     suite.test(OpenLocalShell, "the language menu lists the common languages, a choice changes no bytes", async (fixture) => {
         const document = await fixture.open("notes.txt");
-        for (const common of ["plaintext", "ini", "json", "yaml", "shell", "bat", "powershell", "python", "perl", "ruby"])
-            await document.waitForLanguageListed(common, true);
-        await document.waitForLanguageListed("rust", false);
+        await document.barItem("language").click();
+        await document.waitForLanguageMenu(true);
+        assert.deepEqual(await document.listedLanguages(), commonLanguages);
 
-        await document.chooseLanguage("powershell");
+        await document.element.byTestId("document-language-powershell").click();
         await document.waitForBarText("language", "PowerShell");
         await document.waitForEditorLanguage("powershell");
         assert.match((await document.pathTooltip()) ?? "", / · PowerShell · /);
@@ -464,8 +466,7 @@ new Suite("Editor").define((suite) => {
         // Reopened, the menu lists the common languages and the shown one, and all of them again without a filter.
         await document.barItem("language").click();
         await document.waitForLanguageMenu(true);
-        await document.waitForLanguageListed("go", false);
-        await document.waitForLanguageListed("rust", true);
+        assert.deepEqual(await document.listedLanguages(), [...commonLanguages, "rust"]);
         await document.element.byTestId("document-language-more").click();
         await document.waitForLanguageListed("json", true);
         await document.waitForLanguageListed("go", true);

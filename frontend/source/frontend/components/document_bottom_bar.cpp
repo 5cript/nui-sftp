@@ -64,9 +64,9 @@ namespace Components
             std::string itemClass;
         };
 
-        /** @brief The languages the language menu shows before "More languages...". */
+        /** @brief The languages the language menu shows before "More languages...", in its order. */
         constexpr auto commonLanguages = std::to_array<std::string_view>(
-            {"ini", "json", "yaml", "shell", "bat", "powershell", "python", "perl", "ruby"}
+            {"plaintext", "shell", "powershell", "json", "yaml", "ini", "python", "bat", "javascript"}
         );
 
         /**
@@ -466,8 +466,19 @@ namespace Components
         {
             if (allLanguages.value())
                 return TextDocument::namesContain(listed, languageFilter.value());
-            return listed.id == Documents::plainText || listed.id == shown ||
-                std::ranges::find(commonLanguages, listed.id) != commonLanguages.end();
+            return listed.id == shown || std::ranges::find(commonLanguages, listed.id) != commonLanguages.end();
+        }
+
+        /**
+         * @brief The CSS order of @p listed in the language menu: the common ones in their order and the shown one
+         *        after them, all by name while all are listed.
+         */
+        std::string languageOrder(TextDocument::Language const& listed) const
+        {
+            if (allLanguages.value())
+                return "order: 0";
+            const auto common = std::ranges::find(commonLanguages, listed.id);
+            return fmt::format("order: {}", std::ranges::distance(commonLanguages.begin(), common));
         }
 
         /**
@@ -492,6 +503,9 @@ namespace Components
                             return !languageListed(listed, document.language.value());
                         }
                     ),
+                    "style"_attr = observe(allLanguages).generate([this, &listed]() {
+                        return languageOrder(listed);
+                    }),
                     "data-enter-target"_attr = observe(enterTarget).generate(
                         [&listed](std::optional<std::string> const& target) {
                             return target == listed.id ? std::string{"true"} : std::string{"false"};
