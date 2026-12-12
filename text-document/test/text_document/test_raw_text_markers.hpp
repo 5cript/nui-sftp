@@ -206,4 +206,3 @@ namespace TextDocument::Test
         EXPECT_EQ(nextLineEndAfter({}, 1, true), std::nullopt);
     }
 }
-
