@@ -1,6 +1,7 @@
 #pragma once
 
 #include <persistence/state_core.hpp>
+#include <shared_data/file_grid_tile_size.hpp>
 #include <shared_data/theme.hpp>
 #include <constants/persistence.hpp>
 
@@ -34,6 +35,11 @@ namespace Persistence
         // so the default is intentionally large; the footer hides itself when the directory
         // (or filtered match set) fits within one page.
         int fileGridPageSize{500};
+        /**
+         * @brief Size of the tiles in the icon view of every file grid. Optional so that profiles of earlier
+         * versions load without a missing field warning; nothing means the default size.
+         */
+        std::optional<SharedData::FileGridTileSize> fileGridTileSize{std::nullopt};
         std::set<std::string> neverShowAgainDialogs{};
         std::vector<std::string> localFavorites{};
         // Whether the first-launch onboarding flow has been completed
@@ -72,6 +78,7 @@ namespace Persistence
             showHiddenFilesRemotely,
             fileGridPathBarOnTop,
             fileGridPageSize,
+            fileGridTileSize,
             neverShowAgainDialogs,
             localFavorites,
             onboardingCompleted,

@@ -8,6 +8,7 @@
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/remote_side_model.hpp>
+#include <frontend/events/frontend_events.hpp>
 #include <persistence/state_holder.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
@@ -17,6 +18,7 @@
 #include <fmt/format.h>
 
 #include <nui/event_system/event_context.hpp>
+#include <nui/event_system/listen.hpp>
 #include <nui/event_system/observed_value_combinator.hpp>
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/attributes.hpp>
@@ -78,6 +80,29 @@ namespace
         return nullptr;
     }
 
+    /**
+     * @brief Shares a tile size the user picked on one side with every file grid and saves it.
+     */
+    std::function<void(NuiFileExplorer::TileSize)>
+    tileSizeSaver(FrontendEvents* events, Persistence::StateHolder* stateHolder)
+    {
+        return [events, stateHolder](NuiFileExplorer::TileSize size)
+        {
+            events->fileGridTileSize = size;
+            stateHolder->loadModifySave(
+                [size](Persistence::State& state)
+                {
+                    state.uiOptions.fileGridTileSize = size;
+                },
+                [](std::optional<std::string> const& error)
+                {
+                    if (error)
+                        Log::error("Saving the tile size failed: {}", *error);
+                }
+            );
+        };
+    }
+
     NuiFileExplorer::FileGrid
     buildFileGrid(FileExplorerPanel::Params& params, Persistence::SessionOptions const& engineOptions)
     {
@@ -87,6 +112,7 @@ namespace
         auto* archiveTransferDialog = params.archiveTransferDialog;
         auto const& uiOptions = params.uiOptions;
         auto* stateHolder = params.stateHolder;
+        const auto tileSize = params.events->fileGridTileSize.value();
 
         if (auto const* remoteFavorites = remoteFavoritesOf(engineOptions))
         {
@@ -104,6 +130,8 @@ namespace
                             }
                         );
                     },
+                    .tileSize = tileSize,
+                    .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                     .pageSize = uiOptions.fileGridPageSize,
                     .texts = fileExplorerTexts(),
                     .origin = NuiFileExplorer::SideOrigin::Local,
@@ -121,6 +149,8 @@ namespace
                             }
                         );
                     },
+                    .tileSize = tileSize,
+                    .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                     .pageSize = uiOptions.fileGridPageSize,
                     .texts = fileExplorerTexts(),
                     .origin = NuiFileExplorer::SideOrigin::Remote,
@@ -154,6 +184,8 @@ namespace
                         }
                     );
                 },
+                .tileSize = tileSize,
+                .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                 .pageSize = uiOptions.fileGridPageSize,
                 .texts = fileExplorerTexts(),
                 .origin = NuiFileExplorer::SideOrigin::Local,
@@ -179,6 +211,7 @@ struct FileExplorerPanel::Implementation
     Nui::Observed<bool>* isInLostConnectionState;
 
     NuiFileExplorer::FileGrid fileGrid;
+    Nui::ListenRemover<Nui::Observed<SharedData::FileGridTileSize>> tileSizeListener;
     Nui::Observed<std::shared_ptr<Nui::Dom::Element>> fileExplorerElement{};
     LanguageChangeListener languageListener{};
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
@@ -197,6 +230,16 @@ struct FileExplorerPanel::Implementation
         , engineOptions{std::move(params.engineOptions)}
         , isInLostConnectionState{params.isInLostConnectionState}
         , fileGrid{buildFileGrid(params, engineOptions)}
+        , tileSizeListener{Nui::smartListen(
+              events->fileGridTileSize,
+              [this](SharedData::FileGridTileSize size)
+              {
+                  fileGrid.leftSide().tileSize(size);
+                  if (auto* remote = fileGrid.rightSide())
+                      remote->tileSize(size);
+                  Nui::globalEventContext.executeActiveEventsImmediately();
+              }
+          )}
     {}
 
 #ifdef NUI_SFTP_TEST_INJECTIONS

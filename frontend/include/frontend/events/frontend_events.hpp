@@ -2,6 +2,7 @@
 
 #include <events/app_event_context.hpp>
 #include <events/app_wide_events.hpp>
+#include <shared_data/file_grid_tile_size.hpp>
 #include <shared_data/theme.hpp>
 #include <constants/persistence.hpp>
 
@@ -70,6 +71,10 @@ struct FrontendEvents : public AppWideEvents
     Nui::Observed<Persistence::State> onSettingsChanged{};
     Nui::Observed<std::string> selectedTheme{std::string{Constants::defaultThemeName}};
     Nui::Observed<SharedData::DarkLightMode> darkLightMode{SharedData::DarkLightMode::System};
+    /**
+     * @brief Tile size of the icon view, shared by every file grid. Whoever changes it also saves it.
+     */
+    Nui::Observed<SharedData::FileGridTileSize> fileGridTileSize{SharedData::defaultFileGridTileSize};
 
     /// Open the settings dialog and scroll it to the element with the given
     /// DOM id. The id must be present on something inside a rendered settings
