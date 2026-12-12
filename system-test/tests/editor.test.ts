@@ -25,6 +25,7 @@ class OpenLocalShell extends Fixture {
             configuration.sessions[sessionName] = shellSession();
         });
         this.write("deploy.sh", script);
+        this.write("notes.txt", script);
         this.write("separators.txt", unusualTerminators);
         this.write("locked.txt", script);
         fs.chmodSync(this.pathOf("locked.txt"), 0o444);
@@ -71,6 +72,32 @@ new Suite("Editor").define((suite) => {
         await document.waitForDirty(false);
         assert.equal(await document.tabIsDirty(), false);
         assert.equal(fixture.read("deploy.sh"), `${script}# saved`);
+    });
+
+    suite.test(OpenLocalShell, "documents open as tabs after the file explorer's, in front", async (fixture) => {
+        const deploy = await fixture.open("deploy.sh");
+        assert.deepEqual(await deploy.tabAreaLabels(), ["File Explorer", "Command History", "Command Snippets", "deploy.sh"]);
+        const notes = await fixture.open("notes.txt");
+        assert.deepEqual((await notes.tabAreaLabels()).slice(-2), ["deploy.sh", "notes.txt"]);
+        assert.match((await notes.tab().attribute("class")) ?? "", /lm-mod-current/);
+    });
+
+    suite.test(OpenLocalShell, "Ctrl+S saves the document it is pressed in, also after another one closed", async (fixture) => {
+        const deploy = await fixture.open("deploy.sh");
+        const notes = await fixture.open("notes.txt");
+
+        await deploy.show();
+        await deploy.typeAtEnd("# first");
+        await deploy.pressSave();
+        await deploy.waitForDirty(false);
+        assert.equal(fixture.read("deploy.sh"), `${script}# first`);
+        assert.equal(fixture.read("notes.txt"), script);
+
+        await notes.close();
+        await deploy.typeAtEnd(" and second");
+        await deploy.pressSave();
+        await deploy.waitForDirty(false);
+        assert.equal(fixture.read("deploy.sh"), `${script}# first and second`);
     });
 
     suite.test(OpenLocalShell, "a saved layout leaves the open documents out", async (fixture) => {

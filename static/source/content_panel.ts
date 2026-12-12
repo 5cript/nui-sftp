@@ -120,8 +120,6 @@ export class ContentPanel {
     private resizeObserver: ResizeObserver | undefined;
     /** The last attention of the File Tracking tab, for File Tracking widgets created later. */
     private fileTrackingAttention: FileTrackingAttention | undefined;
-    /** The document tab used last, new documents open next to it. */
-    private lastUsedDocument: DocumentTab | undefined;
 
     constructor(
         id: string,
@@ -250,25 +248,22 @@ export class ContentPanel {
     }
 
     /**
-     * Opens the tab of a document: next to the document tab used last, or for the first document in an area of its
-     * own right of the file explorer's area. Returns false when its view cannot be made.
+     * Opens the tab of a document as the last tab of the file explorer's tab area, or where the dock puts new widgets
+     * when there is no file explorer, and brings it to the front. Returns false when its view cannot be made.
      */
     addDocumentTab(documentId: string): boolean {
         const tab = this.makeDocumentTab(documentId);
         if (!tab)
             return false;
-        const lastUsed = this.lastUsedDocument;
-        if (lastUsed !== undefined && !lastUsed.isDisposed && lastUsed.parent !== null) {
-            this.dock.addWidget(tab, { mode: 'tab-after', ref: lastUsed });
-        } else {
-            const explorer = this.findWidget(widget => widget instanceof FileExplorer);
-            if (explorer)
-                this.dock.addWidget(tab, { mode: 'split-right', ref: explorer });
-            else
-                this.dock.addWidget(tab);
-        }
+        const explorer = this.findWidget(widget => widget instanceof FileExplorer);
+        const explorerArea = explorer === undefined
+            ? undefined
+            : Array.from(this.dock.tabBars()).find(bar => bar.titles.includes(explorer.title));
+        if (explorerArea !== undefined)
+            this.dock.addWidget(tab, { mode: 'tab-after', ref: explorerArea.titles[explorerArea.titles.length - 1].owner });
+        else
+            this.dock.addWidget(tab);
         this.dock.activateWidget(tab);
-        this.lastUsedDocument = tab;
         return true;
     }
 
@@ -511,8 +506,7 @@ export class ContentPanel {
             documentId,
             () => view.node,
             this.factories.documentDelete,
-            this.factories.documentCloseRequest,
-            used => { this.lastUsedDocument = used; }
+            this.factories.documentCloseRequest
         );
         tab.setDocumentTitle(view.title);
         return tab;

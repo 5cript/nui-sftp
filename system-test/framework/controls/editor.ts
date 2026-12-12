@@ -11,6 +11,9 @@ const dirtyAttribute = "data-test-dirty";
 /** Lumino puts the path of a document tab into its title attribute and the dirty mark into data-dirty. */
 const tabSelector = ".lm-TabBar-tab";
 const tabDirtyAttribute = "data-dirty";
+const tabCloseSelector = ".lm-TabBar-tabCloseIcon";
+const tabBarSelector = ".lm-TabBar";
+const tabLabelSelector = ".lm-TabBar-tabLabel";
 
 /** One open document, by the path it was opened from. */
 export class DocumentEditor {
@@ -48,6 +51,26 @@ export class DocumentEditor {
     /** The tab of the document in the dock. */
     tab(): PageElement {
         return this.owner.page.element(`${tabSelector}${byAttribute("title", this.path)}`);
+    }
+
+    /** Brings the document to the front with a click on its tab. */
+    show(options: WaitOptions = {}): Promise<void> {
+        return this.tab().click(options);
+    }
+
+    /** Closes the document with the × of its tab and waits until its view is gone. */
+    async close(options: WaitOptions = {}): Promise<void> {
+        await this.tab().element(tabCloseSelector).click(options);
+        await this.element.waitForCount(0, options);
+    }
+
+    /** The labels of the tabs in the tab area of the document's tab, in their order. */
+    tabAreaLabels(): Promise<string[]> {
+        const tab = `${tabSelector}${byAttribute("title", this.path)}`;
+        return this.owner.page.evaluate<string[]>(
+            `[...document.querySelector(${JSON.stringify(tab)}).closest("${tabBarSelector}")
+                .querySelectorAll("${tabLabelSelector}")].map((label) => label.textContent)`,
+        );
     }
 
     /** Whether the tab shows the dirty mark. */

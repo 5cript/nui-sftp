@@ -60,6 +60,8 @@ namespace Components
         Documents::DocumentStore* store;
         Ids::DocumentId id;
         Nui::val editor{Nui::val::undefined()};
+        /** @brief Ctrl+S of this editor, disposed before it. */
+        Nui::val saveAction{Nui::val::undefined()};
 
         Implementation(Documents::DocumentStore* store, Ids::DocumentId id)
             : store{store}
@@ -68,6 +70,8 @@ namespace Components
 
         ~Implementation()
         {
+            if (isSet(saveAction))
+                saveAction.call<void>("dispose");
             if (isSet(editor))
                 codeEditorUtility().call<void>("dispose", editor);
         }
@@ -82,7 +86,7 @@ namespace Components
             if (!document.model || isSet(editor))
                 return;
             editor = document.model->attach(host, document.readOnly.has_value());
-            codeEditorUtility().call<void>("onSaveKey", editor, Nui::bind(std::move(onSaveKey)));
+            saveAction = codeEditorUtility().call<Nui::val>("onSaveKey", editor, Nui::bind(std::move(onSaveKey)));
         }
 
         Nui::ElementRenderer saveStateMark(Documents::Document const& document)

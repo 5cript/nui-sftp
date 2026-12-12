@@ -153,10 +153,16 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     },
 
     /**
-     * Runs callback on Ctrl+S (Cmd+S on macOS) in the editor, instead of the browser's save.
+     * Runs callback on Ctrl+S (Cmd+S on macOS) in this editor alone, instead of the browser's save. addCommand would
+     * bind the key for every editor. Dispose the returned action before the editor: the editor does not own it.
      */
-    onSaveKey(editor: monaco.editor.IStandaloneCodeEditor, callback: () => void) {
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => callback());
+    onSaveKey(editor: monaco.editor.IStandaloneCodeEditor, callback: () => void): monaco.IDisposable {
+        return editor.addAction({
+            id: "nui-sftp.save",
+            label: "Save",
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+            run: () => callback(),
+        });
     },
 
     getLanguages() {

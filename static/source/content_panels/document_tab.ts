@@ -17,21 +17,17 @@ interface DocumentTitle {
 class DocumentTab extends NuiWidget {
     readonly documentId: string;
     private readonly onCloseRequested: (documentId: string) => any;
-    private readonly onUsed: (tab: DocumentTab) => void;
 
     constructor(
         documentId: string,
         factory: () => HTMLElement,
         deleter: (documentId: string) => any,
-        onCloseRequested: (documentId: string) => any,
-        onUsed: (tab: DocumentTab) => void
+        onCloseRequested: (documentId: string) => any
     ) {
         super(documentId, factory, () => deleter(documentId), documentLayoutId(documentId));
         this.documentId = documentId;
         this.onCloseRequested = onCloseRequested;
-        this.onUsed = onUsed;
         this.title.closable = true;
-        this.node.addEventListener('focusin', () => this.onUsed(this));
     }
 
     setDocumentTitle(title: DocumentTitle) {
@@ -50,11 +46,6 @@ class DocumentTab extends NuiWidget {
 
     protected onCloseRequest(_msg: Message): void {
         this.onCloseRequested(this.documentId);
-    }
-
-    protected onActivateRequest(msg: Message): void {
-        super.onActivateRequest(msg);
-        this.onUsed(this);
     }
 }
 
