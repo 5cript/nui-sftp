@@ -5,6 +5,7 @@
 
 #include <nui/base64/base64.hpp>
 #include <nui/frontend/rpc_client.hpp>
+#include <nui/frontend/utility/functions.hpp>
 
 #include <stdexcept>
 #include <string_view>
@@ -14,6 +15,9 @@ namespace Documents
 {
     namespace
     {
+        /** @brief How long the header shows a successful save. */
+        constexpr int justSavedMilliseconds = 4000;
+
         bool succeeded(Nui::val const& reply)
         {
             return reply.hasOwnProperty("success") && reply["success"].as<bool>();
@@ -189,22 +193,24 @@ namespace Documents
         {
             const auto split = TextDocument::splitByteOrderMark(document->savedBytes);
             document->byteOrderMark = split.byteOrderMark;
+            document->savedByteOrderMark = split.byteOrderMark;
+            document->lineEnding = document->detection.lineEnding.value_or(TextDocument::LineEnding::Lf);
             document->model = std::make_unique<MonacoModel>(
                 std::string{split.text},
                 "plaintext",
-                document->detection.lineEnding.value_or(TextDocument::LineEnding::Lf),
+                document->lineEnding.value(),
                 lifetime_.guarded(
-                    [this, rawDocument = document.get()](bool dirty)
+                    [this, rawDocument = document.get()](bool)
                     {
-                        rawDocument->dirty = dirty;
-                        // Back at the saved text, a failed save has nothing left to retry. A conflict stays: the
-                        // file still differs, and Reload is still an answer.
-                        if (!dirty && rawDocument->saveState.value() == SaveState::Failed)
-                            setSaveState(*rawDocument, SaveState::Idle);
-                        openDocuments_.setUnsaved(rawDocument->id, dirty);
+                        updateDirty(*rawDocument);
                         Nui::globalEventContext.executeActiveEventsImmediately();
                     }
-                )
+                ),
+                [rawDocument = document.get()](TextDocument::LineEnding lineEnding)
+                {
+                    rawDocument->lineEnding = lineEnding;
+                    Nui::globalEventContext.executeActiveEventsImmediately();
+                }
             );
         }
         openDocuments_.add(id, owner);
@@ -226,7 +232,8 @@ namespace Documents
         setSaveState(*document, SaveState::Saving);
 
         // The version goes with the text: edits made while the save is under way stay unsaved.
-        auto bytes = TextDocument::joinByteOrderMark(document->byteOrderMark, document->model->text());
+        const auto byteOrderMark = document->byteOrderMark.value();
+        auto bytes = TextDocument::joinByteOrderMark(byteOrderMark, document->model->text());
         const auto version = document->model->version();
         auto parameters = parametersOf(id);
         parameters.set("data", Nui::base64Encode(bytes));
@@ -237,6 +244,7 @@ namespace Documents
                 [this,
                     id,
                     bytes = std::move(bytes),
+                    byteOrderMark,
                     version,
                     model = document->model.get(),
                     onSaved = std::move(onSaved)](Nui::val reply) mutable
@@ -267,7 +275,10 @@ namespace Documents
                     if (saved != nullptr && saved->model.get() == model)
                     {
                         saved->savedBytes = std::move(bytes);
+                        saved->savedByteOrderMark = byteOrderMark;
                         saved->model->markSaved(version);
+                        updateDirty(*saved);
+                        showSaved(*saved);
                     }
                     Nui::globalEventContext.executeActiveEventsImmediately();
                     onSaved({});
@@ -322,8 +333,10 @@ namespace Documents
         auto text = std::string{split.text};
         document.detection = detection;
         document.byteOrderMark = split.byteOrderMark;
+        document.savedByteOrderMark = split.byteOrderMark;
         document.savedBytes = std::move(*bytes);
         document.model->replaceSaved(text, detection.lineEnding.value_or(TextDocument::LineEnding::Lf));
+        updateDirty(document);
 
         // Saves check against the reloaded file from now on. RPCs keep their order, so this comes before any save.
         auto parameters = parametersOf(document.id);
@@ -338,6 +351,58 @@ namespace Documents
             parameters
         );
         return {};
+    }
+
+    void DocumentStore::setLineEnding(Ids::DocumentId const& id, TextDocument::LineEnding lineEnding)
+    {
+        auto* const document = mutableDocument(id);
+        if (document == nullptr || !document->model || document->readOnly || document->lineEnding.value() == lineEnding)
+            return;
+        document->model->pushLineEnding(lineEnding);
+    }
+
+    void DocumentStore::setByteOrderMark(Ids::DocumentId const& id, bool byteOrderMark)
+    {
+        auto* const document = mutableDocument(id);
+        if (document == nullptr || document->readOnly || document->byteOrderMark.value() == byteOrderMark)
+            return;
+        document->byteOrderMark = byteOrderMark;
+        updateDirty(*document);
+    }
+
+    void DocumentStore::updateDirty(Document& document)
+    {
+        const auto dirty = (document.model && document.model->dirty()) ||
+            document.byteOrderMark.value() != document.savedByteOrderMark;
+        if (dirty == document.dirty.value())
+            return;
+        document.dirty = dirty;
+        // Back at the saved text, a failed save has nothing left to retry. A conflict stays: the file still differs,
+        // and Reload is still an answer.
+        if (!dirty && document.saveState.value() == SaveState::Failed)
+            setSaveState(document, SaveState::Idle);
+        openDocuments_.setUnsaved(document.id, dirty);
+    }
+
+    void DocumentStore::showSaved(Document& document)
+    {
+        const auto savedAt = std::chrono::system_clock::now();
+        document.savedAt = savedAt;
+        document.justSaved = true;
+        Nui::val::global("setTimeout")(
+            Nui::bind(lifetime_.guarded(
+                [this, id = document.id, savedAt]()
+                {
+                    // A later save shows itself for its own moment.
+                    auto* const shown = mutableDocument(id);
+                    if (shown == nullptr || shown->savedAt != savedAt)
+                        return;
+                    shown->justSaved = false;
+                    Nui::globalEventContext.executeActiveEventsImmediately();
+                }
+            )),
+            Nui::val{justSavedMilliseconds}
+        );
     }
 
     void DocumentStore::close(Ids::DocumentId const& id)

@@ -153,6 +153,41 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     },
 
     /**
+     * Switches the line ending of model as one step of its undo history, so an undo brings the old one back.
+     */
+    pushEndOfLine(model: monaco.editor.ITextModel, endOfLine: string) {
+        model.pushStackElement();
+        model.pushEOL(endOfLine === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+        model.pushStackElement();
+    },
+
+    /**
+     * Calls callback with the line and the column of the cursor whenever it moves.
+     */
+    onCursorChange(editor: monaco.editor.IStandaloneCodeEditor, callback: (line: number, column: number) => void): monaco.IDisposable {
+        return editor.onDidChangeCursorPosition((event) => callback(event.position.lineNumber, event.position.column));
+    },
+
+    /**
+     * Opens Monaco's find widget, as Ctrl+F does.
+     */
+    find(editor: monaco.editor.IStandaloneCodeEditor) {
+        editor.focus();
+        editor.getAction("actions.find")?.run();
+    },
+
+    /**
+     * Calls callback whenever the find widget opens or closes.
+     */
+    onFindChange(editor: monaco.editor.IStandaloneCodeEditor, callback: (open: boolean) => void): monaco.IDisposable {
+        const state = (editor.getContribution("editor.contrib.findController") as any).getState();
+        return state.onFindReplaceStateChange((event: { isRevealed: boolean }) => {
+            if (event.isRevealed)
+                callback(state.isRevealed);
+        });
+    },
+
+    /**
      * Creates an editor inside host that shows model.
      */
     attach(host: HTMLElement, model: monaco.editor.ITextModel, options: { readOnly?: boolean }) {
