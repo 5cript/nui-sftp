@@ -183,20 +183,34 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     },
 
     /**
-     * Calls callback whenever the lines editor shows may need other markers: it scrolled, its size or its text
-     * changed, or it shows another model.
+     * Calls callback whenever editor shows other lines or columns: with true when it only scrolled, with false when
+     * what it shows may differ at the same scroll position (its size, folds, font or model changed).
      */
-    onShownLinesChange(editor: monaco.editor.IStandaloneCodeEditor, callback: () => void): monaco.IDisposable {
+    onShownLinesChange(editor: monaco.editor.IStandaloneCodeEditor, callback: (scrolled: boolean) => void): monaco.IDisposable {
         const subscriptions = [
             editor.onDidScrollChange((event) => {
-                if (event.scrollTopChanged)
-                    callback();
+                if (event.scrollTopChanged || event.scrollLeftChanged)
+                    callback(true);
             }),
-            editor.onDidLayoutChange(() => callback()),
-            editor.onDidChangeModelContent(() => callback()),
-            editor.onDidChangeModel(() => callback()),
+            editor.onDidLayoutChange(() => callback(false)),
+            editor.onDidChangeHiddenAreas(() => callback(false)),
+            editor.onDidChangeConfiguration(() => callback(false)),
+            editor.onDidChangeModel(() => callback(false)),
         ];
         return { dispose() { subscriptions.forEach((subscription) => subscription.dispose()); } };
+    },
+
+    /**
+     * What decides which columns of editor are on screen: the horizontal scroll position and the text area's width in
+     * pixels, the width of a typical character, and how many columns of a line it draws at most (-1 for all).
+     */
+    viewMetrics(editor: monaco.editor.IStandaloneCodeEditor) {
+        return {
+            scrollLeft: editor.getScrollLeft(),
+            width: editor.getLayoutInfo().contentWidth,
+            characterWidth: editor.getOption(monaco.editor.EditorOption.fontInfo).typicalHalfwidthCharacterWidth,
+            renderedColumns: editor.getOption(monaco.editor.EditorOption.stopRenderingLineAfter),
+        };
     },
 
     /**
@@ -206,7 +220,7 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     setRawTextMarkers(
         editor: monaco.editor.IStandaloneCodeEditor,
         collection: monaco.editor.IEditorDecorationsCollection,
-        endings: { line: number; label: string; className: string }[],
+        endings: { line: number; label: string; className: string; hover: string }[],
         escapes: { line: number; column: number; label: string; hover: string }[],
     ) {
         const model = editor.getModel();
@@ -220,6 +234,7 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
                 range: new monaco.Range(ending.line, column, ending.line, column),
                 options: {
                     showIfCollapsed: true,
+                    hoverMessage: { value: ending.hover },
                     after: { content: ending.label, inlineClassName: ending.className, cursorStops: none },
                 },
             });

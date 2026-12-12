@@ -167,6 +167,9 @@ namespace Documents
 
     RawTextFacts RawTextModel::facts() const
     {
+        if (!lines_.tracking())
+            return RawTextFacts{.endingCounts = std::nullopt, .escapedCount = lines_.escapedCount()};
+        // While tracking, the table has as many lines as the model.
         return RawTextFacts{
             .endingCounts = lines_.endingCounts(),
             .escapedCount = lines_.escapedCount(),
@@ -202,13 +205,13 @@ namespace Documents
         const auto merged = change.kind == TextDocument::ChangeKind::Edit && isSet(operations) &&
             sizeOf(operations) > change.changes.size();
         const auto edits = merged ? operationsOf(operations) : std::vector<TextDocument::EditOperation>{};
-        const auto accepted = lines_.accept(change, edits);
+        if (!lines_.accept(change, edits) && wasTracking)
+        {
+            Log::error("The line endings of a Raw text document lost track of its text, it can no longer be saved");
+            if (onLinesLost_)
+                onLinesLost_();
+        }
         if (onLinesChange_)
             onLinesChange_();
-        if (accepted || !wasTracking)
-            return;
-        Log::error("The line endings of a Raw text document lost track of its text, it can no longer be saved");
-        if (onLinesLost_)
-            onLinesLost_();
     }
 }
