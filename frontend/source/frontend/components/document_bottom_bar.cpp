@@ -1,4 +1,5 @@
 #include <frontend/components/document_bottom_bar.hpp>
+#include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
 #include <utility/language.hpp>
 
@@ -22,16 +23,8 @@ namespace Components
     namespace
     {
         namespace Snc = ScriptNuiComponents;
-
-        Nui::val codeEditorUtility()
-        {
-            return Nui::val::global("codeEditor");
-        }
-
-        bool isSet(Nui::val const& value)
-        {
-            return !value.isUndefined() && !value.isNull();
-        }
+        using MonacoGlue::codeEditorUtility;
+        using MonacoGlue::isSet;
 
         /**
          * @brief One choice of a bar item's menu.
@@ -39,8 +32,10 @@ namespace Components
         template <typename ValueT>
         struct MenuChoice
         {
+            /** @brief What choosing it sets. */
             ValueT value;
             std::string label;
+            /** @brief A short explanation after the label, empty for none. */
             std::string hint;
             std::string testId;
         };
@@ -51,14 +46,17 @@ namespace Components
         template <typename ValueT>
         struct BarItem
         {
+            /** @brief The text the item shows for a value. */
             std::string (*name)(ValueT);
+            /** @brief The item's tooltip, also the menu's label. */
             std::string tooltip;
+            /** @brief The item's test id, also the start of its popover's id. */
             std::string testId;
             std::string itemClass;
         };
 
         /**
-         * @brief A choice of a bar item's menu, checked while @p current holds its value.
+         * @brief A choice of a bar item's menu, pressed while @p current holds its value.
          */
         template <typename ValueT>
         Nui::ElementRenderer menuChoice(
@@ -76,8 +74,7 @@ namespace Components
                 class_ = "document-editor-menu-choice",
                 TEST_ID(choice.testId)
                 type = "button",
-                role = "menuitemradio",
-                "aria-checked"_attr = observe(current).generate([value = choice.value](ValueT const& now) {
+                "aria-pressed"_attr = observe(current).generate([value = choice.value](ValueT const& now) {
                     return now == value ? std::string{"true"} : std::string{"false"};
                 }),
                 onClick = [value = choice.value, choose]() {
@@ -91,6 +88,9 @@ namespace Components
             // clang-format on
         }
 
+        /**
+         * @brief The content of a bar item's menu: its title and a group of buttons, one per choice.
+         */
         template <typename... ChoiceTs>
         Nui::ElementRenderer menu(std::string const& title, ChoiceTs... choices)
         {
@@ -99,7 +99,7 @@ namespace Components
             using Nui::Elements::div;
 
             // clang-format off
-            return div{class_ = "document-editor-menu", role = "menu", "aria-label"_attr = title}(
+            return div{class_ = "document-editor-menu", role = "group", "aria-label"_attr = title}(
                 div{class_ = "document-editor-menu-title"}(title),
                 std::move(choices)...
             );
@@ -121,23 +121,33 @@ namespace Components
     {
         Documents::DocumentStore* store;
         Ids::DocumentId id;
+        /** @brief The Monaco editor that shows the document, undefined until attach. */
         Nui::val editor{Nui::val::undefined()};
         /** @brief Follows the cursor of the editor until detach. */
         Nui::val cursorSubscription{Nui::val::undefined()};
         /** @brief Follows the find widget of the editor until detach. */
         Nui::val findSubscription{Nui::val::undefined()};
+        /** @brief The cursor's line, from 1. */
         Nui::Observed<int> line{1};
+        /** @brief The cursor's column, from 1. */
         Nui::Observed<int> column{1};
+        /** @brief Whether Monaco's find widget is open. */
         Nui::Observed<bool> findOpen{false};
         /** @brief Only Text exists yet, the strip always shows it. */
         std::shared_ptr<Nui::Observed<std::string>> shownMode{std::make_shared<Nui::Observed<std::string>>("text")};
+        /** @brief The line ending's menu, none for read-only documents. */
         std::unique_ptr<Snc::Popover> lineEndingMenu{};
+        /** @brief The encoding's menu, none for read-only documents. */
         std::unique_ptr<Snc::Popover> encodingMenu{};
 
         Implementation(Documents::DocumentStore* store, Ids::DocumentId id)
             : store{store}
             , id{std::move(id)}
-        {}
+        {
+            auto const* const document = store->find(this->id);
+            if (document != nullptr && !document->readOnly)
+                makeMenus(*document);
+        }
 
         ~Implementation()
         {
@@ -251,35 +261,41 @@ namespace Components
             // clang-format on
         }
 
+        static BarItem<TextDocument::LineEnding> lineEndingItem()
+        {
+            return {
+                .name = &lineEndingName,
+                .tooltip = language->get("documentEditor", "lineEnding"),
+                .testId = "document-line-ending",
+                .itemClass = "document-editor-bar-item",
+            };
+        }
+
+        static BarItem<bool> encodingItem()
+        {
+            return {
+                .name = &encodingName,
+                .tooltip = language->get("documentEditor", "encoding"),
+                .testId = "document-encoding",
+                .itemClass = "document-editor-bar-item document-editor-bar-item-low",
+            };
+        }
+
         /**
-         * @brief A bar item that shows @p shown and opens a menu of @p choices, which calls @p choose and closes. Plain
-         *        text for read-only documents.
+         * @brief Makes @p popover a menu of @p choices for @p item. A choice calls @p choose, closes the menu and
+         *        gives the focus back to the text.
          */
         template <typename ValueT>
-        Nui::ElementRenderer menuItem(
-            Documents::Document const& document,
+        void makeMenu(
             std::unique_ptr<Snc::Popover>& popover,
+            BarItem<ValueT> const& item,
             Nui::Observed<ValueT> const& shown,
-            BarItem<ValueT> item,
             std::array<MenuChoice<ValueT>, 2> const& choices,
             std::function<void(ValueT)> choose
         )
         {
-            using namespace Nui::Elements;
-            using namespace Nui::Attributes;
-            using Nui::Attributes::title;
-            using Nui::Elements::span;
-
-            const auto text = [name = item.name](ValueT const& value)
+            const auto chosen = [this, &popover, choose = std::move(choose)](ValueT value)
             {
-                return name(value);
-            };
-            // clang-format off
-            if (document.readOnly)
-                return span{class_ = item.itemClass, TEST_ID(item.testId) title = item.tooltip}(
-                    observe(shown).generate(text)
-                );
-            const auto chosen = [this, &popover, choose = std::move(choose)](ValueT value) {
                 choose(value);
                 popover->close();
                 focusText();
@@ -293,42 +309,23 @@ namespace Components
                     menuChoice<ValueT>(shown, choices[1], chosen)
                 )
             );
-            return fragment(
-                button{
-                    class_ = item.itemClass,
-                    TEST_ID(item.testId)
-                    type = "button",
-                    title = item.tooltip,
-                    "aria-haspopup"_attr = "menu",
-                    popover->target(),
-                    popover->anchor(),
-                }(observe(shown).generate(text)),
-                (*popover)()
-            );
-            // clang-format on
         }
 
-        Nui::ElementRenderer lineEndingItem(Documents::Document const& document)
+        void makeMenus(Documents::Document const& document)
         {
             using TextDocument::LineEnding;
 
-            return menuItem<LineEnding>(
-                document,
+            makeMenu<LineEnding>(
                 lineEndingMenu,
+                lineEndingItem(),
                 document.lineEnding,
-                {
-                    .name = &lineEndingName,
-                    .tooltip = language->get("documentEditor", "lineEnding"),
-                    .testId = "document-line-ending",
-                    .itemClass = "document-editor-bar-item",
-                },
                 {{
                     {LineEnding::Lf,
-                        "LF",
+                        lineEndingName(LineEnding::Lf),
                         language->get("documentEditor", "lineEndingLfHint"),
                         "document-line-ending-lf"},
                     {LineEnding::CrLf,
-                        "CRLF",
+                        lineEndingName(LineEnding::CrLf),
                         language->get("documentEditor", "lineEndingCrLfHint"),
                         "document-line-ending-crlf"},
                 }},
@@ -337,20 +334,10 @@ namespace Components
                     store->setLineEnding(id, lineEnding);
                 }
             );
-        }
-
-        Nui::ElementRenderer encodingItem(Documents::Document const& document)
-        {
-            return menuItem<bool>(
-                document,
+            makeMenu<bool>(
                 encodingMenu,
+                encodingItem(),
                 document.byteOrderMark,
-                {
-                    .name = &encodingName,
-                    .tooltip = language->get("documentEditor", "encoding"),
-                    .testId = "document-encoding",
-                    .itemClass = "document-editor-bar-item document-editor-bar-item-low",
-                },
                 {{
                     {false, encodingName(false), "", "document-encoding-utf8"},
                     {true, encodingName(true), "", "document-encoding-utf8-bom"},
@@ -360,6 +347,41 @@ namespace Components
                     store->setByteOrderMark(id, byteOrderMark);
                 }
             );
+        }
+
+        /**
+         * @brief A bar item that shows @p shown and opens @p popover, plain text without one.
+         */
+        template <typename ValueT>
+        static Nui::ElementRenderer
+        menuItem(BarItem<ValueT> const& item, Nui::Observed<ValueT> const& shown, Snc::Popover* popover)
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+            using Nui::Elements::span;
+
+            const auto text = [name = item.name](ValueT const& value)
+            {
+                return name(value);
+            };
+            // clang-format off
+            if (popover == nullptr)
+                return span{class_ = item.itemClass, TEST_ID(item.testId) title = item.tooltip}(
+                    observe(shown).generate(text)
+                );
+            return fragment(
+                button{
+                    class_ = item.itemClass,
+                    TEST_ID(item.testId)
+                    type = "button",
+                    title = item.tooltip,
+                    popover->target(),
+                    popover->anchor(),
+                }(observe(shown).generate(text)),
+                (*popover)()
+            );
+            // clang-format on
         }
 
         Nui::ElementRenderer findButton()
@@ -403,8 +425,8 @@ namespace Components
                 modeStrip(),
                 span{class_ = "document-editor-bar-spacer"}(),
                 cursorItem(),
-                lineEndingItem(document),
-                encodingItem(document),
+                menuItem(lineEndingItem(), document.lineEnding, lineEndingMenu.get()),
+                menuItem(encodingItem(), document.byteOrderMark, encodingMenu.get()),
                 findButton()
             );
             // clang-format on
