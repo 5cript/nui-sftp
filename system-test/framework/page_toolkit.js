@@ -96,6 +96,15 @@
 
     const nextFrame = () => Promise.race([new Promise((resolve) => requestAnimationFrame(resolve)), sleep(frameLimitMilliseconds)]);
 
+    /**
+     * Resolves once a whole rendering step ran: animation frame callbacks come before that frame's layout and its
+     * resize observers, whose changes the second frame's callbacks see.
+     */
+    const afterRendering = async () => {
+        await nextFrame();
+        await nextFrame();
+    };
+
     /** Waits until the element is visible, enabled, on top and has stopped moving, then returns its center. */
     const waitForAction = async (spec, timeoutMilliseconds) => {
         let reason = "";
@@ -105,7 +114,7 @@
                 reason = before.reason;
                 return null;
             }
-            await nextFrame();
+            await afterRendering();
             const after = actionPoint(spec);
             if (!after.ready) {
                 reason = after.reason;

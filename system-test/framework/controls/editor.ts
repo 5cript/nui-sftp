@@ -146,6 +146,51 @@ export class DocumentEditor {
         return null;
     }
 
+    /** Clicks the mode strip's tab of the mode. */
+    chooseMode(mode: "text" | "raw", options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(`document-mode-${mode}`).click(options);
+    }
+
+    /** Waits until the mode strip shows the mode. */
+    waitForMode(mode: "text" | "raw", options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(`document-mode-${mode}`).waitForAttribute("aria-selected", "true", options);
+    }
+
+    /** Whether the mode strip's tab of the mode is disabled. */
+    modeDisabled(mode: "text" | "raw" | "hex"): Promise<boolean> {
+        return this.element.byTestId(`document-mode-${mode}`).hasAttribute("disabled");
+    }
+
+    /** The tooltip of the mode strip's tab of the mode. */
+    async modeTooltip(mode: "text" | "raw" | "hex"): Promise<string> {
+        return (await this.element.byTestId(`document-mode-${mode}`).attribute("title")) ?? "";
+    }
+
+    /** Waits until the confirm before Raw text goes to Text is open, or closed. */
+    waitForSwitchToTextConfirm(open: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(`${byTestId("document-switch-to-text")}:popover-open`).waitForCount(open ? 1 : 0, options);
+    }
+
+    /** Waits until the confirm before Raw text goes to Text says this about the line endings. */
+    waitForSwitchToTextEffect(text: string, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(byTestId("document-switch-to-text-effect"), text).waitForCount(1, options);
+    }
+
+    /** Whether the confirm before Raw text goes to Text says nothing about the line endings. */
+    switchToTextEffectHidden(): Promise<boolean> {
+        return this.element.byTestId("document-switch-to-text-effect").hasAttribute("hidden");
+    }
+
+    /** Clicks Switch to Text in the confirm. */
+    confirmSwitchToText(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId("document-switch-to-text-confirm").click(options);
+    }
+
+    /** Clicks Stay in Raw text in the confirm. */
+    stayInRawText(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId("document-switch-to-text-cancel").click(options);
+    }
+
     /**
      * Waits until the Raw text markers in the shown lines are these, each as its line and its text, in the order of
      * the lines: the labels after line ends ("1:CRLF", a lone CR before an empty line as "3:CR~") and the bytes of
@@ -219,10 +264,22 @@ export class DocumentEditor {
         const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
         return `(() => { const editor = document.querySelector(${JSON.stringify(editor)});
             if (!editor) return null;
-            const numbers = new Map([...editor.querySelectorAll(".margin-view-overlays > div")].map((overlay) =>
-                [overlay.style.top, Number(overlay.querySelector(".line-numbers")?.textContent)]));
-            const lineOfView = (viewLine) => { const line = numbers.get(viewLine.style.top);
-                viewLine.dataset.testLine = String(line); return line; };
+            const markLines = () => {
+                const numbers = new Map([...editor.querySelectorAll(".margin-view-overlays > div")].map((overlay) =>
+                    [overlay.style.top, String(Number(overlay.querySelector(".line-numbers")?.textContent))]));
+                for (const viewLine of editor.querySelectorAll(".view-line")) {
+                    const line = numbers.get(viewLine.style.top) ?? "NaN";
+                    if (viewLine.dataset.testLine !== line)
+                        viewLine.dataset.testLine = line;
+                }
+            };
+            // Monaco renders lines anew at any time: keep their numbers on them for selectors by line.
+            if (!editor.__testLineMarker) {
+                editor.__testLineMarker = new MutationObserver(markLines);
+                editor.__testLineMarker.observe(editor, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["style"]});
+            }
+            markLines();
+            const lineOfView = (viewLine) => Number(viewLine.dataset.testLine);
             const lines = [...editor.querySelectorAll(".view-line")].map(lineOfView).sort((first, second) => first - second);
             const markers = (selector, text) => [...editor.querySelectorAll(selector)]
                 .map((marker) => ({line: lineOfView(marker.closest(".view-line")), text: text(marker)}))
