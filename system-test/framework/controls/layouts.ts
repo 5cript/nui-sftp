@@ -45,14 +45,18 @@ export class Layouts {
 
     /**
      * Saves the layout of the shown session under a new name, with the button of the toolbar and the name typed into
-     * its dialog. Resolves once the toolbar offers it.
+     * its dialog, over the name it suggests. Resolves once the toolbar selected it, which it does after the layout was
+     * written. A name in use is refused: the toolbar would ask to overwrite it.
      */
     async save(name: string, options: WaitOptions = {}): Promise<void> {
+        if ((await this.list(options)).includes(name))
+            throw new Error(`a layout named "${name}" exists, save() only makes new ones`);
         await this.owner.page.byTestId(saveLayoutButtonId).click(options);
         await this.owner.page.element(nameInputSelector).click(options);
+        await this.owner.page.press("Control+A");
         await this.owner.page.insertText(name);
         await this.owner.page.press("Enter");
-        await this.layoutSelect().element(byAttribute(layoutAttribute, name)).waitForCount(1, options);
+        await this.layoutSelect().waitForAttribute(selectedAttribute, name, options);
     }
 
     private layoutSelect(): PageElement {
