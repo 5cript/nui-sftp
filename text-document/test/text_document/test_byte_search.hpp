@@ -71,7 +71,7 @@ namespace TextDocument::Test
 
     TEST(ByteSearchTests, InvalidHexPatternsAreRefused)
     {
-        for (const auto* text : {"", "  ", ",", "0", "0d 0", "0g", "0x", "0x 0d", "0d;0a", "\xC3\xA4", "0x0d0x0a"})
+        for (auto const* text : {"", "  ", ",", "0", "0d 0", "0g", "0x", "0x 0d", "0d;0a", "\xC3\xA4", "0x0d0x0a"})
             EXPECT_FALSE(parseHexPattern(text)) << text;
     }
 
@@ -92,11 +92,28 @@ namespace TextDocument::Test
         EXPECT_FALSE(findNext(bytes, "abcabca", 0u));
         EXPECT_FALSE(findNext(bytes, "", 0u));
         EXPECT_FALSE(findPrevious(bytes, "", 6u));
-        EXPECT_FALSE(findNext(bytes, "a", 7u));
-        EXPECT_FALSE(findPrevious(bytes, "a", 7u));
         EXPECT_FALSE(findNext("", "a", 0u));
         EXPECT_EQ(countMatchesBefore(bytes, "", 6u), 0u);
         EXPECT_EQ(countMatchesBefore(bytes, "abd", 6u), 0u);
+    }
+
+    TEST(ByteSearchTests, AStartPastTheEndCountsAsTheEnd)
+    {
+        const std::string bytes = "abcabc";
+        EXPECT_EQ(findNext(bytes, "a", 7u), 0u);
+        EXPECT_EQ(findNext(bytes, "c", 1'000'000u), 2u);
+        EXPECT_EQ(findPrevious(bytes, "a", 7u), 3u);
+        EXPECT_EQ(findPrevious(bytes, "c", 1'000'000u), 5u);
+        EXPECT_EQ(countMatchesBefore(bytes, "a", 1'000'000u), 2u);
+    }
+
+    TEST(ByteSearchTests, CountingStopsAtTheLimit)
+    {
+        const std::string bytes(matchCountLimit + 1u, '\0');
+        EXPECT_EQ(countMatchesBefore(bytes, std::string(1u, '\0'), matchCountLimit), matchCountLimit);
+        EXPECT_FALSE(countMatchesBefore(bytes, std::string(1u, '\0'), matchCountLimit + 1u));
+        EXPECT_EQ(countMatchesBefore(bytes, std::string(2u, '\0'), bytes.size()), matchCountLimit);
+        EXPECT_FALSE(countMatchesBefore(bytes + bytes, std::string(1u, '\0'), bytes.size()));
     }
 
     TEST(ByteSearchTests, OverlappingMatchesAreFoundOneByOne)
@@ -180,5 +197,22 @@ namespace TextDocument::Test
             EXPECT_EQ(findPrevious(bytes, pattern, start), referencePrevious(matches, start)) << start;
         }
         EXPECT_FALSE(findPrevious(std::string(3u * window, '.'), pattern, 3u * window));
+    }
+
+    TEST(ByteSearchTests, PatternsLongerThanTheSearchWindowAreFoundBackwards)
+    {
+        constexpr std::size_t window = 64u * 1024u;
+        std::string pattern(window + 6u * 1024u, 'x');
+        pattern.front() = 'a';
+        pattern.back() = 'z';
+        std::string bytes(3u * window, '.');
+        bytes.replace(10u, pattern.size(), pattern);
+        bytes.replace(100'000u, pattern.size(), pattern);
+
+        EXPECT_EQ(findPrevious(bytes, pattern, 100'000u), 10u);
+        EXPECT_EQ(findPrevious(bytes, pattern, 100'001u), 100'000u);
+        EXPECT_EQ(findPrevious(bytes, pattern, bytes.size()), 100'000u);
+        EXPECT_EQ(findPrevious(bytes, pattern, 10u), 100'000u);
+        EXPECT_EQ(countMatchesBefore(bytes, pattern, bytes.size()), 2u);
     }
 }
