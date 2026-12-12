@@ -264,3 +264,22 @@
 .lm-TabBar-tab[data-dirty] .lm-TabBar-tabLabel::after {
     content: " \25CF";
 }
+
+.lm-TabBar-tab[data-saving] .lm-TabBar-tabLabel::after {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-left: 6px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    vertical-align: -1px;
+    animation: document-editor-tab-spin 0.8s linear infinite;
+}
+
+@keyframes document-editor-tab-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}

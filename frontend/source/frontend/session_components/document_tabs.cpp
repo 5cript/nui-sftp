@@ -26,12 +26,13 @@ namespace
 
 struct DocumentTabs::Implementation
 {
-    /** @brief A document shown in a tab of the session, with the listener that keeps the tab's dirty mark current. */
+    /** @brief A document shown in a tab of the session, with the listeners that keep the tab's marks current. */
     struct View
     {
         std::unique_ptr<Components::DocumentEditor> editor;
         std::shared_ptr<Nui::Dom::Element> element;
         std::shared_ptr<void> dirtyListener;
+        std::shared_ptr<void> saveStateListener;
     };
 
     Params params;
@@ -59,6 +60,7 @@ struct DocumentTabs::Implementation
         title.set("label", Documents::fileNameOf(document.origin));
         title.set("caption", document.origin.toUtf8());
         title.set("dirty", document.dirty.value());
+        title.set("saving", document.saveState.value() == Documents::SaveState::Saving);
         return title;
     }
 
@@ -150,10 +152,12 @@ Nui::val DocumentTabs::makeView(std::string const& documentId)
             impl_->updateTitle(*changed);
     };
     auto dirtyListener = Nui::smartListen(document->dirty, onChange);
+    auto saveStateListener = Nui::smartListen(document->saveState, onChange);
     auto& view = impl_->views[documentId] = Implementation::View{
         .editor = std::move(editor),
         .element = std::move(element),
         .dirtyListener = std::make_shared<decltype(dirtyListener)>(std::move(dirtyListener)),
+        .saveStateListener = std::make_shared<decltype(saveStateListener)>(std::move(saveStateListener)),
     };
     Nui::globalEventContext.executeActiveEventsImmediately();
     auto made = Nui::val::object();
