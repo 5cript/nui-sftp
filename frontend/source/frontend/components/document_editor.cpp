@@ -168,9 +168,10 @@ namespace Components
 
         void attach(Nui::val host, Documents::Document const& document, std::function<void()> onSaveKey)
         {
-            if (!document.model || isSet(editor))
+            auto const* const model = Documents::monacoModelOf(document);
+            if (model == nullptr || isSet(editor))
                 return;
-            editor = document.model->attach(host, document.readOnly.has_value());
+            editor = model->attach(host, document.readOnly.has_value());
             saveAction = codeEditorUtility().call<Nui::val>("onSaveKey", editor, Nui::bind(std::move(onSaveKey)));
             bottomBar.attach(editor);
         }

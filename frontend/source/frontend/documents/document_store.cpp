@@ -2,7 +2,9 @@
 #include <frontend/documents/languages.hpp>
 #include <log/log.hpp>
 #include <text_document/byte_order_mark.hpp>
+#include <text_document/escape_codec.hpp>
 #include <utility/enum_string_convert.hpp>
+#include <utility/language.hpp>
 
 #include <nui/base64/base64.hpp>
 #include <nui/frontend/rpc_client.hpp>
@@ -190,34 +192,69 @@ namespace Documents
             Document{.id = id, .origin = path, .owner = owner, .savedBytes = std::move(*bytes), .readOnly = readOnly}
         );
         document->detection = TextDocument::detect(document->savedBytes);
-        if (document->detection.mode == TextDocument::DocumentMode::Text)
-        {
-            const auto split = TextDocument::splitByteOrderMark(document->savedBytes);
-            document->byteOrderMark = split.byteOrderMark;
-            document->savedByteOrderMark = split.byteOrderMark;
-            document->lineEnding = document->detection.lineEnding.value_or(TextDocument::LineEnding::Lf);
-            document->language = languageOf(path, split.text);
-            document->model = std::make_unique<MonacoModel>(
-                std::string{split.text},
-                document->language.value(),
-                document->lineEnding.value(),
-                lifetime_.guarded(
-                    [this, rawDocument = document.get()](bool)
-                    {
-                        updateDirty(*rawDocument);
-                        Nui::globalEventContext.executeActiveEventsImmediately();
-                    }
-                ),
-                [rawDocument = document.get()](TextDocument::LineEnding lineEnding)
-                {
-                    rawDocument->lineEnding = lineEnding;
-                    Nui::globalEventContext.executeActiveEventsImmediately();
-                }
-            );
-        }
+        createModel(*document);
         openDocuments_.add(id, owner);
         documents_.emplace(id, std::move(document));
         return id;
+    }
+
+    void DocumentStore::createModel(Document& document)
+    {
+        const auto onDirtyChange = lifetime_.guarded(
+            [this, rawDocument = &document](bool)
+            {
+                updateDirty(*rawDocument);
+                Nui::globalEventContext.executeActiveEventsImmediately();
+            }
+        );
+        document.lineEnding = document.detection.lineEnding.value_or(TextDocument::LineEnding::Lf);
+        switch (document.detection.mode)
+        {
+            case TextDocument::DocumentMode::Text:
+            {
+                const auto split = TextDocument::splitByteOrderMark(document.savedBytes);
+                document.byteOrderMark = split.byteOrderMark;
+                document.savedByteOrderMark = split.byteOrderMark;
+                document.language = languageOf(document.origin, split.text);
+                document.model = std::make_unique<MonacoModel>(
+                    std::string{split.text},
+                    document.language.value(),
+                    document.lineEnding.value(),
+                    onDirtyChange,
+                    [rawDocument = &document](TextDocument::LineEnding lineEnding)
+                    {
+                        rawDocument->lineEnding = lineEnding;
+                        Nui::globalEventContext.executeActiveEventsImmediately();
+                    }
+                );
+                return;
+            }
+            case TextDocument::DocumentMode::RawText:
+            {
+                auto decoded = TextDocument::decodeEscaped(document.savedBytes);
+                document.byteOrderMark = decoded.byteOrderMark;
+                document.savedByteOrderMark = decoded.byteOrderMark;
+                document.language = languageOf(document.origin, decoded.text);
+                document.rawText = std::make_unique<RawTextModel>(
+                    TextDocument::splitLines(decoded.text),
+                    document.lineEnding.value(),
+                    document.language.value(),
+                    onDirtyChange
+                );
+                return;
+            }
+            case TextDocument::DocumentMode::Hex:
+                return;
+        }
+    }
+
+    std::optional<std::string> DocumentStore::bytesOf(Document const& document) const
+    {
+        if (document.rawText)
+            return document.rawText->bytes(document.byteOrderMark.value());
+        if (document.model)
+            return TextDocument::joinByteOrderMark(document.byteOrderMark.value(), document.model->text());
+        return std::nullopt;
     }
 
     void DocumentStore::save(
@@ -227,29 +264,33 @@ namespace Documents
     )
     {
         auto* const document = mutableDocument(id);
-        if (document == nullptr || !document->model)
+        auto* const model = document == nullptr ? nullptr : monacoModelOf(*document);
+        if (model == nullptr)
             return onSaved(std::unexpected(SaveFailure{.message = "The document has no text to save"}));
         if (document->saveState.value() == SaveState::Reloading)
             return onSaved(std::unexpected(SaveFailure{.message = "The document is being reloaded"}));
-        setSaveState(*document, SaveState::Saving);
 
         // The version goes with the text: edits made while the save is under way stay unsaved.
         const auto byteOrderMark = document->byteOrderMark.value();
-        auto bytes = TextDocument::joinByteOrderMark(byteOrderMark, document->model->text());
-        const auto version = document->model->version();
+        auto bytes = bytesOf(*document);
+        if (!bytes)
+        {
+            document->lastSaveFailure = SaveFailure{.message = language->get("documentEditor", "lineEndingsLost")};
+            setSaveState(*document, SaveState::Failed);
+            Nui::globalEventContext.executeActiveEventsImmediately();
+            return onSaved(std::unexpected(document->lastSaveFailure));
+        }
+        setSaveState(*document, SaveState::Saving);
+        const auto version = model->version();
         auto parameters = parametersOf(id);
-        parameters.set("data", Nui::base64Encode(bytes));
+        parameters.set("data", Nui::base64Encode(*bytes));
         parameters.set("overwrite", check == SaveCheck::Overwrite);
         Nui::RpcClient::callWithBackChannel(
             "DocumentStore::save",
             lifetime_.guarded(
-                [this,
-                    id,
-                    bytes = std::move(bytes),
-                    byteOrderMark,
-                    version,
-                    model = document->model.get(),
-                    onSaved = std::move(onSaved)](Nui::val reply) mutable
+                [this, id, bytes = std::move(*bytes), byteOrderMark, version, model, onSaved = std::move(onSaved)](
+                    Nui::val reply
+                ) mutable
                 {
                     auto* const saved = mutableDocument(id);
                     TEST_ONLY(if (saved != nullptr) saved->answeredSaves = saved->answeredSaves.value() + 1u;)
@@ -274,11 +315,11 @@ namespace Documents
                     if (saved != nullptr)
                         setSaveState(*saved, SaveState::Idle);
                     // A document closed or given another model meanwhile keeps its own state.
-                    if (saved != nullptr && saved->model.get() == model)
+                    if (saved != nullptr && monacoModelOf(*saved) == model)
                     {
                         saved->savedBytes = std::move(bytes);
                         saved->savedByteOrderMark = byteOrderMark;
-                        saved->model->markSaved(version);
+                        model->markSaved(version);
                         updateDirty(*saved);
                         showSaved(*saved);
                     }
@@ -294,19 +335,22 @@ namespace Documents
     DocumentStore::reload(Ids::DocumentId const& id, std::function<void(std::expected<void, OpenFailure>)> onReloaded)
     {
         auto* const document = mutableDocument(id);
-        if (document == nullptr || !document->model || document->saveState.value() != SaveState::Conflict)
+        if (document == nullptr || monacoModelOf(*document) == nullptr ||
+            document->saveState.value() != SaveState::Conflict)
+        {
             return onReloaded(std::unexpected(OpenFailure{.message = "The document has no conflict to reload"}));
+        }
         // Saves wait: one sent meanwhile would be marked saved with the text from before the reload.
         setSaveState(*document, SaveState::Reloading);
         Nui::globalEventContext.executeActiveEventsImmediately();
         Nui::RpcClient::callWithBackChannel(
             "DocumentStore::reload",
             lifetime_.guarded(
-                [this, id, model = document->model.get(), onReloaded = std::move(onReloaded)](Nui::val reply)
+                [this, id, model = monacoModelOf(*document), onReloaded = std::move(onReloaded)](Nui::val reply)
                 {
                     auto* const reloaded = mutableDocument(id);
                     // A document closed or given another model meanwhile keeps its own state.
-                    if (reloaded == nullptr || reloaded->model.get() != model)
+                    if (reloaded == nullptr || monacoModelOf(*reloaded) != model)
                         return onReloaded({});
                     auto taken = succeeded(reply)
                         ? takeReload(*reloaded, reply)
@@ -328,16 +372,28 @@ namespace Documents
         if (!bytes || !reply.hasOwnProperty("revision") || !reply["revision"].isString())
             return std::unexpected(OpenFailure{.message = "The answer holds no text"});
         const auto detection = TextDocument::detect(*bytes);
-        if (detection.mode != TextDocument::DocumentMode::Text)
-            return std::unexpected(OpenFailure{.failure = SharedData::DocumentOpenFailure::NotText});
-
-        const auto split = TextDocument::splitByteOrderMark(*bytes);
-        auto text = std::string{split.text};
-        document.detection = detection;
-        document.byteOrderMark = split.byteOrderMark;
-        document.savedByteOrderMark = split.byteOrderMark;
+        if (document.rawText)
+        {
+            // Raw text shows any bytes.
+            auto decoded = TextDocument::decodeEscaped(*bytes);
+            document.byteOrderMark = decoded.byteOrderMark;
+            document.savedByteOrderMark = decoded.byteOrderMark;
+            document.lineEnding = detection.lineEnding.value_or(document.lineEnding.value());
+            document.rawText->replaceSaved(TextDocument::splitLines(decoded.text), document.lineEnding.value());
+        }
+        else
+        {
+            if (detection.mode != TextDocument::DocumentMode::Text)
+                return std::unexpected(OpenFailure{.failure = SharedData::DocumentOpenFailure::NotText});
+            const auto split = TextDocument::splitByteOrderMark(*bytes);
+            document.detection = detection;
+            document.byteOrderMark = split.byteOrderMark;
+            document.savedByteOrderMark = split.byteOrderMark;
+            document.model->replaceSaved(
+                std::string{split.text}, detection.lineEnding.value_or(TextDocument::LineEnding::Lf)
+            );
+        }
         document.savedBytes = std::move(*bytes);
-        document.model->replaceSaved(text, detection.lineEnding.value_or(TextDocument::LineEnding::Lf));
         updateDirty(document);
 
         // Saves check against the reloaded file from now on. RPCs keep their order, so this comes before any save.
@@ -358,18 +414,28 @@ namespace Documents
     void DocumentStore::setLineEnding(Ids::DocumentId const& id, TextDocument::LineEnding lineEnding)
     {
         auto* const document = mutableDocument(id);
-        if (document == nullptr || !document->model || document->readOnly || document->lineEnding.value() == lineEnding)
+        if (document == nullptr || document->readOnly || document->lineEnding.value() == lineEnding)
             return;
-        document->model->pushLineEnding(lineEnding);
+        if (document->rawText)
+        {
+            // The ending of new lines changes no bytes.
+            document->rawText->defaultEnding(lineEnding);
+            document->lineEnding = lineEnding;
+            Nui::globalEventContext.executeActiveEventsImmediately();
+            return;
+        }
+        if (document->model)
+            document->model->pushLineEnding(lineEnding);
     }
 
     void DocumentStore::setLanguage(Ids::DocumentId const& id, std::string const& language)
     {
         auto* const document = mutableDocument(id);
-        if (document == nullptr || !document->model || document->language.value() == language)
+        auto* const model = document == nullptr ? nullptr : monacoModelOf(*document);
+        if (model == nullptr || document->language.value() == language)
             return;
         document->language = language;
-        document->model->setLanguage(language);
+        model->setLanguage(language);
     }
 
     void DocumentStore::setByteOrderMark(Ids::DocumentId const& id, bool byteOrderMark)
@@ -383,8 +449,9 @@ namespace Documents
 
     void DocumentStore::updateDirty(Document& document)
     {
-        const auto dirty = (document.model && document.model->dirty()) ||
-            document.byteOrderMark.value() != document.savedByteOrderMark;
+        auto const* const model = monacoModelOf(document);
+        const auto dirty =
+            (model != nullptr && model->dirty()) || document.byteOrderMark.value() != document.savedByteOrderMark;
         if (dirty == document.dirty.value())
             return;
         document.dirty = dirty;
@@ -450,6 +517,20 @@ namespace Documents
         if (document == documents_.end())
             return nullptr;
         return document->second.get();
+    }
+
+    MonacoModel* monacoModelOf(Document& document)
+    {
+        if (document.rawText)
+            return &document.rawText->model();
+        return document.model.get();
+    }
+
+    MonacoModel const* monacoModelOf(Document const& document)
+    {
+        if (document.rawText)
+            return &document.rawText->model();
+        return document.model.get();
     }
 
     std::string fileNameOf(Paths::LocalPath const& path)

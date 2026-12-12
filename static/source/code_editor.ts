@@ -162,6 +162,19 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     },
 
     /**
+     * Calls callback with the operations of each edit before model applies them: its change event merges a thousand
+     * or more into one change. Every edit but undo and redo goes through applyEdits, also pushEditOperations.
+     */
+    onEditOperations(model: monaco.editor.ITextModel, callback: (operations: monaco.editor.IIdentifiedSingleEditOperation[]) => void): monaco.IDisposable {
+        const applyEdits = model.applyEdits;
+        (model as any).applyEdits = function (this: monaco.editor.ITextModel, ...args: any[]) {
+            callback(args[0]);
+            return (applyEdits as any).apply(this, args);
+        };
+        return { dispose() { delete (model as any).applyEdits; } };
+    },
+
+    /**
      * Calls callback with the line and the column of the cursor whenever it moves.
      */
     onCursorChange(editor: monaco.editor.IStandaloneCodeEditor, callback: (line: number, column: number) => void): monaco.IDisposable {

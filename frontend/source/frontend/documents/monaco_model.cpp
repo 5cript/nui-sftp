@@ -22,11 +22,13 @@ namespace Documents
         std::string const& language,
         TextDocument::LineEnding lineEnding,
         std::function<void(bool dirty)> onDirtyChange,
-        std::function<void(TextDocument::LineEnding)> onLineEndingChange
+        std::function<void(TextDocument::LineEnding)> onLineEndingChange,
+        std::function<void(Nui::val const& event)> onContentChange
     )
         : model_{codeEditorUtility().call<Nui::val>("createModel", text, language, endOfLineOf(lineEnding))}
         , onDirtyChange_{std::move(onDirtyChange)}
         , onLineEndingChange_{std::move(onLineEndingChange)}
+        , onContentChange_{std::move(onContentChange)}
         , savedVersion_{version()}
         , lineEnding_{lineEnding}
     {
@@ -35,6 +37,8 @@ namespace Documents
             Nui::bind(
                 [this](Nui::val const& event)
                 {
+                    if (onContentChange_)
+                        onContentChange_(event);
                     updateLineEnding(event);
                     updateDirty();
                 },
@@ -91,6 +95,11 @@ namespace Documents
         auto options = Nui::val::object();
         options.set("readOnly", readOnly);
         return codeEditorUtility().call<Nui::val>("attach", host, model_, options);
+    }
+
+    Nui::val const& MonacoModel::handle() const
+    {
+        return model_;
     }
 
     void MonacoModel::updateLineEnding(Nui::val const& event)
