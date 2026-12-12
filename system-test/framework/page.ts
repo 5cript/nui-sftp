@@ -20,11 +20,14 @@ export type MouseButton = keyof typeof mouseButtonBits;
 const modifierBits: Record<string, number> = {Alt: 1, Control: 2, Meta: 4, Shift: 8};
 /** The keys a test presses that are no character: their code and their Windows virtual key code. */
 const namedKeys: Record<string, {code: string; keyCode: number}> = {
+    Backspace: {code: "Backspace", keyCode: 8},
     Tab: {code: "Tab", keyCode: 9},
     Enter: {code: "Enter", keyCode: 13},
     Escape: {code: "Escape", keyCode: 27},
     End: {code: "End", keyCode: 35},
     Home: {code: "Home", keyCode: 36},
+    ArrowDown: {code: "ArrowDown", keyCode: 40},
+    F1: {code: "F1", keyCode: 112},
 };
 
 const toolkitSource = fs.readFileSync(path.join(import.meta.dirname, "page_toolkit.js"), "utf8");
@@ -177,7 +180,7 @@ export class Page {
 
     /**
      * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
-     * key is a letter or one of Tab, Enter, Escape, End and Home.
+     * key is a letter or one of Backspace, Tab, Enter, Escape, End, Home, ArrowDown and F1.
      */
     async press(chord: string): Promise<void> {
         const parts = chord.split("+");

@@ -13,6 +13,8 @@ const pythonScript = "#!/usr/bin/env python3\nprint('hello')\n";
 const unusualTerminators = "a b c\n";
 /** Mixed line endings, a lone CR and a byte that is not UTF-8 (a Latin-1 "é"): the file opens in Raw text. */
 const legacyIni = "[core]\r\nname = Caf\xE9\nretries = 3\rend";
+/** A UTF-8 byte order mark, one character per byte. */
+const byteOrderMark = "\xEF\xBB\xBF";
 /** Monaco merges the edits of a replace all with this many matches into one change. */
 const mergedMatchCount = 1_200;
 /** CRLF on every third line, LF on the others, and one "item" per line. */
@@ -509,7 +511,7 @@ new Suite("Editor").define((suite) => {
         await document.waitForDirty(true);
         await document.pressSave();
         await document.waitForDirty(false);
-        // The new line break takes the file's most frequent ending, LF.
+        // The new line break takes the file's most frequent ending: one each of LF, CRLF and CR, LF wins the tie.
         assert.equal(fixture.readBytes("legacy.ini"), `${legacyIni}!\nmore`);
     });
 
@@ -535,12 +537,79 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("items.txt");
         assert.equal(await document.mode(), "raw");
 
+        const replaced = manyItems.replaceAll("item", "entry");
         await document.replaceAll("item", "entry");
         await document.waitForDirty(true);
         await document.press("Escape");
         await document.pressSave();
         await document.waitForDirty(false);
-        assert.equal(fixture.readBytes("items.txt"), manyItems.replaceAll("item", "entry"));
+        assert.equal(fixture.readBytes("items.txt"), replaced);
+
+        // Undo and redo of the merged edit replay its endings too.
+        await document.press("Control+Z");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("items.txt"), manyItems);
+        await document.press("Control+Y");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("items.txt"), replaced);
+    });
+
+    suite.test(OpenLocalShell, "one edit over all lines that keeps their number keeps their endings in Raw text", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+
+        // Monaco changes the case of a selection in one edit over all its lines.
+        await document.pressInText("Control+A");
+        await document.runCommand("Transform to Uppercase");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("legacy.ini"), legacyIni.replace(/[a-z]/g, (letter) => letter.toUpperCase()));
+    });
+
+    suite.test(OpenLocalShell, "the ending for new lines in Raw text changes no line and saves on new ones", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+
+        await document.chooseLineEnding("crlf");
+        await document.waitForBarText("line-ending", "CRLF");
+        assert.equal(await document.isDirty(), false);
+        await document.typeAtEnd("\nx");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("legacy.ini"), `${legacyIni}\r\nx`);
+    });
+
+    suite.test(OpenLocalShell, "deleting an escaped byte in Raw text saves without it, the bytes around it unchanged", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+
+        // The end of "name = Caf" + 0xE9 on line 2.
+        await document.pressInText("Control+Home");
+        await document.press("ArrowDown");
+        await document.press("End");
+        await document.press("Backspace");
+        await document.type("e");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("legacy.ini"), legacyIni.replace("\xE9", "e"));
+    });
+
+    suite.test(OpenLocalShell, "a Raw text file with a byte order mark saves without it once the encoding says so", async (fixture) => {
+        // The file is listed already; its bytes are read when it opens.
+        fixture.writeBytes("legacy.ini", `${byteOrderMark}${legacyIni}`);
+        const document = await fixture.open("legacy.ini");
+        assert.equal(await document.mode(), "raw");
+        await document.waitForBarText("encoding", "UTF-8 with BOM");
+
+        await document.chooseEncoding(false);
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("legacy.ini"), legacyIni);
     });
 
     suite.test(OpenLocalShell, "Reload puts the file's bytes into a Raw text document, endings and all", async (fixture) => {
