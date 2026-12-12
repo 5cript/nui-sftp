@@ -19,21 +19,26 @@ namespace TextDocument
     /**
      * @brief The first match of @p pattern starting at or after @p from, else the first match from the start.
      *
-     * Matches may overlap: searching again from a match's offset plus one finds the next one. Empty when the pattern
-     * is empty, @p from is past the end, or nothing matches.
+     * Matches may overlap: searching again from a match's offset plus one finds the next one. @p from past the end
+     * counts as the end, so the search starts over. Empty when the pattern is empty or nothing matches.
      */
     std::optional<std::size_t> findNext(std::string_view bytes, std::string_view pattern, std::size_t from);
 
     /**
      * @brief The last match of @p pattern starting before @p before, else the last match in the bytes.
      *
-     * Empty when the pattern is empty, @p before is past the end, or nothing matches.
+     * @p before past the end counts as the end. Empty when the pattern is empty or nothing matches.
      */
     std::optional<std::size_t> findPrevious(std::string_view bytes, std::string_view pattern, std::size_t before);
 
     /**
-     * @brief How many matches of @p pattern, overlapping ones included, start before @p before. 0 for an empty
-     *        pattern.
+     * @brief The most matches countMatchesBefore counts, as in Monaco's find widget.
      */
-    std::size_t countMatchesBefore(std::string_view bytes, std::string_view pattern, std::size_t before);
+    constexpr std::size_t matchCountLimit = 19'999u;
+
+    /**
+     * @brief How many matches of @p pattern, overlapping ones included, start before @p before. 0 for an empty
+     *        pattern, empty when there are more than matchCountLimit.
+     */
+    std::optional<std::size_t> countMatchesBefore(std::string_view bytes, std::string_view pattern, std::size_t before);
 }

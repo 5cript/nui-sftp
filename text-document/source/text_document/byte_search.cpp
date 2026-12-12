@@ -85,7 +85,7 @@ namespace TextDocument
 
     std::optional<std::size_t> findNext(std::string_view bytes, std::string_view pattern, std::size_t from)
     {
-        if (pattern.empty() || from > bytes.size())
+        if (pattern.empty())
             return std::nullopt;
         auto match = bytes.find(pattern, from);
         if (match == std::string_view::npos)
@@ -97,23 +97,25 @@ namespace TextDocument
 
     std::optional<std::size_t> findPrevious(std::string_view bytes, std::string_view pattern, std::size_t before)
     {
-        if (pattern.empty() || before > bytes.size())
+        if (pattern.empty())
             return std::nullopt;
-        if (const auto match = lastMatchBefore(bytes, pattern, before))
+        if (const auto match = lastMatchBefore(bytes, pattern, std::min(before, bytes.size())))
             return match;
         return lastMatchBefore(bytes, pattern, bytes.size());
     }
 
-    std::size_t countMatchesBefore(std::string_view bytes, std::string_view pattern, std::size_t before)
+    std::optional<std::size_t> countMatchesBefore(std::string_view bytes, std::string_view pattern, std::size_t before)
     {
         if (pattern.empty())
             return 0u;
-        std::size_t count = 0;
+        std::size_t count = 0u;
         for (
             auto match = bytes.find(pattern); match != std::string_view::npos && match < before;
             match = bytes.find(pattern, match + 1u)
         )
         {
+            if (count == matchCountLimit)
+                return std::nullopt;
             ++count;
         }
         return count;
