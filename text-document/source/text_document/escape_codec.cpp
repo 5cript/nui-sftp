@@ -2,8 +2,8 @@
 
 #include "utf8_sequence.hpp"
 
+#include <array>
 #include <cstdint>
-#include <cstring>
 
 namespace TextDocument
 {
@@ -25,7 +25,6 @@ namespace TextDocument
         template <typename Keep, typename Escape>
         void walk(std::string_view bytes, Keep&& keep, Escape&& escape)
         {
-            const auto* input = reinterpret_cast<unsigned char const*>(bytes.data());
             std::size_t index = 0;
             if (bytes.starts_with(byteOrderMarkBytes))
             {
@@ -36,7 +35,7 @@ namespace TextDocument
             std::size_t keptFrom = index;
             while (index < bytes.size())
             {
-                if (input[index] < 0x80u)
+                if (static_cast<unsigned char>(bytes[index]) < 0x80u)
                 {
                     ++index;
                     continue;
@@ -56,19 +55,17 @@ namespace TextDocument
             keep(keptFrom, index);
         }
 
-        void writeEscape(char*& output, unsigned char byte)
+        /**
+         * @brief The three UTF-8 bytes of the escape of @p byte.
+         */
+        std::array<char, escapeLength> escapeOf(unsigned char byte)
         {
             const auto codePoint = escapeBase + byte;
-            output[0] = static_cast<char>(0xE0u | (codePoint >> 12u));
-            output[1] = static_cast<char>(0x80u | ((codePoint >> 6u) & 0x3Fu));
-            output[2] = static_cast<char>(0x80u | (codePoint & 0x3Fu));
-            output += escapeLength;
-        }
-
-        void copy(char*& output, std::string_view bytes, std::size_t from, std::size_t to)
-        {
-            std::memcpy(output, bytes.data() + from, to - from);
-            output += to - from;
+            return {
+                static_cast<char>(0xE0u | (codePoint >> 12u)),
+                static_cast<char>(0x80u | ((codePoint >> 6u) & 0x3Fu)),
+                static_cast<char>(0x80u | (codePoint & 0x3Fu)),
+            };
         }
     }
 
@@ -87,23 +84,20 @@ namespace TextDocument
                 result.escapedBytes += length;
             }
         );
-        result.text.resize_and_overwrite(
-            bytes.size() + (escapeLength - 1u) * result.escapedBytes,
-            [bytes](char* output, std::size_t size)
+        result.text.reserve(bytes.size() + (escapeLength - 1u) * result.escapedBytes);
+        walk(
+            bytes,
+            [bytes, &text = result.text](std::size_t from, std::size_t to)
             {
-                walk(
-                    bytes,
-                    [bytes, &output](std::size_t from, std::size_t to)
-                    {
-                        copy(output, bytes, from, to);
-                    },
-                    [bytes, &output](std::size_t position, std::size_t length)
-                    {
-                        for (std::size_t offset = 0; offset < length; ++offset)
-                            writeEscape(output, static_cast<unsigned char>(bytes[position + offset]));
-                    }
-                );
-                return size;
+                text.append(bytes.substr(from, to - from));
+            },
+            [bytes, &text = result.text](std::size_t position, std::size_t length)
+            {
+                for (const auto byte : bytes.substr(position, length))
+                {
+                    const auto escape = escapeOf(static_cast<unsigned char>(byte));
+                    text.append(escape.data(), escape.size());
+                }
             }
         );
         return result;
@@ -111,30 +105,25 @@ namespace TextDocument
 
     std::string encodeEscaped(std::string_view text, bool byteOrderMark)
     {
-        const auto prefix = byteOrderMark ? byteOrderMarkBytes.size() : std::size_t{0};
         std::string result;
-        result.resize_and_overwrite(
-            prefix + text.size(),
-            [text, prefix](char* begin, std::size_t)
-            {
-                auto* output = begin;
-                copy(output, byteOrderMarkBytes, 0u, prefix);
-                std::size_t keptFrom = 0;
-                for (auto lead = text.find('\xEF'); lead != std::string_view::npos && lead + 2u < text.size();
-                     lead = text.find('\xEF', lead + 1u))
-                {
-                    const auto second = static_cast<unsigned char>(text[lead + 1u]);
-                    const auto third = static_cast<unsigned char>(text[lead + 2u]);
-                    if ((second != 0x9Eu && second != 0x9Fu) || (third & 0xC0u) != 0x80u)
-                        continue;
-                    copy(output, text, keptFrom, lead);
-                    *output++ = static_cast<char>(0x80u | ((second & 0x01u) << 6u) | (third & 0x3Fu));
-                    keptFrom = lead + escapeLength;
-                }
-                copy(output, text, keptFrom, text.size());
-                return static_cast<std::size_t>(output - begin);
-            }
-        );
+        result.reserve((byteOrderMark ? byteOrderMarkBytes.size() : 0u) + text.size());
+        if (byteOrderMark)
+            result.append(byteOrderMarkBytes);
+        std::size_t keptFrom = 0;
+        for (
+            auto lead = text.find('\xEF'); lead != std::string_view::npos && lead + 2u < text.size();
+            lead = text.find('\xEF', lead + 1u)
+        )
+        {
+            const auto second = static_cast<unsigned char>(text[lead + 1u]);
+            const auto third = static_cast<unsigned char>(text[lead + 2u]);
+            if ((second != 0x9Eu && second != 0x9Fu) || (third & 0xC0u) != 0x80u)
+                continue;
+            result.append(text.substr(keptFrom, lead - keptFrom));
+            result.push_back(static_cast<char>(0x80u | ((second & 0x01u) << 6u) | (third & 0x3Fu)));
+            keptFrom = lead + escapeLength;
+        }
+        result.append(text.substr(keptFrom));
         return result;
     }
 }
