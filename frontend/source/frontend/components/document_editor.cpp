@@ -179,7 +179,14 @@ namespace Components
             : store{store}
             , confirmDialog{confirmDialog}
             , id{std::move(id)}
-            , bottomBar{store, this->id}
+            , bottomBar{
+                  store,
+                  this->id,
+                  [this](TextDocument::DocumentMode mode)
+                  {
+                      switchMode(mode);
+                  }
+              }
         {}
 
         ~Implementation()
@@ -207,6 +214,29 @@ namespace Components
             bottomBar.attach(editor);
             if (document.rawText)
                 rawTextDecorations = std::make_unique<RawTextDecorations>(editor, document);
+        }
+
+        /**
+         * @brief Shows the document in @p mode in the same editor, with the cursor and the scroll position kept.
+         */
+        void switchMode(TextDocument::DocumentMode mode)
+        {
+            if (!store->canSwitchMode(id, mode))
+                return;
+            const auto viewState = isSet(editor) ? editor.call<Nui::val>("saveViewState") : Nui::val::undefined();
+            // The markers follow the old model, which goes.
+            rawTextDecorations.reset();
+            store->switchMode(id, mode);
+            auto const* const document = store->find(id);
+            auto const* const model = document == nullptr ? nullptr : Documents::monacoModelOf(*document);
+            if (!isSet(editor) || model == nullptr)
+                return;
+            editor.call<void>("setModel", model->handle());
+            if (isSet(viewState))
+                editor.call<void>("restoreViewState", viewState);
+            if (document->rawText)
+                rawTextDecorations = std::make_unique<RawTextDecorations>(editor, *document);
+            editor.call<void>("focus");
         }
 
         Nui::ElementRenderer saveStateMark(Documents::Document const& document)
@@ -316,6 +346,7 @@ namespace Components
                     class_ = "document-editor-path",
                     TEST_ID("document-path")
                     title = observe(
+                        document.mode,
                         document.lineEnding,
                         document.byteOrderMark,
                         document.language,

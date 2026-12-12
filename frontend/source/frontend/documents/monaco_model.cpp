@@ -74,6 +74,12 @@ namespace Documents
         updateDirty();
     }
 
+    void MonacoModel::markUnsaved()
+    {
+        savedVersion_ = std::nullopt;
+        updateDirty();
+    }
+
     void MonacoModel::replaceSaved(std::string const& text, TextDocument::LineEnding lineEnding)
     {
         codeEditorUtility().call<void>("replaceText", model_, text, endOfLineOf(lineEnding));
@@ -115,7 +121,7 @@ namespace Documents
 
     void MonacoModel::updateDirty()
     {
-        const auto dirty = version() != savedVersion_;
+        const auto dirty = savedVersion_ != version();
         if (dirty == dirty_)
             return;
         dirty_ = dirty;
