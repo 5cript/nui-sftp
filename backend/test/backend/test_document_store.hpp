@@ -3,6 +3,7 @@
 #include <backend/documents/document_store.hpp>
 #include <backend/documents/document_store_rpc.hpp>
 #include <paths/native.hpp>
+#include <utility/extended_length_path.hpp>
 #include <utility/temporary_directory.hpp>
 
 #include <nui/base64/base64.hpp>
@@ -39,19 +40,30 @@ namespace Test
         std::filesystem::path write(std::string const& name, std::string const& bytes) const
         {
             const auto path = root_.path() / name;
-            std::ofstream{path, std::ios::binary} << bytes;
+            std::ofstream{Utility::extendedLengthPath(path), std::ios::binary} << bytes;
             return path;
         }
 
         static std::string read(std::filesystem::path const& path)
         {
-            std::ifstream stream{path, std::ios::binary};
+            std::ifstream stream{Utility::extendedLengthPath(path), std::ios::binary};
             return {std::istreambuf_iterator<char>{stream}, {}};
         }
 
         static Paths::LocalPath local(std::filesystem::path const& path)
         {
             return Paths::LocalPath::make(path).value();
+        }
+
+        /**
+         * @brief Removes every write bit, which sets the read-only attribute on Windows.
+         */
+        static void removeWriteAccess(std::filesystem::path const& path)
+        {
+            using enum std::filesystem::perms;
+            std::filesystem::permissions(
+                path, owner_write | group_write | others_write, std::filesystem::perm_options::remove
+            );
         }
 
         std::size_t entriesInRoot() const
@@ -260,7 +272,7 @@ namespace Test
     TEST_F(DocumentStoreTests, WriteProtectedFilesOpenReadOnly)
     {
         const auto path = write("file.txt", "before");
-        std::filesystem::permissions(path, std::filesystem::perms::owner_write, std::filesystem::perm_options::remove);
+        removeWriteAccess(path);
         const auto opened = store_.openLocal(local(path));
         ASSERT_TRUE(opened.has_value());
         EXPECT_EQ(opened->readOnly, DocumentReadOnlyReason::WriteProtected);
@@ -303,7 +315,7 @@ namespace Test
         const auto opened = store_.openLocal(local(path));
         ASSERT_TRUE(opened.has_value());
         ASSERT_FALSE(opened->readOnly.has_value());
-        std::filesystem::permissions(path, std::filesystem::perms::owner_write, std::filesystem::perm_options::remove);
+        removeWriteAccess(path);
 
         const auto saved = store_.save(opened->id, "after");
         ASSERT_FALSE(saved.has_value());
