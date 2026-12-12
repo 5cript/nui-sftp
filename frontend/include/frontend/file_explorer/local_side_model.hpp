@@ -26,6 +26,7 @@
 
 class RemoteSideModel;
 class FileTrackingPanel;
+class DocumentTabs;
 
 class LocalSideModel
     : public SideModel
@@ -114,6 +115,11 @@ class LocalSideModel
     void onOpen(NuiFileExplorer::Item const& item, bool openWith);
 
     /**
+     * @brief Opens @p item in a document tab of the session, a file too large for it externally if the user wants.
+     */
+    void onOpenInEditor(NuiFileExplorer::Item const& item);
+
+    /**
      *  @brief Reveal @p item in the native file manager. Opens the parent directory with the item
      *         highlighted for files, or opens the directory itself for directories.
      */
@@ -129,6 +135,7 @@ class LocalSideModel
     }
     void setRemoteModel(RemoteSideModel* model);
     void setFileTracking(FileTrackingPanel* fileTracking);
+    void setDocumentTabs(DocumentTabs* documentTabs);
 
     /**
      * @brief The directory the shown items were listed from, an error before the first listing.
@@ -221,6 +228,7 @@ class LocalSideModel
 
     RemoteSideModel* remoteModel_{nullptr};
     FileTrackingPanel* fileTracking_{nullptr};
+    DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;
     SharedData::OpenerCapabilities openerCaps_{};
 };

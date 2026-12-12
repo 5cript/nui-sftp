@@ -32,6 +32,7 @@ fileExplorer:
     download: "Herunterladen"
     upload: "Hochladen"
     open: "Öffnen"
+    openInEditor: "Im Editor öffnen"
     openWith: "Öffnen mit"
     openInFileManager: "Im Dateimanager öffnen"
     openAndWatch: "Öffnen und Beobachten"
