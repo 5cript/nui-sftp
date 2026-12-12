@@ -5,6 +5,7 @@
 #include <frontend/file_explorer/place_names.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
 #include <frontend/session_components/file_tracking.hpp>
+#include <frontend/session_components/document_tabs.hpp>
 #include <nui-file-explorer/preprocessor.hpp>
 #include <script-nui-components/popup_menu.hpp>
 #include <log/log.hpp>
@@ -13,6 +14,7 @@
 #include <ui5-sap-icons/icons/database.hpp>
 #include <ui5-sap-icons/icons/upload.hpp>
 #include <ui5-sap-icons/icons/open-folder.hpp>
+#include <ui5-sap-icons/icons/document-text.hpp>
 #include <ui5-sap-icons/icons/open-command-field.hpp>
 #include <ui5-sap-icons/icons/delete.hpp>
 #include <ui5-sap-icons/icons/edit.hpp>
@@ -1155,7 +1157,18 @@ LocalSideModel::contextMenuItems(
 
     std::ranges::move(favoriteMenuItems(selectedItems), std::back_inserter(items));
 
+    const auto singleFile =
+        singleItem && !selectedItems.front().isParentLink && !selectedItems.front().isDirectoryLike();
     const auto remainingItems = std::vector<NuiFileExplorer::ContextMenuItem>{
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "openInEditor"),
+            Ui5Icons::document_text(),
+            [this, selectedItems]()
+            {
+                onOpenInEditor(selectedItems.front());
+            },
+            !singleFile || documentTabs_ == nullptr
+        ),
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "open"),
             Ui5Icons::open_folder(),
@@ -1227,6 +1240,20 @@ void LocalSideModel::onOpen(NuiFileExplorer::Item const& item, bool openWith)
     FileExplorer::openLocalFile(lifetime_, *confirmDialog_, *path, openWith);
 }
 
+void LocalSideModel::onOpenInEditor(NuiFileExplorer::Item const& item)
+{
+    const auto path = localPathOf(item);
+    if (!path)
+        return showPathRefused(language->get("localSideModel", "failedToOpenFile"), path.error());
+    documentTabs_->openLocal(
+        *path,
+        [this, path = *path]()
+        {
+            FileExplorer::openLocalFile(lifetime_, *confirmDialog_, path, false);
+        }
+    );
+}
+
 void LocalSideModel::onOpenInFileManager(NuiFileExplorer::Item const& item)
 {
     const auto path = localPathOf(item);
@@ -1279,6 +1306,11 @@ void LocalSideModel::setRemoteModel(RemoteSideModel* model)
 void LocalSideModel::setFileTracking(FileTrackingPanel* fileTracking)
 {
     fileTracking_ = fileTracking;
+}
+
+void LocalSideModel::setDocumentTabs(DocumentTabs* documentTabs)
+{
+    documentTabs_ = documentTabs;
 }
 
 std::expected<Paths::LocalPath, Paths::PathError> LocalSideModel::currentLocalPath() const

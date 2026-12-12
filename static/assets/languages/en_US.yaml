@@ -32,6 +32,7 @@ fileExplorer:
     download: "Download"
     upload: "Upload"
     open: "Open"
+    openInEditor: "Open in Editor"
     openWith: "Open With"
     openInFileManager: "Open in File Manager"
     openAndWatch: "Open and Watch"
