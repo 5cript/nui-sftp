@@ -32,6 +32,11 @@ namespace TextDocument::Test
             return {lines.endings().begin(), lines.endings().end()};
         }
 
+        std::vector<std::size_t> escapesOf(RawTextLines const& lines)
+        {
+            return {lines.escapeOffsets().begin(), lines.escapeOffsets().end()};
+        }
+
         /**
          * @brief The escape of @p byte in UTF-8.
          */
@@ -182,7 +187,7 @@ namespace TextDocument::Test
     {
         // An emoji is two UTF-16 code units: the escape after it is at offset 2, not at its byte offset 4.
         auto lines = rawTextOf("\xF0\x9F\x98\x80\xE9\n\xE8\xFF");
-        EXPECT_EQ(lines.escapedCount(), 3u);
+        EXPECT_EQ(escapesOf(lines), (std::vector<std::size_t>{2u, 4u, 5u}));
 
         ASSERT_TRUE(lines.accept(
             {.changes =
@@ -191,7 +196,7 @@ namespace TextDocument::Test
                 .lineCount = 2},
             {}
         ));
-        EXPECT_EQ(lines.escapedCount(), 2u);
+        EXPECT_EQ(escapesOf(lines), (std::vector<std::size_t>{3u, 4u}));
 
         // A paste with an escape and an emoji in front of the other two, which move but stay.
         ASSERT_TRUE(lines.accept(
@@ -205,7 +210,7 @@ namespace TextDocument::Test
                 .lineCount = 2},
             {}
         ));
-        EXPECT_EQ(lines.escapedCount(), 3u);
+        EXPECT_EQ(escapesOf(lines), (std::vector<std::size_t>{2u, 6u, 7u}));
 
         // Deleting the second line takes its two escapes: "\n" + E8 + FF from offset 5 on, after "😀A0😀".
         ASSERT_TRUE(lines.accept(
@@ -215,7 +220,7 @@ namespace TextDocument::Test
                 .lineCount = 1},
             {}
         ));
-        EXPECT_EQ(lines.escapedCount(), 1u);
+        EXPECT_EQ(escapesOf(lines), (std::vector<std::size_t>{2u}));
 
         // Undoing that puts the line back with its escapes.
         ASSERT_TRUE(lines.accept(
@@ -230,7 +235,7 @@ namespace TextDocument::Test
                 .lineCount = 2},
             {}
         ));
-        EXPECT_EQ(lines.escapedCount(), 3u);
+        EXPECT_EQ(escapesOf(lines), (std::vector<std::size_t>{2u, 6u, 7u}));
     }
 
     TEST(RawTextLinesTests, SeveralChangesInOneEventMoveTheEscapesBetweenThem)
@@ -252,7 +257,7 @@ namespace TextDocument::Test
                 .lineCount = 1},
             {}
         ));
-        EXPECT_EQ(lines.escapedCount(), 2u);
+        EXPECT_EQ(escapesOf(lines), (std::vector<std::size_t>{3u, 5u}));
 
         // The escape now at offset 3 ("xxa·c·") goes; deleting at its old offset 1 would hit "x".
         ASSERT_TRUE(lines.accept(
@@ -262,7 +267,65 @@ namespace TextDocument::Test
                 .lineCount = 1},
             {}
         ));
-        EXPECT_EQ(lines.escapedCount(), 1u);
+        EXPECT_EQ(escapesOf(lines), (std::vector<std::size_t>{4u}));
+    }
+
+    TEST(RawTextLinesTests, TwoInsertsAtOneOffsetKeepTheOrderTheyWereMadeIn)
+    {
+        auto lines = rawTextOf("z");
+
+        // "ab" was inserted first, then an escape at the same place: Monaco lists the later one first.
+        ASSERT_TRUE(lines.accept(
+            {.changes =
+                    {{.startLine = 1, .startColumn = 1, .endLine = 1, .rangeOffset = 0, .text = rawEscapeOf(0xE9)},
+                        {.startLine = 1, .startColumn = 1, .endLine = 1, .rangeOffset = 0, .text = "ab"}},
+                .version = 2,
+                .lineCount = 1},
+            {}
+        ));
+        EXPECT_EQ(escapesOf(lines), (std::vector<std::size_t>{2u}));
+    }
+
+    TEST(RawTextLinesTests, AMergedEditIsUndoneAndRedoneWithItsEndings)
+    {
+        constexpr std::size_t lineCount = 1'000;
+        std::string bytes;
+        for (std::size_t line = 0; line < lineCount; ++line)
+            bytes += line % 2u == 0u ? "x\xE9\r\n" : "x\xE9\r";
+        auto lines = rawTextOf(bytes);
+        const auto original = endingsOf(lines);
+        ASSERT_EQ(lines.escapedCount(), lineCount);
+
+        // Replace all "x" with "y\n": every line gets one more, the escapes between the matches move along.
+        std::vector<EditOperation> operations;
+        std::string merged;
+        for (std::size_t line = 1; line <= lineCount; ++line)
+        {
+            operations.push_back({.startLine = line, .startColumn = 1, .endLine = line, .text = "y\n"});
+            merged += "y\n" + rawEscapeOf(0xE9) + (line == lineCount ? "" : "\n");
+        }
+        // From "x" on line 1 to "x" on the last line: three code units per line but the last.
+        const ModelChange change{
+            .startLine = 1,
+            .startColumn = 1,
+            .endLine = lineCount,
+            .rangeOffset = 0,
+            .rangeLength = 3u * lineCount - 2u,
+            .text = merged.substr(0, merged.size() - rawEscapeOf(0xE9).size()),
+        };
+        ASSERT_TRUE(lines.accept({.changes = {change}, .version = 2, .lineCount = 2u * lineCount + 1u}, operations));
+        EXPECT_EQ(lines.escapedCount(), lineCount);
+        EXPECT_EQ(lines.escapeOffsets()[1], 6u);
+        EXPECT_EQ(lines.endings()[0], Lf);
+        EXPECT_EQ(lines.endings()[1], CrLf);
+        EXPECT_EQ(lines.endings()[3], Cr);
+
+        // The undo's own change is merged as well; the table replays its record instead.
+        ASSERT_TRUE(lines.accept({.kind = ChangeKind::Undo, .version = 1, .lineCount = lineCount + 1u}, {}));
+        EXPECT_EQ(endingsOf(lines), original);
+        ASSERT_TRUE(lines.accept({.kind = ChangeKind::Redo, .version = 2, .lineCount = 2u * lineCount + 1u}, {}));
+        EXPECT_EQ(lines.endings()[1], CrLf);
+        EXPECT_EQ(lines.endings()[3], Cr);
     }
 
     TEST(RawTextLinesTests, EndingCountsFollowTheLines)
@@ -302,6 +365,48 @@ namespace TextDocument::Test
                 .lineCount = 2},
             {}
         ));
+    }
+
+    TEST(RawTextLinesTests, EscapesAreFollowedAfterTheEndingsAreLost)
+    {
+        auto lines = rawTextOf("a\xE9\nb");
+        ASSERT_FALSE(lines.accept({.kind = ChangeKind::Undo, .version = 7, .lineCount = 2}, {}));
+
+        ASSERT_FALSE(lines.accept(
+            {.changes = {{.startLine = 1, .startColumn = 1, .endLine = 1, .rangeOffset = 0, .text = rawEscapeOf(0xFF)}},
+                .version = 2,
+                .lineCount = 2},
+            {}
+        ));
+        EXPECT_EQ(escapesOf(lines), (std::vector<std::size_t>{0u, 2u}));
+    }
+
+    TEST(RawTextLinesTests, AnUndoToTheWrongLineCountLosesTheEndings)
+    {
+        auto lines = rawTextOf("a\nb");
+        ASSERT_TRUE(lines.accept(
+            {.changes = {{.startLine = 1, .startColumn = 2, .endLine = 1, .rangeOffset = 1, .text = "\n"}},
+                .version = 2,
+                .lineCount = 3},
+            {}
+        ));
+        EXPECT_FALSE(lines.accept({.kind = ChangeKind::Undo, .version = 1, .lineCount = 3}, {}));
+        EXPECT_FALSE(lines.tracking());
+    }
+
+    TEST(RawTextLinesTests, ALineBreakChangeAndEndingsOfTheWrongCountNeverFit)
+    {
+        auto changed = rawTextOf("a\nb");
+        EXPECT_FALSE(changed.accept(
+            {.changes = {{.startLine = 1, .startColumn = 1, .endLine = 2, .rangeLength = 3, .text = "a\r\nb"}},
+                .kind = ChangeKind::LineBreakChange,
+                .version = 2,
+                .lineCount = 2},
+            {}
+        ));
+
+        const RawTextLines mismatched{"a\nb", {None}, Lf, 1u};
+        EXPECT_FALSE(mismatched.tracking());
     }
 
     TEST(RawTextLinesTests, UndoToAnUnknownVersionAndFlushLoseTheEndings)

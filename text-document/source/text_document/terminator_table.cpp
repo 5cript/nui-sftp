@@ -121,7 +121,8 @@ namespace TextDocument
             const auto removed = change.endLine - change.startLine;
             const auto inserted = static_cast<std::size_t>(std::ranges::count(change.text, '\n'));
             reached = first + removed;
-            if (removed == 0u && inserted == 0u)
+            // As many line breaks as before keep their endings in order.
+            if (removed == inserted)
                 continue;
             const auto removedBegin = endings_.begin() + static_cast<std::ptrdiff_t>(first);
             splices.push_back(

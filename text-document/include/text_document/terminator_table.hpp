@@ -56,8 +56,10 @@ namespace TextDocument
      * @brief The ending of every line of a Raw text model, whose text has LF as its only line break.
      *
      * Edits splice the endings: lines a change swallows lose theirs, every line break it inserts gets the default
-     * ending. Undo and redo replay the recorded splices up to a version id instead of reading the change, so undoing
-     * gives back the exact endings the lines had.
+     * ending. A change that inserts as many line breaks as it swallows keeps their endings in order, so that one
+     * edit over many lines (a case change, a regex replace, a formatter, Monaco's replace of the whole text) leaves
+     * the endings alone. Undo and redo replay the recorded splices up to a version id instead of reading the change, so
+     * undoing gives back the exact endings the lines had.
      */
     class TerminatorTable
     {
