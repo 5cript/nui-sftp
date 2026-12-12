@@ -1,8 +1,10 @@
 add_library(
     text-document
     STATIC
+        byte_search.cpp
         detect.cpp
         escape_codec.cpp
+        hex_rows.cpp
         line_endings.cpp
         terminator_table.cpp
 )
