@@ -1,0 +1,52 @@
+#pragma once
+
+#include <frontend/documents/document_store.hpp>
+#include <ids/ids.hpp>
+#include <text_document/line_endings.hpp>
+
+#include <nui/frontend/element_renderer.hpp>
+#include <nui/frontend/val.hpp>
+#include <roar/detail/pimpl_special_functions.hpp>
+
+#include <memory>
+#include <string>
+
+namespace Components
+{
+    /**
+     * @brief The name of @p lineEnding: LF or CRLF.
+     */
+    std::string lineEndingName(TextDocument::LineEnding lineEnding);
+
+    /**
+     * @brief The name of the encoding: UTF-8, with BOM when @p byteOrderMark.
+     */
+    std::string encodingName(bool byteOrderMark);
+
+    /**
+     * @brief The bar under the editor of a document: the mode, the cursor, the line ending and the encoding, each of
+     *        the last two with a menu that changes it, and Find.
+     */
+    class DocumentBottomBar
+    {
+      public:
+        DocumentBottomBar(Documents::DocumentStore* store, Ids::DocumentId id);
+        ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentBottomBar);
+
+        /**
+         * @brief Follows the cursor and the find widget of @p editor, the editor that shows the document.
+         */
+        void attach(Nui::val editor);
+
+        /**
+         * @brief Stops following the editor, before it is disposed.
+         */
+        void detach();
+
+        Nui::ElementRenderer operator()(Documents::Document const& document);
+
+      private:
+        struct Implementation;
+        std::unique_ptr<Implementation> impl_;
+    };
+}

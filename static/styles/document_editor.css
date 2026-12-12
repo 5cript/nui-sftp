@@ -112,6 +112,121 @@
     gap: 4px;
 }
 
+.document-editor-save-state-saved {
+    & svg {
+        width: 12px;
+        height: 12px;
+        fill: var(--theme-color);
+    }
+}
+
+.document-editor-bar {
+    display: flex;
+    flex: none;
+    align-items: stretch;
+    height: 24px;
+    padding-right: 2px;
+    box-sizing: border-box;
+    border-top: 1px solid var(--border-color-fields);
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.script-nui-tab-strip[data-class="document-editor-modes"] {
+    --script-nui-components-tab-strip-font-size: 0.75rem;
+    --script-nui-components-tab-strip-gap: 0;
+
+    border-bottom: none;
+
+    &>.script-nui-tab-strip-tab {
+        padding: 0 0.7em;
+    }
+
+    &>.script-nui-tab-strip-tab:disabled {
+        opacity: 0.45;
+        cursor: default;
+    }
+}
+
+.document-editor-bar-spacer {
+    flex: 1 1 auto;
+}
+
+.document-editor-bar-item {
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding: 0 7px;
+    border: none;
+    background: transparent;
+    color: var(--color-secondary);
+    font: inherit;
+
+    &:is(button) {
+        cursor: pointer;
+    }
+
+    &:is(button):hover,
+    &[aria-expanded="true"] {
+        background: color-mix(in srgb, var(--color) 8%, transparent);
+        color: var(--color);
+    }
+
+    & svg {
+        width: 13px;
+        height: 13px;
+        fill: currentColor;
+    }
+}
+
+.document-editor-menu {
+    display: flex;
+    flex-direction: column;
+    min-width: 9rem;
+}
+
+.document-editor-menu-title {
+    padding: 0 6px 4px;
+    color: var(--color-secondary);
+    font-size: 0.7rem;
+    text-transform: uppercase;
+}
+
+.document-editor-menu-choice {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+        background: color-mix(in srgb, var(--theme-color) 18%, transparent);
+    }
+
+    &[aria-checked="false"]>.document-editor-menu-check {
+        visibility: hidden;
+    }
+}
+
+.document-editor-menu-check svg {
+    width: 12px;
+    height: 12px;
+    fill: var(--theme-color);
+}
+
+.document-editor-menu-hint {
+    margin-left: auto;
+    padding-left: 12px;
+    color: var(--color-secondary);
+}
+
 .document-editor-text {
     flex: 1 1 auto;
     min-height: 0;
@@ -124,6 +239,12 @@
     &>svg {
         width: 14px;
         height: 14px;
+    }
+}
+
+@container document-editor (width < 760px) {
+    .document-editor-bar-item-low {
+        display: none;
     }
 }
 

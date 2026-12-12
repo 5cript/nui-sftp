@@ -1,3 +1,4 @@
+#include <frontend/components/document_bottom_bar.hpp>
 #include <frontend/components/document_editor.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
@@ -8,16 +9,21 @@
 #include <script-nui-components/button.hpp>
 #include <script-nui-components/message_strip.hpp>
 #include <script-nui-components/spinner.hpp>
+#include <ui5-sap-icons/icons/accept.hpp>
 #include <ui5-sap-icons/icons/locked.hpp>
 #include <ui5-sap-icons/icons/save.hpp>
 #include <ui5-sap-icons/icons/sys-monitor.hpp>
 
+#include <fmt/chrono.h>
 #include <fmt/format.h>
 #include <nui/frontend/attributes.hpp>
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/utility/functions.hpp>
 #include <nui/frontend/val.hpp>
 
+#include <chrono>
+#include <ctime>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -80,6 +86,40 @@ namespace Components
         }
 
         /**
+         * @brief The local clock time of @p time, nothing when the C library cannot tell.
+         */
+        std::optional<std::string> clockTimeOf(std::chrono::system_clock::time_point time)
+        {
+            const auto seconds = std::chrono::system_clock::to_time_t(time);
+            std::tm local{};
+            if (localtime_r(&seconds, &local) == nullptr)
+                return std::nullopt;
+            return fmt::format("{:%H:%M}", local);
+        }
+
+        std::string savedText(Documents::Document const& document)
+        {
+            const auto clockTime = clockTimeOf(document.savedAt);
+            if (!clockTime)
+                return language->get("documentEditor", "saved");
+            return fmt::format(fmt::runtime(language->get("documentEditor", "savedAt")), *clockTime);
+        }
+
+        /**
+         * @brief The path's tooltip: the path, and on a second line what narrow tabs hide from the bottom bar.
+         */
+        std::string pathTooltip(Documents::Document const& document)
+        {
+            return fmt::format(
+                "{}\n{} · {} · {}",
+                document.origin.toUtf8(),
+                encodingName(document.byteOrderMark.value()),
+                lineEndingName(document.lineEnding.value()),
+                fmt::format(fmt::runtime(language->get("documentEditor", "sizeBytes")), document.savedBytes.size())
+            );
+        }
+
+        /**
          * @brief Whether a save or a reload of the document is under way, which the header's and the banner's
          *        buttons wait for.
          */
@@ -98,16 +138,19 @@ namespace Components
         Nui::val editor{Nui::val::undefined()};
         /** @brief Ctrl+S of this editor, disposed before it. */
         Nui::val saveAction{Nui::val::undefined()};
+        DocumentBottomBar bottomBar;
         Utility::LifetimeToken lifetime{};
 
         Implementation(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id)
             : store{store}
             , confirmDialog{confirmDialog}
             , id{std::move(id)}
+            , bottomBar{store, this->id}
         {}
 
         ~Implementation()
         {
+            bottomBar.detach();
             if (isSet(saveAction))
                 saveAction.call<void>("dispose");
             if (isSet(editor))
@@ -125,6 +168,7 @@ namespace Components
                 return;
             editor = document.model->attach(host, document.readOnly.has_value());
             saveAction = codeEditorUtility().call<Nui::val>("onSaveKey", editor, Nui::bind(std::move(onSaveKey)));
+            bottomBar.attach(editor);
         }
 
         Nui::ElementRenderer saveStateMark(Documents::Document const& document)
@@ -140,7 +184,7 @@ namespace Components
                 class_ = "document-editor-save-state",
                 TEST_ID("document-save-state")
             }(
-                observe(document.dirty, document.saveState),
+                observe(document.dirty, document.saveState, document.justSaved),
                 [&document]() -> Nui::ElementRenderer {
                     if (document.saveState.value() == Documents::SaveState::Saving)
                         return span{class_ = "document-editor-save-state-saving"}(
@@ -151,6 +195,11 @@ namespace Components
                         return span{class_ = "document-editor-save-state-unsaved"}(
                             span{class_ = "document-editor-unsaved-dot"}(),
                             span{class_ = "document-editor-save-state-text"}(language->get("documentEditor", "unsaved"))
+                        );
+                    if (document.justSaved.value())
+                        return span{class_ = "document-editor-save-state-saved"}(
+                            Ui5Icons::accept(),
+                            span{class_ = "document-editor-save-state-text"}(savedText(document))
                         );
                     return Nui::nil();
                 }
@@ -228,7 +277,11 @@ namespace Components
                 span{
                     class_ = "document-editor-path",
                     TEST_ID("document-path")
-                    title = path,
+                    title = observe(document.lineEnding, document.byteOrderMark, document.saveState).generate(
+                        [&document]() {
+                            return pathTooltip(document);
+                        }
+                    ),
                 }(
                     span{class_ = "document-editor-directories"}(directories),
                     span{class_ = "document-editor-file-name"}(name)
@@ -388,7 +441,8 @@ namespace Components
                 reference.onMaterialize([this, document, onSave](Nui::val element) {
                     impl_->attach(std::move(element), *document, onSave);
                 }),
-            }()
+            }(),
+            impl_->bottomBar(*document)
         );
         // clang-format on
     }
