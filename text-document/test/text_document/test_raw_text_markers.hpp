@@ -181,4 +181,29 @@ namespace TextDocument::Test
     {
         EXPECT_EQ(shownCounts(EndingCounts{}, CrLf), (std::vector<ShownCount>{{.ending = CrLf, .count = 0}}));
     }
+
+    TEST(RawTextMarkersTests, TheNextLineEndIsTheFirstAfterTheCursor)
+    {
+        const std::vector<std::size_t> lines{3, 7, 12};
+
+        EXPECT_EQ(nextLineEndAfter(lines, 1, true), 3u);
+        EXPECT_EQ(nextLineEndAfter(lines, 5, false), 7u);
+        EXPECT_EQ(nextLineEndAfter(lines, 7, true), 7u);
+        EXPECT_EQ(nextLineEndAfter(lines, 7, false), 12u);
+    }
+
+    TEST(RawTextMarkersTests, AfterTheLastLineEndTheFirstComesAgain)
+    {
+        const std::vector<std::size_t> lines{3, 7, 12};
+
+        EXPECT_EQ(nextLineEndAfter(lines, 12, false), 3u);
+        EXPECT_EQ(nextLineEndAfter(lines, 40, true), 3u);
+        EXPECT_EQ(nextLineEndAfter(std::vector<std::size_t>{5}, 5, false), 5u);
+    }
+
+    TEST(RawTextMarkersTests, WithoutLinesThereIsNoNextLineEnd)
+    {
+        EXPECT_EQ(nextLineEndAfter({}, 1, true), std::nullopt);
+    }
 }
+

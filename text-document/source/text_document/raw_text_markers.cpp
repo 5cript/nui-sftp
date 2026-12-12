@@ -138,4 +138,16 @@ namespace TextDocument
             shown.push_back(ShownCount{.ending = defaultEnding, .count = 0u});
         return shown;
     }
+
+    std::optional<std::size_t>
+    nextLineEndAfter(std::span<std::size_t const> lines, std::size_t cursorLine, bool cursorBeforeLineEnd)
+    {
+        if (lines.empty())
+            return std::nullopt;
+        const auto firstAfter = cursorBeforeLineEnd ? std::ranges::lower_bound(lines, cursorLine)
+                                                    : std::ranges::upper_bound(lines, cursorLine);
+        if (firstAfter == lines.end())
+            return lines.front();
+        return *firstAfter;
+    }
 }

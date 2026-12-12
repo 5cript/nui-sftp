@@ -157,6 +157,17 @@ namespace TextDocument
     };
 
     /**
+     * @brief The line ending Text gives every line of a Raw text whose new lines end in @p newLineEnding: that
+     *        ending, LF for a lone CR, which Text does not have.
+     */
+    LineEnding textEndingFor(LineEnding newLineEnding);
+
+    /**
+     * @brief How many of the lines @p counts counts end in another ending than @p ending.
+     */
+    std::size_t endingsOtherThan(EndingCounts const& counts, LineEnding ending);
+
+    /**
      * @brief The line endings and the escaped characters of a Raw text model, kept in step with its change events.
      *
      * Once an event does not fit (a coding error, or a Monaco that behaves differently), the endings are lost for

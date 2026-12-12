@@ -220,4 +220,15 @@ namespace TextDocument
      *        @p defaultEnding with 0.
      */
     std::vector<ShownCount> shownCounts(EndingCounts const& counts, LineEnding defaultEnding);
+
+    /**
+     * @brief The first of @p lines whose end comes after the cursor, from the first again after the last.
+     *
+     * @param lines Line numbers (from 1), ascending.
+     * @param cursorLine The cursor's line.
+     * @param cursorBeforeLineEnd Whether the cursor is before the end of its line, which then comes after it.
+     * @return Nothing when @p lines is empty.
+     */
+    std::optional<std::size_t>
+    nextLineEndAfter(std::span<std::size_t const> lines, std::size_t cursorLine, bool cursorBeforeLineEnd);
 }
