@@ -3,6 +3,7 @@
 #include "test_detect.hpp"
 #include "test_escape_codec.hpp"
 #include "test_hex_rows.hpp"
+#include "test_hex_view.hpp"
 #include "test_language_match.hpp"
 #include "test_line_endings.hpp"
 #include "test_open_documents.hpp"
