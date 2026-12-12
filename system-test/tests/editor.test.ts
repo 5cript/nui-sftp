@@ -292,11 +292,71 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("locked.txt");
         assert.equal(await document.isReadOnly(), true);
         assert.equal(await document.saveButton().exists(), false);
+        await document.waitForBarText("line-ending", "LF");
+        assert.equal(await document.barItemHasMenu("line-ending"), false);
+        assert.equal(await document.barItemHasMenu("encoding"), false);
 
         await document.typeAtEnd("# typed");
         await document.pressSave();
         assert.equal(await document.isDirty(), false);
         assert.equal(fixture.read("locked.txt"), script);
+    });
+
+    suite.test(OpenLocalShell, "the line ending menu switches every line, an undo switches back", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.waitForBarText("line-ending", "LF");
+
+        await document.chooseLineEnding("crlf");
+        await document.waitForBarText("line-ending", "CRLF");
+        await document.waitForDirty(true);
+
+        await fixture.application.page.press("Control+Z");
+        await document.waitForBarText("line-ending", "LF");
+        await document.waitForDirty(false);
+
+        await document.chooseLineEnding("crlf");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.read("notes.txt"), script.replaceAll("\n", "\r\n"));
+        assert.match(await document.saveStateText(), /^Saved \d\d:\d\d$/);
+    });
+
+    suite.test(OpenLocalShell, "the encoding menu adds and drops the byte order mark", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.waitForBarText("encoding", "UTF-8");
+
+        await document.chooseEncoding(true);
+        await document.waitForBarText("encoding", "UTF-8 with BOM");
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.read("notes.txt"), `\uFEFF${script}`);
+
+        await document.chooseEncoding(false);
+        await document.waitForDirty(true);
+        await document.chooseEncoding(true);
+        await document.waitForDirty(false);
+    });
+
+    suite.test(OpenLocalShell, "the cursor item follows the cursor", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.waitForBarText("cursor", "Ln 1, Col 1");
+
+        await document.typeAtEnd("ab");
+        await document.waitForBarText("cursor", "Ln 3, Col 3");
+    });
+
+    suite.test(OpenLocalShell, "Find opens Monaco's find widget, the button follows it, also for Ctrl+F", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.waitForFind(false);
+
+        await document.find();
+        await document.waitForFind(true);
+        await fixture.application.page.press("Escape");
+        await document.waitForFind(false);
+
+        await fixture.application.page.press("Control+F");
+        await document.waitForFind(true);
     });
 
     suite.test(OpenLocalShell, "a file with U+2028 and U+2029 opens without a prompt and saves byte for byte", async (fixture) => {

@@ -9,6 +9,8 @@ const readOnlyId = "document-read-only";
 const saveConflictId = "document-save-conflict";
 const overwriteId = "document-overwrite";
 const reloadId = "document-reload";
+const saveStateId = "document-save-state";
+const findId = "document-find";
 const pathAttribute = "path";
 const dirtyAttribute = "data-test-dirty";
 const answeredSavesAttribute = "data-test-answered-saves";
@@ -138,7 +140,52 @@ export class DocumentEditor {
     saveButton(): PageElement {
         return this.element.byTestId(saveButtonId);
     }
+
+    /** The text of the header's save state, empty when it shows none. */
+    async saveStateText(): Promise<string> {
+        return (await this.element.byTestId(saveStateId).texts())[0] ?? "";
+    }
+
+    /** An item of the bottom bar. */
+    barItem(item: BarItem): PageElement {
+        return this.element.byTestId(`document-${item}`);
+    }
+
+    /** Waits until an item of the bottom bar shows the text. */
+    waitForBarText(item: BarItem, text: string, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(byTestId(`document-${item}`), text).waitForCount(1, options);
+    }
+
+    /** Whether the bar item opens a menu, rather than only showing its value. */
+    async barItemHasMenu(item: BarItem): Promise<boolean> {
+        return (await this.barItem(item).attribute("aria-haspopup")) === "menu";
+    }
+
+    /** Switches every line to the ending through the bar's menu. */
+    async chooseLineEnding(lineEnding: "lf" | "crlf", options: WaitOptions = {}): Promise<void> {
+        await this.barItem("line-ending").click(options);
+        await this.element.byTestId(`document-line-ending-${lineEnding}`).click(options);
+    }
+
+    /** Makes saves write a byte order mark, or none, through the bar's menu. */
+    async chooseEncoding(byteOrderMark: boolean, options: WaitOptions = {}): Promise<void> {
+        await this.barItem("encoding").click(options);
+        await this.element.byTestId(byteOrderMark ? "document-encoding-utf8-bom" : "document-encoding-utf8").click(options);
+    }
+
+    /** Clicks the bar's Find button. */
+    find(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(findId).click(options);
+    }
+
+    /** Waits until the Find button tells that the find widget is open, or closed. */
+    waitForFind(open: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(findId).waitForAttribute("aria-expanded", String(open), options);
+    }
 }
+
+/** The items of the bottom bar that tests read or use. */
+export type BarItem = "cursor" | "line-ending" | "encoding";
 
 /** The document tab of a path, whether it is open or not. */
 export function documentEditor(owner: PageOwner, path: string): DocumentEditor {
