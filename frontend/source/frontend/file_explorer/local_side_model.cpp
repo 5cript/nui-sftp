@@ -1247,10 +1247,12 @@ void LocalSideModel::onOpenInEditor(NuiFileExplorer::Item const& item)
         return showPathRefused(language->get("localSideModel", "failedToOpenFile"), path.error());
     documentTabs_->openLocal(
         *path,
-        [this, path = *path]()
-        {
-            FileExplorer::openLocalFile(lifetime_, *confirmDialog_, path, false);
-        }
+        lifetime_.guarded(
+            [this, path = *path]()
+            {
+                FileExplorer::openLocalFile(lifetime_, *confirmDialog_, path, false);
+            }
+        )
     );
 }
 
