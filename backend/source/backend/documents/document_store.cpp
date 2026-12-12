@@ -1,5 +1,6 @@
 #include <backend/documents/document_store.hpp>
 #include <utility/error_message.hpp>
+#include <utility/extended_length_path.hpp>
 #include <utility/permissions.hpp>
 
 #include <cerrno>
@@ -130,7 +131,7 @@ namespace Documents
 
     std::expected<OpenedDocument, OpenError> DocumentStore::openLocal(Paths::LocalPath const& path)
     {
-        const auto native = path.native();
+        const auto native = Utility::extendedLengthPath(path.native());
         const auto facts = stat_(native);
         if (!facts)
         {
@@ -180,7 +181,10 @@ namespace Documents
             return std::unexpected(SaveError{.failure = DocumentSaveFailure::ReadOnly});
 
         std::error_code error{};
-        const auto target = std::filesystem::canonical(entry.path.native(), error);
+        // canonical gives the path without the extended-length prefix on Windows.
+        const auto target = Utility::extendedLengthPath(
+            std::filesystem::canonical(Utility::extendedLengthPath(entry.path.native()), error)
+        );
         if (error)
             return std::unexpected(saveErrorOf(error));
         if (const auto before = unchangedFacts(stat_, target, entry.size, entry.modified); !before)
