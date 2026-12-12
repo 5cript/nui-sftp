@@ -2,6 +2,7 @@
 #include <frontend/components/document_editor.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
+#include <frontend/documents/unsaved_sequence.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
 #include <utility/lifetime_token.hpp>
@@ -171,6 +172,29 @@ void DocumentTabs::dropView(std::string const& documentId)
 
 void DocumentTabs::requestClose(std::string const& documentId)
 {
-    contentPanelManager().call<bool>("closeDocumentTab", impl_->params.sessionLayoutId, documentId);
-    impl_->params.store->close(Ids::makeDocumentId(documentId));
+    const auto id = Ids::makeDocumentId(documentId);
+    const auto close = [this, documentId, id]()
+    {
+        contentPanelManager().call<bool>("closeDocumentTab", impl_->params.sessionLayoutId, documentId);
+        impl_->params.store->close(id);
+    };
+    if (!impl_->params.store->openDocuments().isUnsaved(id))
+        return close();
+    Documents::askAboutUnsaved({
+        .store = impl_->params.store,
+        .confirmDialog = impl_->params.confirmDialog,
+        .documents = {id},
+        .show =
+            [this](Ids::DocumentId const& shown)
+        {
+            contentPanelManager().call<bool>("activateDocumentTab", impl_->params.sessionLayoutId, shown.value());
+        },
+        // The session may be gone by the answer, its documents with it.
+        .onAnswered = impl_->lifetime.guarded(
+            [close](std::vector<Ids::DocumentId> const&)
+            {
+                close();
+            }
+        ),
+    });
 }
