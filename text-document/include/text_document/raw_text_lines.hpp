@@ -150,6 +150,9 @@ namespace TextDocument
          */
         std::size_t cr{0};
 
+        /**
+         * @brief Equal when every member is.
+         */
         bool operator==(EndingCounts const&) const = default;
     };
 
