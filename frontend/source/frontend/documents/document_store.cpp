@@ -189,9 +189,10 @@ namespace Documents
 
     void DocumentStore::save(Ids::DocumentId const& id, std::function<void(std::expected<void, SaveFailure>)> onSaved)
     {
-        auto const* const document = find(id);
+        auto* const document = mutableDocument(id);
         if (document == nullptr || !document->model)
             return onSaved(std::unexpected(SaveFailure{.message = "The document has no text to save"}));
+        document->saveState = SaveState::Saving;
 
         // The version goes with the text: edits made while the save is under way stay unsaved.
         auto bytes = TextDocument::joinByteOrderMark(document->byteOrderMark, document->model->text());
@@ -208,23 +209,30 @@ namespace Documents
                     model = document->model.get(),
                     onSaved = std::move(onSaved)](Nui::val reply) mutable
                 {
+                    auto* const saved = mutableDocument(id);
                     if (!succeeded(reply))
                     {
-                        return onSaved(
-                            std::unexpected(
-                                SaveFailure{
-                                    .failure = enumeratorOf<SharedData::DocumentSaveFailure>(reply, "failure"),
-                                    .message = errorOf(reply),
-                                }
-                            )
-                        );
+                        auto failure = SaveFailure{
+                            .failure = enumeratorOf<SharedData::DocumentSaveFailure>(reply, "failure"),
+                            .message = errorOf(reply),
+                        };
+                        if (saved != nullptr)
+                        {
+                            saved->lastSaveFailure = failure;
+                            saved->saveState = SaveState::Failed;
+                            Nui::globalEventContext.executeActiveEventsImmediately();
+                        }
+                        return onSaved(std::unexpected(std::move(failure)));
                     }
+                    if (saved != nullptr)
+                        saved->saveState = SaveState::Idle;
                     // A document closed or given another model meanwhile keeps its own state.
-                    if (auto* const saved = mutableDocument(id); saved != nullptr && saved->model.get() == model)
+                    if (saved != nullptr && saved->model.get() == model)
                     {
                         saved->savedBytes = std::move(bytes);
                         saved->model->markSaved(version);
                     }
+                    Nui::globalEventContext.executeActiveEventsImmediately();
                     onSaved({});
                 }
             ),

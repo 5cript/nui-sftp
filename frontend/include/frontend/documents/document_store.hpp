@@ -21,6 +21,20 @@
 
 namespace Documents
 {
+    struct SaveFailure
+    {
+        /** @brief Empty when the request itself failed or the document has no text to save. */
+        std::optional<SharedData::DocumentSaveFailure> failure{};
+        std::string message{};
+    };
+
+    enum class SaveState
+    {
+        Idle,
+        Saving,
+        Failed
+    };
+
     /**
      * @brief A document open in the editor. Sessions only show it, it belongs to the store.
      */
@@ -38,6 +52,9 @@ namespace Documents
         /** @brief Why it is read-only, nothing when it is editable. */
         std::optional<SharedData::DocumentReadOnlyReason> readOnly{};
         Nui::Observed<bool> dirty{false};
+        Nui::Observed<SaveState> saveState{SaveState::Idle};
+        /** @brief Why the last save failed, while saveState is Failed. */
+        SaveFailure lastSaveFailure{};
         /** @brief The text of a document in Text mode, none in the other modes yet. */
         std::unique_ptr<MonacoModel> model{};
     };
@@ -49,13 +66,6 @@ namespace Documents
         std::string message{};
         /** @brief The file's size, for TooLarge. */
         std::uintmax_t size{0u};
-    };
-
-    struct SaveFailure
-    {
-        /** @brief Empty when the request itself failed or the document has no text to save. */
-        std::optional<SharedData::DocumentSaveFailure> failure{};
-        std::string message{};
     };
 
     /**
@@ -87,7 +97,8 @@ namespace Documents
         );
 
         /**
-         * @brief Saves the text of the document. Only documents in Text mode have one yet.
+         * @brief Saves the text of the document. Only documents in Text mode have one yet. Its saveState follows the
+         *        save.
          */
         void save(Ids::DocumentId const& id, std::function<void(std::expected<void, SaveFailure>)> onSaved);
 
