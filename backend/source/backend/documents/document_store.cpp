@@ -1,6 +1,7 @@
 #include <backend/documents/document_store.hpp>
 #include <utility/error_message.hpp>
 #include <utility/extended_length_path.hpp>
+#include <utility/flush_to_disk.hpp>
 #include <utility/permissions.hpp>
 
 #include <cerrno>
@@ -74,7 +75,7 @@ namespace Documents
         }
 
         /**
-         * @brief Creates @p path, readable by its owner alone (POSIX), and writes @p bytes to it.
+         * @brief Creates @p path, readable by its owner alone (POSIX), and writes @p bytes to it, up to the disk.
          */
         std::expected<void, std::error_code> writeOwnerOnly(std::filesystem::path const& path, std::string_view bytes)
         {
@@ -88,7 +89,7 @@ namespace Documents
             stream.close();
             if (stream.fail())
                 return std::unexpected(lastErrorOr(std::errc::io_error));
-            return {};
+            return Utility::flushToDisk(path);
         }
 
         SaveError saveErrorOf(std::error_code const& error)
@@ -243,6 +244,8 @@ namespace Documents
         if (error)
             return std::unexpected(saveErrorOf(error));
         removal.keep();
+        // The file is saved either way, some file systems refuse to flush a directory.
+        static_cast<void>(Utility::flushDirectoryToDisk(target.parent_path()));
 
         // Without the new state the next save finds a conflict, which is the safe side.
         const auto saved = stat_(target);
