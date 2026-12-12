@@ -51,6 +51,22 @@ namespace Test
         EXPECT_EQ(TextDocument::languageName(LanguageMatchDetail::languages().back()), "unnamed");
     }
 
+    TEST(LanguageMatchTests, ALanguageIsFoundByAPartOfItsIdOrNamesIgnoringCase)
+    {
+        auto const& yaml = LanguageMatchDetail::languages()[9];
+        EXPECT_TRUE(TextDocument::namesContain(yaml, "yam"));
+        EXPECT_TRUE(TextDocument::namesContain(yaml, "YML"));
+        EXPECT_TRUE(TextDocument::namesContain(yaml, "ml"));
+        EXPECT_TRUE(TextDocument::namesContain(yaml, ""));
+        EXPECT_FALSE(TextDocument::namesContain(yaml, "json"));
+        EXPECT_FALSE(TextDocument::namesContain(yaml, ".yml"));
+
+        auto const& plainText = LanguageMatchDetail::languages()[0];
+        EXPECT_TRUE(TextDocument::namesContain(plainText, "plain t"));
+        EXPECT_TRUE(TextDocument::namesContain(plainText, "TEXT"));
+        EXPECT_TRUE(TextDocument::namesContain(LanguageMatchDetail::languages().back(), "named"));
+    }
+
     TEST(LanguageMatchTests, AnExtensionMatchesIgnoringCase)
     {
         using LanguageMatchDetail::matched;

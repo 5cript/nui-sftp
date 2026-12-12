@@ -201,6 +201,14 @@ namespace TextDocument
         return language.aliases.front();
     }
 
+    bool namesContain(Language const& language, std::string_view part)
+    {
+        const auto contains = [lowerPart = lowerCase(part)](std::string_view name) {
+            return lowerCase(name).contains(lowerPart);
+        };
+        return contains(language.id) || std::ranges::any_of(language.aliases, contains);
+    }
+
     std::optional<std::string> shebangInterpreter(std::string_view firstLine)
     {
         if (!firstLine.starts_with("#!"))
