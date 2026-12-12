@@ -1,3 +1,4 @@
+#include "test_byte_order_mark.hpp"
 #include "test_byte_search.hpp"
 #include "test_detect.hpp"
 #include "test_escape_codec.hpp"
