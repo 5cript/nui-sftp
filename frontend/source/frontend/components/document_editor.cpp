@@ -1,5 +1,6 @@
 #include <frontend/components/document_bottom_bar.hpp>
 #include <frontend/components/document_editor.hpp>
+#include <frontend/components/raw_text_decorations.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
 #include <frontend/documents/languages.hpp>
@@ -141,6 +142,8 @@ namespace Components
         Nui::val editor{Nui::val::undefined()};
         /** @brief Ctrl+S of this editor, disposed before it. */
         Nui::val saveAction{Nui::val::undefined()};
+        /** @brief The markers of a document in Raw text, removed before the editor. */
+        std::unique_ptr<RawTextDecorations> rawTextDecorations{};
         DocumentBottomBar bottomBar;
         Utility::LifetimeToken lifetime{};
 
@@ -153,6 +156,7 @@ namespace Components
 
         ~Implementation()
         {
+            rawTextDecorations.reset();
             bottomBar.detach();
             if (isSet(saveAction))
                 saveAction.call<void>("dispose");
@@ -173,6 +177,8 @@ namespace Components
             editor = model->attach(host, document.readOnly.has_value());
             saveAction = codeEditorUtility().call<Nui::val>("onSaveKey", editor, Nui::bind(std::move(onSaveKey)));
             bottomBar.attach(editor);
+            if (document.rawText)
+                rawTextDecorations = std::make_unique<RawTextDecorations>(editor, document);
         }
 
         Nui::ElementRenderer saveStateMark(Documents::Document const& document)

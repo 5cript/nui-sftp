@@ -199,6 +199,7 @@ target_sources(
         terminal/ssh_channel.cpp
         components/code_editor.cpp
         components/document_bottom_bar.cpp
+        components/raw_text_decorations.cpp
         components/document_editor.cpp
         documents/document_store.cpp
         documents/languages.cpp

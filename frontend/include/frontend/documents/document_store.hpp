@@ -113,6 +113,8 @@ namespace Documents
         std::unique_ptr<MonacoModel> model{};
         /** @brief The text of a document in Raw text. */
         std::unique_ptr<RawTextModel> rawText{};
+        /** @brief In Raw text the line ending counts, the escapes and the lone CRs before an empty line. */
+        Nui::Observed<RawTextFacts> rawTextFacts{};
     };
 
     /**

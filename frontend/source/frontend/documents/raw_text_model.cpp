@@ -91,7 +91,8 @@ namespace Documents
         TextDocument::LineEnding defaultEnding,
         std::string const& language,
         std::function<void(bool dirty)> onDirtyChange,
-        std::function<void()> onLinesLost
+        std::function<void()> onLinesLost,
+        std::function<void()> onLinesChange
     )
         : model_{
               split.text,
@@ -106,6 +107,7 @@ namespace Documents
           }
         , lines_{split.text, std::move(split.endings), defaultEnding, static_cast<std::uint64_t>(model_.version())}
         , onLinesLost_{std::move(onLinesLost)}
+        , onLinesChange_{std::move(onLinesChange)}
     {
         operationsSubscription_ = codeEditorUtility().call<Nui::val>(
             "onEditOperations",
@@ -154,11 +156,27 @@ namespace Documents
         lines_ = TextDocument::RawTextLines{
             split.text, std::move(split.endings), defaultEnding, static_cast<std::uint64_t>(model_.version())
         };
+        if (onLinesChange_)
+            onLinesChange_();
     }
 
     TextDocument::RawTextLines const& RawTextModel::lines() const
     {
         return lines_;
+    }
+
+    RawTextFacts RawTextModel::facts() const
+    {
+        return RawTextFacts{
+            .endingCounts = lines_.endingCounts(),
+            .escapedCount = lines_.escapedCount(),
+            .ambiguousLines = lines_.ambiguousLines(
+                [this](std::size_t line)
+                {
+                    return model_.handle().call<std::size_t>("getLineLength", line) == 0u;
+                }
+            ),
+        };
     }
 
     void RawTextModel::defaultEnding(TextDocument::LineEnding ending)
@@ -184,7 +202,10 @@ namespace Documents
         const auto merged = change.kind == TextDocument::ChangeKind::Edit && isSet(operations) &&
             sizeOf(operations) > change.changes.size();
         const auto edits = merged ? operationsOf(operations) : std::vector<TextDocument::EditOperation>{};
-        if (lines_.accept(change, edits) || !wasTracking)
+        const auto accepted = lines_.accept(change, edits);
+        if (onLinesChange_)
+            onLinesChange_();
+        if (accepted || !wasTracking)
             return;
         Log::error("The line endings of a Raw text document lost track of its text, it can no longer be saved");
         if (onLinesLost_)

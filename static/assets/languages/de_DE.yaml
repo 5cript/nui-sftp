@@ -1546,6 +1546,7 @@ documentEditor:
   readOnlyWriteProtected: "Die Datei ist schreibgeschützt."
   saveFailed: "Speichern fehlgeschlagen: {}"
   lineEndingsLost: "Die Zeilenenden passen nicht mehr zum Text. Kopieren Sie Ihre Änderungen und öffnen Sie die Datei erneut."
+  escapedByteHover: "Byte 0x{}, kein gültiges UTF-8. Wird unverändert gespeichert."
   retry: "Wiederholen"
   tooLargeHeader: "Zu groß für den Editor"
   tooLargeText: "'{}' ({} Bytes) ist zu groß für den Editor. Stattdessen extern öffnen?"

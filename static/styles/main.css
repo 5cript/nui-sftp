@@ -239,6 +239,8 @@
     --nui-file-grid-origin-accent: var(--theme-color);
     --nui-file-grid-origin-warning-color: var(--script-nui-components-toast-warning, #e0a02e);
     --document-editor-unsaved-color: var(--script-nui-components-toast-warning, #e0a02e);
+    --document-editor-warning-color: var(--script-nui-components-toast-warning, #e0a02e);
+    --document-editor-danger-color: var(--script-nui-components-toast-error, #d9534f);
 
     /* Loading placeholder — flat grayscale plate with slight transparency (dark default). */
     --nui-file-grid-loading-placeholder-background: rgba(255, 255, 255, 0.08);
@@ -299,6 +301,8 @@
     --nui-file-grid-origin-accent: color-mix(in srgb, var(--theme-color) 80%, var(--anti-brightness-mixin) var(--anti-brightness-mixin-percent));
     --nui-file-grid-origin-warning-color: color-mix(in srgb, var(--script-nui-components-toast-warning, #e0a02e) 70%, var(--anti-brightness-mixin) 30%);
     --document-editor-unsaved-color: color-mix(in srgb, var(--script-nui-components-toast-warning, #e0a02e) 70%, var(--anti-brightness-mixin) 30%);
+    --document-editor-warning-color: color-mix(in srgb, var(--script-nui-components-toast-warning, #e0a02e) 70%, var(--anti-brightness-mixin) 30%);
+    --document-editor-danger-color: color-mix(in srgb, var(--script-nui-components-toast-error, #d9534f) 80%, var(--anti-brightness-mixin) 20%);
 
     /* Loading placeholder (light mode). */
     --nui-file-grid-loading-placeholder-background: rgba(0, 0, 0, 0.05);

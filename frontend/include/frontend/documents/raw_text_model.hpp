@@ -6,12 +6,37 @@
 
 #include <nui/frontend/val.hpp>
 
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Documents
 {
+    /**
+     * @brief What the bar and the banners of a Raw text document show about its lines.
+     */
+    struct RawTextFacts
+    {
+        /**
+         * @brief How many lines end in LF, CRLF and a lone CR.
+         */
+        TextDocument::EndingCounts endingCounts{};
+
+        /**
+         * @brief How many characters are escapes: bytes that are not valid UTF-8, and escapes typed or pasted.
+         */
+        std::size_t escapedCount{0};
+
+        /**
+         * @brief The lines (from 1) whose lone CR comes before an empty line, ascending.
+         */
+        std::vector<std::size_t> ambiguousLines{};
+
+        bool operator==(RawTextFacts const&) const = default;
+    };
+
     /**
      * @brief The Monaco model of a document in Raw text: the escaped text with LF as its only line break, and the
      *        real ending of every line next to it, so that saving writes back every byte nobody edited.
@@ -26,13 +51,15 @@ namespace Documents
          * @param onDirtyChange Called with the new state each time it flips.
          * @param onLinesLost Called once when an edit does not fit the line endings: the text can no longer be
          *                    saved byte for byte.
+         * @param onLinesChange Called after each change of the text, and after replaceSaved.
          */
         RawTextModel(
             TextDocument::SplitText split,
             TextDocument::LineEnding defaultEnding,
             std::string const& language,
             std::function<void(bool dirty)> onDirtyChange,
-            std::function<void()> onLinesLost
+            std::function<void()> onLinesLost,
+            std::function<void()> onLinesChange
         );
         ~RawTextModel();
         RawTextModel(RawTextModel const&) = delete;
@@ -62,6 +89,11 @@ namespace Documents
         TextDocument::RawTextLines const& lines() const;
 
         /**
+         * @brief The line ending counts, the escapes and the lone CRs before an empty line, as they are now.
+         */
+        RawTextFacts facts() const;
+
+        /**
          * @brief Makes line breaks that edits insert end in @p ending.
          */
         void defaultEnding(TextDocument::LineEnding ending);
@@ -76,6 +108,7 @@ namespace Documents
         /** @brief The hook on the model's applyEdits, removed with the model. */
         Nui::val operationsSubscription_{Nui::val::undefined()};
         std::function<void()> onLinesLost_;
+        std::function<void()> onLinesChange_;
         /** @brief Set while replaceSaved replaces the text, whose flush event the new lines need not follow. */
         bool replacing_{false};
     };
