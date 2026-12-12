@@ -74,6 +74,18 @@ fileExplorer:
   viewMenu:
     icons: "Icons"
     table: "Table"
+    tileSize: "Tile size"
+    smallerTiles: "Smaller tiles"
+    largerTiles: "Larger tiles"
+    defaultTileSize: "default"
+    tileSizeNames:
+      tiny: "Tiny"
+      smaller: "Smaller"
+      small: "Small"
+      compact: "Compact"
+      medium: "Medium"
+      large: "Large"
+      huge: "Huge"
   columns:
     name: "Name"
     size: "Size"

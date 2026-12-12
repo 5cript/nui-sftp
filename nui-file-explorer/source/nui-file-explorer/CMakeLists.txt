@@ -12,6 +12,7 @@ if (EMSCRIPTEN)
             "${CMAKE_CURRENT_LIST_DIR}/side/flavor_implementation.cpp"
             "${CMAKE_CURRENT_LIST_DIR}/side/icon_flavor.cpp"
             "${CMAKE_CURRENT_LIST_DIR}/side/places.cpp"
+            "${CMAKE_CURRENT_LIST_DIR}/side/tile_size_stepper.cpp"
             "${CMAKE_CURRENT_LIST_DIR}/side/table_flavor.cpp"
             "${CMAKE_CURRENT_LIST_DIR}/side/selection_manager.cpp"
     )

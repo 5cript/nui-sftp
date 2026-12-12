@@ -193,11 +193,11 @@
     align-items: center;
 
     position: relative;
-    padding: 12px 0;
+    padding: var(--nui-file-grid-tile-padding, 12px) 0;
     text-align: center;
     font-weight: 600;
 
-    border-radius: 10px;
+    border-radius: var(--nui-file-grid-tile-radius, 10px);
     border: 1px solid var(--nui-file-grid-tile-border, rgba(255, 255, 255, 0.22));
     background: var(--nui-file-grid-tile-background, rgba(255, 255, 255, 0.10));
     overflow: hidden;
@@ -222,8 +222,9 @@
 
     & div {
         margin-top: 4px;
+        padding-inline: var(--nui-file-grid-tile-label-inset, 0);
         text-align: center;
-        font-size: small;
+        font-size: var(--nui-file-grid-tile-font-size, small);
         word-break: break-word;
         cursor: default;
         pointer-events: none;
@@ -249,7 +250,7 @@
     content: "";
     position: absolute;
     inset: -1px;
-    border-radius: 10px;
+    border-radius: var(--nui-file-grid-tile-radius, 10px);
 
     border: 2px solid transparent;
 
@@ -309,7 +310,7 @@
 }
 
 .nui-file-grid-item-icons.pending-delete::after {
-    top: calc(12px + var(--nui-file-grid-icon-size, 64px) * 0.2);
+    top: calc(var(--nui-file-grid-tile-padding, 12px) + var(--nui-file-grid-icon-size, 64px) * 0.2);
     left: 50%;
     width: calc(var(--nui-file-grid-icon-size, 64px) * 0.6);
     height: calc(var(--nui-file-grid-icon-size, 64px) * 0.6);
@@ -831,4 +832,99 @@
 
 .nui-file-grid-table-row.nui-file-grid-loading-placeholder .nui-file-grid-table-cell {
     background-color: var(--nui-file-grid-loading-placeholder-background);
+}
+
+.nui-file-grid-tile-size {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    user-select: none;
+}
+
+.nui-file-grid-tile-size-caption {
+    font-size: 0.8em;
+    color: var(--text-muted-color, #838391);
+}
+
+.nui-file-grid-tile-size-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.nui-file-grid-tile-size-squares {
+    display: flex;
+    flex: 1;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 2px;
+}
+
+.nui-file-grid-tile-size-step,
+.nui-file-grid-tile-size-square {
+    display: flex;
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-color, #e4e4f0);
+    font: inherit;
+    cursor: pointer;
+}
+
+.nui-file-grid-tile-size-step {
+    align-items: center;
+    width: 26px;
+    height: 26px;
+    border-color: var(--border-color, #3f3f3f);
+    background: var(--surface-color, #292929);
+}
+
+.nui-file-grid-tile-size-step:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.nui-file-grid-tile-size-square {
+    position: relative;
+    align-items: flex-end;
+    width: 24px;
+    height: 28px;
+    padding-bottom: 5px;
+    box-sizing: border-box;
+}
+
+.nui-file-grid-tile-size-square>span {
+    box-sizing: border-box;
+    border: 1.5px solid var(--text-muted-color, #838391);
+    border-radius: 2px;
+}
+
+.nui-file-grid-tile-size-square:hover>span {
+    border-color: var(--text-color, #e4e4f0);
+}
+
+.nui-file-grid-tile-size-square.current>span {
+    border-color: var(--primary-color, #34ca20);
+    background: var(--primary-color, #34ca20);
+}
+
+.nui-file-grid-tile-size-square.default::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    width: 10px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--text-muted-color, #838391);
+    translate: -50% 0;
+}
+
+.nui-file-grid-tile-size-step:focus-visible,
+.nui-file-grid-tile-size-square:focus-visible {
+    outline: 2px solid var(--primary-color, #34ca20);
+    outline-offset: 1px;
 }

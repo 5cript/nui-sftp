@@ -74,6 +74,18 @@ fileExplorer:
   viewMenu:
     icons: "Symbole"
     table: "Tabelle"
+    tileSize: "Kachelgröße"
+    smallerTiles: "Kleinere Kacheln"
+    largerTiles: "Größere Kacheln"
+    defaultTileSize: "Standard"
+    tileSizeNames:
+      tiny: "Winzig"
+      smaller: "Kleiner"
+      small: "Klein"
+      compact: "Kompakt"
+      medium: "Mittel"
+      large: "Groß"
+      huge: "Riesig"
   columns:
     name: "Name"
     size: "Größe"

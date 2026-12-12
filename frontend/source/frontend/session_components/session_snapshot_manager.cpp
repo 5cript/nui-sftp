@@ -119,8 +119,6 @@ SessionSnapshot SessionSnapshotManager::capture(bool withEjection)
         snap.currentPath = side.path();
         snap.flavor = side.flavor();
         snap.showHiddenFiles = side.showHiddenFiles();
-        snap.iconSize = side.iconSize();
-        snap.iconSpacing = side.iconSpacing();
         snap.sort = side.sort();
         snap.placesOpen = side.placesOpen();
         snap.placesWide = side.placesWide();
@@ -227,8 +225,6 @@ void SessionSnapshotManager::apply(SessionSnapshot const& snapshot)
     // renders with the correct flavor / hidden-file visibility.
     auto applySide = [](NuiFileExplorer::Side& side, FileExplorerSideSnapshot const& snap) {
         side.flavor(snap.flavor);
-        side.iconSize(snap.iconSize);
-        side.iconSpacing(snap.iconSpacing);
         side.showHiddenFiles(snap.showHiddenFiles);
         side.sort(snap.sort);
         side.placesOpen(snap.placesOpen);

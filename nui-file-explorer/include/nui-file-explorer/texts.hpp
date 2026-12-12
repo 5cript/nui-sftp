@@ -1,5 +1,8 @@
 #pragma once
 
+#include <nui-file-explorer/tile_size.hpp>
+
+#include <array>
 #include <string>
 
 namespace NuiFileExplorer
@@ -40,6 +43,28 @@ namespace NuiFileExplorer
         {
             std::string icons{"Icons"};
             std::string table{"Table"};
+            /**
+             * @brief Caption of the tile size row, followed by the name of the current size.
+             */
+            std::string tileSize{"Tile size"};
+            std::string smallerTiles{"Smaller tiles"};
+            std::string largerTiles{"Larger tiles"};
+            /**
+             * @brief Added in brackets to the name of the default size.
+             */
+            std::string defaultTileSize{"default"};
+            /**
+             * @brief Indexed by TileSize.
+             */
+            std::array<std::string, tileSizeCount> tileSizeNames{
+                "Tiny",
+                "Smaller",
+                "Small",
+                "Compact",
+                "Medium",
+                "Large",
+                "Huge",
+            };
         };
 
         struct Columns

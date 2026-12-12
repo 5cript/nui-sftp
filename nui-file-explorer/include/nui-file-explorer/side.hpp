@@ -64,24 +64,15 @@ namespace NuiFileExplorer
         Flavor flavor() const;
 
         /**
-         * @brief Sets the size of the icons in the grid.
+         * @brief Sets the size of the tiles in the icon view. Does not call SideSettings::onTileSizeChanged.
+         * Syncing the change is left to the caller.
          */
-        void iconSize(unsigned int value);
+        void tileSize(TileSize value);
 
         /**
-         * @brief Sets the spacing between icons in the grid.
+         * @brief Returns the size of the tiles in the icon view.
          */
-        void iconSpacing(unsigned int value);
-
-        /**
-         * @brief Returns the size of the icons in the grid.
-         */
-        unsigned int iconSize() const;
-
-        /**
-         * @brief Returns the spacing between icons in the grid.
-         */
-        unsigned int iconSpacing() const;
+        TileSize tileSize() const;
 
         /**
          * @brief Whether hidden files are currently shown on this side.
