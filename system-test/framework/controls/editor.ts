@@ -130,6 +130,13 @@ export class DocumentEditor {
         await this.owner.page.press("Control+Alt+Enter");
     }
 
+    /** Runs a command of Monaco's command palette by its name, as F1, the name and Enter do. */
+    async runCommand(name: string): Promise<void> {
+        await this.owner.page.press("F1");
+        await this.owner.page.insertText(name);
+        await this.owner.page.press("Enter");
+    }
+
     /** The mode the bar's mode strip shows: "text", "raw" or "hex". */
     async mode(): Promise<string | null> {
         for (const mode of modes) {
