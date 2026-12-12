@@ -11,36 +11,6 @@ namespace TextDocument
 {
     namespace
     {
-        /**
-         * @brief Whether the UTF-8 @p text has an escape at @p index: EF 9E or EF 9F and a continuation byte.
-         */
-        bool escapeAt(std::string_view text, std::size_t index)
-        {
-            return index + 2u < text.size() && static_cast<unsigned char>(text[index]) == 0xEFu &&
-                (static_cast<unsigned char>(text[index + 1u]) & 0xFEu) == 0x9Eu;
-        }
-
-        /**
-         * @brief Calls @p onEscape with the UTF-16 offset of each escape in the well-formed UTF-8 @p text.
-         * @return The length of @p text in UTF-16 code units.
-         */
-        template <typename FunctionT>
-        std::size_t forEachEscape(std::string_view text, FunctionT const& onEscape)
-        {
-            std::size_t offset = 0;
-            for (std::size_t index = 0; index < text.size(); ++index)
-            {
-                const auto byte = static_cast<unsigned char>(text[index]);
-                if ((byte & 0xC0u) == 0x80u)
-                    continue;
-                if (escapeAt(text, index))
-                    onEscape(offset);
-                // Four-byte sequences are two UTF-16 code units, a surrogate pair.
-                offset += byte >= 0xF0u ? 2u : 1u;
-            }
-            return offset;
-        }
-
         std::vector<ContentChange> tableChangesOf(std::span<ModelChange const> changes)
         {
             std::vector<ContentChange> result;
@@ -77,7 +47,7 @@ namespace TextDocument
     {
         forEachEscape(
             text,
-            [this](std::size_t offset)
+            [this](std::size_t offset, unsigned char)
             {
                 escapeOffsets_.push_back(offset);
             }
@@ -169,7 +139,7 @@ namespace TextDocument
             const auto start = shifted(change->rangeOffset);
             const auto length = forEachEscape(
                 change->text,
-                [&moved, start](std::size_t offset)
+                [&moved, start](std::size_t offset, unsigned char)
                 {
                     moved.push_back(start + offset);
                 }

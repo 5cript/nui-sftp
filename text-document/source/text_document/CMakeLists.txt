@@ -10,6 +10,7 @@ add_library(
         line_endings.cpp
         open_documents.cpp
         raw_text_lines.cpp
+        raw_text_markers.cpp
         terminator_table.cpp
         unsaved_sequence.cpp
 )
