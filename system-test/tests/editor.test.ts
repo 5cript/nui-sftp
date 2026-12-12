@@ -515,6 +515,24 @@ new Suite("Editor").define((suite) => {
         assert.equal(fixture.readBytes("legacy.ini"), `${legacyIni}!\nmore`);
     });
 
+    suite.test(OpenLocalShell, "Raw text marks endings other than the one for new lines and the escaped bytes", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+
+        // LF is the ending for new lines: the CRLF and the lone CR are marked, and the Latin-1 byte.
+        await document.waitForMarkers(["CRLF", "CR"], ["E9"]);
+        await document.chooseLineEnding("crlf");
+        await document.waitForMarkers(["LF", "CR"], ["E9"]);
+    });
+
+    suite.test(OpenLocalShell, "Raw text markers follow the lines the editor shows", async (fixture) => {
+        const document = await fixture.open("items.txt");
+
+        // Every third line ends in CRLF, LF is the ending for new lines. The markers made at the top reach no further.
+        await document.pressInText("Control+End");
+        const markers = await document.endingMarkersWithLine(mergedMatchCount);
+        assert.ok(markers > 0, `${markers} markers at the end`);
+    });
+
     suite.test(OpenLocalShell, "undoing back to the opened text in Raw text saves the file's bytes again", async (fixture) => {
         const document = await fixture.open("legacy.ini");
 

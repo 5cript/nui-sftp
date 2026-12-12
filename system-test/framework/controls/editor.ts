@@ -146,6 +146,39 @@ export class DocumentEditor {
         return null;
     }
 
+    /**
+     * Waits until the Raw text markers in the shown lines are these, in the order of the page: the labels after line
+     * ends ("CRLF", "CR", a lone CR before an empty line as "CR~") and the bytes of the escapes ("E9"). Monaco
+     * renders decorations with their class names only, so this reads those.
+     */
+    waitForMarkers(endings: string[], escapes: string[], options: WaitOptions = {}): Promise<boolean> {
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        const expected = JSON.stringify({endings, escapes});
+        return this.owner.page.waitFor<boolean>(
+            `(() => { const editor = document.querySelector(${JSON.stringify(editor)});
+                if (!editor) return null;
+                const endings = [...editor.querySelectorAll(".raw-text-ending")].map((ending) =>
+                    ending.textContent + (ending.classList.contains("raw-text-ending-ambiguous") ? "~" : ""));
+                const escapes = [...editor.querySelectorAll(".raw-text-escape-label")].map((escape) => escape.textContent);
+                return JSON.stringify({endings, escapes}) === ${JSON.stringify(expected)} ? true : null; })()`,
+            `the markers ${expected}`,
+            options,
+        );
+    }
+
+    /** Waits until the editor shows the line, by its number in the gutter, and resolves how many ending markers it shows. */
+    endingMarkersWithLine(line: number, options: WaitOptions = {}): Promise<number> {
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        return this.owner.page.waitFor<number>(
+            `(() => { const editor = document.querySelector(${JSON.stringify(editor)});
+                const numbers = [...(editor?.querySelectorAll(".line-numbers") ?? [])].map((number) => number.textContent);
+                return numbers.includes(${JSON.stringify(String(line))})
+                    ? editor.querySelectorAll(".raw-text-ending").length : null; })()`,
+            `line ${line} to be shown`,
+            options,
+        );
+    }
+
     /** Saves with Ctrl+S, which goes to the editor that has the focus. */
     pressSave(): Promise<void> {
         return this.owner.page.press("Control+S");
