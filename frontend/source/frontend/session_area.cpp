@@ -1,6 +1,7 @@
 #include <frontend/session_area.hpp>
 #include <frontend/test_injections.hpp>
 #include <frontend/session.hpp>
+#include <frontend/documents/document_store.hpp>
 #include <frontend/classes.hpp>
 #include <frontend/state_holder_with_dialog.hpp>
 #include <frontend/proto_session.hpp>
@@ -151,6 +152,7 @@ struct SessionArea::Implementation
     SnippetPresetsDialog* snippetPresetsDialog;
     Toolbar* toolbar;
     CommandStoreClient* commandStoreClient;
+    Documents::DocumentStore* documentStore;
     Nui::Observed<std::vector<std::unique_ptr<Session>>> sessions;
     /**
      * @brief The sessions that shut down and leave sessions once that is over.
@@ -207,7 +209,8 @@ struct SessionArea::Implementation
         SnippetImportDialog* snippetImportDialog,
         SnippetPresetsDialog* snippetPresetsDialog,
         Toolbar* toolbar,
-        CommandStoreClient* commandStoreClient
+        CommandStoreClient* commandStoreClient,
+        Documents::DocumentStore* documentStore
     )
         : stateHolder{stateHolder}
         , events{events}
@@ -219,6 +222,7 @@ struct SessionArea::Implementation
         , snippetPresetsDialog{snippetPresetsDialog}
         , toolbar{toolbar}
         , commandStoreClient{commandStoreClient}
+        , documentStore{documentStore}
         , sessions{}
         , dropHandlerUnregister_{}
         , tabs{}
@@ -241,7 +245,8 @@ SessionArea::SessionArea(
     SnippetImportDialog* snippetImportDialog,
     SnippetPresetsDialog* snippetPresetsDialog,
     Toolbar* toolbar,
-    CommandStoreClient* commandStoreClient
+    CommandStoreClient* commandStoreClient,
+    Documents::DocumentStore* documentStore
 )
     : impl_{std::make_unique<Implementation>(
           stateHolder,
@@ -253,7 +258,8 @@ SessionArea::SessionArea(
           snippetImportDialog,
           snippetPresetsDialog,
           toolbar,
-          commandStoreClient
+          commandStoreClient,
+          documentStore
       )}
 {
     impl_->tabs.onClose(
@@ -399,6 +405,7 @@ void SessionArea::removeSession(int tabId)
             std::erase(impl_->leaving, session);
             if (const auto remaining = indexOf(impl_->sessions.value(), session))
                 impl_->sessions.erase(impl_->sessions.begin() + *remaining);
+            impl_->documentStore->closeDocumentsOf(tabId);
             impl_->tabs.remove(tabId);
             updateHasActiveSession();
             Nui::globalEventContext.executeActiveEventsImmediately();
@@ -499,6 +506,7 @@ Session::Params SessionArea::makeSessionParams(
     params.snippetImportDialog = impl_->snippetImportDialog;
     params.snippetPresetsDialog = impl_->snippetPresetsDialog;
     params.commandStoreClient = impl_->commandStoreClient;
+    params.documentStore = impl_->documentStore;
     params.sessionOptions = std::move(engineOptions);
     params.uiOptions = std::move(uiOptions);
     params.initialName = std::move(displayName);

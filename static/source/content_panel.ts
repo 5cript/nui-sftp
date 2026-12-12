@@ -7,6 +7,7 @@ import { FileTracking, FileTrackingAttention } from './content_panels/file_track
 import { CommandHistory } from './content_panels/command_history';
 import { CommandSnippets } from './content_panels/command_snippets';
 import { NuiWidget } from './content_panels/nui_widget';
+import { DocumentTab, DocumentTitle, documentIdOfLayoutId } from './content_panels/document_tab';
 import { badgeDockRenderer } from './content_panels/badge_tab_renderer';
 import {
     BoxPanel,
@@ -43,6 +44,57 @@ export interface PanelFactories {
     commandHistoryDelete: () => any;
     commandSnippetsFactory: () => HTMLElement | undefined;
     commandSnippetsDelete: () => any;
+    documentFactory: (documentId: string) => { node: HTMLElement; title: DocumentTitle } | undefined;
+    documentDelete: (documentId: string) => any;
+    /** The user wants to close the tab of a document, C++ closes it with closeDocumentTab when it may go. */
+    documentCloseRequest: (documentId: string) => any;
+}
+
+/**
+ * What a layout is taken for. A layout the user saves has no documents, they belong to this run of the application.
+ * The snapshot of a reconnect keeps them in their place.
+ */
+export type LayoutPurpose = 'saved' | 'snapshot';
+
+/** A tab area or split area of a layout whose widgets are layout ids. */
+type DehydratedArea = any;
+
+/**
+ * The area without the widgets @p keep refuses, without the tab areas that become empty and with the split areas
+ * that keep a single child replaced by it. Undefined when nothing is left.
+ */
+function pruneArea(area: DehydratedArea, keep: (layoutId: string) => boolean): DehydratedArea | undefined {
+    if (!area)
+        return undefined;
+    if (area.type === 'tab-area') {
+        const widgets: string[] = area.widgets ?? [];
+        const current = widgets[area.currentIndex ?? 0];
+        const kept = widgets.filter(keep);
+        if (kept.length === 0)
+            return undefined;
+        const currentIndex = current !== undefined && keep(current) ? kept.indexOf(current) : 0;
+        return { ...area, widgets: kept, currentIndex };
+    }
+    if (area.type === 'split-area') {
+        const children: DehydratedArea[] = area.children ?? [];
+        const sizes: number[] = area.sizes ?? [];
+        const keptChildren: DehydratedArea[] = [];
+        const keptSizes: number[] = [];
+        children.forEach((child, index) => {
+            const pruned = pruneArea(child, keep);
+            if (pruned === undefined)
+                return;
+            keptChildren.push(pruned);
+            keptSizes.push(sizes[index] ?? 1);
+        });
+        if (keptChildren.length === 0)
+            return undefined;
+        if (keptChildren.length === 1)
+            return keptChildren[0];
+        const total = keptSizes.reduce((sum, size) => sum + size, 0);
+        return { ...area, children: keptChildren, sizes: keptSizes.map(size => size / total) };
+    }
+    return area;
 }
 
 /**
@@ -68,6 +120,8 @@ export class ContentPanel {
     private resizeObserver: ResizeObserver | undefined;
     /** The last attention of the File Tracking tab, for File Tracking widgets created later. */
     private fileTrackingAttention: FileTrackingAttention | undefined;
+    /** The document tab used last, new documents open next to it. */
+    private lastUsedDocument: DocumentTab | undefined;
 
     constructor(
         id: string,
@@ -118,6 +172,9 @@ export class ContentPanel {
      * drop the widget rather than placing a blank tab.
      */
     fabricateComponentFromId(id: string): Widget | undefined {
+        const documentId = documentIdOfLayoutId(id);
+        if (documentId !== undefined)
+            return this.makeDocumentTab(documentId);
         if (id.startsWith('local-shell:')) {
             const shellName = id.slice('local-shell:'.length);
             const node = this.factories.localShellFactory(shellName);
@@ -192,6 +249,55 @@ export class ContentPanel {
         return false;
     }
 
+    /**
+     * Opens the tab of a document: next to the document tab used last, or for the first document in an area of its
+     * own right of the file explorer's area. Returns false when its view cannot be made.
+     */
+    addDocumentTab(documentId: string): boolean {
+        const tab = this.makeDocumentTab(documentId);
+        if (!tab)
+            return false;
+        const lastUsed = this.lastUsedDocument;
+        if (lastUsed !== undefined && !lastUsed.isDisposed && lastUsed.parent !== null) {
+            this.dock.addWidget(tab, { mode: 'tab-after', ref: lastUsed });
+        } else {
+            const explorer = this.findWidget(widget => widget instanceof FileExplorer);
+            if (explorer)
+                this.dock.addWidget(tab, { mode: 'split-right', ref: explorer });
+            else
+                this.dock.addWidget(tab);
+        }
+        this.dock.activateWidget(tab);
+        this.lastUsedDocument = tab;
+        return true;
+    }
+
+    /** Closes the tab of a document without asking. Returns false when the panel shows no such document. */
+    closeDocumentTab(documentId: string): boolean {
+        const tab = this.findDocumentTab(documentId);
+        if (!tab)
+            return false;
+        tab.closeNow();
+        return true;
+    }
+
+    /** Brings the tab of a document to the front. Returns false when the panel shows no such document. */
+    activateDocumentTab(documentId: string): boolean {
+        const tab = this.findDocumentTab(documentId);
+        if (!tab)
+            return false;
+        this.dock.activateWidget(tab);
+        return true;
+    }
+
+    setDocumentTitle(documentId: string, title: DocumentTitle): boolean {
+        const tab = this.findDocumentTab(documentId);
+        if (!tab)
+            return false;
+        tab.setDocumentTitle(title);
+        return true;
+    }
+
     /** Re-applies the translated titles to every tab that has no title of its own. */
     relabel() {
         for (const widget of this.dock.widgets()) {
@@ -226,15 +332,19 @@ export class ContentPanel {
     /**
      * Returns the current Lumino layout as a serialisable JSON object where
      * widget references are replaced by their layoutId string (so a saved
-     * layout can later be rehydrated through fabricateComponentFromId).
+     * layout can later be rehydrated through fabricateComponentFromId). A layout the user saves leaves the
+     * documents out.
      */
-    saveLayout(): any {
-        return JSON.parse(JSON.stringify(this.dock.saveLayout(), (key, value) => {
+    saveLayout(purpose: LayoutPurpose): any {
+        const layout = JSON.parse(JSON.stringify(this.dock.saveLayout(), (key, value) => {
             if (key === 'widgets') {
                 return value.map((e: any) => e.layoutId);
             }
             return value;
         }));
+        if (purpose === 'snapshot')
+            return layout;
+        return { ...layout, main: pruneArea(layout.main, layoutId => documentIdOfLayoutId(layoutId) === undefined) ?? null };
     }
 
     /**
@@ -389,6 +499,36 @@ export class ContentPanel {
             dockLayout.restoreLayout(area as DockPanel.ILayoutConfig);
         }
         return dock;
+    }
+
+    private makeDocumentTab(documentId: string): DocumentTab | undefined {
+        const view = this.factories.documentFactory(documentId);
+        if (!view) {
+            console.warn(`Dropping the tab of document ${documentId}, it has no view`);
+            return undefined;
+        }
+        const tab = new DocumentTab(
+            documentId,
+            () => view.node,
+            this.factories.documentDelete,
+            this.factories.documentCloseRequest,
+            used => { this.lastUsedDocument = used; }
+        );
+        tab.setDocumentTitle(view.title);
+        return tab;
+    }
+
+    private findDocumentTab(documentId: string): DocumentTab | undefined {
+        return this.findWidget(widget => widget instanceof DocumentTab && widget.documentId === documentId) as
+            DocumentTab | undefined;
+    }
+
+    private findWidget(predicate: (widget: Widget) => boolean): Widget | undefined {
+        for (const widget of this.dock.widgets()) {
+            if (predicate(widget))
+                return widget;
+        }
+        return undefined;
     }
 
     private makeFileTracking(): FileTracking {

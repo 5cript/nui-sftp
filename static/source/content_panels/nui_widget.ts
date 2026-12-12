@@ -7,7 +7,6 @@ import { PanelTitleKey, panelTitles } from './panel_titles';
 class NuiWidget extends Widget {
     deleter: () => any | undefined;
     layoutId: string;
-    grabbed: boolean | undefined = undefined;
     /// Which translated title the tab shows; undefined once the tab got a title of its own.
     titleKey: PanelTitleKey | undefined;
 

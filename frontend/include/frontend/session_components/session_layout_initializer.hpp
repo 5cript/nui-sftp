@@ -32,6 +32,17 @@ class FileTrackingPanel;
 class SessionOptions;
 class CommandHistoryPanel;
 class CommandSnippetsPanel;
+class DocumentTabs;
+
+/**
+ * @brief What a layout is taken for. A layout the user saves has no documents, they belong to this run of the
+ *        application. The snapshot of a reconnect keeps them in their place.
+ */
+enum class LayoutPurpose
+{
+    Saved,
+    Snapshot
+};
 
 /**
  * @brief Orchestrates Session's Lumino layout: the "+" tab-add context menu,
@@ -76,6 +87,7 @@ class SessionLayoutInitializer
         SessionOptions* sessionOptions = nullptr;
         CommandHistoryPanel* commandHistoryPanel = nullptr;
         CommandSnippetsPanel* commandSnippetsPanel = nullptr;
+        DocumentTabs* documentTabs = nullptr;
 
         /**
          * @brief Local-shell adoptions queued for consumption by
@@ -121,7 +133,7 @@ class SessionLayoutInitializer
     void initialize();
 
     /** @brief Serialize the current Lumino layout plus file-grid flavor extras. */
-    std::optional<nlohmann::json> getLayout() const;
+    std::optional<nlohmann::json> getLayout(LayoutPurpose purpose) const;
 
     /**
      * @brief Prepare to spawn a local-shell panel for the named saved shell.

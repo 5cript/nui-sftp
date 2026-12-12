@@ -144,7 +144,7 @@ SessionSnapshot SessionSnapshotManager::capture(bool withEjection)
     // layout persistence, so the reconnect restore is byte-compatible.
     if (impl_->layoutInitializer)
     {
-        if (auto layout = impl_->layoutInitializer->getLayout(); layout)
+        if (auto layout = impl_->layoutInitializer->getLayout(LayoutPurpose::Snapshot); layout)
         {
             Log::info("capture: Lumino layout captured ({} chars): {}.", layout->dump().size(), layout->dump());
             out.luminoLayout = std::move(*layout);

@@ -19,6 +19,7 @@
 #include <frontend/session_components/connection_loss_overlay.hpp>
 #include <frontend/session_components/session_layout_initializer.hpp>
 #include <frontend/session_components/session_snapshot_manager.hpp>
+#include <frontend/session_components/document_tabs.hpp>
 #include <frontend/file_explorer/remote_side_model.hpp>
 #include <frontend/notifications.hpp>
 #include <persistence/state/session_options.hpp>
@@ -123,6 +124,7 @@ struct Session::Implementation
     Nui::Observed<bool> isInLostConnectionState{false};
 
     // Widgets
+    DocumentTabs documentTabs;
     FileExplorerPanel fileExplorerPanel;
     OperationQueue operationQueue;
     Nui::Observed<std::unique_ptr<FrontendSessionManager>> frontendSessionManager;
@@ -185,6 +187,12 @@ struct Session::Implementation
         , uiOptions{params.uiOptions}
         , engineOptions{std::move(params.sessionOptions)}
         , layoutName{std::move(params.layoutName)}
+        , documentTabs{DocumentTabs::Params{
+              .store = params.documentStore,
+              .confirmDialog = params.confirmDialog,
+              .sessionLayoutId = this->sessionLayoutId,
+              .owner = params.tabId,
+          }}
         , fileExplorerPanel{FileExplorerPanel::Params{
             .stateHolder = params.stateHolder,
             .events = params.events,
@@ -249,6 +257,7 @@ struct Session::Implementation
         );
 
         fileExplorerPanel.dropLayoutMetadata(sessionLayoutId);
+        fileExplorerPanel.localSideModel().setDocumentTabs(&documentTabs);
 
         fileTrackingPanel.setRevealOnServer(
             [this](Paths::RemotePath const& path)
@@ -517,6 +526,7 @@ Session::Session(Params params)
         .sessionOptions = &impl_->sessionOptions,
         .commandHistoryPanel = &impl_->commandHistoryPanel,
         .commandSnippetsPanel = &impl_->commandSnippetsPanel,
+        .documentTabs = &impl_->documentTabs,
         .pendingLocalShellAdoptions = impl_->snapshotManager->pendingLocalShellAdoptionsPtr(),
         .takeResumeLayout = [this]() -> std::optional<nlohmann::json> {
             return impl_->snapshotManager->takeResumeLayout();
@@ -614,6 +624,7 @@ Session::Session(Params params, std::unique_ptr<ProtoSession> proto)
         .sessionOptions = &impl_->sessionOptions,
         .commandHistoryPanel = &impl_->commandHistoryPanel,
         .commandSnippetsPanel = &impl_->commandSnippetsPanel,
+        .documentTabs = &impl_->documentTabs,
         .pendingLocalShellAdoptions = impl_->snapshotManager->pendingLocalShellAdoptionsPtr(),
         .takeResumeLayout = [this]() -> std::optional<nlohmann::json> {
             return impl_->snapshotManager->takeResumeLayout();
@@ -661,7 +672,7 @@ std::optional<nlohmann::json> Session::getLayout() const
 {
     if (!impl_->layoutInitializer)
         return std::nullopt;
-    return impl_->layoutInitializer->getLayout();
+    return impl_->layoutInitializer->getLayout(LayoutPurpose::Saved);
 }
 
 void Session::setupFileGrid()
