@@ -179,6 +179,21 @@ export class DocumentEditor {
         );
     }
 
+    /** Waits until the banner about a lone CR before an empty line is shown, or gone. */
+    waitForLoneCrBanner(shown: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId("document-lone-cr").waitForCount(shown ? 1 : 0, options);
+    }
+
+    /** The text of the banner about a lone CR before an empty line. */
+    async loneCrBannerText(): Promise<string> {
+        return (await this.element.byTestId("document-lone-cr").texts())[0] ?? "";
+    }
+
+    /** Clicks Go to line in the banner about a lone CR before an empty line. */
+    goToLoneCr(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId("document-lone-cr-go-to-line").click(options);
+    }
+
     /** Saves with Ctrl+S, which goes to the editor that has the focus. */
     pressSave(): Promise<void> {
         return this.owner.page.press("Control+S");

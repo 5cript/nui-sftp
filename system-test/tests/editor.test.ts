@@ -541,6 +541,26 @@ new Suite("Editor").define((suite) => {
         await document.barItem("escaped").waitForAttribute("hidden", true);
     });
 
+    suite.test(OpenLocalShell, "a lone CR before an empty line shows a banner whose Go to line goes there", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+        await document.typeAtEnd("\nz");
+
+        // Line 4 loses its text "end" and keeps its LF, after line 3's lone CR.
+        await document.pressInText("Control+Home");
+        for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "End", "Backspace", "Backspace", "Backspace"])
+            await document.press(key);
+        await document.waitForLoneCrBanner(true);
+        assert.match(await document.loneCrBannerText(), /Line 3 ends with a lone CR and line 4 is empty/);
+        await document.waitForMarkers(["CRLF", "CR~"], ["E9"]);
+
+        await document.pressInText("Control+Home");
+        await document.goToLoneCr();
+        await document.waitForBarText("cursor", "Ln 3, Col 12");
+        await document.press("ArrowDown");
+        await document.type("x");
+        await document.waitForLoneCrBanner(false);
+    });
+
     suite.test(OpenLocalShell, "Raw text markers follow the lines the editor shows", async (fixture) => {
         const document = await fixture.open("items.txt");
 
