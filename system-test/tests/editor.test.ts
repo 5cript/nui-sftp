@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {defaultLayout, documentEditors, Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
-import type {Application, DocumentEditor, FileGrid, Home} from "../framework/index.ts";
+import {confirmDialog, defaultLayout, documentEditors, Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
+import type {Application, ConfirmDialog, DocumentEditor, FileGrid, Home} from "../framework/index.ts";
 
 const sessionName = "workstation";
 const script = "#!/bin/sh\necho hello\n";
@@ -11,12 +11,9 @@ const unusualTerminators = "a b c\n";
 /** One byte more than the editor opens. */
 const tooLargeSize = 10 * 1024 * 1024 + 1;
 const tooLargeHeader = "Too Large for the Editor";
-const dialogNoButton = 'dialog[open] [id$="_no"]';
-/** The close confirm's Save, Discard and Cancel are the dialog's Yes, No and Cancel. */
-const dialogSaveButton = 'dialog[open] [id$="_yes"]';
-const dialogDiscardButton = dialogNoButton;
-const dialogCancelButton = 'dialog[open] [id$="_cancel"]';
-const openDialog = "dialog[open]";
+/** The close confirm's Save and Discard are the dialog's Yes and No. */
+const saveAnswer = "yes";
+const discardAnswer = "no";
 
 /** An application with a local shell open, the local side of its file explorer lists the home with the test files. */
 class OpenLocalShell extends Fixture {
@@ -63,16 +60,21 @@ class OpenLocalShell extends Fixture {
         return document;
     }
 
-    /** Clicks the × of the document's tab and waits for the confirm, resolving its header. */
-    async requestCloseAndConfirm(document: DocumentEditor): Promise<string> {
-        await document.requestClose();
-        await this.application.page.element(openDialog).waitForCount(1);
-        return (await this.application.page.element(openDialog).texts())[0];
+    get dialog(): ConfirmDialog {
+        return confirmDialog(this.application);
     }
 
-    async answer(button: string): Promise<void> {
-        await this.application.page.element(button).click();
-        await this.application.page.element(openDialog).waitForCount(0);
+    /** Clicks the × of the document's tab and waits for the confirm, resolving its text. */
+    async requestCloseAndConfirm(document: DocumentEditor): Promise<string> {
+        await document.requestClose();
+        await this.dialog.waitUntilOpen();
+        return this.dialog.text();
+    }
+
+    /** Saves into a conflict and waits for the banner. */
+    async saveIntoConflict(document: DocumentEditor): Promise<void> {
+        await document.pressSave();
+        await document.waitForSaveConflict();
     }
 
     /** Opens a file, types into it and changes the file on disk, so the next save meets a conflict. */
@@ -132,12 +134,12 @@ new Suite("Editor").define((suite) => {
         await document.waitForDirty(true);
 
         assert.match(await fixture.requestCloseAndConfirm(document), /Save Changes to 'deploy\.sh'\?/);
-        await fixture.answer(dialogCancelButton);
+        await fixture.dialog.press("cancel");
         assert.equal(await document.isOpen(), true);
         assert.equal(await document.isDirty(), true);
 
         await fixture.requestCloseAndConfirm(document);
-        await fixture.answer(dialogDiscardButton);
+        await fixture.dialog.press(discardAnswer);
         await document.element.waitForCount(0);
         assert.equal(fixture.read("deploy.sh"), script);
     });
@@ -148,7 +150,7 @@ new Suite("Editor").define((suite) => {
         await document.waitForDirty(true);
 
         await fixture.requestCloseAndConfirm(document);
-        await fixture.answer(dialogSaveButton);
+        await fixture.dialog.press(saveAnswer);
         await document.element.waitForCount(0);
         assert.equal(fixture.read("deploy.sh"), `${script}# typed`);
     });
@@ -157,7 +159,7 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.conflicting("deploy.sh", "# typed", "changed on disk\n");
 
         await fixture.requestCloseAndConfirm(document);
-        await fixture.answer(dialogSaveButton);
+        await fixture.dialog.press(saveAnswer);
         await document.waitForSaveConflict();
         assert.equal(await document.isOpen(), true);
         assert.equal(await document.isDirty(), true);
@@ -167,8 +169,7 @@ new Suite("Editor").define((suite) => {
     suite.test(OpenLocalShell, "a file changed on disk shows the conflict on save, Overwrite writes the editor's text", async (fixture) => {
         const document = await fixture.conflicting("deploy.sh", "# typed", "changed on disk\n");
 
-        await document.pressSave();
-        await document.waitForSaveConflict();
+        await fixture.saveIntoConflict(document);
         assert.equal(fixture.read("deploy.sh"), "changed on disk\n");
 
         await document.overwrite();
@@ -177,10 +178,19 @@ new Suite("Editor").define((suite) => {
         assert.equal(fixture.read("deploy.sh"), `${script}# typed`);
     });
 
+    suite.test(OpenLocalShell, "the conflict banner outlasts an undo back to the saved text", async (fixture) => {
+        // One word: Monaco makes one undo step of it.
+        const document = await fixture.conflicting("deploy.sh", "typed", "changed on disk\n");
+        await fixture.saveIntoConflict(document);
+
+        await fixture.application.page.press("Control+Z");
+        await document.waitForDirty(false);
+        assert.equal(await document.hasSaveConflict(), true);
+    });
+
     suite.test(OpenLocalShell, "Reload after a save conflict replaces the text with the file's", async (fixture) => {
         const document = await fixture.conflicting("deploy.sh", "# typed", "changed on disk\n");
-        await document.pressSave();
-        await document.waitForSaveConflict();
+        await fixture.saveIntoConflict(document);
 
         await document.reload();
         await document.waitForDirty(false);
@@ -191,6 +201,65 @@ new Suite("Editor").define((suite) => {
         await document.pressSave();
         await document.waitForDirty(false);
         assert.equal(fixture.read("deploy.sh"), "changed on disk\n# after the reload");
+    });
+
+    suite.test(OpenLocalShell, "Reload takes the file's line ending and byte order mark", async (fixture) => {
+        const onDisk = "\uFEFFa\r\nb\r\n";
+        const document = await fixture.conflicting("deploy.sh", "# typed", onDisk);
+        await fixture.saveIntoConflict(document);
+        await document.reload();
+        await document.waitForDirty(false);
+
+        // The lines it read keep CRLF in what is saved, so the model took the file's ending.
+        await document.typeAtEnd("c");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.read("deploy.sh"), `${onDisk}c`);
+    });
+
+    suite.test(OpenLocalShell, "a reload the editor refuses keeps the conflict for the next save", async (fixture) => {
+        // Mixed line endings open as Raw text, which a Text document cannot take.
+        const onDisk = "a\r\nb\n";
+        const document = await fixture.conflicting("deploy.sh", "# typed", onDisk);
+        await fixture.saveIntoConflict(document);
+
+        await document.reload();
+        await fixture.dialog.waitUntilOpen();
+        assert.match(await fixture.dialog.text(), /Could Not Reload 'deploy\.sh'/);
+        assert.match(await fixture.dialog.text(), /no longer plain text/);
+        await fixture.dialog.press("ok");
+        assert.equal(await document.hasSaveConflict(), true);
+
+        await document.typeAtEnd(" more");
+        await document.pressSaveAndWait();
+        assert.equal(await document.hasSaveConflict(), true);
+        assert.equal(await document.isDirty(), true);
+        assert.equal(fixture.read("deploy.sh"), onDisk);
+    });
+
+    suite.test(OpenLocalShell, "a reload of a file grown too large tells why and keeps the text", async (fixture) => {
+        const document = await fixture.conflicting("deploy.sh", "# typed", "changed on disk\n");
+        await fixture.saveIntoConflict(document);
+        fs.truncateSync(fixture.pathOf("deploy.sh"), tooLargeSize);
+
+        await document.reload();
+        await fixture.dialog.waitUntilOpen();
+        assert.match(await fixture.dialog.text(), new RegExp(`now ${tooLargeSize} bytes`));
+        await fixture.dialog.press("ok");
+        assert.equal(await document.hasSaveConflict(), true);
+        assert.equal(await document.isDirty(), true);
+    });
+
+    suite.test(OpenLocalShell, "Escape in the close confirm keeps the tab and its text", async (fixture) => {
+        const document = await fixture.open("deploy.sh");
+        await document.typeAtEnd("# typed");
+        await document.waitForDirty(true);
+
+        await fixture.requestCloseAndConfirm(document);
+        await fixture.application.page.press("Escape");
+        await fixture.dialog.waitUntilClosed();
+        assert.equal(await document.isOpen(), true);
+        assert.equal(await document.isDirty(), true);
     });
 
     suite.test(OpenLocalShell, "a saved layout leaves the open documents out", async (fixture) => {
@@ -212,10 +281,10 @@ new Suite("Editor").define((suite) => {
 
     suite.test(OpenLocalShell, "a file over the size limit offers to open it externally instead", async (fixture) => {
         const document = await fixture.fileGrid.openInEditor(fixture.home.directory, "big.txt");
-        await fixture.application.page.element("dialog[open]").waitForCount(1);
-        assert.match((await fixture.application.page.element("dialog[open]").texts())[0], new RegExp(tooLargeHeader));
+        await fixture.dialog.waitUntilOpen();
+        assert.match(await fixture.dialog.text(), new RegExp(tooLargeHeader));
 
-        await fixture.application.page.element(dialogNoButton).click();
+        await fixture.dialog.press("no");
         assert.equal(await document.isOpen(), false);
     });
 
@@ -238,6 +307,6 @@ new Suite("Editor").define((suite) => {
         await document.pressSave();
         await document.waitForDirty(false);
         assert.equal(fixture.read("separators.txt"), `${unusualTerminators}d`);
-        assert.equal(await fixture.application.page.element("dialog[open]").count(), 0);
+        assert.equal(await fixture.dialog.element.count(), 0);
     });
 });

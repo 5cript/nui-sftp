@@ -11,6 +11,7 @@ const overwriteId = "document-overwrite";
 const reloadId = "document-reload";
 const pathAttribute = "path";
 const dirtyAttribute = "data-test-dirty";
+const answeredSavesAttribute = "data-test-answered-saves";
 /** Lumino puts the path of a document tab into its title attribute and the dirty mark into data-dirty. */
 const tabSelector = ".lm-TabBar-tab";
 const tabDirtyAttribute = "data-dirty";
@@ -101,6 +102,16 @@ export class DocumentEditor {
     /** Saves with Ctrl+S, which goes to the editor that has the focus. */
     pressSave(): Promise<void> {
         return this.owner.page.press("Control+S");
+    }
+
+    /**
+     * Saves with Ctrl+S and waits for the save's answer, for a save whose outcome looks like the state before it (a
+     * conflict that stays).
+     */
+    async pressSaveAndWait(options: WaitOptions = {}): Promise<void> {
+        const answered = Number(await this.element.attribute(answeredSavesAttribute, options));
+        await this.pressSave();
+        await this.element.waitForAttribute(answeredSavesAttribute, String(answered + 1), options);
     }
 
     /** Waits until a save conflict's banner took the header's place. */

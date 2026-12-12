@@ -16,6 +16,8 @@ export {
     Terminal,
     TransferLimit,
 } from "./controls/session_components.ts";
+export {ConfirmDialog, confirmDialog} from "./controls/confirm_dialog.ts";
+export type {ConfirmButton} from "./controls/confirm_dialog.ts";
 export {DocumentEditor, documentEditor, documentEditors} from "./controls/editor.ts";
 export {defaultConnectTimeoutMilliseconds, defaultEndTimeoutMilliseconds, Session, Sessions} from "./controls/sessions.ts";
 export type {SessionState} from "./controls/sessions.ts";
