@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace Documents
@@ -77,7 +78,10 @@ namespace Documents
          *        stays in Raw text when its file reloads as Text.
          */
         TextDocument::Detection detection{};
-        /** @brief The mode the document is shown in, the one its model is for. */
+        /**
+         * @brief The mode the document is shown in: its model's, Text or Raw text, or Hex, which shows the bytes of
+         *        that model or of the file when there is none.
+         */
         Nui::Observed<TextDocument::DocumentMode> mode{TextDocument::DocumentMode::Text};
         /** @brief Saves start the file with a UTF-8 byte order mark, which the text leaves out. */
         Nui::Observed<bool> byteOrderMark{false};
@@ -122,10 +126,21 @@ namespace Documents
          *        show them. Monaco's own change events can come before that.
          */
         Nui::Observed<std::uint64_t> rawTextChanges{0u};
+        /** @brief The bytes Hex shows of a document with a model: its text's when Hex was chosen or reloaded. */
+        std::string hexBytes{};
+        /** @brief Counts the changes of the bytes Hex shows, for views that show them. */
+        Nui::Observed<std::uint64_t> hexBytesChanges{0u};
+        /** @brief The offset of the byte under the cursor of Hex, kept while the document is open. */
+        Nui::Observed<std::size_t> hexCursor{0u};
     };
 
     /**
-     * @brief The Monaco model of the document's text, in Text or in Raw text, nothing in Hex.
+     * @brief The bytes Hex shows of @p document, its file's when it has no model.
+     */
+    std::string_view hexBytesOf(Document const& document);
+
+    /**
+     * @brief The Monaco model of the document's text, in Text or in Raw text, nothing for a document without one.
      */
     MonacoModel* monacoModelOf(Document& document);
     MonacoModel const* monacoModelOf(Document const& document);
@@ -197,18 +212,26 @@ namespace Documents
 
         /**
          * @brief Whether the document can be shown in @p mode now, another than its own: Text in Raw text while that
-         *        holds no escapes and its new lines do not end in a lone CR, Raw text in Text. Neither while a save or
-         *        a reload is under way.
+         *        holds no escapes and its new lines do not end in a lone CR, Raw text in Text, Hex unless the line
+         *        endings are lost. From Hex the mode of the model, another one as from that mode; a document without a
+         *        model only in Raw text. None while a save or a reload is under way.
          */
         bool canSwitchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode) const;
 
         /**
-         * @brief Shows the document in @p mode, with a new model and no undo history, where canSwitchMode allows it.
-         *        Raw text takes the bytes the text stands for. Text gives every line the ending of new lines; it is
-         *        also the way out of lost line endings. The document is unsaved
-         *        when its bytes then differ from the saved ones. Editors showing the old model show none after it.
+         * @brief Shows the document in @p mode, where canSwitchMode allows it. Hex keeps the model as it is, and so
+         *        does going back from it. Between Text and Raw text the document gets a new model without undo history:
+         *        Raw text takes the bytes the text stands for, a document without a model those of the file. Text
+         *        gives every line the ending of new lines; it is also the way out of lost line endings. The document
+         *        is unsaved when its bytes then differ from the saved ones. Editors showing the old model show none
+         *        after it.
          */
         void switchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode);
+
+        /**
+         * @brief Puts the cursor of Hex on the byte at @p offset, at most on the last one.
+         */
+        void setHexCursor(Ids::DocumentId const& id, std::size_t offset);
 
         /**
          * @brief Makes saves start the file with a byte order mark, or not. Refused for read-only documents.
