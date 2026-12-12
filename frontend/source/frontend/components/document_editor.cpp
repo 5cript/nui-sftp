@@ -2,6 +2,7 @@
 #include <frontend/components/document_editor.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
+#include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
 #include <utility/language.hpp>
 #include <utility/lifetime_token.hpp>
@@ -33,15 +34,8 @@ namespace Components
     {
         namespace Snc = ScriptNuiComponents;
 
-        Nui::val codeEditorUtility()
-        {
-            return Nui::val::global("codeEditor");
-        }
-
-        bool isSet(Nui::val const& value)
-        {
-            return !value.isUndefined() && !value.isNull();
-        }
+        using MonacoGlue::codeEditorUtility;
+        using MonacoGlue::isSet;
 
         std::string readOnlyTooltip(SharedData::DocumentReadOnlyReason reason)
         {
@@ -97,6 +91,9 @@ namespace Components
             return fmt::format("{:%H:%M}", local);
         }
 
+        /**
+         * @brief What the header shows a moment after a save: "Saved" with the time of day.
+         */
         std::string savedText(Documents::Document const& document)
         {
             const auto clockTime = clockTimeOf(document.savedAt);

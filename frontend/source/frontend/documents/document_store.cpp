@@ -386,16 +386,16 @@ namespace Documents
 
     void DocumentStore::showSaved(Document& document)
     {
-        const auto savedAt = std::chrono::system_clock::now();
-        document.savedAt = savedAt;
+        const auto shownSave = ++document.savesShown;
+        document.savedAt = std::chrono::system_clock::now();
         document.justSaved = true;
         Nui::val::global("setTimeout")(
             Nui::bind(lifetime_.guarded(
-                [this, id = document.id, savedAt]()
+                [this, id = document.id, shownSave]()
                 {
                     // A later save shows itself for its own moment.
                     auto* const shown = mutableDocument(id);
-                    if (shown == nullptr || shown->savedAt != savedAt)
+                    if (shown == nullptr || shown->savesShown != shownSave)
                         return;
                     shown->justSaved = false;
                     Nui::globalEventContext.executeActiveEventsImmediately();

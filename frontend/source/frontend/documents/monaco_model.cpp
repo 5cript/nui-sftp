@@ -1,4 +1,5 @@
 #include <frontend/documents/monaco_model.hpp>
+#include <frontend/monaco_glue.hpp>
 
 #include <nui/frontend/utility/functions.hpp>
 
@@ -8,10 +9,7 @@ namespace Documents
 {
     namespace
     {
-        Nui::val codeEditorUtility()
-        {
-            return Nui::val::global("codeEditor");
-        }
+        using MonacoGlue::codeEditorUtility;
 
         std::string endOfLineOf(TextDocument::LineEnding lineEnding)
         {
