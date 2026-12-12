@@ -59,9 +59,17 @@ export type LayoutPurpose = 'saved' | 'snapshot';
 /** A tab area or split area of a layout whose widgets are layout ids. */
 type DehydratedArea = any;
 
+/** Sizes as shares of their sum, equal shares when they sum to nothing. */
+function shares(sizes: number[]): number[] {
+    const total = sizes.reduce((sum, size) => sum + size, 0);
+    return sizes.map(size => total > 0 ? size / total : 1 / sizes.length);
+}
+
 /**
  * The area without the widgets @p keep refuses, without the tab areas that become empty and with the split areas
- * that keep a single child replaced by it. Undefined when nothing is left.
+ * that keep a single child replaced by it. A split left inside a split of the same orientation gives its children to
+ * the outer one, as Lumino would when it restores the layout, with sizes in proportion. Undefined when nothing is
+ * left.
  */
 function pruneArea(area: DehydratedArea, keep: (layoutId: string) => boolean): DehydratedArea | undefined {
     if (!area)
@@ -84,15 +92,23 @@ function pruneArea(area: DehydratedArea, keep: (layoutId: string) => boolean): D
             const pruned = pruneArea(child, keep);
             if (pruned === undefined)
                 return;
+            const size = sizes[index] ?? 1;
+            if (pruned.type === 'split-area' && pruned.orientation === area.orientation) {
+                const inner = shares(pruned.sizes ?? pruned.children.map(() => 1));
+                pruned.children.forEach((grandchild: DehydratedArea, innerIndex: number) => {
+                    keptChildren.push(grandchild);
+                    keptSizes.push(size * inner[innerIndex]);
+                });
+                return;
+            }
             keptChildren.push(pruned);
-            keptSizes.push(sizes[index] ?? 1);
+            keptSizes.push(size);
         });
         if (keptChildren.length === 0)
             return undefined;
         if (keptChildren.length === 1)
             return keptChildren[0];
-        const total = keptSizes.reduce((sum, size) => sum + size, 0);
-        return { ...area, children: keptChildren, sizes: keptSizes.map(size => size / total) };
+        return { ...area, children: keptChildren, sizes: shares(keptSizes) };
     }
     return area;
 }
