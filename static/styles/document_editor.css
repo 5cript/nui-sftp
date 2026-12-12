@@ -177,6 +177,10 @@
         height: 13px;
         fill: currentColor;
     }
+
+    &[hidden] {
+        display: none;
+    }
 }
 
 .document-editor-menu {
@@ -285,7 +289,19 @@
     }
 }
 
+.document-editor-bar-warning {
+    color: var(--document-editor-warning-color);
+}
+
+.document-editor-bar-danger {
+    color: var(--document-editor-danger-color);
+}
+
 @container document-editor (width < 560px) {
+    .document-editor-bar-item-mid {
+        display: none;
+    }
+
     .document-editor-origin-label,
     .document-editor-save-state-text,
     .document-editor-read-only-text {

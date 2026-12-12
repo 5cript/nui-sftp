@@ -18,10 +18,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -57,8 +58,10 @@ namespace Components
         {
             /** @brief The text the item shows for a value. */
             std::function<std::string(ValueT const&)> name;
-            /** @brief The item's tooltip, also the menu's label. */
+            /** @brief The item's tooltip. */
             std::string tooltip;
+            /** @brief The title and label of the item's menu. */
+            std::string menuTitle;
             /** @brief The item's test id, also the start of its popover's id. */
             std::string testId;
             std::string itemClass;
@@ -197,6 +200,8 @@ namespace Components
         std::shared_ptr<Nui::Observed<std::string>> shownMode{std::make_shared<Nui::Observed<std::string>>("text")};
         /** @brief The line ending's menu, none for read-only documents. */
         std::unique_ptr<Snc::Popover> lineEndingMenu{};
+        /** @brief The menu of the ending of new lines in Raw text, none for read-only documents. */
+        std::unique_ptr<Snc::Popover> newLineEndingMenu{};
         /** @brief The encoding's menu, none for read-only documents. */
         std::unique_ptr<Snc::Popover> encodingMenu{};
         /** @brief The language's menu, also for read-only documents. */
@@ -344,7 +349,22 @@ namespace Components
             return {
                 .name = &shownLineEndingName,
                 .tooltip = language->get("documentEditor", "lineEnding"),
+                .menuTitle = language->get("documentEditor", "lineEnding"),
                 .testId = "document-line-ending",
+                .itemClass = "document-editor-bar-item",
+            };
+        }
+
+        /**
+         * @brief The Raw text item for the ending of new lines; it shows the counts of the endings in the file.
+         */
+        static BarItem<TextDocument::LineEnding> newLineEndingItem()
+        {
+            return {
+                .name = &shownLineEndingName,
+                .tooltip = language->get("documentEditor", "lineEndingsInFile"),
+                .menuTitle = language->get("documentEditor", "newLineEnding"),
+                .testId = "document-new-line-ending",
                 .itemClass = "document-editor-bar-item",
             };
         }
@@ -354,6 +374,7 @@ namespace Components
             return {
                 .name = &encodingName,
                 .tooltip = language->get("documentEditor", "encoding"),
+                .menuTitle = language->get("documentEditor", "encoding"),
                 .testId = "document-encoding",
                 .itemClass = "document-editor-bar-item document-editor-bar-item-low",
             };
@@ -367,6 +388,7 @@ namespace Components
             return {
                 .name = &shownLanguageName,
                 .tooltip = language->get("documentEditor", "language"),
+                .menuTitle = language->get("documentEditor", "language"),
                 .testId = "document-language",
                 .itemClass = "document-editor-bar-item document-editor-bar-item-low",
             };
@@ -376,12 +398,12 @@ namespace Components
          * @brief Makes @p popover a menu of @p choices for @p item. A choice calls @p choose, closes the menu and
          *        gives the focus back to the text.
          */
-        template <typename ValueT>
+        template <typename ValueT, std::size_t ChoiceCount>
         void makeMenu(
             std::unique_ptr<Snc::Popover>& popover,
             BarItem<ValueT> const& item,
             Nui::Observed<ValueT> const& shown,
-            std::array<MenuChoice<ValueT>, 2> const& choices,
+            std::array<MenuChoice<ValueT>, ChoiceCount> const& choices,
             std::function<void(ValueT)> choose
         )
         {
@@ -394,11 +416,9 @@ namespace Components
             };
             popover = std::make_unique<Snc::Popover>(
                 Snc::Popover::Options{.id = fmt::format("{}-{}", item.testId, id.value())},
-                menu(
-                    item.tooltip,
-                    menuChoice<ValueT>(shown, choices[0], chosen),
-                    menuChoice<ValueT>(shown, choices[1], chosen)
-                )
+                [&]<std::size_t... Indexes>(std::index_sequence<Indexes...>) {
+                    return menu(item.menuTitle, menuChoice<ValueT>(shown, choices[Indexes], chosen)...);
+                }(std::make_index_sequence<ChoiceCount>{})
             );
         }
 
@@ -410,7 +430,7 @@ namespace Components
                 lineEndingMenu,
                 lineEndingItem(),
                 document.lineEnding,
-                {{
+                std::array<MenuChoice<LineEnding>, 2>{{
                     {LineEnding::Lf,
                         *lineEndingName(LineEnding::Lf),
                         language->get("documentEditor", "lineEndingLfHint"),
@@ -425,11 +445,25 @@ namespace Components
                     store->setLineEnding(id, lineEnding);
                 }
             );
+            makeMenu<LineEnding>(
+                newLineEndingMenu,
+                newLineEndingItem(),
+                document.lineEnding,
+                std::array<MenuChoice<LineEnding>, 3>{{
+                    {LineEnding::Lf, *lineEndingName(LineEnding::Lf), "", "document-new-line-ending-lf"},
+                    {LineEnding::CrLf, *lineEndingName(LineEnding::CrLf), "", "document-new-line-ending-crlf"},
+                    {LineEnding::Cr, *lineEndingName(LineEnding::Cr), "", "document-new-line-ending-cr"},
+                }},
+                [this](LineEnding lineEnding)
+                {
+                    store->setLineEnding(id, lineEnding);
+                }
+            );
             makeMenu<bool>(
                 encodingMenu,
                 encodingItem(),
                 document.byteOrderMark,
-                {{
+                std::array<MenuChoice<bool>, 2>{{
                     {false, encodingName(false), "", "document-encoding-utf8"},
                     {true, encodingName(true), "", "document-encoding-utf8-bom"},
                 }},
@@ -709,6 +743,82 @@ namespace Components
             // clang-format on
         }
 
+        /**
+         * @brief The Raw text item with the counts of the endings in the file, the CR count in the danger colour; it
+         *        opens the menu of the ending for new lines.
+         */
+        Nui::ElementRenderer lineEndingsItem(Documents::Document const& document)
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+            using Nui::Elements::span;
+
+            const auto item = newLineEndingItem();
+            // clang-format off
+            auto counts = span{}(
+                observe(document.rawTextFacts),
+                [&document]() -> Nui::ElementRenderer {
+                    auto const& counts = document.rawTextFacts.value().endingCounts;
+                    return fragment(
+                        span{}(fmt::format("LF {} · CRLF {} · ", counts.lf, counts.crLf)),
+                        span{class_ = counts.cr > 0u ? "document-editor-bar-danger" : ""}(fmt::format("CR {}", counts.cr))
+                    );
+                }
+            );
+            if (newLineEndingMenu == nullptr)
+                return span{class_ = item.itemClass, TEST_ID(item.testId) title = item.tooltip}(std::move(counts));
+            return fragment(
+                button{
+                    class_ = item.itemClass,
+                    TEST_ID(item.testId)
+                    type = "button",
+                    title = item.tooltip,
+                    newLineEndingMenu->target(),
+                    newLineEndingMenu->anchor(),
+                }(std::move(counts)),
+                (*newLineEndingMenu)()
+            );
+            // clang-format on
+        }
+
+        /**
+         * @brief How many escapes the Raw text holds, in the warning colour, nothing while it holds none.
+         */
+        Nui::ElementRenderer escapedItem(Documents::Document const& document)
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+            using Nui::Elements::span;
+
+            // clang-format off
+            return span{
+                class_ = "document-editor-bar-item document-editor-bar-item-mid document-editor-bar-warning",
+                TEST_ID("document-escaped")
+                title = language->get("documentEditor", "escapedTooltip"),
+                "hidden"_prop = observe(document.rawTextFacts).generate([&document]() {
+                    return document.rawTextFacts.value().escapedCount == 0u;
+                }),
+            }(observe(document.rawTextFacts).generate([&document]() {
+                return fmt::format(
+                    fmt::runtime(language->get("documentEditor", "escapedCount")),
+                    document.rawTextFacts.value().escapedCount
+                );
+            }));
+            // clang-format on
+        }
+
+        /**
+         * @brief The items about lines: the ending in Text, the counts of the endings and the escapes in Raw text.
+         */
+        Nui::ElementRenderer lineItems(Documents::Document const& document)
+        {
+            if (document.rawText)
+                return Nui::Elements::fragment(lineEndingsItem(document), escapedItem(document));
+            return menuItem(lineEndingItem(), document.lineEnding, lineEndingMenu.get());
+        }
+
         Nui::ElementRenderer findButton()
         {
             using namespace Nui::Elements;
@@ -750,7 +860,7 @@ namespace Components
                 modeStrip(document),
                 span{class_ = "document-editor-bar-spacer"}(),
                 cursorItem(),
-                menuItem(lineEndingItem(), document.lineEnding, lineEndingMenu.get()),
+                lineItems(document),
                 menuItem(encodingItem(), document.byteOrderMark, encodingMenu.get()),
                 menuItem(languageItem(), document.language, languageMenu.get()),
                 findButton()
