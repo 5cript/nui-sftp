@@ -1,6 +1,7 @@
 add_library(
     text-document
     STATIC
+        byte_order_mark.cpp
         byte_search.cpp
         detect.cpp
         escape_codec.cpp
