@@ -182,16 +182,18 @@ namespace Components
 
         /**
          * @brief What switching a Raw text document to Text does to its lines: how many change their ending, or that
-         *        all get one once the endings are lost. Empty when no line changes.
+         *        all get one once the endings are lost. Empty when no line changes or Text is not available.
          */
         std::string switchToTextEffect(Documents::Document const& document)
         {
             const auto ending = TextDocument::textEndingFor(document.lineEnding.value());
-            const auto name = lineEndingName(ending).value();
+            if (!ending)
+                return {};
+            const auto name = lineEndingName(*ending).value();
             auto const& counts = document.rawTextFacts.value().endingCounts;
             if (!counts)
                 return fmt::format(fmt::runtime(language->get("documentEditor", "switchToTextLost")), name);
-            const auto changed = TextDocument::endingsOtherThan(*counts, ending);
+            const auto changed = TextDocument::endingsOtherThan(*counts, *ending);
             if (changed == 0u)
                 return {};
             if (changed == 1u)
@@ -200,17 +202,34 @@ namespace Components
         }
 
         /**
-         * @brief The tooltip of the Text tab: why it is disabled in Raw text with escapes, empty otherwise.
+         * @brief The tooltip of the Text tab in Raw text: why it is disabled, by escapes or by new lines ending in a
+         *        lone CR. Empty otherwise.
          */
         std::string textTabTooltip(Documents::Document const& document)
         {
-            const auto escaped = document.rawTextFacts.value().escapedCount;
-            if (document.mode.value() != TextDocument::DocumentMode::RawText || escaped == 0u)
+            if (document.mode.value() != TextDocument::DocumentMode::RawText)
                 return {};
+            const auto escaped = document.rawTextFacts.value().escapedCount;
             if (escaped == 1u)
                 return language->get("documentEditor", "textNotAvailableOne");
-            return fmt::format(fmt::runtime(language->get("documentEditor", "textNotAvailable")), escaped);
+            if (escaped > 1u)
+                return fmt::format(fmt::runtime(language->get("documentEditor", "textNotAvailable")), escaped);
+            if (!TextDocument::textEndingFor(document.lineEnding.value()))
+                return language->get("documentEditor", "textNotAvailableCr");
+            return {};
         }
+
+        /**
+         * @brief The texts and test ids of a confirm before a switch of the mode.
+         */
+        struct SwitchConfirmTexts
+        {
+            std::string title;
+            std::string confirm;
+            std::string cancel;
+            /** @brief Names the confirm's elements: document-switch-to-<key>, -confirm, -cancel. */
+            std::string key;
+        };
     }
 
     std::optional<std::string> lineEndingName(TextDocument::LineEnding lineEnding)
@@ -253,10 +272,18 @@ namespace Components
         Nui::Observed<bool> findOpen{false};
         /** @brief The key of the mode strip's selected tab: the document's mode, Text while its confirm is open. */
         std::shared_ptr<Nui::Observed<std::string>> shownMode{std::make_shared<Nui::Observed<std::string>>("text")};
+        /**
+         * @brief A confirm before a switch of the mode, and its button that switches, to focus it.
+         */
+        struct SwitchConfirm
+        {
+            std::unique_ptr<Snc::Popover> popover{};
+            std::weak_ptr<Nui::Dom::BasicElement> confirmButton{};
+        };
         /** @brief Asks before Raw text goes to Text. */
-        std::unique_ptr<Snc::Popover> switchToTextConfirm{};
-        /** @brief The confirm's Switch to Text button, to focus it. */
-        std::weak_ptr<Nui::Dom::BasicElement> switchToTextButton{};
+        SwitchConfirm switchToText{};
+        /** @brief Asks before Text goes to Raw text. */
+        SwitchConfirm switchToRawText{};
         /** @brief The line ending's menu in Text, none for read-only documents. */
         std::unique_ptr<Snc::Popover> lineEndingMenu{};
         /** @brief The menu of the ending of new lines in Raw text, none for read-only documents. */
@@ -292,7 +319,7 @@ namespace Components
             if (!document->readOnly)
                 makeMenus(*document);
             makeLanguageMenu(*document);
-            makeSwitchToTextConfirm(*document);
+            makeSwitchConfirms(*document);
         }
 
         ~Implementation()
@@ -372,7 +399,16 @@ namespace Components
         }
 
         /**
-         * @brief Switches to the mode of the tab @p key, Raw text to Text after the confirm.
+         * @brief The confirm before a switch to @p mode.
+         */
+        SwitchConfirm& confirmOf(TextDocument::DocumentMode mode)
+        {
+            return mode == TextDocument::DocumentMode::Text ? switchToText : switchToRawText;
+        }
+
+        /**
+         * @brief Opens the confirm before a switch to the mode of the tab @p key, where the document can switch to
+         *        it.
          */
         void selectMode(Documents::Document const& document, std::string const& key)
         {
@@ -380,15 +416,10 @@ namespace Components
             // The arrow keys reach the disabled tabs too.
             if (!mode || *mode == document.mode.value() || !store->canSwitchMode(id, *mode))
                 return showMode(document);
-            if (*mode == TextDocument::DocumentMode::Text)
-            {
-                switchToTextConfirm->open();
-                if (const auto button = switchToTextButton.lock())
-                    button->val().call<void>("focus");
-                return;
-            }
-            onSwitchMode(*mode);
-            showMode(document);
+            auto& confirm = confirmOf(*mode);
+            confirm.popover->open();
+            if (const auto button = confirm.confirmButton.lock())
+                button->val().call<void>("focus");
         }
 
         /**
@@ -402,7 +433,7 @@ namespace Components
 
             const auto disabledUnlessSwitchable = [this, &document](DocumentMode mode)
             {
-                return observe(document.mode, document.rawTextFacts, document.saveState)
+                return observe(document.mode, document.rawTextFacts, document.lineEnding, document.saveState)
                     .generate([this, &document, mode]() {
                         return !modeEnabled(document, mode);
                     });
@@ -416,16 +447,22 @@ namespace Components
                         .attributes = {
                             TEST_ID("document-mode-text")
                             disabled = disabledUnlessSwitchable(DocumentMode::Text),
-                            title = observe(document.mode, document.rawTextFacts).generate([&document]() {
-                                return textTabTooltip(document);
-                            }),
-                            switchToTextConfirm->anchor(),
+                            title = observe(document.mode, document.rawTextFacts, document.lineEnding).generate(
+                                [&document]() {
+                                    return textTabTooltip(document);
+                                }
+                            ),
+                            switchToText.popover->anchor(),
                         },
                     },
                     {
                         .key = "raw",
                         .title = language->get("documentEditor", "modeRawText"),
-                        .attributes = {TEST_ID("document-mode-raw") disabled = disabledUnlessSwitchable(DocumentMode::RawText)},
+                        .attributes = {
+                            TEST_ID("document-mode-raw")
+                            disabled = disabledUnlessSwitchable(DocumentMode::RawText),
+                            switchToRawText.popover->anchor(),
+                        },
                     },
                     {
                         .key = "hex",
@@ -444,62 +481,59 @@ namespace Components
         }
 
         /**
-         * @brief Makes the confirm before Raw text goes to Text: how many lines change their ending, that the undo
-         *        history goes. Closing it without a choice stays in Raw text.
+         * @brief Makes the confirm before a switch to @p mode: @p effect, that the undo history goes, and the buttons
+         *        to switch or to stay. Closing it without a choice stays.
          */
-        void makeSwitchToTextConfirm(Documents::Document const& document)
+        void makeSwitchConfirm(
+            Documents::Document const& document,
+            TextDocument::DocumentMode mode,
+            SwitchConfirmTexts const& texts,
+            Nui::ElementRenderer effect
+        )
         {
             using namespace Nui::Elements;
             using namespace Nui::Attributes;
             using Nui::Elements::div;
 
-            const auto title = language->get("documentEditor", "switchToTextTitle");
+            auto& confirm = confirmOf(mode);
             // clang-format off
-            switchToTextConfirm = std::make_unique<Snc::Popover>(
+            confirm.popover = std::make_unique<Snc::Popover>(
                 Snc::Popover::Options{
-                    .id = fmt::format("document-switch-to-text-{}", id.value()),
-                    .attributes = {TEST_ID("document-switch-to-text")},
+                    .id = fmt::format("document-switch-to-{}-{}", texts.key, id.value()),
+                    .attributes = {TEST_ID(fmt::format("document-switch-to-{}", texts.key))},
                     .onToggle = [this, &document](bool open) {
                         if (!open)
                             showMode(document);
                     },
                 },
-                div{class_ = "document-editor-menu", role = "group", "aria-label"_attr = title}(
-                    div{class_ = "document-editor-menu-title"}(title),
-                    div{
-                        class_ = "document-editor-menu-text",
-                        TEST_ID("document-switch-to-text-effect")
-                        "hidden"_prop = observe(document.rawTextFacts, document.lineEnding).generate([&document]() {
-                            return switchToTextEffect(document).empty();
-                        }),
-                    }(observe(document.rawTextFacts, document.lineEnding).generate([&document]() {
-                        return switchToTextEffect(document);
-                    })),
-                    div{class_ = "document-editor-menu-text"}(language->get("documentEditor", "switchToTextUndo")),
+                div{class_ = "document-editor-menu", role = "group", "aria-label"_attr = texts.title}(
+                    div{class_ = "document-editor-menu-title"}(texts.title),
+                    std::move(effect),
+                    div{class_ = "document-editor-menu-text"}(language->get("documentEditor", "switchUndo")),
                     div{class_ = "document-editor-menu-actions"}(
                         Snc::button({
-                            .text = language->get("documentEditor", "switchToText"),
+                            .text = texts.confirm,
                             .attributes = {
-                                TEST_ID("document-switch-to-text-confirm")
+                                TEST_ID(fmt::format("document-switch-to-{}-confirm", texts.key))
                                 type = "button",
-                                reference = [this](std::weak_ptr<Nui::Dom::BasicElement>&& element) {
-                                    switchToTextButton = std::move(element);
+                                reference = [&confirm](std::weak_ptr<Nui::Dom::BasicElement>&& element) {
+                                    confirm.confirmButton = std::move(element);
                                 },
-                                onClick = [this, &document]() {
-                                    switchToTextConfirm->close();
-                                    onSwitchMode(TextDocument::DocumentMode::Text);
+                                onClick = [this, &document, &confirm, mode]() {
+                                    confirm.popover->close();
+                                    onSwitchMode(mode);
                                     showMode(document);
                                 },
                             },
                             .styleVariant = Snc::StyleVariant::Primary,
                         }),
                         Snc::button({
-                            .text = language->get("documentEditor", "stayInRawText"),
+                            .text = texts.cancel,
                             .attributes = {
-                                TEST_ID("document-switch-to-text-cancel")
+                                TEST_ID(fmt::format("document-switch-to-{}-cancel", texts.key))
                                 type = "button",
-                                onClick = [this, &document]() {
-                                    switchToTextConfirm->close();
+                                onClick = [this, &document, &confirm]() {
+                                    confirm.popover->close();
                                     showMode(document);
                                     focusText();
                                 },
@@ -507,6 +541,49 @@ namespace Components
                         })
                     )
                 )
+            );
+            // clang-format on
+        }
+
+        /**
+         * @brief Makes the confirms before a switch: to Text with how many lines change their ending, to Raw text.
+         */
+        void makeSwitchConfirms(Documents::Document const& document)
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Elements::div;
+
+            // clang-format off
+            makeSwitchConfirm(
+                document,
+                TextDocument::DocumentMode::Text,
+                {
+                    .title = language->get("documentEditor", "switchToTextTitle"),
+                    .confirm = language->get("documentEditor", "switchToText"),
+                    .cancel = language->get("documentEditor", "stayInRawText"),
+                    .key = "text",
+                },
+                div{
+                    class_ = "document-editor-menu-text",
+                    TEST_ID("document-switch-to-text-effect")
+                    "hidden"_prop = observe(document.rawTextFacts, document.lineEnding).generate([&document]() {
+                        return switchToTextEffect(document).empty();
+                    }),
+                }(observe(document.rawTextFacts, document.lineEnding).generate([&document]() {
+                    return switchToTextEffect(document);
+                }))
+            );
+            makeSwitchConfirm(
+                document,
+                TextDocument::DocumentMode::RawText,
+                {
+                    .title = language->get("documentEditor", "switchToRawTextTitle"),
+                    .confirm = language->get("documentEditor", "switchToRawText"),
+                    .cancel = language->get("documentEditor", "stayInText"),
+                    .key = "raw",
+                },
+                Nui::nil()
             );
             // clang-format on
         }
@@ -1087,7 +1164,8 @@ namespace Components
                 TEST_ID("document-bar")
             }(
                 modeStrip(document),
-                (*switchToTextConfirm)(),
+                (*switchToText.popover)(),
+                (*switchToRawText.popover)(),
                 span{class_ = "document-editor-bar-spacer"}(),
                 cursorItem(),
                 lineItems(document),

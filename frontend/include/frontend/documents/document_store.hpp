@@ -197,14 +197,15 @@ namespace Documents
 
         /**
          * @brief Whether the document can be shown in @p mode now, another than its own: Text in Raw text while that
-         *        holds no escapes, Raw text in Text. Neither while a save or a reload is under way.
+         *        holds no escapes and its new lines do not end in a lone CR, Raw text in Text. Neither while a save or
+         *        a reload is under way.
          */
         bool canSwitchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode) const;
 
         /**
          * @brief Shows the document in @p mode, with a new model and no undo history, where canSwitchMode allows it.
-         *        Raw text takes the bytes the text stands for. Text gives every line the ending textEndingFor() makes
-         *        of the ending of new lines; it is also the way out of lost line endings. The document is unsaved
+         *        Raw text takes the bytes the text stands for. Text gives every line the ending of new lines; it is
+         *        also the way out of lost line endings. The document is unsaved
          *        when its bytes then differ from the saved ones. Editors showing the old model show none after it.
          */
         void switchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode);
