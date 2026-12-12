@@ -8,6 +8,7 @@ interface DocumentTitle {
     label: string;
     caption: string;
     dirty: boolean;
+    saving: boolean;
 }
 
 /**
@@ -36,6 +37,8 @@ class DocumentTab extends NuiWidget {
         const dataset: Record<string, string> = {};
         if (title.dirty)
             dataset.dirty = '';
+        if (title.saving)
+            dataset.saving = '';
         this.title.dataset = dataset;
     }
 
