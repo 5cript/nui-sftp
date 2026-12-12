@@ -857,7 +857,6 @@
     flex: 1;
     align-items: flex-end;
     justify-content: center;
-    gap: 2px;
 }
 
 .nui-file-grid-tile-size-step,
@@ -890,9 +889,8 @@
 .nui-file-grid-tile-size-square {
     position: relative;
     align-items: flex-end;
-    width: 24px;
     height: 28px;
-    padding-bottom: 5px;
+    padding: 0 2px 5px;
     box-sizing: border-box;
 }
 
