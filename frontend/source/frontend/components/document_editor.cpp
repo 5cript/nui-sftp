@@ -107,14 +107,21 @@ namespace Components
         }
 
         /**
-         * @brief The path's tooltip: the path, and on a second line what narrow tabs hide from the bottom bar. A
-         *        language Monaco does not know is left out.
+         * @brief The path's tooltip: the path, and on a second line what narrow tabs hide from the bottom bar, in Raw
+         *        text the counts of the endings. A language Monaco does not know is left out.
          */
         std::string pathTooltip(Documents::Document const& document)
         {
             std::vector<std::string> details{encodingName(document.byteOrderMark.value())};
-            if (auto lineEnding = lineEndingName(document.lineEnding.value()))
+            if (document.rawText)
+            {
+                auto const& counts = document.rawTextFacts.value().endingCounts;
+                details.push_back(fmt::format("LF {}, CRLF {}, CR {}", counts.lf, counts.crLf, counts.cr));
+            }
+            else if (auto lineEnding = lineEndingName(document.lineEnding.value()))
+            {
                 details.push_back(std::move(*lineEnding));
+            }
             if (auto languageName = Documents::languageNameOf(document.language.value()))
                 details.push_back(std::move(*languageName));
             details.push_back(
@@ -288,7 +295,11 @@ namespace Components
                     class_ = "document-editor-path",
                     TEST_ID("document-path")
                     title = observe(
-                        document.lineEnding, document.byteOrderMark, document.language, document.saveState
+                        document.lineEnding,
+                        document.byteOrderMark,
+                        document.language,
+                        document.saveState,
+                        document.rawTextFacts
                     ).generate(
                         [&document]() {
                             return pathTooltip(document);

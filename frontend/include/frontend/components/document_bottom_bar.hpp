@@ -25,8 +25,8 @@ namespace Components
     std::string encodingName(bool byteOrderMark);
 
     /**
-     * @brief The bar under the editor of a document: the mode, the cursor, the line ending and the encoding, each of
-     *        the last two with a menu that changes it, and Find.
+     * @brief The bar under the editor of a document: the mode, the cursor, the line ending (in Raw text the counts
+     *        of the endings and the escapes) and the encoding, each with a menu that changes it, and Find.
      */
     class DocumentBottomBar
     {
