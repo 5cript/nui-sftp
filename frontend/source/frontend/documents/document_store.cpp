@@ -11,6 +11,8 @@
 #include <nui/frontend/rpc_client.hpp>
 #include <nui/frontend/utility/functions.hpp>
 
+#include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -131,6 +133,29 @@ namespace Documents
         {
             const auto state = document.saveState.value();
             return state == SaveState::Saving || state == SaveState::Reloading;
+        }
+
+        /**
+         * @brief The mode of the document's model, nothing when it has none.
+         */
+        std::optional<TextDocument::DocumentMode> modelModeOf(Document const& document)
+        {
+            if (document.rawText)
+                return TextDocument::DocumentMode::RawText;
+            if (document.model)
+                return TextDocument::DocumentMode::Text;
+            return std::nullopt;
+        }
+
+        /**
+         * @brief Keeps the cursor of Hex on the bytes it shows, after they changed.
+         */
+        void clampHexCursor(Document& document)
+        {
+            const auto size = hexBytesOf(document).size();
+            const auto last = size == 0u ? 0u : size - 1u;
+            if (document.hexCursor.value() > last)
+                document.hexCursor = last;
         }
 
         void setSaveState(Document& document, SaveState state)
@@ -310,17 +335,20 @@ namespace Documents
     bool DocumentStore::canSwitchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode) const
     {
         auto const* const document = find(id);
-        if (document == nullptr || busy(*document))
+        if (document == nullptr || busy(*document) || document->mode.value() == mode)
             return false;
+        // Back from Hex.
+        if (modelModeOf(*document) == mode)
+            return true;
         switch (mode)
         {
             case TextDocument::DocumentMode::Text:
                 return document->rawText && document->rawTextFacts.value().escapedCount == 0u &&
                     TextDocument::textEndingFor(document->lineEnding.value()).has_value();
             case TextDocument::DocumentMode::RawText:
-                return document->model != nullptr;
+                return document->rawText == nullptr;
             case TextDocument::DocumentMode::Hex:
-                break;
+                return !linesLost(*document);
         }
         return false;
     }
@@ -330,11 +358,30 @@ namespace Documents
         if (!canSwitchMode(id, mode))
             return;
         auto& document = *mutableDocument(id);
+        if (mode == TextDocument::DocumentMode::Hex)
+        {
+            if (monacoModelOf(document) != nullptr)
+                document.hexBytes = bytesOf(document).value();
+            clampHexCursor(document);
+            document.hexBytesChanges = document.hexBytesChanges.value() + 1u;
+            document.mode = mode;
+            Nui::globalEventContext.executeActiveEventsImmediately();
+            return;
+        }
+        std::string{}.swap(document.hexBytes);
+        if (modelModeOf(document) == mode)
+        {
+            document.mode = mode;
+            Nui::globalEventContext.executeActiveEventsImmediately();
+            return;
+        }
         if (mode == TextDocument::DocumentMode::RawText)
         {
             // A read-only document cannot have been edited: its Raw text shows the file, not the endings Text gave it.
-            auto decoded =
-                TextDocument::decodeEscaped(document.readOnly ? document.savedBytes : bytesOf(document).value());
+            const auto ofFile = document.readOnly || monacoModelOf(document) == nullptr;
+            auto decoded = TextDocument::decodeEscaped(ofFile ? document.savedBytes : bytesOf(document).value());
+            if (monacoModelOf(document) == nullptr)
+                document.language = languageOf(document.origin, decoded.text);
             // Gone once the new model is there, editors showing it show none then.
             const auto textModel = std::move(document.model);
             document.byteOrderMark = decoded.byteOrderMark;
@@ -513,6 +560,12 @@ namespace Documents
         }
         document.savedBytes = std::move(*bytes);
         updateDirty(document);
+        if (document.mode.value() == TextDocument::DocumentMode::Hex)
+        {
+            document.hexBytes = document.savedBytes;
+            clampHexCursor(document);
+            document.hexBytesChanges = document.hexBytesChanges.value() + 1u;
+        }
 
         // Saves check against the reloaded file from now on. RPCs keep their order, so this comes before any save.
         auto parameters = parametersOf(document.id);
@@ -527,6 +580,19 @@ namespace Documents
             parameters
         );
         return {};
+    }
+
+    void DocumentStore::setHexCursor(Ids::DocumentId const& id, std::size_t offset)
+    {
+        auto* const document = mutableDocument(id);
+        if (document == nullptr)
+            return;
+        const auto size = hexBytesOf(*document).size();
+        const auto shown = std::min(offset, size == 0u ? 0u : size - 1u);
+        if (document->hexCursor.value() == shown)
+            return;
+        document->hexCursor = shown;
+        Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
     void DocumentStore::setLineEnding(Ids::DocumentId const& id, TextDocument::LineEnding lineEnding)
@@ -650,6 +716,13 @@ namespace Documents
         if (document.rawText)
             return &document.rawText->model();
         return document.model.get();
+    }
+
+    std::string_view hexBytesOf(Document const& document)
+    {
+        if (monacoModelOf(document) == nullptr)
+            return document.savedBytes;
+        return document.hexBytes;
     }
 
     std::string fileNameOf(Paths::LocalPath const& path)
