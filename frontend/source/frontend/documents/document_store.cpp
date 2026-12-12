@@ -78,6 +78,14 @@ namespace Documents
                 closeInBackend(Ids::makeDocumentId(reply["documentId"].as<std::string>()));
         }
 
+        void setSaveState(Document& document, SaveState state)
+        {
+            document.saveState = state;
+            const auto failed = state == SaveState::Failed;
+            if (document.saveFailed.value() != failed)
+                document.saveFailed = failed;
+        }
+
         std::unexpected<OpenFailure> openFailure(std::string message)
         {
             return std::unexpected(OpenFailure{.message = std::move(message)});
@@ -176,6 +184,9 @@ namespace Documents
                     [this, rawDocument = document.get()](bool dirty)
                     {
                         rawDocument->dirty = dirty;
+                        // Back at the saved text, a failed save has nothing left to retry.
+                        if (!dirty && rawDocument->saveState.value() == SaveState::Failed)
+                            setSaveState(*rawDocument, SaveState::Idle);
                         openDocuments_.setUnsaved(rawDocument->id, dirty);
                         Nui::globalEventContext.executeActiveEventsImmediately();
                     }
@@ -192,7 +203,7 @@ namespace Documents
         auto* const document = mutableDocument(id);
         if (document == nullptr || !document->model)
             return onSaved(std::unexpected(SaveFailure{.message = "The document has no text to save"}));
-        document->saveState = SaveState::Saving;
+        setSaveState(*document, SaveState::Saving);
 
         // The version goes with the text: edits made while the save is under way stay unsaved.
         auto bytes = TextDocument::joinByteOrderMark(document->byteOrderMark, document->model->text());
@@ -219,13 +230,13 @@ namespace Documents
                         if (saved != nullptr)
                         {
                             saved->lastSaveFailure = failure;
-                            saved->saveState = SaveState::Failed;
+                            setSaveState(*saved, SaveState::Failed);
                             Nui::globalEventContext.executeActiveEventsImmediately();
                         }
                         return onSaved(std::unexpected(std::move(failure)));
                     }
                     if (saved != nullptr)
-                        saved->saveState = SaveState::Idle;
+                        setSaveState(*saved, SaveState::Idle);
                     // A document closed or given another model meanwhile keeps its own state.
                     if (saved != nullptr && saved->model.get() == model)
                     {

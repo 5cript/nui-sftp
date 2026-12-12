@@ -264,9 +264,10 @@ namespace Components
             TEST_ATTRIBUTE("dirty", document->dirty)
         }(
             div{class_ = "document-editor-top"}(
-                observe(document->saveState),
+                // Only a failure swaps the header, Idle and Saving keep it (and a focused Save).
+                observe(document->saveFailed),
                 [this, document, onSave]() -> Nui::ElementRenderer {
-                    if (document->saveState.value() == Documents::SaveState::Failed)
+                    if (document->saveFailed.value())
                         return impl_->saveFailedBanner(*document, onSave);
                     return impl_->header(*document, onSave);
                 }
