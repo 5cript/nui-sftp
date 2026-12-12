@@ -31,6 +31,7 @@ NuiFileExplorer::Texts fileExplorerTexts()
             },
         .viewMenu =
             {
+                .style = language->get("fileExplorer", "viewMenu", "style"),
                 .icons = language->get("fileExplorer", "viewMenu", "icons"),
                 .table = language->get("fileExplorer", "viewMenu", "table"),
                 .tileSize = language->get("fileExplorer", "viewMenu", "tileSize"),

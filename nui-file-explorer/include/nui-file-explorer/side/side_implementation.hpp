@@ -238,6 +238,7 @@ namespace NuiFileExplorer
             });
 
             std::vector<Snc::PopupMenu::Entry> viewItems{
+                Snc::PopupMenu::sectionHeader(texts.value().viewMenu.style),
                 Snc::PopupMenu::item(
                     texts.value().viewMenu.icons,
                     std::string{},
