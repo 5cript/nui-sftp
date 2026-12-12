@@ -115,6 +115,11 @@ namespace Documents
         std::unique_ptr<RawTextModel> rawText{};
         /** @brief In Raw text the line ending counts, the escapes and the lone CRs before an empty line. */
         Nui::Observed<RawTextFacts> rawTextFacts{};
+        /**
+         * @brief Counts the changes of a Raw text document's lines, after its endings followed them, for views that
+         *        show them. Monaco's own change events can come before that.
+         */
+        Nui::Observed<std::uint64_t> rawTextChanges{0u};
     };
 
     /**

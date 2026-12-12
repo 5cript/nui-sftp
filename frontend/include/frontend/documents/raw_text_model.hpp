@@ -20,9 +20,9 @@ namespace Documents
     struct RawTextFacts
     {
         /**
-         * @brief How many lines end in LF, CRLF and a lone CR.
+         * @brief How many lines end in LF, CRLF and a lone CR, nothing once the endings are lost.
          */
-        TextDocument::EndingCounts endingCounts{};
+        std::optional<TextDocument::EndingCounts> endingCounts{};
 
         /**
          * @brief How many characters are escapes: bytes that are not valid UTF-8, and escapes typed or pasted.
@@ -30,10 +30,14 @@ namespace Documents
         std::size_t escapedCount{0};
 
         /**
-         * @brief The lines (from 1) whose lone CR comes before an empty line, ascending.
+         * @brief The lines (from 1) whose lone CR comes before an empty line, ascending. None once the endings are
+         *        lost.
          */
         std::vector<std::size_t> ambiguousLines{};
 
+        /**
+         * @brief Equal when every member is.
+         */
         bool operator==(RawTextFacts const&) const = default;
     };
 
@@ -89,7 +93,8 @@ namespace Documents
         TextDocument::RawTextLines const& lines() const;
 
         /**
-         * @brief The line ending counts, the escapes and the lone CRs before an empty line, as they are now.
+         * @brief The line ending counts, the escapes and the lone CRs before an empty line, as they are now. Once the
+         *        endings are lost only the escapes: the endings no longer describe the lines.
          */
         RawTextFacts facts() const;
 

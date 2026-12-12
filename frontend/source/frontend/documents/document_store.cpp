@@ -111,16 +111,15 @@ namespace Documents
         }
 
         /**
-         * @brief Takes the facts of a Raw text document's lines, once they changed.
+         * @brief Tells the views that a Raw text document's lines changed, and takes their facts once those changed.
          */
         void updateRawTextFacts(Document& document)
         {
             if (!document.rawText)
                 return;
-            auto facts = document.rawText->facts();
-            if (facts == document.rawTextFacts.value())
-                return;
-            document.rawTextFacts = std::move(facts);
+            document.rawTextChanges = document.rawTextChanges.value() + 1u;
+            if (auto facts = document.rawText->facts(); facts != document.rawTextFacts.value())
+                document.rawTextFacts = std::move(facts);
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
 

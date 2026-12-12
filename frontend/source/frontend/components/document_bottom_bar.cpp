@@ -2,6 +2,7 @@
 #include <frontend/documents/languages.hpp>
 #include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
+#include <text_document/raw_text_markers.hpp>
 #include <utility/language.hpp>
 
 #include <script-nui-components/popover.hpp>
@@ -198,7 +199,7 @@ namespace Components
         Nui::Observed<bool> findOpen{false};
         /** @brief The mode the document opened in, the strip shows no other yet. */
         std::shared_ptr<Nui::Observed<std::string>> shownMode{std::make_shared<Nui::Observed<std::string>>("text")};
-        /** @brief The line ending's menu, none for read-only documents. */
+        /** @brief The line ending's menu in Text, none for read-only documents. */
         std::unique_ptr<Snc::Popover> lineEndingMenu{};
         /** @brief The menu of the ending of new lines in Raw text, none for read-only documents. */
         std::unique_ptr<Snc::Popover> newLineEndingMenu{};
@@ -424,6 +425,30 @@ namespace Components
 
         void makeMenus(Documents::Document const& document)
         {
+            if (document.rawText)
+                makeNewLineEndingMenu(document);
+            else
+                makeLineEndingMenu(document);
+            makeMenu<bool>(
+                encodingMenu,
+                encodingItem(),
+                document.byteOrderMark,
+                std::array<MenuChoice<bool>, 2>{{
+                    {false, encodingName(false), "", "document-encoding-utf8"},
+                    {true, encodingName(true), "", "document-encoding-utf8-bom"},
+                }},
+                [this](bool byteOrderMark)
+                {
+                    store->setByteOrderMark(id, byteOrderMark);
+                }
+            );
+        }
+
+        /**
+         * @brief The Text menu of the line ending of every line.
+         */
+        void makeLineEndingMenu(Documents::Document const& document)
+        {
             using TextDocument::LineEnding;
 
             makeMenu<LineEnding>(
@@ -445,6 +470,15 @@ namespace Components
                     store->setLineEnding(id, lineEnding);
                 }
             );
+        }
+
+        /**
+         * @brief The Raw text menu of the ending of new lines.
+         */
+        void makeNewLineEndingMenu(Documents::Document const& document)
+        {
+            using TextDocument::LineEnding;
+
             makeMenu<LineEnding>(
                 newLineEndingMenu,
                 newLineEndingItem(),
@@ -457,19 +491,6 @@ namespace Components
                 [this](LineEnding lineEnding)
                 {
                     store->setLineEnding(id, lineEnding);
-                }
-            );
-            makeMenu<bool>(
-                encodingMenu,
-                encodingItem(),
-                document.byteOrderMark,
-                std::array<MenuChoice<bool>, 2>{{
-                    {false, encodingName(false), "", "document-encoding-utf8"},
-                    {true, encodingName(true), "", "document-encoding-utf8-bom"},
-                }},
-                [this](bool byteOrderMark)
-                {
-                    store->setByteOrderMark(id, byteOrderMark);
                 }
             );
         }
@@ -757,12 +778,26 @@ namespace Components
             const auto item = newLineEndingItem();
             // clang-format off
             auto counts = span{}(
-                observe(document.rawTextFacts),
+                observe(document.rawTextFacts, document.lineEnding),
                 [&document]() -> Nui::ElementRenderer {
                     auto const& counts = document.rawTextFacts.value().endingCounts;
-                    return fragment(
-                        span{}(fmt::format("LF {} · CRLF {} · ", counts.lf, counts.crLf)),
-                        span{class_ = counts.cr > 0u ? "document-editor-bar-danger" : ""}(fmt::format("CR {}", counts.cr))
+                    if (!counts)
+                        return span{}("?");
+                    std::vector<Nui::ElementRenderer> shown;
+                    for (auto const& count : TextDocument::shownCounts(*counts, document.lineEnding.value()))
+                    {
+                        if (!shown.empty())
+                            shown.push_back(span{}(std::string{" · "}));
+                        const auto danger = count.ending == TextDocument::LineEnding::Cr && count.count > 0u;
+                        shown.push_back(span{class_ = danger ? "document-editor-bar-danger" : ""}(
+                            fmt::format("{} {}", lineEndingName(count.ending).value(), count.count)
+                        ));
+                    }
+                    return span{class_ = "document-editor-bar-counts"}(
+                        Nui::range(std::move(shown)),
+                        [](long long, Nui::ElementRenderer const& count) -> Nui::ElementRenderer {
+                            return count;
+                        }
                     );
                 }
             );

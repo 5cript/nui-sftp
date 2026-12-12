@@ -6,6 +6,7 @@
 #include <frontend/documents/languages.hpp>
 #include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
+#include <text_document/raw_text_markers.hpp>
 #include <utility/language.hpp>
 #include <utility/lifetime_token.hpp>
 
@@ -108,6 +109,23 @@ namespace Components
         }
 
         /**
+         * @brief The counts of a Raw text document's line endings as the bar shows them, "LF 19, CRLF 4", "?" once the
+         *        endings are lost.
+         */
+        std::string countsText(
+            std::optional<TextDocument::EndingCounts> const& counts,
+            TextDocument::LineEnding defaultEnding
+        )
+        {
+            if (!counts)
+                return "?";
+            std::vector<std::string> parts;
+            for (auto const& count : TextDocument::shownCounts(*counts, defaultEnding))
+                parts.push_back(fmt::format("{} {}", lineEndingName(count.ending).value(), count.count));
+            return fmt::format("{}", fmt::join(parts, ", "));
+        }
+
+        /**
          * @brief The path's tooltip: the path, and on a second line what narrow tabs hide from the bottom bar, in Raw
          *        text the counts of the endings. A language Monaco does not know is left out.
          */
@@ -116,8 +134,10 @@ namespace Components
             std::vector<std::string> details{encodingName(document.byteOrderMark.value())};
             if (document.rawText)
             {
-                auto const& counts = document.rawTextFacts.value().endingCounts;
-                details.push_back(fmt::format("LF {}, CRLF {}, CR {}", counts.lf, counts.crLf, counts.cr));
+                details.push_back(fmt::format(
+                    fmt::runtime(language->get("documentEditor", "mixedEndings")),
+                    countsText(document.rawTextFacts.value().endingCounts, document.lineEnding.value())
+                ));
             }
             else if (auto lineEnding = lineEndingName(document.lineEnding.value()))
             {
