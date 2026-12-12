@@ -427,4 +427,22 @@ namespace TextDocument::Test
         EXPECT_TRUE(isEscape(lastEscape));
         EXPECT_FALSE(isEscape(0xF800u));
     }
+
+    TEST(RawTextLinesTests, TextGivesEveryLineTheEndingOfNewLinesAndLfForALoneCr)
+    {
+        EXPECT_EQ(textEndingFor(LineEnding::Lf), LineEnding::Lf);
+        EXPECT_EQ(textEndingFor(LineEnding::CrLf), LineEnding::CrLf);
+        EXPECT_EQ(textEndingFor(LineEnding::Cr), LineEnding::Lf);
+    }
+
+    TEST(RawTextLinesTests, TheLinesWithAnotherEndingAreCounted)
+    {
+        const EndingCounts counts{.lf = 19, .crLf = 4, .cr = 1};
+
+        EXPECT_EQ(endingsOtherThan(counts, LineEnding::Lf), 5u);
+        EXPECT_EQ(endingsOtherThan(counts, LineEnding::CrLf), 20u);
+        EXPECT_EQ(endingsOtherThan(counts, LineEnding::Cr), 23u);
+        EXPECT_EQ(endingsOtherThan(EndingCounts{.lf = 3}, LineEnding::Lf), 0u);
+    }
 }
+

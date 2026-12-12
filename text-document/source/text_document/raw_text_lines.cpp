@@ -208,4 +208,27 @@ namespace TextDocument
     {
         table_.defaultEnding(ending);
     }
+
+    LineEnding textEndingFor(LineEnding newLineEnding)
+    {
+        if (newLineEnding == LineEnding::CrLf)
+            return LineEnding::CrLf;
+        return LineEnding::Lf;
+    }
+
+    std::size_t endingsOtherThan(EndingCounts const& counts, LineEnding ending)
+    {
+        switch (ending)
+        {
+            case LineEnding::Lf:
+                return counts.crLf + counts.cr;
+            case LineEnding::CrLf:
+                return counts.lf + counts.cr;
+            case LineEnding::Cr:
+                return counts.lf + counts.crLf;
+            case LineEnding::None:
+                break;
+        }
+        return counts.lf + counts.crLf + counts.cr;
+    }
 }
