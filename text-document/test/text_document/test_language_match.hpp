@@ -34,6 +34,16 @@ namespace Test
                     .filenames = {"Dockerfile"}},
                 {.id = "perl", .aliases = {"Perl", "pl"}, .extensions = {".pl", ".pm"}},
                 {.id = "yaml", .aliases = {"YAML", "yaml", "YML", "yml"}, .extensions = {".yaml", ".yml"}},
+                {.id = "pascal", .aliases = {"Pascal", "pas"}, .extensions = {".pas", ".p", ".pp"}},
+                {.id = "ruby", .aliases = {"Ruby", "rb"}, .extensions = {".rb", ".rbx", ".pp"}},
+                {.id = "powershell", .aliases = {"PowerShell", "powershell", "ps", "ps1"}, .extensions = {".ps1"}},
+                {.id = "r", .aliases = {"R", "r"}, .extensions = {".r"}},
+                {.id = "tcl", .aliases = {"tcl", "Tcl"}, .extensions = {".tcl"}},
+                {.id = "lua", .aliases = {"Lua", "lua"}, .extensions = {".lua"}},
+                {.id = "elixir", .aliases = {"Elixir", "elixir", "ex"}, .extensions = {".ex", ".exs"}},
+                {.id = "less", .aliases = {"Less", "less"}, .extensions = {".less"}},
+                {.id = "powerquery", .aliases = {"PQ", "M", "Power Query"}, .extensions = {".pq"}},
+                {.id = "xml", .aliases = {"XML", "xml"}, .extensions = {".xml", ".svg"}},
                 {.id = "unnamed"},
             };
             return listed;
@@ -86,6 +96,15 @@ namespace Test
         EXPECT_EQ(TextDocument::matchLanguage(languages, "types.ts", ""), "typescript");
     }
 
+    TEST(LanguageMatchTests, TheLastListedWinsATie)
+    {
+        EXPECT_EQ(LanguageMatchDetail::matched("site.pp"), "ruby");
+
+        auto languages = LanguageMatchDetail::languages();
+        languages.push_back({.id = "later", .filenames = {"Dockerfile"}});
+        EXPECT_EQ(TextDocument::matchLanguage(languages, "Dockerfile", ""), "later");
+    }
+
     TEST(LanguageMatchTests, AWholeFileNameWinsOverAnExtension)
     {
         using LanguageMatchDetail::matched;
@@ -128,6 +147,32 @@ namespace Test
         EXPECT_EQ(matched("tool", "#!/usr/bin/python3.11"), "python");
         EXPECT_EQ(matched("server", "#!/usr/bin/env node"), "javascript");
         EXPECT_EQ(matched("report", "#! /usr/bin/perl -w"), "perl");
+        EXPECT_EQ(matched("tool", "#!/usr/bin/pwsh"), "powershell");
+        EXPECT_EQ(matched("tool", "#!/usr/bin/Rscript"), "r");
+        EXPECT_EQ(matched("tool", "#!/usr/bin/tclsh"), "tcl");
+        EXPECT_EQ(matched("tool", "#!/usr/bin/wish"), "tcl");
+        EXPECT_EQ(matched("tool", "#!/usr/bin/env luajit"), "lua");
+    }
+
+    TEST(LanguageMatchTests, AShebangProgramNamedLikeALanguageMatchesNothing)
+    {
+        using LanguageMatchDetail::matched;
+        EXPECT_EQ(matched("tool", "#!/usr/bin/ex -s"), std::nullopt);
+        EXPECT_EQ(matched("tool", "#!/usr/bin/less"), std::nullopt);
+        EXPECT_EQ(matched("tool", "#!/usr/bin/m4"), std::nullopt);
+    }
+
+    TEST(LanguageMatchTests, AFirstLineStartingLikeXmlIsXml)
+    {
+        using LanguageMatchDetail::matched;
+        EXPECT_EQ(matched("pom", "<?xml version=\"1.0\"?>"), "xml");
+        EXPECT_EQ(matched("logo", "<svg xmlns=\"http://www.w3.org/2000/svg\">"), "xml");
+        EXPECT_EQ(matched("logo", "<!doctype svg>"), "xml");
+        EXPECT_EQ(matched("logo", "<!doctype \t svg>"), "xml");
+        EXPECT_EQ(matched("page", "<!doctype html>"), std::nullopt);
+        EXPECT_EQ(matched("page", "<!doctypesvg>"), std::nullopt);
+        EXPECT_EQ(matched("notes", " <?xml"), std::nullopt);
+        EXPECT_EQ(matched("notes.txt", "<?xml version=\"1.0\"?>"), "plaintext");
     }
 
     TEST(LanguageMatchTests, AnExtensionWinsOverAShebang)
@@ -139,7 +184,6 @@ namespace Test
     {
         using LanguageMatchDetail::matched;
         EXPECT_EQ(matched("tool", "#!/usr/bin/awk -f"), std::nullopt);
-        EXPECT_EQ(matched("tool", "#!/usr/bin/pwsh"), std::nullopt);
         EXPECT_EQ(matched("tool", "#!"), std::nullopt);
         EXPECT_EQ(matched("tool", "# !/bin/sh"), std::nullopt);
     }
@@ -164,5 +208,31 @@ namespace Test
         EXPECT_EQ(shebangInterpreter("#!\t/bin/sh"), "sh");
         EXPECT_EQ(shebangInterpreter("no shebang"), std::nullopt);
         EXPECT_EQ(shebangInterpreter(""), std::nullopt);
+    }
+
+    TEST(LanguageMatchTests, LanguagesAreSortedByNameIgnoringCaseWithOneFirst)
+    {
+        const std::vector<TextDocument::Language> languages{
+            {.id = "b", .aliases = {"beta"}},
+            {.id = "plaintext", .aliases = {"Plain Text"}},
+            {.id = "a", .aliases = {"ATS"}},
+            {.id = "c", .aliases = {"Apex"}},
+        };
+        const auto sorted = TextDocument::sortedByName(languages, "plaintext");
+        ASSERT_EQ(sorted.size(), 4u);
+        EXPECT_EQ(sorted[0]->id, "plaintext");
+        EXPECT_EQ(sorted[1]->id, "c");
+        EXPECT_EQ(sorted[2]->id, "a");
+        EXPECT_EQ(sorted[3]->id, "b");
+    }
+
+    TEST(LanguageMatchTests, TheFirstLanguageContainingAPartIsFound)
+    {
+        const auto sorted = TextDocument::sortedByName(LanguageMatchDetail::languages(), "plaintext");
+        EXPECT_EQ(TextDocument::firstContaining(sorted, "pyth"), "python");
+        EXPECT_EQ(TextDocument::firstContaining(sorted, "SCRIPT"), "javascript");
+        EXPECT_EQ(TextDocument::firstContaining(sorted, "t"), "plaintext");
+        EXPECT_EQ(TextDocument::firstContaining(sorted, ""), std::nullopt);
+        EXPECT_EQ(TextDocument::firstContaining(sorted, "cobol"), std::nullopt);
     }
 }
