@@ -433,41 +433,42 @@ new Suite("Editor").define((suite) => {
 
     suite.test(OpenLocalShell, "the language menu lists the common languages, a choice changes no bytes", async (fixture) => {
         const document = await fixture.open("notes.txt");
-        await document.waitForLanguageListed("json", true);
-        await document.waitForLanguageListed("python", false);
+        for (const common of ["plaintext", "ini", "json", "yaml", "shell", "bat", "powershell", "python", "perl", "ruby"])
+            await document.waitForLanguageListed(common, true);
+        await document.waitForLanguageListed("rust", false);
 
-        await document.chooseLanguage("json");
-        await document.waitForBarText("language", "JSON");
-        await document.waitForEditorLanguage("json");
-        assert.match((await document.pathTooltip()) ?? "", / · JSON · /);
+        await document.chooseLanguage("powershell");
+        await document.waitForBarText("language", "PowerShell");
+        await document.waitForEditorLanguage("powershell");
+        assert.match((await document.pathTooltip()) ?? "", / · PowerShell · /);
         assert.equal(await document.isDirty(), false);
     });
 
     suite.test(OpenLocalShell, "More languages lists all of them, the filter narrows them, Enter takes the first", async (fixture) => {
         const document = await fixture.open("deploy.sh");
         await document.openAllLanguages();
-        await document.waitForLanguageListed("python", true);
+        await document.waitForLanguageListed("rust", true);
         // Without a filter Enter takes nothing.
         await fixture.application.page.press("Enter");
         await document.waitForLanguageMenu(true);
         await document.waitForBarText("language", "Shell");
 
-        await fixture.application.page.insertText("PYTH");
+        await fixture.application.page.insertText("RUS");
         await document.waitForLanguageListed("json", false);
-        await document.waitForEnterTarget("python", "Enter: Python");
+        await document.waitForEnterTarget("rust", "Enter: Rust");
         await fixture.application.page.press("Enter");
         await document.waitForLanguageMenu(false);
-        await document.waitForBarText("language", "Python");
-        await document.waitForEditorLanguage("python");
+        await document.waitForBarText("language", "Rust");
+        await document.waitForEditorLanguage("rust");
 
         // Reopened, the menu lists the common languages and the shown one, and all of them again without a filter.
         await document.barItem("language").click();
         await document.waitForLanguageMenu(true);
-        await document.waitForLanguageListed("perl", false);
-        await document.waitForLanguageListed("python", true);
+        await document.waitForLanguageListed("go", false);
+        await document.waitForLanguageListed("rust", true);
         await document.element.byTestId("document-language-more").click();
         await document.waitForLanguageListed("json", true);
-        await document.waitForLanguageListed("perl", true);
+        await document.waitForLanguageListed("go", true);
     });
 
     suite.test(OpenLocalShell, "a file with U+2028 and U+2029 opens without a prompt and saves byte for byte", async (fixture) => {

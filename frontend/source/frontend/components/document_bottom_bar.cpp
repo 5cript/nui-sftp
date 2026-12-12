@@ -65,7 +65,9 @@ namespace Components
         };
 
         /** @brief The languages the language menu shows before "More languages...". */
-        constexpr auto commonLanguages = std::to_array<std::string_view>({"ini", "json", "shell", "yaml"});
+        constexpr auto commonLanguages = std::to_array<std::string_view>(
+            {"ini", "json", "yaml", "shell", "bat", "powershell", "python", "perl", "ruby"}
+        );
 
         /**
          * @brief A choice of a bar item's menu, pressed while @p current holds its value.
