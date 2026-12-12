@@ -1538,6 +1538,8 @@ documentEditor:
   escapedTooltip: "Bytes that are not valid UTF-8"
   loneCr: "Line {} ends with a lone CR and line {} is empty. Saved, they read back as one CRLF."
   loneCrTooltip: "After saving, the two read back as one CRLF line break."
+  loneCrMore: "Line {} ends with a lone CR and line {} is empty, and {} more like it. Saved, each such pair reads back as one CRLF."
+  loneCrMoreTooltip: "After saving, each lone CR and the empty line after it read back as one CRLF line break. Go to line steps through them."
   goToLine: "Go to line"
   endingCrHover: "Lone CR (0x0D)"
   endingAmbiguousHover: "Lone CR (0x0D) before an empty line. Saved, the two read back as one CRLF."
