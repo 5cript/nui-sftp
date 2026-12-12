@@ -17,6 +17,7 @@ const answeredSavesAttribute = "data-test-answered-saves";
 /** Lumino puts the path of a document tab into its title attribute and the dirty mark into data-dirty. */
 const tabSelector = ".lm-TabBar-tab";
 const tabDirtyAttribute = "data-dirty";
+const tabSavingAttribute = "data-saving";
 const tabCloseSelector = ".lm-TabBar-tabCloseIcon";
 const tabBarSelector = ".lm-TabBar";
 const tabLabelSelector = ".lm-TabBar-tabLabel";
@@ -189,6 +190,64 @@ export class DocumentEditor {
         await this.element.byTestId(byteOrderMark ? "document-encoding-utf8-bom" : "document-encoding-utf8").click(options);
     }
 
+    /** Shows the text in a language through the bar's menu, by the language's Monaco id. */
+    async chooseLanguage(id: string, options: WaitOptions = {}): Promise<void> {
+        await this.barItem("language").click(options);
+        await this.element.byTestId(`document-language-${id}`).click(options);
+    }
+
+    /** Opens the language menu's list of all languages, types the filter and chooses the first that is left with Enter. */
+    async chooseFilteredLanguage(filter: string, options: WaitOptions = {}): Promise<void> {
+        await this.openAllLanguages(options);
+        await this.owner.page.insertText(filter);
+        await this.owner.page.press("Enter");
+    }
+
+    /** Opens the language menu and its list of all languages, whose filter takes the focus. */
+    async openAllLanguages(options: WaitOptions = {}): Promise<void> {
+        await this.barItem("language").click(options);
+        await this.element.byTestId("document-language-more").click(options);
+        await this.element.byTestId("document-language-filter").waitForCount(1, options);
+    }
+
+    /** Waits until the language menu lists the language, or leaves it out. */
+    waitForLanguageListed(id: string, listed: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(`document-language-${id}`).waitForAttribute("hidden", !listed, options);
+    }
+
+    /** Waits until Monaco shows the text in the language with this id. */
+    waitForEditorLanguage(id: string, options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(textId).waitForAttribute("data-mode-id", id, options);
+    }
+
+    /** The tooltip of the header's path. */
+    async pathTooltip(): Promise<string | null> {
+        return this.element.byTestId("document-path").attribute("title");
+    }
+
+    /** Starts noting whether the document's tab ever shows that it saves, for tabWasSaving. */
+    async recordTabSaving(): Promise<void> {
+        const tab = `${tabSelector}${byAttribute("title", this.path)}`;
+        await this.owner.page.evaluate(`(() => {
+            const tab = document.querySelector(${JSON.stringify(tab)});
+            globalThis.__tabWasSaving = false;
+            new MutationObserver(() => {
+                if (tab.hasAttribute("${tabSavingAttribute}"))
+                    globalThis.__tabWasSaving = true;
+            }).observe(tab, {attributes: true});
+        })()`);
+    }
+
+    /** Whether the tab showed that it saves since recordTabSaving. */
+    tabWasSaving(): Promise<boolean> {
+        return this.owner.page.evaluate<boolean>("globalThis.__tabWasSaving === true");
+    }
+
+    /** Waits until the tab shows that the document saves, or not. */
+    waitForTabSaving(expected: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.tab().waitForAttribute(tabSavingAttribute, expected, options);
+    }
+
     /** Clicks the bar's Find button. */
     find(options: WaitOptions = {}): Promise<void> {
         return this.element.byTestId(findId).click(options);
@@ -201,7 +260,7 @@ export class DocumentEditor {
 }
 
 /** The items of the bottom bar that tests read or use. */
-export type BarItem = "cursor" | "line-ending" | "encoding";
+export type BarItem = "cursor" | "line-ending" | "encoding" | "language";
 
 /** The document tab of a path, whether it is open or not. */
 export function documentEditor(owner: PageOwner, path: string): DocumentEditor {

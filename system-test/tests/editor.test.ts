@@ -6,6 +6,7 @@ import type {Application, ConfirmDialog, DocumentEditor, FileGrid, Home} from ".
 
 const sessionName = "workstation";
 const script = "#!/bin/sh\necho hello\n";
+const pythonScript = "#!/usr/bin/env python3\nprint('hello')\n";
 /** U+2028 and U+2029, which Monaco offers to remove unless told not to. */
 const unusualTerminators = "a b c\n";
 /** One byte more than the editor opens. */
@@ -30,6 +31,8 @@ class OpenLocalShell extends Fixture {
         });
         this.write("deploy.sh", script);
         this.write("notes.txt", script);
+        this.write("run", pythonScript);
+        this.write("readme", "no hints here\n");
         this.write("separators.txt", unusualTerminators);
         this.write("locked.txt", script);
         fs.chmodSync(this.pathOf("locked.txt"), 0o444);
@@ -297,6 +300,9 @@ new Suite("Editor").define((suite) => {
         await document.waitForBarText("line-ending", "LF");
         assert.equal(await document.barItemHasMenu("line-ending"), false);
         assert.equal(await document.barItemHasMenu("encoding"), false);
+        // The language changes no bytes.
+        await document.chooseLanguage("ini");
+        await document.waitForEditorLanguage("ini");
 
         await document.typeAtEnd("# typed");
         await document.pressSave();
@@ -394,6 +400,66 @@ new Suite("Editor").define((suite) => {
 
         await fixture.application.page.press("Control+F");
         await document.waitForFind(true);
+    });
+
+    suite.test(OpenLocalShell, "the tab shows that a save is under way", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.typeAtEnd("a");
+        await document.recordTabSaving();
+
+        await document.pressSave();
+        await document.waitForDirty(false);
+        await document.waitForTabSaving(false);
+        assert.equal(await document.tabWasSaving(), true);
+    });
+
+    suite.test(OpenLocalShell, "a file's language comes from its name or its shebang, plain text without either", async (fixture) => {
+        const shell = await fixture.open("deploy.sh");
+        await shell.waitForBarText("language", "Shell");
+        await shell.waitForEditorLanguage("shell");
+        assert.match((await shell.pathTooltip()) ?? "", /\nUTF-8 · LF · Shell · 21 bytes on disk$/);
+
+        const python = await fixture.open("run");
+        await python.waitForBarText("language", "Python");
+        await python.waitForEditorLanguage("python");
+
+        const notes = await fixture.open("notes.txt");
+        await notes.waitForBarText("language", "Plain text");
+        await notes.waitForEditorLanguage("plaintext");
+
+        const readme = await fixture.open("readme");
+        await readme.waitForBarText("language", "Plain text");
+    });
+
+    suite.test(OpenLocalShell, "the language menu lists the common languages, a choice changes no bytes", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.waitForLanguageListed("json", true);
+        await document.waitForLanguageListed("python", false);
+
+        await document.chooseLanguage("json");
+        await document.waitForBarText("language", "JSON");
+        await document.waitForEditorLanguage("json");
+        assert.match((await document.pathTooltip()) ?? "", / · JSON · /);
+        assert.equal(await document.isDirty(), false);
+    });
+
+    suite.test(OpenLocalShell, "More languages lists all of them, the filter narrows them, Enter takes the first", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.openAllLanguages();
+        await document.waitForLanguageListed("python", true);
+        await fixture.application.page.insertText("PYTH");
+        await document.waitForLanguageListed("json", false);
+        await document.waitForLanguageListed("python", true);
+
+        await fixture.application.page.press("Enter");
+        await document.waitForBarText("language", "Python");
+        await document.waitForEditorLanguage("python");
+
+        // Closed, the menu went back to the common languages, now with the shown one.
+        await document.barItem("language").click();
+        await document.waitForLanguageListed("perl", false);
+        await document.waitForLanguageListed("python", true);
+        await document.waitForLanguageListed("json", true);
     });
 
     suite.test(OpenLocalShell, "a file with U+2028 and U+2029 opens without a prompt and saves byte for byte", async (fixture) => {
