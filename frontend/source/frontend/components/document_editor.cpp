@@ -1,7 +1,9 @@
 #include <frontend/components/document_editor.hpp>
+#include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
 #include <frontend/test_injections.hpp>
 #include <utility/language.hpp>
+#include <utility/lifetime_token.hpp>
 
 #include <script-nui-components/button.hpp>
 #include <script-nui-components/message_strip.hpp>
@@ -53,18 +55,28 @@ namespace Components
             }
             return {};
         }
+
+        std::string reloadFailureText(Documents::OpenFailure const& failure)
+        {
+            if (failure.failure == SharedData::DocumentOpenFailure::TooLarge)
+                return fmt::format(fmt::runtime(language->get("documentEditor", "reloadTooLarge")), failure.size);
+            return failure.message;
+        }
     }
 
     struct DocumentEditor::Implementation
     {
         Documents::DocumentStore* store;
+        ConfirmDialog* confirmDialog;
         Ids::DocumentId id;
         Nui::val editor{Nui::val::undefined()};
         /** @brief Ctrl+S of this editor, disposed before it. */
         Nui::val saveAction{Nui::val::undefined()};
+        Utility::LifetimeToken lifetime{};
 
-        Implementation(Documents::DocumentStore* store, Ids::DocumentId id)
+        Implementation(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id)
             : store{store}
+            , confirmDialog{confirmDialog}
             , id{std::move(id)}
         {}
 
@@ -232,10 +244,60 @@ namespace Components
             });
             // clang-format on
         }
+
+        Nui::ElementRenderer
+        saveConflictBanner(Documents::Document const& document, std::function<void()> onOverwrite, std::function<void()> onReload)
+        {
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+
+            // clang-format off
+            return Snc::messageStrip({
+                .text = language->get("documentEditor", "saveConflict"),
+                .styleVariant = Snc::StyleVariant::Warning,
+                .actions = Nui::Elements::span{class_ = "document-editor-banner-actions"}(
+                    Snc::button({
+                        .text = language->get("documentEditor", "overwrite"),
+                        .attributes = {
+                            TEST_ID("document-overwrite")
+                            type = "button",
+                            onClick = std::move(onOverwrite),
+                        },
+                        .styleVariant = Snc::StyleVariant::Warning,
+                    }),
+                    Snc::button({
+                        .text = language->get("documentEditor", "reload"),
+                        .attributes = {
+                            TEST_ID("document-reload")
+                            type = "button",
+                            onClick = std::move(onReload),
+                        },
+                    })
+                ),
+                .attributes = {
+                    TEST_ID("document-save-conflict")
+                    "data-class"_attr = "document-editor-banner",
+                    title = language->get("documentEditor", "saveConflictTooltip"),
+                },
+            });
+            // clang-format on
+        }
+
+        void showReloadFailure(Documents::Document const& document, Documents::OpenFailure const& failure)
+        {
+            confirmDialog->open({
+                .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+                .headerText = fmt::format(
+                    fmt::runtime(language->get("documentEditor", "reloadFailedHeader")), fileNameOf(document.origin)
+                ),
+                .text = reloadFailureText(failure),
+                .buttons = ConfirmDialog::Button::Ok,
+            });
+        }
     };
 
-    DocumentEditor::DocumentEditor(Documents::DocumentStore* store, Ids::DocumentId id)
-        : impl_{std::make_unique<Implementation>(store, std::move(id))}
+    DocumentEditor::DocumentEditor(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id)
+        : impl_{std::make_unique<Implementation>(store, confirmDialog, std::move(id))}
     {}
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(DocumentEditor);
@@ -254,6 +316,14 @@ namespace Components
         {
             save();
         };
+        const auto onOverwrite = [this]()
+        {
+            overwrite();
+        };
+        const auto onReload = [this]()
+        {
+            reload();
+        };
 
         // clang-format off
         return div{
@@ -264,11 +334,18 @@ namespace Components
             TEST_ATTRIBUTE("dirty", document->dirty)
         }(
             div{class_ = "document-editor-top"}(
-                // Only a failure swaps the header, Idle and Saving keep it (and a focused Save).
-                observe(document->saveFailed),
-                [this, document, onSave]() -> Nui::ElementRenderer {
-                    if (document->saveFailed.value())
-                        return impl_->saveFailedBanner(*document, onSave);
+                // Only a problem swaps the header, Idle and Saving keep it (and a focused Save).
+                observe(document->saveProblem),
+                [this, document, onSave, onOverwrite, onReload]() -> Nui::ElementRenderer {
+                    switch (document->saveProblem.value())
+                    {
+                        case Documents::SaveProblem::Failed:
+                            return impl_->saveFailedBanner(*document, onSave);
+                        case Documents::SaveProblem::Conflict:
+                            return impl_->saveConflictBanner(*document, onOverwrite, onReload);
+                        case Documents::SaveProblem::None:
+                            break;
+                    }
                     return impl_->header(*document, onSave);
                 }
             ),
@@ -294,5 +371,34 @@ namespace Components
         // The header follows the document's save state, nothing else waits for the result.
         impl_->store->save(impl_->id, [](std::expected<void, Documents::SaveFailure> const&) {});
         Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
+    void DocumentEditor::overwrite()
+    {
+        auto const* const document = impl_->store->find(impl_->id);
+        if (document == nullptr || document->saveState.value() != Documents::SaveState::Conflict)
+            return;
+        impl_->store->save(
+            impl_->id, [](std::expected<void, Documents::SaveFailure> const&) {}, Documents::SaveCheck::Overwrite
+        );
+        Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
+    void DocumentEditor::reload()
+    {
+        auto const* const document = impl_->store->find(impl_->id);
+        if (document == nullptr || document->saveState.value() != Documents::SaveState::Conflict)
+            return;
+        impl_->store->reload(
+            impl_->id,
+            impl_->lifetime.guarded(
+                [this](std::expected<void, Documents::OpenFailure> const& reloaded)
+                {
+                    auto const* const failed = impl_->store->find(impl_->id);
+                    if (!reloaded && failed != nullptr)
+                        impl_->showReloadFailure(*failed, reloaded.error());
+                }
+            )
+        );
     }
 }

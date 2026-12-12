@@ -11,18 +11,22 @@ namespace Documents
 {
     class DocumentStore;
 }
+class ConfirmDialog;
 
 namespace Components
 {
     /**
      * @brief The view of a document in a tab: a header with where the document is from, its save state and Save, and
-     *        the editor. The document belongs to the store, the view only shows it; it shows nothing for a document
-     *        the store does not have.
+     *        the editor. A failed save or a save conflict takes the header's place until it is answered. The document
+     *        belongs to the store, the view only shows it; it shows nothing for a document the store does not have.
      */
     class DocumentEditor
     {
       public:
-        DocumentEditor(Documents::DocumentStore* store, Ids::DocumentId id);
+        /**
+         * @param confirmDialog Tells why a reload failed.
+         */
+        DocumentEditor(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id);
         ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentEditor);
 
         Nui::ElementRenderer operator()();
@@ -31,6 +35,16 @@ namespace Components
          * @brief Saves the document unless it is read-only, has nothing unsaved or is being saved.
          */
         void save();
+
+        /**
+         * @brief Saves the document over the changes made to its file elsewhere, after a save conflict.
+         */
+        void overwrite();
+
+        /**
+         * @brief Replaces the text with the file's, after a save conflict. The edits are dropped.
+         */
+        void reload();
 
       private:
         struct Implementation;

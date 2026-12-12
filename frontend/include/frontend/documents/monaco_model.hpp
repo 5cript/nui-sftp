@@ -56,6 +56,12 @@ namespace Documents
         void markSaved(int version);
 
         /**
+         * @brief Replaces the text and the line ending for new lines, without undo history, and makes that the saved
+         *        state.
+         */
+        void replaceSaved(std::string const& text, TextDocument::LineEnding lineEnding);
+
+        /**
          * @brief Creates an editor in @p host that shows the model. Dispose it with codeEditor.dispose, the model
          *        stays.
          */

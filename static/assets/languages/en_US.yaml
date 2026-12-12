@@ -1534,6 +1534,13 @@ documentEditor:
   tooLargeHeader: "Too Large for the Editor"
   tooLargeText: "'{}' ({} bytes) is too large for the editor. Open it externally instead?"
   openFailedHeader: "Could Not Open '{}'"
+  saveConflict: "Not saved: the file changed on disk. Reload drops your edits."
+  saveConflictTooltip: "Overwrite writes your version over it. Reload loads the file from disk into the editor and drops your edits. Without a choice your edits stay here, unsaved."
+  overwrite: "Overwrite"
+  reload: "Reload"
+  reloadFailedHeader: "Could Not Reload '{}'"
+  reloadTooLarge: "The file is now {} bytes, too large for the editor. Your version stays in the editor."
+  reloadNotText: "The file on disk is no longer plain text. Your version stays in the editor."
 sessionArea:
   cannotAddDirectConnectSession: "Cannot add direct connect session."
   cannotAddSession: "Cannot add session."

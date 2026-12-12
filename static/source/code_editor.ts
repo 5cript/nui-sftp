@@ -145,6 +145,14 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     },
 
     /**
+     * Replaces the text of model and its line ending for new lines. Clears the undo history: the old text is gone.
+     */
+    replaceText(model: monaco.editor.ITextModel, value: string, endOfLine: string) {
+        model.setValue(value);
+        model.setEOL(endOfLine === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+    },
+
+    /**
      * Creates an editor inside host that shows model.
      */
     attach(host: HTMLElement, model: monaco.editor.ITextModel, options: { readOnly?: boolean }) {

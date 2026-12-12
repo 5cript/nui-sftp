@@ -12,6 +12,11 @@ namespace Documents
         {
             return Nui::val::global("codeEditor");
         }
+
+        std::string endOfLineOf(TextDocument::LineEnding lineEnding)
+        {
+            return lineEnding == TextDocument::LineEnding::CrLf ? "\r\n" : "\n";
+        }
     }
 
     MonacoModel::MonacoModel(
@@ -24,7 +29,7 @@ namespace Documents
               "createModel",
               text,
               language,
-              std::string{lineEnding == TextDocument::LineEnding::CrLf ? "\r\n" : "\n"}
+              endOfLineOf(lineEnding)
           )}
         , onDirtyChange_{std::move(onDirtyChange)}
         , savedVersion_{version()}
@@ -66,6 +71,12 @@ namespace Documents
     {
         savedVersion_ = version;
         updateDirty();
+    }
+
+    void MonacoModel::replaceSaved(std::string const& text, TextDocument::LineEnding lineEnding)
+    {
+        codeEditorUtility().call<void>("replaceText", model_, text, endOfLineOf(lineEnding));
+        markSaved(version());
     }
 
     Nui::val MonacoModel::attach(Nui::val const& host, bool readOnly) const

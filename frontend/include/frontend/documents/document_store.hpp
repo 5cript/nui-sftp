@@ -32,7 +32,29 @@ namespace Documents
     {
         Idle,
         Saving,
-        Failed
+        Failed,
+        /** @brief The file changed elsewhere since it was opened, reloaded or last saved. */
+        Conflict
+    };
+
+    /**
+     * @brief What the last save left to answer, the banner that takes the header's place.
+     */
+    enum class SaveProblem
+    {
+        None,
+        Failed,
+        Conflict
+    };
+
+    /**
+     * @brief What a save checks before it writes: Unchanged refuses a file changed elsewhere (a Conflict), Overwrite
+     *        writes over such changes.
+     */
+    enum class SaveCheck
+    {
+        Unchanged,
+        Overwrite
     };
 
     /**
@@ -54,11 +76,11 @@ namespace Documents
         Nui::Observed<bool> dirty{false};
         Nui::Observed<SaveState> saveState{SaveState::Idle};
         /**
-         * @brief Whether saveState is Failed. Changes only when that does, for views that swap their header for the
-         *        failure banner and keep it while a save goes from Idle to Saving and back.
+         * @brief The problem saveState names, if any. Changes only when that does, for views that swap their header
+         *        for a banner and keep it while a save goes from Idle to Saving and back.
          */
-        Nui::Observed<bool> saveFailed{false};
-        /** @brief Why the last save failed, while saveState is Failed. */
+        Nui::Observed<SaveProblem> saveProblem{SaveProblem::None};
+        /** @brief Why the last save failed, while saveState is Failed or Conflict. */
         SaveFailure lastSaveFailure{};
         /** @brief The text of a document in Text mode, none in the other modes yet. */
         std::unique_ptr<MonacoModel> model{};
@@ -105,7 +127,18 @@ namespace Documents
          * @brief Saves the text of the document. Only documents in Text mode have one yet. Its saveState follows the
          *        save.
          */
-        void save(Ids::DocumentId const& id, std::function<void(std::expected<void, SaveFailure>)> onSaved);
+        void save(
+            Ids::DocumentId const& id,
+            std::function<void(std::expected<void, SaveFailure>)> onSaved,
+            SaveCheck check = SaveCheck::Unchanged
+        );
+
+        /**
+         * @brief Replaces the text with the file's, which the next save checks against, and drops the edits and their
+         *        undo history. A file that is no longer text is refused with a message and no failure; the document
+         *        keeps its text then.
+         */
+        void reload(Ids::DocumentId const& id, std::function<void(std::expected<void, OpenFailure>)> onReloaded);
 
         /**
          * @brief Closes the document here and in the backend, unsaved changes included.

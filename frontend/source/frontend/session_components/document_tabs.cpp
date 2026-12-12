@@ -144,7 +144,7 @@ Nui::val DocumentTabs::makeView(std::string const& documentId)
     if (document == nullptr || document->owner != impl_->params.owner || impl_->views.contains(documentId))
         return Nui::val::undefined();
 
-    auto editor = std::make_unique<Components::DocumentEditor>(impl_->params.store, id);
+    auto editor = std::make_unique<Components::DocumentEditor>(impl_->params.store, impl_->params.confirmDialog, id);
     auto element = Nui::Dom::makeStandaloneElement((*editor)());
     const auto onChange = [this, id](auto const&)
     {
