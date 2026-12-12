@@ -202,7 +202,6 @@ namespace Test
         EXPECT_EQ(entriesInRoot(), 1u) << "no temporary file is left";
     }
 
-#ifndef _WIN32
     TEST_F(DocumentStoreTests, OverwriteWritesOverAChangeMadeElsewhere)
     {
         const auto path = write("file.txt", "before");
@@ -238,7 +237,20 @@ namespace Test
         EXPECT_EQ(entriesInRoot(), 1u) << "no temporary file is left";
     }
 
-    TEST_F(DocumentStoreTests, AReloadReadsTheFileTheNextSaveChecksAgainst)
+    TEST_F(DocumentStoreTests, OverwriteRefusesAFileWriteProtectedSinceItOpened)
+    {
+        const auto path = write("file.txt", "before");
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        removeWriteAccess(path);
+
+        const auto saved = store_.save(opened->id, "after", Documents::SaveCheck::Overwrite);
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::ReadOnly);
+        EXPECT_EQ(read(path), "before");
+    }
+
+    TEST_F(DocumentStoreTests, AnAdoptedReloadIsWhatTheNextSaveChecksAgainst)
     {
         const auto path = write("file.txt", "before");
         const auto opened = store_.openLocal(local(path));
@@ -247,9 +259,53 @@ namespace Test
 
         const auto reloaded = store_.reload(opened->id);
         ASSERT_TRUE(reloaded.has_value()) << reloaded.error().message;
-        EXPECT_EQ(*reloaded, "changed outside");
+        EXPECT_EQ(reloaded->bytes, "changed outside");
+        EXPECT_TRUE(store_.adoptReload(opened->id, reloaded->revision));
         EXPECT_TRUE(store_.save(opened->id, "mine").has_value());
         EXPECT_EQ(read(path), "mine");
+
+        write("file.txt", "changed again");
+        const auto again = store_.save(opened->id, "mine again");
+        ASSERT_FALSE(again.has_value());
+        EXPECT_EQ(again.error().failure, DocumentSaveFailure::Conflict);
+    }
+
+    TEST_F(DocumentStoreTests, AReloadNotAdoptedLeavesTheCheckAsItWas)
+    {
+        const auto path = write("file.txt", "before");
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        write("file.txt", "changed outside");
+
+        const auto first = store_.reload(opened->id);
+        const auto second = store_.reload(opened->id);
+        ASSERT_TRUE(first.has_value());
+        ASSERT_TRUE(second.has_value());
+        const auto saved = store_.save(opened->id, "mine");
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::Conflict);
+        EXPECT_FALSE(store_.adoptReload(opened->id, "unknown"));
+        EXPECT_FALSE(store_.adoptReload(opened->id, first->revision)) << "a later reload came in between";
+
+        EXPECT_TRUE(store_.save(opened->id, "mine", Documents::SaveCheck::Overwrite).has_value());
+        EXPECT_FALSE(store_.adoptReload(opened->id, second->revision)) << "a save came in between";
+        EXPECT_TRUE(store_.save(opened->id, "mine again").has_value());
+    }
+
+    TEST_F(DocumentStoreTests, AReadOnlyDocumentStaysReadOnlyAfterAReload)
+    {
+        const auto path = write("file.txt", "before");
+        removeWriteAccess(path);
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+        ASSERT_TRUE(opened->readOnly.has_value());
+
+        const auto reloaded = store_.reload(opened->id);
+        ASSERT_TRUE(reloaded.has_value());
+        EXPECT_TRUE(store_.adoptReload(opened->id, reloaded->revision));
+        const auto saved = store_.save(opened->id, "after");
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::ReadOnly);
     }
 
     TEST_F(DocumentStoreTests, AReloadIsRefusedLikeAnOpen)
@@ -275,6 +331,7 @@ namespace Test
         EXPECT_EQ(unknown.error().failure, DocumentOpenFailure::UnknownDocument);
     }
 
+#ifndef _WIN32
     TEST_F(DocumentStoreTests, TheNewContentIsTheOwnersAloneUntilItReplacesTheFile)
     {
         const auto path = write("file.txt", "before");
@@ -476,6 +533,14 @@ namespace Test
         const auto reloaded = Documents::answerReload(store_, {{"documentId", opened.at("documentId")}});
         ASSERT_TRUE(reloaded.at("success").get<bool>()) << reloaded.dump();
         EXPECT_EQ(Nui::base64Decode(reloaded.at("data").get<std::string>()), "again elsewhere");
+        const auto adopted = Documents::answerAdoptReload(
+            store_, {{"documentId", opened.at("documentId")}, {"revision", reloaded.at("revision")}}
+        );
+        EXPECT_EQ(adopted, (nlohmann::json{{"success", true}}));
+        EXPECT_EQ(
+            Documents::answerSave(store_, {{"documentId", opened.at("documentId")}, {"data", data}}),
+            (nlohmann::json{{"success", true}})
+        );
     }
 
     TEST_F(DocumentStoreTests, FailedAnswersNameTheFailure)

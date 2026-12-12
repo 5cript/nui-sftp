@@ -29,6 +29,14 @@ namespace Documents
         std::optional<SharedData::DocumentReadOnlyReason> readOnly{};
     };
 
+    struct ReloadedDocument
+    {
+        /** @brief The file's content as read now. */
+        std::string bytes{};
+        /** @brief Names this read for adoptReload. */
+        std::string revision{};
+    };
+
     struct OpenError
     {
         SharedData::DocumentOpenFailure failure{SharedData::DocumentOpenFailure::ReadFailed};
@@ -91,10 +99,18 @@ namespace Documents
         save(Ids::DocumentId const& id, std::string_view bytes, SaveCheck check = SaveCheck::Unchanged);
 
         /**
-         * @brief Reads the file of the document again, which a save then checks against. Refused like an open. The
-         *        document stays read-only or editable as it opened.
+         * @brief Reads the file of the document again. Refused like an open. Saves keep checking against the old
+         *        state until the editor took the text and calls adoptReload, so a reload the editor refuses cannot
+         *        hide the change. The document stays read-only or editable as it opened.
          */
-        std::expected<std::string, OpenError> reload(Ids::DocumentId const& id);
+        std::expected<ReloadedDocument, OpenError> reload(Ids::DocumentId const& id);
+
+        /**
+         * @brief Makes the file as the reload named @p revision read it what saves check against.
+         *
+         * @return False for an unknown document, or when a later reload or a save came in between.
+         */
+        bool adoptReload(Ids::DocumentId const& id, std::string const& revision);
 
         /**
          * @brief Forgets the document.
@@ -109,10 +125,19 @@ namespace Documents
         void reset();
 
       private:
+        /** @brief A file as an open or a reload examined and read it. */
         struct ReadFile
         {
             LocalFileFacts facts;
             std::string bytes;
+        };
+
+        /** @brief A reload not adopted yet, with the state of the file it read. */
+        struct PendingReload
+        {
+            std::string revision;
+            std::uintmax_t size{0u};
+            std::filesystem::file_time_type modified{};
         };
 
         /**
@@ -126,6 +151,7 @@ namespace Documents
             std::uintmax_t size{0u};
             std::filesystem::file_time_type modified{};
             std::optional<SharedData::DocumentReadOnlyReason> readOnly{};
+            std::optional<PendingReload> pendingReload{};
         };
 
         std::uintmax_t sizeLimit_;

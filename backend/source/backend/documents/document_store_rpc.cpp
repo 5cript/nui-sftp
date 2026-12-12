@@ -57,7 +57,17 @@ namespace Documents
         const auto reloaded = store.reload(parameters.at("documentId").get<Ids::DocumentId>());
         if (!reloaded)
             return openFailed(reloaded.error());
-        return {{"success", true}, {"data", Nui::base64Encode(*reloaded)}};
+        return {{"success", true}, {"data", Nui::base64Encode(reloaded->bytes)}, {"revision", reloaded->revision}};
+    }
+
+    nlohmann::json answerAdoptReload(DocumentStore& store, nlohmann::json const& parameters)
+    {
+        return {
+            {"success",
+                store.adoptReload(
+                    parameters.at("documentId").get<Ids::DocumentId>(), parameters.at("revision").get<std::string>()
+                )},
+        };
     }
 
     void registerDocumentStoreRpc(RpcHelper::StrandRpc& rpc, DocumentStore& store)
@@ -81,6 +91,13 @@ namespace Documents
                 [&store](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
                 {
                     reply(answerReload(store, parameters));
+                }
+            );
+        rpc.on("DocumentStore::adoptReload")
+            .perform(
+                [&store](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                {
+                    reply(answerAdoptReload(store, parameters));
                 }
             );
         rpc.on("DocumentStore::close")
