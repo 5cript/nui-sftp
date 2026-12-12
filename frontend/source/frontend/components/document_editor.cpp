@@ -111,10 +111,9 @@ namespace Components
          */
         std::string pathTooltip(Documents::Document const& document)
         {
-            std::vector<std::string> details{
-                encodingName(document.byteOrderMark.value()),
-                lineEndingName(document.lineEnding.value()),
-            };
+            std::vector<std::string> details{encodingName(document.byteOrderMark.value())};
+            if (auto lineEnding = lineEndingName(document.lineEnding.value()))
+                details.push_back(std::move(*lineEnding));
             if (auto languageName = Documents::languageNameOf(document.language.value()))
                 details.push_back(std::move(*languageName));
             details.push_back(

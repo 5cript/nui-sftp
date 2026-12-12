@@ -163,13 +163,21 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
 
     /**
      * Calls callback with the operations of each edit before model applies them: its change event merges a thousand
-     * or more into one change. Every edit but undo and redo goes through applyEdits, also pushEditOperations.
+     * or more into one change. Every edit but undo, redo, setValue and setEOL goes through applyEdits, also
+     * pushEditOperations. An edit that changes nothing (only no-ops) or throws gets no change event: callback then
+     * gets null after it, so that its operations never go to the next edit's event.
      */
-    onEditOperations(model: monaco.editor.ITextModel, callback: (operations: monaco.editor.IIdentifiedSingleEditOperation[]) => void): monaco.IDisposable {
+    onEditOperations(model: monaco.editor.ITextModel, callback: (operations: monaco.editor.IIdentifiedSingleEditOperation[] | null) => void): monaco.IDisposable {
         const applyEdits = model.applyEdits;
-        (model as any).applyEdits = function (this: monaco.editor.ITextModel, ...args: any[]) {
-            callback(args[0]);
-            return (applyEdits as any).apply(this, args);
+        (model as any).applyEdits = function (this: monaco.editor.ITextModel, operations: monaco.editor.IIdentifiedSingleEditOperation[], ...rest: unknown[]) {
+            const versionBefore = this.getVersionId();
+            callback(operations);
+            try {
+                return (applyEdits as any).call(this, operations, ...rest);
+            } finally {
+                if (this.getVersionId() === versionBefore)
+                    callback(null);
+            }
         };
         return { dispose() { delete (model as any).applyEdits; } };
     },

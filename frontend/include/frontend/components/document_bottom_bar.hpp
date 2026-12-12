@@ -9,14 +9,15 @@
 #include <roar/detail/pimpl_special_functions.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace Components
 {
     /**
-     * @brief The name of @p lineEnding: LF or CRLF.
+     * @brief The name of @p lineEnding: LF, CRLF or CR, nothing for LineEnding::None, the last line's.
      */
-    std::string lineEndingName(TextDocument::LineEnding lineEnding);
+    std::optional<std::string> lineEndingName(TextDocument::LineEnding lineEnding);
 
     /**
      * @brief The name of the encoding: UTF-8, with BOM when @p byteOrderMark.
