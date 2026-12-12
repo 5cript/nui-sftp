@@ -20,6 +20,7 @@ export type MouseButton = keyof typeof mouseButtonBits;
 const modifierBits: Record<string, number> = {Alt: 1, Control: 2, Meta: 4, Shift: 8};
 /** The keys a test presses that are no character: their code and their Windows virtual key code. */
 const namedKeys: Record<string, {code: string; keyCode: number}> = {
+    Tab: {code: "Tab", keyCode: 9},
     Enter: {code: "Enter", keyCode: 13},
     Escape: {code: "Escape", keyCode: 27},
     End: {code: "End", keyCode: 35},
@@ -176,7 +177,7 @@ export class Page {
 
     /**
      * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
-     * key is a letter or one of Enter, Escape, End and Home.
+     * key is a letter or one of Tab, Enter, Escape, End and Home.
      */
     async press(chord: string): Promise<void> {
         const parts = chord.split("+");
