@@ -7,6 +7,9 @@ import type {PageElement, PageOwner, WaitOptions} from "../page.ts";
 export const defaultLayout = "---";
 
 const layoutSelectId = "layout-select";
+const saveLayoutButtonId = "save-layout";
+/** The input of the dialog that asks for the layout's name, rendered by the text input component. */
+const nameInputSelector = "dialog[open] input";
 /** Empty until the toolbar loaded the layouts for the first time. */
 const selectedAttribute = "data-test-selected";
 /** The name of the layout, on what the select shows for each of its options. */
@@ -38,6 +41,18 @@ export class Layouts {
         await this.layoutSelect().click(options);
         await this.layoutSelect().element(byAttribute(layoutAttribute, name)).click(options);
         await this.layoutSelect().waitForAttribute(selectedAttribute, name, options);
+    }
+
+    /**
+     * Saves the layout of the shown session under a new name, with the button of the toolbar and the name typed into
+     * its dialog. Resolves once the toolbar offers it.
+     */
+    async save(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.owner.page.byTestId(saveLayoutButtonId).click(options);
+        await this.owner.page.element(nameInputSelector).click(options);
+        await this.owner.page.insertText(name);
+        await this.owner.page.press("Enter");
+        await this.layoutSelect().element(byAttribute(layoutAttribute, name)).waitForCount(1, options);
     }
 
     private layoutSelect(): PageElement {

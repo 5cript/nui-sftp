@@ -1,0 +1,89 @@
+// The documents open in the editor: their tabs, opened from the file explorer, and what a test does with one.
+import {byAttribute, byTestId} from "../page.ts";
+import type {PageElement, PageOwner, WaitOptions} from "../page.ts";
+
+const documentEditorId = "document-editor";
+const textId = "document-text";
+const saveButtonId = "document-save";
+const readOnlyId = "document-read-only";
+const pathAttribute = "path";
+const dirtyAttribute = "data-test-dirty";
+/** Lumino puts the path of a document tab into its title attribute and the dirty mark into data-dirty. */
+const tabSelector = ".lm-TabBar-tab";
+const tabDirtyAttribute = "data-dirty";
+
+/** One open document, by the path it was opened from. */
+export class DocumentEditor {
+    readonly owner: PageOwner;
+    readonly path: string;
+    /** The root element of the document's view. */
+    readonly element: PageElement;
+
+    constructor(owner: PageOwner, path: string) {
+        this.owner = owner;
+        this.path = path;
+        this.element = owner.page.byTestId(documentEditorId, {[pathAttribute]: path});
+    }
+
+    /** Waits until the view of the document is in the page. */
+    async waitUntilOpen(options: WaitOptions = {}): Promise<void> {
+        await this.element.waitForCount(1, options);
+    }
+
+    /** Whether the document is in the page, shown or not. */
+    isOpen(): Promise<boolean> {
+        return this.element.exists();
+    }
+
+    /** Whether the document has unsaved changes. */
+    isDirty(options: WaitOptions = {}): Promise<boolean> {
+        return this.element.hasAttribute(dirtyAttribute, options);
+    }
+
+    /** Waits until the document has unsaved changes, or none. */
+    waitForDirty(expected: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.waitForAttribute(dirtyAttribute, expected, options);
+    }
+
+    /** The tab of the document in the dock. */
+    tab(): PageElement {
+        return this.owner.page.element(`${tabSelector}${byAttribute("title", this.path)}`);
+    }
+
+    /** Whether the tab shows the dirty mark. */
+    tabIsDirty(options: WaitOptions = {}): Promise<boolean> {
+        return this.tab().hasAttribute(tabDirtyAttribute, options);
+    }
+
+    /** Whether it opened read-only, with the lock in place of Save. */
+    isReadOnly(): Promise<boolean> {
+        return this.element.byTestId(readOnlyId).exists();
+    }
+
+    /** Clicks into the text, goes to its end with the keyboard and types there. */
+    async typeAtEnd(text: string, options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId(textId).click(options);
+        await this.owner.page.press("Control+End");
+        await this.owner.page.insertText(text);
+    }
+
+    /** Saves with Ctrl+S, which goes to the editor that has the focus. */
+    pressSave(): Promise<void> {
+        return this.owner.page.press("Control+S");
+    }
+
+    /** The Save button of the header. */
+    saveButton(): PageElement {
+        return this.element.byTestId(saveButtonId);
+    }
+}
+
+/** The document tab of a path, whether it is open or not. */
+export function documentEditor(owner: PageOwner, path: string): DocumentEditor {
+    return new DocumentEditor(owner, path);
+}
+
+/** The views of all open documents. */
+export function documentEditors(owner: PageOwner): PageElement {
+    return owner.page.element(byTestId(documentEditorId));
+}

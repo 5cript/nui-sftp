@@ -12,8 +12,19 @@ export const defaultPageTimeoutMilliseconds = 5_000;
 export const testAttributePrefix = "data-test-";
 const testIdAttribute = `${testAttributePrefix}id`;
 const rendererCrash = "the renderer process of the page crashed";
-const leftButton = "left";
-const leftButtonBit = 1;
+/** The buttons of a mouse a test clicks with, and their bit in the buttons that are held. */
+const mouseButtonBits = {left: 1, right: 2} as const;
+export type MouseButton = keyof typeof mouseButtonBits;
+
+/** The bits of the modifiers of a key press. */
+const modifierBits: Record<string, number> = {Alt: 1, Control: 2, Meta: 4, Shift: 8};
+/** The keys a test presses that are no character: their code and their Windows virtual key code. */
+const namedKeys: Record<string, {code: string; keyCode: number}> = {
+    Enter: {code: "Enter", keyCode: 13},
+    Escape: {code: "Escape", keyCode: 27},
+    End: {code: "End", keyCode: 35},
+    Home: {code: "Home", keyCode: 36},
+};
 
 const toolkitSource = fs.readFileSync(path.join(import.meta.dirname, "page_toolkit.js"), "utf8");
 
@@ -150,12 +161,38 @@ export class Page {
     }
 
     /** A click with the real mouse at a place of the viewport. */
-    async clickAt(x: number, y: number): Promise<void> {
+    async clickAt(x: number, y: number, button: MouseButton = "left"): Promise<void> {
         const mouse = (type: string, buttons: number): Promise<unknown> =>
-            this.connection.send("Input.dispatchMouseEvent", {type, x, y, button: leftButton, buttons, clickCount: 1});
+            this.connection.send("Input.dispatchMouseEvent", {type, x, y, button, buttons, clickCount: 1});
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
-        await mouse("mousePressed", leftButtonBit);
+        await mouse("mousePressed", mouseButtonBits[button]);
         await mouse("mouseReleased", 0);
+    }
+
+    /** Puts text where the focus is, the way an input method inserts it: no key events. */
+    async insertText(text: string): Promise<void> {
+        await this.connection.send("Input.insertText", {text});
+    }
+
+    /**
+     * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
+     * key is a letter or one of Enter, Escape, End and Home.
+     */
+    async press(chord: string): Promise<void> {
+        const parts = chord.split("+");
+        const key = parts.pop()!;
+        const modifiers = parts.reduce((bits, modifier) => {
+            if (modifierBits[modifier] === undefined)
+                throw new Error(`no such modifier: ${modifier}`);
+            return bits | modifierBits[modifier];
+        }, 0);
+        const named = namedKeys[key];
+        if (named === undefined && !/^[A-Za-z]$/.test(key))
+            throw new Error(`no such key: ${key}`);
+        const {code, keyCode} = named ?? {code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0)};
+        const event = {key, code, windowsVirtualKeyCode: keyCode, modifiers};
+        await this.connection.send("Input.dispatchKeyEvent", {...event, type: "rawKeyDown"});
+        await this.connection.send("Input.dispatchKeyEvent", {...event, type: "keyUp"});
     }
 
     /** The open dialogs as a part of an error message: they usually explain why something did not happen. */
@@ -195,12 +232,17 @@ export class PageElement {
     }
 
     /** Clicks with the real mouse once the element is visible, enabled, not covered and no longer moving. */
-    async click(options: WaitOptions = {}): Promise<void> {
+    async click(options: WaitOptions = {}, button: MouseButton = "left"): Promise<void> {
         const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
         const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
         if (!point.ok)
             throw new TimeoutError(`waited ${timeout} ms to click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
-        await this.page.clickAt(point.x, point.y);
+        await this.page.clickAt(point.x, point.y, button);
+    }
+
+    /** Clicks with the right mouse button, see click(). */
+    rightClick(options: WaitOptions = {}): Promise<void> {
+        return this.click(options, "right");
     }
 
     /** Whether the element is in the page right now, shown or not. */

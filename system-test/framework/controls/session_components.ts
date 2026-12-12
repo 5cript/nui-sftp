@@ -1,6 +1,8 @@
 // The panels of a session. A session has those its layout contains, the accessors of Session resolve null for the
 // others. So far they say little more than that the panel is there, they are the places for what tests need next.
 import type {PageElement, WaitOptions} from "../page.ts";
+import {documentEditor} from "./editor.ts";
+import type {DocumentEditor} from "./editor.ts";
 import type {Session} from "./sessions.ts";
 
 const transferLimitId = "transfer-limit";
@@ -9,6 +11,12 @@ const transferLimitSwitchId = "transfer-limit-switch";
 const enabledAttribute = "data-test-enabled";
 /** On the file explorer once its remote side shows a listing, the first one arrives a moment after the session opened. */
 const remoteListedAttribute = "data-test-remote-listed";
+/** The file explorer component renders the local side first, its items carry their index. */
+const sideSelector = ".nui-file-grid-side";
+const itemSelector = "[data-index]";
+/** The popup menu component renders the entries of a context menu with this class. */
+const menuItemSelector = ".script-nui-popup-menu__item";
+const openInEditorLabel = "Open in Editor";
 
 export class SessionComponent {
     readonly session: Session;
@@ -37,6 +45,25 @@ export class FileGrid extends SessionComponent {
     /** Waits until the remote side shows a listing: its first one, of the home directory, unless a test went on. */
     waitForRemoteListing(options: WaitOptions = {}): Promise<void> {
         return this.element.waitForAttribute(remoteListedAttribute, true, options);
+    }
+
+    /** An item of the local side's listing by its name. */
+    localItem(name: string): PageElement {
+        return this.element.element(sideSelector).at(0).element(itemSelector, name);
+    }
+
+    /**
+     * Opens a local file with "Open in Editor" from its context menu. Resolves its document, which is open once the
+     * file was read; a file that cannot be opened shows a dialog instead.
+     *
+     * @param directory The directory the local side lists, the file's path is made from it.
+     */
+    async openInEditor(directory: string, name: string, options: WaitOptions = {}): Promise<DocumentEditor> {
+        const item = this.localItem(name);
+        await item.click(options);
+        await item.rightClick(options);
+        await this.session.owner.page.element(menuItemSelector, openInEditorLabel).click(options);
+        return documentEditor(this.session.owner, `${directory}/${name}`);
     }
 }
 
