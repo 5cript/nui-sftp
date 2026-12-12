@@ -58,6 +58,8 @@ namespace TextDocument
     /**
      * @brief Calls @p onEscape with the UTF-16 offset and the byte of each escape in the well-formed UTF-8 @p text.
      *
+     * @param text Well-formed UTF-8, as decodeEscaped made it or after edits.
+     * @param onEscape Called as onEscape(offset, byte), offset in UTF-16 code units from the start of @p text.
      * @return The length of @p text in UTF-16 code units.
      */
     template <typename FunctionT>
