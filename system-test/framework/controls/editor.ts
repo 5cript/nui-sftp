@@ -196,18 +196,22 @@ export class DocumentEditor {
         await this.element.byTestId(`document-language-${id}`).click(options);
     }
 
-    /** Opens the language menu's list of all languages, types the filter and chooses the first that is left with Enter. */
-    async chooseFilteredLanguage(filter: string, options: WaitOptions = {}): Promise<void> {
-        await this.openAllLanguages(options);
-        await this.owner.page.insertText(filter);
-        await this.owner.page.press("Enter");
-    }
-
     /** Opens the language menu and its list of all languages, whose filter takes the focus. */
     async openAllLanguages(options: WaitOptions = {}): Promise<void> {
         await this.barItem("language").click(options);
         await this.element.byTestId("document-language-more").click(options);
         await this.element.byTestId("document-language-filter").waitForCount(1, options);
+    }
+
+    /** Waits until the language menu is open, or closed. */
+    waitForLanguageMenu(open: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(`${byTestId("document-language-menu")}:popover-open`).waitForCount(open ? 1 : 0, options);
+    }
+
+    /** Waits until the language menu marks the language Enter takes and its hint names it: "Enter: Python". */
+    async waitForEnterTarget(id: string, hint: string, options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId(`document-language-${id}`).waitForAttribute("data-enter-target", "true", options);
+        await this.element.element(byTestId("document-language-hint"), hint).waitForCount(1, options);
     }
 
     /** Waits until the language menu lists the language, or leaves it out. */
@@ -231,16 +235,20 @@ export class DocumentEditor {
         await this.owner.page.evaluate(`(() => {
             const tab = document.querySelector(${JSON.stringify(tab)});
             globalThis.__tabWasSaving = false;
-            new MutationObserver(() => {
+            globalThis.__tabSavingObserver = new MutationObserver(() => {
                 if (tab.hasAttribute("${tabSavingAttribute}"))
                     globalThis.__tabWasSaving = true;
-            }).observe(tab, {attributes: true});
+            });
+            globalThis.__tabSavingObserver.observe(tab, {attributes: true});
         })()`);
     }
 
-    /** Whether the tab showed that it saves since recordTabSaving. */
+    /** Whether the tab showed that it saves since recordTabSaving, which stops noting it. */
     tabWasSaving(): Promise<boolean> {
-        return this.owner.page.evaluate<boolean>("globalThis.__tabWasSaving === true");
+        return this.owner.page.evaluate<boolean>(`(() => {
+            globalThis.__tabSavingObserver?.disconnect();
+            return globalThis.__tabWasSaving === true;
+        })()`);
     }
 
     /** Waits until the tab shows that the document saves, or not. */

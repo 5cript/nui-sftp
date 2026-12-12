@@ -444,22 +444,30 @@ new Suite("Editor").define((suite) => {
     });
 
     suite.test(OpenLocalShell, "More languages lists all of them, the filter narrows them, Enter takes the first", async (fixture) => {
-        const document = await fixture.open("notes.txt");
+        const document = await fixture.open("deploy.sh");
         await document.openAllLanguages();
         await document.waitForLanguageListed("python", true);
+        // Without a filter Enter takes nothing.
+        await fixture.application.page.press("Enter");
+        await document.waitForLanguageMenu(true);
+        await document.waitForBarText("language", "Shell");
+
         await fixture.application.page.insertText("PYTH");
         await document.waitForLanguageListed("json", false);
-        await document.waitForLanguageListed("python", true);
-
+        await document.waitForEnterTarget("python", "Enter: Python");
         await fixture.application.page.press("Enter");
+        await document.waitForLanguageMenu(false);
         await document.waitForBarText("language", "Python");
         await document.waitForEditorLanguage("python");
 
-        // Closed, the menu went back to the common languages, now with the shown one.
+        // Reopened, the menu lists the common languages and the shown one, and all of them again without a filter.
         await document.barItem("language").click();
+        await document.waitForLanguageMenu(true);
         await document.waitForLanguageListed("perl", false);
         await document.waitForLanguageListed("python", true);
+        await document.element.byTestId("document-language-more").click();
         await document.waitForLanguageListed("json", true);
+        await document.waitForLanguageListed("perl", true);
     });
 
     suite.test(OpenLocalShell, "a file with U+2028 and U+2029 opens without a prompt and saves byte for byte", async (fixture) => {
