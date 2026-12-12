@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {confirmDialog, defaultLayout, documentEditors, Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
-import type {Application, ConfirmDialog, DocumentEditor, FileGrid, Home} from "../framework/index.ts";
+import type {Application, ConfirmDialog, DocumentEditor, FileGrid, HexRow, Home} from "../framework/index.ts";
 
 const sessionName = "workstation";
 const script = "#!/bin/sh\necho hello\n";
@@ -17,6 +17,8 @@ const legacyIni = "[core]\r\nname = Caf\xE9\nretries = 3\rend";
 const mixedEndings = "one\r\ntwo\r\nthree\nfour\nfive\nsix\n";
 /** Three lines ending in a lone CR, each before a line of one letter. */
 const loneCrs = "a\rb\nc\rd\ne\rf\n";
+/** Binary bytes, one character per byte: NULs, control bytes, line breaks, bytes from 0x80 and markup characters. */
+const binary = "\x89PNG\r\n\x1A\n\0\0\0\rIHDR\0\0\x01\0\0\0\x01\0\x08\x06\0\0\0\x1F\x15\xC4\x89<&>\x7Fend!";
 /** A UTF-8 byte order mark, one character per byte. */
 const byteOrderMark = "\xEF\xBB\xBF";
 /** Monaco merges the edits of a replace all with this many matches into one change. */
@@ -31,6 +33,23 @@ const saveMomentMilliseconds = 4_000;
 /** The close confirm's Save and Discard are the dialog's Yes and No. */
 const saveAnswer = "yes";
 const discardAnswer = "no";
+
+/** The rows the Hex view shows of the bytes, one character per byte, at perRow bytes per row. */
+function hexRows(bytes: string, perRow: number): HexRow[] {
+    const rows: HexRow[] = [];
+    for (let start = 0; start < bytes.length; start += perRow) {
+        const row = [...bytes.slice(start, start + perRow)];
+        const digits = (char: string, index: number) =>
+            (index > 0 && index % 8 === 0 ? " " : "") + char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
+        const shown = (char: string) => (char.charCodeAt(0) >= 0x20 && char.charCodeAt(0) < 0x7f ? char : ".");
+        rows.push({
+            offset: start.toString(16).toUpperCase().padStart(8, "0"),
+            hex: row.map(digits).join(" "),
+            ascii: row.map(shown).join(""),
+        });
+    }
+    return rows;
+}
 
 /** An application with a local shell open, the local side of its file explorer lists the home with the test files. */
 class OpenLocalShell extends Fixture {
@@ -52,7 +71,7 @@ class OpenLocalShell extends Fixture {
         this.writeBytes("items.txt", manyItems);
         this.writeBytes("lone-crs.txt", loneCrs);
         this.writeBytes("mixed.txt", mixedEndings);
-        this.writeBytes("image.bin", "\x89PNG\r\n\x1A\n\0\0\0\rIHDR");
+        this.writeBytes("data.bin", binary);
         this.writeBytes("bom.txt", `${byteOrderMark}hello\n`);
         this.write("locked.txt", script);
         fs.chmodSync(this.pathOf("locked.txt"), 0o444);
@@ -822,10 +841,167 @@ new Suite("Editor").define((suite) => {
         assert.equal(fixture.readBytes("locked.txt"), mixedEndings);
     });
 
-    suite.test(OpenLocalShell, "a binary file shows Hex in the mode strip", async (fixture) => {
-        const document = await fixture.open("image.bin");
+    suite.test(OpenLocalShell, "a binary file opens in Hex with its bytes, Raw text is there for it", async (fixture) => {
+        const document = await fixture.open("data.bin");
         assert.equal(await document.mode(), "hex");
         assert.equal(await document.selectedModeTab(), "hex");
+        await document.waitForBytesPerRow(16);
+        await document.waitForHexRows(hexRows(binary, 16));
+        await document.waitForHexCursor(0);
+
+        // Raw text shows any bytes, Text comes after it where it can.
+        assert.equal(await document.modeDisabled("raw"), false);
+        assert.equal(await document.modeDisabled("text"), true);
+        assert.equal(await document.modeTooltip("text"), "Not available: the file looks binary. Raw text shows every byte of it.");
+    });
+
+    suite.test(OpenLocalShell, "the Hex cursor follows the keys and the clicks", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.waitForBytesPerRow(16);
+
+        await document.clickHexByte(4);
+        await document.waitForHexCursor(4);
+        await document.waitForHexFocused();
+        await document.press("ArrowRight");
+        await document.waitForHexCursor(5);
+        await document.press("ArrowDown");
+        await document.waitForHexCursor(21);
+        await document.press("End");
+        await document.waitForHexCursor(31);
+        await document.press("Control+End");
+        await document.waitForHexCursor(binary.length - 1);
+        await document.press("Home");
+        await document.waitForHexCursor(32);
+        await document.press("ArrowUp");
+        await document.waitForHexCursor(16);
+        await document.press("Control+Home");
+        await document.waitForHexCursor(0);
+        // Three rows are less than a page: to the last row and back to the first, in the same column.
+        await document.press("PageDown");
+        await document.waitForHexCursor(32);
+        await document.press("PageUp");
+        await document.waitForHexCursor(0);
+        await document.clickHexByte(18, "ascii");
+        await document.waitForHexCursor(18);
+    });
+
+    suite.test(OpenLocalShell, "Hex shows the edits, Ctrl+S saves them, Raw text keeps its cursor and undo, Hex its cursor", async (fixture) => {
+        const document = await fixture.open("mixed.txt");
+        await document.typeAtEnd("x");
+        await document.waitForDirty(true);
+        await document.waitForBarText("cursor", "Ln 7, Col 2");
+        const edited = `${mixedEndings}x`;
+
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.waitForHexFocused();
+        await document.waitForHexRows(hexRows(edited, 16));
+        await document.press("ArrowDown");
+        await document.press("ArrowRight");
+        await document.waitForHexCursor(17);
+        await document.press("Control+S");
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("mixed.txt"), edited);
+
+        await document.chooseMode("raw");
+        await document.waitForMode("raw");
+        await document.waitForTextFocused();
+        await document.waitForBarText("cursor", "Ln 7, Col 2");
+        await document.waitForMarkers(["1:CRLF", "2:CRLF"], []);
+        await document.press("Control+Z");
+        await document.waitForDirty(true);
+
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.waitForHexCursor(17);
+        await document.waitForHexRows(hexRows(mixedEndings, 16));
+    });
+
+    suite.test(OpenLocalShell, "from Hex the mode of the model comes back at once, the other one asks first", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.chooseMode("text");
+        await document.waitForMode("text");
+        await document.waitForTextFocused();
+
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.chooseMode("raw");
+        await document.waitForSwitchConfirm("raw", true);
+        assert.equal(await document.switchCancelText("raw"), "Stay in Hex");
+        await document.cancelSwitch("raw");
+        await document.waitForSwitchConfirm("raw", false);
+        await document.waitForHexFocused();
+        assert.equal(await document.mode(), "hex");
+
+        await document.chooseMode("raw");
+        await document.confirmSwitch("raw");
+        await document.waitForMode("raw");
+        await document.waitForTextFocused();
+    });
+
+    suite.test(OpenLocalShell, "a binary file goes to Raw text without a confirm, Hex shows the same bytes after it", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.chooseMode("raw");
+        await document.waitForMode("raw");
+        await document.waitForTextFocused();
+        // 0xC4 0x89 is UTF-8, the first 0x89 is not.
+        await document.waitForBarText("escaped", "1 escaped");
+        await document.waitForDirty(false);
+
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.waitForHexRows(hexRows(binary, 16));
+        await document.waitForDirty(false);
+    });
+
+    suite.test(OpenLocalShell, "a narrow Hex view shows 8 bytes per row, a wide one 16, the cursor stays on its byte", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.waitForBytesPerRow(16);
+        await document.clickHexByte(20);
+        await document.waitForHexCursor(20);
+
+        await document.makeNarrow();
+        await document.waitForBytesPerRow(8);
+        await document.waitForHexRows(hexRows(binary, 8));
+        await document.waitForHexCursor(20);
+        await document.press("ArrowDown");
+        await document.waitForHexCursor(28);
+
+        await document.makeWide();
+        await document.waitForBytesPerRow(16);
+        await document.waitForHexRows(hexRows(binary, 16));
+        await document.waitForHexCursor(28);
+    });
+
+    suite.test(OpenLocalShell, "a large file in Hex has elements only for the rows in sight, Ctrl+End shows the last", async (fixture) => {
+        // 65,536 rows of 16 bytes and a row of one.
+        const large = `${"\0".repeat(1024 * 1024)}!`;
+        fixture.writeBytes("data.bin", large);
+        const document = await fixture.open("data.bin");
+        await document.waitForBytesPerRow(16);
+        await document.waitForFirstHexRows(hexRows(large.slice(0, 32), 16));
+
+        await document.clickHexByte(0);
+        await document.press("Control+End");
+        await document.waitForHexCursor(1048576);
+        const rows = await document.hexRows();
+        assert.deepEqual(rows.at(-1), {offset: "00100000", hex: "21", ascii: "!"});
+        assert.ok(await document.hexRowElementCount() < 100);
+    });
+
+    suite.test(OpenLocalShell, "Reload in Hex shows the file's bytes", async (fixture) => {
+        const onDisk = "changed on disk\n";
+        const document = await fixture.conflicting("deploy.sh", "# typed", onDisk);
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.waitForHexRows(hexRows(`${script}# typed`, 16));
+
+        await fixture.saveIntoConflict(document);
+        await document.reload();
+        await document.waitForDirty(false);
+        await document.waitForHexRows(hexRows(onDisk, 16));
     });
 
     suite.test(OpenLocalShell, "a byte order mark stays through Raw text and back, the document clean", async (fixture) => {
