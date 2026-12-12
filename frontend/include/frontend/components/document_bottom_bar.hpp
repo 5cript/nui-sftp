@@ -17,6 +17,11 @@
 namespace Components
 {
     /**
+     * @brief The key of @p mode, its tab's in the mode strip: text, raw or hex.
+     */
+    std::string modeKeyOf(TextDocument::DocumentMode mode);
+
+    /**
      * @brief The name of @p lineEnding: LF, CRLF or CR, nothing for LineEnding::None, the last line's.
      */
     std::optional<std::string> lineEndingName(TextDocument::LineEnding lineEnding);
@@ -34,8 +39,9 @@ namespace Components
     {
       public:
         /**
-         * @param onSwitchMode Called with the mode the user chose to show the document in, after a confirm where one
-         *                     is asked.
+         * @brief Makes the bar of the document @p id in @p store.
+         *
+         * @param onSwitchMode Called with the mode the user chose to show the document in, after its confirm.
          */
         DocumentBottomBar(
             Documents::DocumentStore* store,

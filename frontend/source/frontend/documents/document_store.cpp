@@ -264,6 +264,7 @@ namespace Documents
                 return;
             }
             case TextDocument::DocumentMode::Hex:
+                document.mode = TextDocument::DocumentMode::Hex;
                 return;
         }
     }
@@ -331,7 +332,9 @@ namespace Documents
         auto& document = *mutableDocument(id);
         if (mode == TextDocument::DocumentMode::RawText)
         {
-            auto decoded = TextDocument::decodeEscaped(bytesOf(document).value());
+            // A read-only document cannot have been edited: its Raw text shows the file, not the endings Text gave it.
+            auto decoded =
+                TextDocument::decodeEscaped(document.readOnly ? document.savedBytes : bytesOf(document).value());
             // Gone once the new model is there, editors showing it show none then.
             const auto textModel = std::move(document.model);
             document.byteOrderMark = decoded.byteOrderMark;
