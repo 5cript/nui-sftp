@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <ranges>
 #include <tuple>
 #include <utility>
 
@@ -72,7 +73,7 @@ namespace TextDocument
     )
         : table_{std::move(endings), defaultEnding, version}
         , escapeOffsets_{}
-        , tracking_{true}
+        , tracking_{table_.lineCount() == static_cast<std::size_t>(std::ranges::count(text, '\n')) + 1u}
     {
         forEachEscape(
             text,
@@ -85,6 +86,8 @@ namespace TextDocument
 
     bool RawTextLines::accept(ModelChangeEvent const& event, std::span<EditOperation const> operations)
     {
+        if (event.kind != ChangeKind::Flush)
+            moveEscapes(event.changes);
         if (!tracking_)
             return false;
         const auto fitted = [this, &event, operations]()
@@ -98,13 +101,12 @@ namespace TextDocument
                 case ChangeKind::Edit:
                     return acceptEdit(event, operations);
                 case ChangeKind::Flush:
+                case ChangeKind::LineBreakChange:
                     return false;
             }
             return false;
         }();
         tracking_ = fitted && table_.lineCount() == event.lineCount;
-        if (tracking_)
-            moveEscapes(event.changes);
         return tracking_;
     }
 
@@ -135,12 +137,13 @@ namespace TextDocument
 
     void RawTextLines::moveEscapes(std::span<ModelChange const> changes)
     {
+        // Monaco lists the changes from the end of the text to its start, so in reverse two inserts at one offset come
+        // in the order they were made. An insert goes before a replace that starts where it does.
         std::vector<ModelChange const*> ordered;
         ordered.reserve(changes.size());
-        for (auto const& change : changes)
+        for (auto const& change : changes | std::views::reverse)
             ordered.push_back(&change);
-        // An insert before a replace that starts where it does.
-        std::ranges::sort(
+        std::ranges::stable_sort(
             ordered,
             [](ModelChange const* left, ModelChange const* right)
             {
@@ -219,6 +222,11 @@ namespace TextDocument
     std::size_t RawTextLines::escapedCount() const
     {
         return escapeOffsets_.size();
+    }
+
+    std::span<std::size_t const> RawTextLines::escapeOffsets() const
+    {
+        return escapeOffsets_;
     }
 
     LineEnding RawTextLines::defaultEnding() const

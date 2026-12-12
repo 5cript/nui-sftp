@@ -85,8 +85,9 @@ namespace TextDocument::Test
             }
 
             /**
-             * @brief Replaces the ranges [from, to) of the text, given in ascending order. Line breaks inside a range
-             *        lose their endings, line breaks of the inserted text get @p ending.
+             * @brief Replaces the ranges [from, to) of the text, given in ascending order. A range whose text has as
+             *        many line breaks as the range keeps their endings in order. Otherwise line breaks inside the
+             *        range lose their endings and line breaks of the inserted text get @p ending.
              */
             void replace(
                 std::span<std::pair<std::size_t, std::size_t> const> ranges,
@@ -110,11 +111,17 @@ namespace TextDocument::Test
                 for (std::size_t index = 0; index < ranges.size(); ++index)
                 {
                     keep(ranges[index].first);
-                    separator += static_cast<std::size_t>(
+                    const auto removed = static_cast<std::size_t>(
                         std::count(text.begin() + ranges[index].first, text.begin() + ranges[index].second, '\n')
                     );
                     const auto inserted = withLfBreaks(texts[index]);
-                    kept.insert(kept.end(), static_cast<std::size_t>(std::ranges::count(inserted, '\n')), ending);
+                    const auto insertedCount = static_cast<std::size_t>(std::ranges::count(inserted, '\n'));
+                    const auto removedBegin = endings.begin() + static_cast<std::ptrdiff_t>(separator);
+                    if (removed == insertedCount)
+                        kept.insert(kept.end(), removedBegin, removedBegin + static_cast<std::ptrdiff_t>(removed));
+                    else
+                        kept.insert(kept.end(), insertedCount, ending);
+                    separator += removed;
                     result += inserted;
                     position = ranges[index].second;
                 }
@@ -512,6 +519,33 @@ namespace TextDocument::Test
             }
         );
         EXPECT_EQ(lines, (std::vector<std::size_t>{4u}));
+    }
+
+    TEST(TerminatorTableTests, AChangeWithAsManyLineBreaksAsItReplacesKeepsTheirEndings)
+    {
+        // Three lines in uppercase, as one change from line 1 to line 4: the endings stay where they were.
+        TerminatorTable table{{LineEnding::CrLf, LineEnding::Cr, LineEnding::Lf, LineEnding::None}, LineEnding::Lf, 1u};
+        const ContentChange upper{.startLine = 1u, .startColumn = 1u, .endLine = 4u, .text = "A\nB\nC\nD"};
+        ASSERT_TRUE(table.edit({&upper, 1u}, 2u));
+        EXPECT_TRUE(
+            std::ranges::equal(
+                table.endings(), std::vector{LineEnding::CrLf, LineEnding::Cr, LineEnding::Lf, LineEnding::None}
+            )
+        );
+    }
+
+    TEST(TerminatorTableTests, AChangeWithFewerLineBreaksGivesTheRestTheDefaultEnding)
+    {
+        TerminatorTable table{{LineEnding::CrLf, LineEnding::Cr, LineEnding::Lf, LineEnding::None}, LineEnding::Lf, 1u};
+        const ContentChange joined{.startLine = 1u, .startColumn = 1u, .endLine = 4u, .text = "A\nB\nCD"};
+        ASSERT_TRUE(table.edit({&joined, 1u}, 2u));
+        EXPECT_TRUE(std::ranges::equal(table.endings(), std::vector{LineEnding::Lf, LineEnding::Lf, LineEnding::None}));
+        ASSERT_TRUE(table.undo(1u));
+        EXPECT_TRUE(
+            std::ranges::equal(
+                table.endings(), std::vector{LineEnding::CrLf, LineEnding::Cr, LineEnding::Lf, LineEnding::None}
+            )
+        );
     }
 
     TEST(TerminatorTableTests, OneChangeSpanningThousandsOfLinesKeepsTheEndingsAroundIt)
