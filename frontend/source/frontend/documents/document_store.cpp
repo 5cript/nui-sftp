@@ -85,6 +85,14 @@ namespace Documents
                 closeInBackend(Ids::makeDocumentId(reply["documentId"].as<std::string>()));
         }
 
+        /**
+         * @brief Whether the document is in Raw text and its line endings were lost.
+         */
+        bool linesLost(Document const& document)
+        {
+            return document.rawText && !document.rawText->lines().tracking();
+        }
+
         SaveProblem problemOf(SaveState state)
         {
             switch (state)
@@ -239,13 +247,26 @@ namespace Documents
                     TextDocument::splitLines(decoded.text),
                     document.lineEnding.value(),
                     document.language.value(),
-                    onDirtyChange
+                    onDirtyChange,
+                    lifetime_.guarded(
+                        [this, rawDocument = &document]()
+                        {
+                            showLinesLost(*rawDocument);
+                        }
+                    )
                 );
                 return;
             }
             case TextDocument::DocumentMode::Hex:
                 return;
         }
+    }
+
+    void DocumentStore::showLinesLost(Document& document)
+    {
+        document.lastSaveFailure = SaveFailure{.message = language->get("documentEditor", "lineEndingsLost")};
+        setSaveState(document, SaveState::Failed);
+        Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
     std::optional<std::string> DocumentStore::bytesOf(Document const& document) const
@@ -275,9 +296,7 @@ namespace Documents
         auto bytes = bytesOf(*document);
         if (!bytes)
         {
-            document->lastSaveFailure = SaveFailure{.message = language->get("documentEditor", "lineEndingsLost")};
-            setSaveState(*document, SaveState::Failed);
-            Nui::globalEventContext.executeActiveEventsImmediately();
+            showLinesLost(*document);
             return onSaved(std::unexpected(document->lastSaveFailure));
         }
         setSaveState(*document, SaveState::Saving);
@@ -376,6 +395,7 @@ namespace Documents
         {
             // Raw text shows any bytes.
             auto decoded = TextDocument::decodeEscaped(*bytes);
+            document.detection = detection;
             document.byteOrderMark = decoded.byteOrderMark;
             document.savedByteOrderMark = decoded.byteOrderMark;
             document.lineEnding = detection.lineEnding.value_or(document.lineEnding.value());
@@ -456,8 +476,8 @@ namespace Documents
             return;
         document.dirty = dirty;
         // Back at the saved text, a failed save has nothing left to retry. A conflict stays: the file still differs,
-        // and Reload is still an answer.
-        if (!dirty && document.saveState.value() == SaveState::Failed)
+        // and Reload is still an answer. Lost line endings stay too: no later save can succeed.
+        if (!dirty && document.saveState.value() == SaveState::Failed && !linesLost(document))
             setSaveState(document, SaveState::Idle);
         openDocuments_.setUnsaved(document.id, dirty);
     }

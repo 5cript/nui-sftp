@@ -24,12 +24,15 @@ namespace Documents
          * @param defaultEnding The ending of line breaks that edits insert.
          * @param language A Monaco language id, "plaintext" for none.
          * @param onDirtyChange Called with the new state each time it flips.
+         * @param onLinesLost Called once when an edit does not fit the line endings: the text can no longer be
+         *                    saved byte for byte.
          */
         RawTextModel(
             TextDocument::SplitText split,
             TextDocument::LineEnding defaultEnding,
             std::string const& language,
-            std::function<void(bool dirty)> onDirtyChange
+            std::function<void(bool dirty)> onDirtyChange,
+            std::function<void()> onLinesLost
         );
         ~RawTextModel();
         RawTextModel(RawTextModel const&) = delete;
@@ -37,6 +40,9 @@ namespace Documents
         RawTextModel(RawTextModel&&) = delete;
         RawTextModel& operator=(RawTextModel&&) = delete;
 
+        /**
+         * @brief The Monaco model that holds the escaped text.
+         */
         MonacoModel& model();
         MonacoModel const& model() const;
 
@@ -50,6 +56,9 @@ namespace Documents
          */
         void replaceSaved(TextDocument::SplitText split, TextDocument::LineEnding defaultEnding);
 
+        /**
+         * @brief The ending of every line and the escapes, as the text's change events left them.
+         */
         TextDocument::RawTextLines const& lines() const;
 
         /**
@@ -64,7 +73,9 @@ namespace Documents
         TextDocument::RawTextLines lines_;
         /** @brief The operations of the last edit Monaco was asked to apply, until its change event took them. */
         Nui::val pendingOperations_{Nui::val::undefined()};
+        /** @brief The hook on the model's applyEdits, removed with the model. */
         Nui::val operationsSubscription_{Nui::val::undefined()};
+        std::function<void()> onLinesLost_;
         /** @brief Set while replaceSaved replaces the text, whose flush event the new lines need not follow. */
         bool replacing_{false};
     };

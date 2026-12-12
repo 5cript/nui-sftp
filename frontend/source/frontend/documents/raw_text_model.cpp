@@ -30,6 +30,9 @@ namespace Documents
         {
             if (event["isFlush"].as<bool>())
                 return TextDocument::ChangeKind::Flush;
+            // setEOL, from a formatter or the model service: a Raw text model must keep LF.
+            if (event["isEolChange"].as<bool>())
+                return TextDocument::ChangeKind::LineBreakChange;
             if (event["isUndoing"].as<bool>())
                 return TextDocument::ChangeKind::Undo;
             if (event["isRedoing"].as<bool>())
@@ -40,9 +43,10 @@ namespace Documents
         std::vector<TextDocument::ModelChange> changesOf(Nui::val const& event)
         {
             const auto changes = event["changes"];
+            const auto count = sizeOf(changes);
             std::vector<TextDocument::ModelChange> result;
-            result.reserve(sizeOf(changes));
-            for (std::size_t index = 0; index < sizeOf(changes); ++index)
+            result.reserve(count);
+            for (std::size_t index = 0; index < count; ++index)
             {
                 const auto change = changes[index];
                 const auto range = change["range"];
@@ -62,9 +66,10 @@ namespace Documents
 
         std::vector<TextDocument::EditOperation> operationsOf(Nui::val const& operations)
         {
+            const auto count = sizeOf(operations);
             std::vector<TextDocument::EditOperation> result;
-            result.reserve(sizeOf(operations));
-            for (std::size_t index = 0; index < sizeOf(operations); ++index)
+            result.reserve(count);
+            for (std::size_t index = 0; index < count; ++index)
             {
                 const auto operation = operations[index];
                 const auto range = operation["range"];
@@ -85,7 +90,8 @@ namespace Documents
         TextDocument::SplitText split,
         TextDocument::LineEnding defaultEnding,
         std::string const& language,
-        std::function<void(bool dirty)> onDirtyChange
+        std::function<void(bool dirty)> onDirtyChange,
+        std::function<void()> onLinesLost
     )
         : model_{
               split.text,
@@ -99,11 +105,13 @@ namespace Documents
               },
           }
         , lines_{split.text, std::move(split.endings), defaultEnding, static_cast<std::uint64_t>(model_.version())}
+        , onLinesLost_{std::move(onLinesLost)}
     {
         operationsSubscription_ = codeEditorUtility().call<Nui::val>(
             "onEditOperations",
             model_.handle(),
             Nui::bind(
+                // Null after an edit that made no change event.
                 [this](Nui::val const& operations)
                 {
                     pendingOperations_ = operations;
@@ -171,11 +179,15 @@ namespace Documents
             .lineCount = model_.handle().call<std::size_t>("getLineCount"),
         };
         // Monaco merges a thousand or more operations into one change; only the operations tell the line breaks
-        // that were there from those it inserted.
+        // that were there from those it inserted. RawTextLines decides which to take, this only spares converting
+        // the operations when they cannot be taken.
         const auto merged = change.kind == TextDocument::ChangeKind::Edit && isSet(operations) &&
             sizeOf(operations) > change.changes.size();
         const auto edits = merged ? operationsOf(operations) : std::vector<TextDocument::EditOperation>{};
-        if (!lines_.accept(change, edits) && wasTracking)
-            Log::error("The line endings of a Raw text document lost track of its text, it can no longer be saved");
+        if (lines_.accept(change, edits) || !wasTracking)
+            return;
+        Log::error("The line endings of a Raw text document lost track of its text, it can no longer be saved");
+        if (onLinesLost_)
+            onLinesLost_();
     }
 }

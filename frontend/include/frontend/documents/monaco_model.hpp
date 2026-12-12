@@ -99,6 +99,7 @@ namespace Documents
         std::function<void(bool)> onDirtyChange_;
         /** @brief Called with the new line ending each time it changes. */
         std::function<void(TextDocument::LineEnding)> onLineEndingChange_;
+        /** @brief Called with each content change event, before the dirty state follows it. */
         std::function<void(Nui::val const&)> onContentChange_;
         int savedVersion_{0};
         bool dirty_{false};

@@ -136,6 +136,14 @@ namespace Components
         }
 
         /**
+         * @brief The name of a document's line ending for the bar, empty for LineEnding::None, which none has.
+         */
+        std::string shownLineEndingName(TextDocument::LineEnding const& lineEnding)
+        {
+            return lineEndingName(lineEnding).value_or(std::string{});
+        }
+
+        /**
          * @brief The key of the mode strip's tab for the mode the document is shown in.
          */
         std::string modeKeyOf(Documents::Document const& document)
@@ -148,19 +156,20 @@ namespace Components
         }
     }
 
-    std::string lineEndingName(TextDocument::LineEnding lineEnding)
+    std::optional<std::string> lineEndingName(TextDocument::LineEnding lineEnding)
     {
         switch (lineEnding)
         {
+            case TextDocument::LineEnding::Lf:
+                return "LF";
             case TextDocument::LineEnding::CrLf:
                 return "CRLF";
             case TextDocument::LineEnding::Cr:
                 return "CR";
-            case TextDocument::LineEnding::Lf:
             case TextDocument::LineEnding::None:
                 break;
         }
-        return "LF";
+        return std::nullopt;
     }
 
     std::string encodingName(bool byteOrderMark)
@@ -333,7 +342,7 @@ namespace Components
         static BarItem<TextDocument::LineEnding> lineEndingItem()
         {
             return {
-                .name = &lineEndingName,
+                .name = &shownLineEndingName,
                 .tooltip = language->get("documentEditor", "lineEnding"),
                 .testId = "document-line-ending",
                 .itemClass = "document-editor-bar-item",
@@ -403,11 +412,11 @@ namespace Components
                 document.lineEnding,
                 {{
                     {LineEnding::Lf,
-                        lineEndingName(LineEnding::Lf),
+                        *lineEndingName(LineEnding::Lf),
                         language->get("documentEditor", "lineEndingLfHint"),
                         "document-line-ending-lf"},
                     {LineEnding::CrLf,
-                        lineEndingName(LineEnding::CrLf),
+                        *lineEndingName(LineEnding::CrLf),
                         language->get("documentEditor", "lineEndingCrLfHint"),
                         "document-line-ending-crlf"},
                 }},

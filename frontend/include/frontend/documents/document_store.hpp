@@ -72,13 +72,19 @@ namespace Documents
         Paths::LocalPath origin;
         /** @brief The tab id of the session slot it was opened from. */
         int owner{0};
+        /**
+         * @brief What detect() found at the last open or reload. The mode shown is the model's: a Raw text document
+         *        stays in Raw text when its file reloads as Text.
+         */
         TextDocument::Detection detection{};
         /** @brief Saves start the file with a UTF-8 byte order mark, which the text leaves out. */
         Nui::Observed<bool> byteOrderMark{false};
         /** @brief Whether the file as last opened or saved starts with one. */
         bool savedByteOrderMark{false};
-        /** @brief The ending of every line of the text in Text mode, undo included. In Raw text the ending of new
-         * lines. */
+        /**
+         * @brief In Text mode the ending of every line of the text, undo included.
+         *        In Raw text the ending of new lines.
+         */
         Nui::Observed<TextDocument::LineEnding> lineEnding{TextDocument::LineEnding::Lf};
         /** @brief The Monaco id of the language the text is shown in. */
         Nui::Observed<std::string> language{};
@@ -231,6 +237,11 @@ namespace Documents
          * @brief Gives @p document the model its detected mode calls for.
          */
         void createModel(Document& document);
+
+        /**
+         * @brief Shows that the line endings of a Raw text document were lost, as a failed save: none can succeed.
+         */
+        void showLinesLost(Document& document);
 
         /**
          * @brief The bytes the document's text stands for, nothing when it has none or its line endings are lost.
