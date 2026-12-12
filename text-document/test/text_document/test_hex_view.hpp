@@ -67,7 +67,7 @@ namespace TextDocument::Test
         );
         const auto plain = formatHexRowMarkup(bytes, 0u, BytesPerRow::Eight, 0u);
         ASSERT_TRUE(plain);
-        EXPECT_EQ(plain->hex.substr(0u, 34u), "<span class=\"hex-cursor\">61</span>");
+        EXPECT_TRUE(plain->hex.starts_with("<span class=\"hex-cursor\">61</span>"));
     }
 
     TEST(HexViewTests, TheCursorStepsWithinTheBytes)
