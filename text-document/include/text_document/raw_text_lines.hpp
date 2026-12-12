@@ -149,6 +149,8 @@ namespace TextDocument
          * @brief Lines ending in a lone CR.
          */
         std::size_t cr{0};
+
+        bool operator==(EndingCounts const&) const = default;
     };
 
     /**

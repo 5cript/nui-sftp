@@ -54,4 +54,32 @@ namespace TextDocument
      * @param byteOrderMark Whether to write a UTF-8 byte order mark first.
      */
     std::string encodeEscaped(std::string_view text, bool byteOrderMark);
+
+    /**
+     * @brief Calls @p onEscape with the UTF-16 offset and the byte of each escape in the well-formed UTF-8 @p text.
+     *
+     * @return The length of @p text in UTF-16 code units.
+     */
+    template <typename FunctionT>
+    std::size_t forEachEscape(std::string_view text, FunctionT const& onEscape)
+    {
+        std::size_t offset = 0;
+        for (std::size_t index = 0; index < text.size(); ++index)
+        {
+            const auto byte = static_cast<unsigned char>(text[index]);
+            if ((byte & 0xC0u) == 0x80u)
+                continue;
+            // An escape is EF 9E or EF 9F and a continuation byte: U+F780 to U+F7FF.
+            if (byte == 0xEFu && index + 2u < text.size() &&
+                (static_cast<unsigned char>(text[index + 1u]) & 0xFEu) == 0x9Eu)
+            {
+                const auto codePoint = 0xF000u | ((static_cast<unsigned char>(text[index + 1u]) & 0x3Fu) << 6u) |
+                    (static_cast<unsigned char>(text[index + 2u]) & 0x3Fu);
+                onEscape(offset, static_cast<unsigned char>(codePoint - 0xF700u));
+            }
+            // Four-byte sequences are two UTF-16 code units, a surrogate pair.
+            offset += byte >= 0xF0u ? 2u : 1u;
+        }
+        return offset;
+    }
 }
