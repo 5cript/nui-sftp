@@ -102,27 +102,56 @@ new MutationObserver((mutations) => {
 
 let themeApplied = false;
 
+const ensureTheme = () => {
+    if (themeApplied)
+        return;
+    applyTheme();
+    themeApplied = true;
+};
+
+const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstructionOptions => ({
+    readOnly,
+    theme: themeName,
+    automaticLayout: true,
+    minimap: { enabled: false },
+    scrollBeyondLastLine: false,
+    // Overflow widgets on <body> would sit below a modal <dialog> in the top layer.
+    fixedOverflowWidgets: false,
+    formatOnPaste: true,
+});
+
 (globalThis as any).codeEditor = {
     /**
-     * Creates an editor inside host.
+     * Creates an editor inside host, with a model of its own.
      */
     create(host: HTMLElement, options: { value?: string; language?: string; readOnly?: boolean }) {
-        if (!themeApplied) {
-            applyTheme();
-            themeApplied = true;
-        }
+        ensureTheme();
         return monaco.editor.create(host, {
+            ...editorOptions(options.readOnly ?? false),
             value: options.value ?? "",
             language: options.language ?? "plaintext",
-            readOnly: options.readOnly ?? false,
-            theme: themeName,
-            automaticLayout: true,
-            minimap: { enabled: false },
-            scrollBeyondLastLine: false,
-            // Overflow widgets on <body> would sit below a modal <dialog> in the top layer.
-            fixedOverflowWidgets: false,
-            formatOnPaste: true,
         });
+    },
+
+    /**
+     * Creates a model that outlives the editors showing it, with "\n" or "\r\n" for new lines.
+     */
+    createModel(value: string, language: string, endOfLine: string) {
+        const model = monaco.editor.createModel(value, language);
+        model.setEOL(endOfLine === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+        return model;
+    },
+
+    /**
+     * Creates an editor inside host that shows model.
+     */
+    attach(host: HTMLElement, model: monaco.editor.ITextModel, options: { readOnly?: boolean }) {
+        ensureTheme();
+        return monaco.editor.create(host, { ...editorOptions(options.readOnly ?? false), model });
+    },
+
+    getLanguages() {
+        return monaco.languages.getLanguages();
     },
 
     setLanguage(editor: monaco.editor.IStandaloneCodeEditor, language: string) {
@@ -132,12 +161,10 @@ let themeApplied = false;
     },
 
     /**
-     * Disposes the editor and its model.
+     * Disposes the editor; its model stays.
      */
     dispose(editor: monaco.editor.IStandaloneCodeEditor) {
-        const model = editor.getModel();
         editor.dispose();
-        model?.dispose();
     },
 
     applyTheme,

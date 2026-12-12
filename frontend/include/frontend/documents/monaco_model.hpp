@@ -1,0 +1,64 @@
+#pragma once
+
+#include <text_document/line_endings.hpp>
+
+#include <nui/frontend/val.hpp>
+
+#include <functional>
+#include <string>
+
+namespace Documents
+{
+    /**
+     * @brief A Monaco text model, from construction to destruction, that tells whether it differs from the state last
+     *        marked saved. Monaco's alternative version id decides, so undoing back to that state counts as saved.
+     *
+     * The JS side is static/source/code_editor.ts, exposed as globalThis.codeEditor.
+     */
+    class MonacoModel
+    {
+      public:
+        /**
+         * @param lineEnding Lf or CrLf, what new lines get.
+         * @param onDirtyChange Called with the new state each time it flips.
+         */
+        MonacoModel(
+            std::string const& text,
+            std::string const& language,
+            TextDocument::LineEnding lineEnding,
+            std::function<void(bool dirty)> onDirtyChange
+        );
+        ~MonacoModel();
+        MonacoModel(MonacoModel const&) = delete;
+        MonacoModel& operator=(MonacoModel const&) = delete;
+        MonacoModel(MonacoModel&&) = delete;
+        MonacoModel& operator=(MonacoModel&&) = delete;
+
+        /**
+         * @brief The whole text with the model's line ending.
+         */
+        std::string text() const;
+
+        bool dirty() const;
+
+        /**
+         * @brief Makes the current state the saved one.
+         */
+        void markSaved();
+
+        /**
+         * @brief Creates an editor in @p host that shows the model. Dispose it with codeEditor.dispose, the model
+         *        stays.
+         */
+        Nui::val attach(Nui::val const& host, bool readOnly) const;
+
+      private:
+        void updateDirty();
+
+        Nui::val model_;
+        Nui::val changeSubscription_{Nui::val::undefined()};
+        std::function<void(bool)> onDirtyChange_;
+        int savedVersion_{0};
+        bool dirty_{false};
+    };
+}
