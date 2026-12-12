@@ -12,6 +12,11 @@ const unusualTerminators = "a b c\n";
 const tooLargeSize = 10 * 1024 * 1024 + 1;
 const tooLargeHeader = "Too Large for the Editor";
 const dialogNoButton = 'dialog[open] [id$="_no"]';
+/** The close confirm's Save, Discard and Cancel are the dialog's Yes, No and Cancel. */
+const dialogSaveButton = 'dialog[open] [id$="_yes"]';
+const dialogDiscardButton = dialogNoButton;
+const dialogCancelButton = 'dialog[open] [id$="_cancel"]';
+const openDialog = "dialog[open]";
 
 /** An application with a local shell open, the local side of its file explorer lists the home with the test files. */
 class OpenLocalShell extends Fixture {
@@ -57,6 +62,27 @@ class OpenLocalShell extends Fixture {
         await document.waitUntilOpen();
         return document;
     }
+
+    /** Clicks the × of the document's tab and waits for the confirm, resolving its header. */
+    async requestCloseAndConfirm(document: DocumentEditor): Promise<string> {
+        await document.requestClose();
+        await this.application.page.element(openDialog).waitForCount(1);
+        return (await this.application.page.element(openDialog).texts())[0];
+    }
+
+    async answer(button: string): Promise<void> {
+        await this.application.page.element(button).click();
+        await this.application.page.element(openDialog).waitForCount(0);
+    }
+
+    /** Opens a file, types into it and changes the file on disk, so the next save meets a conflict. */
+    async conflicting(name: string, typed: string, onDisk: string): Promise<DocumentEditor> {
+        const document = await this.open(name);
+        await document.typeAtEnd(typed);
+        await document.waitForDirty(true);
+        this.write(name, onDisk);
+        return document;
+    }
 }
 
 new Suite("Editor").define((suite) => {
@@ -98,6 +124,73 @@ new Suite("Editor").define((suite) => {
         await deploy.pressSave();
         await deploy.waitForDirty(false);
         assert.equal(fixture.read("deploy.sh"), `${script}# first and second`);
+    });
+
+    suite.test(OpenLocalShell, "closing a tab with unsaved text asks first, Cancel keeps it and Discard drops it", async (fixture) => {
+        const document = await fixture.open("deploy.sh");
+        await document.typeAtEnd("# typed");
+        await document.waitForDirty(true);
+
+        assert.match(await fixture.requestCloseAndConfirm(document), /Save Changes to 'deploy\.sh'\?/);
+        await fixture.answer(dialogCancelButton);
+        assert.equal(await document.isOpen(), true);
+        assert.equal(await document.isDirty(), true);
+
+        await fixture.requestCloseAndConfirm(document);
+        await fixture.answer(dialogDiscardButton);
+        await document.element.waitForCount(0);
+        assert.equal(fixture.read("deploy.sh"), script);
+    });
+
+    suite.test(OpenLocalShell, "Save in the close confirm saves, then the tab closes", async (fixture) => {
+        const document = await fixture.open("deploy.sh");
+        await document.typeAtEnd("# typed");
+        await document.waitForDirty(true);
+
+        await fixture.requestCloseAndConfirm(document);
+        await fixture.answer(dialogSaveButton);
+        await document.element.waitForCount(0);
+        assert.equal(fixture.read("deploy.sh"), `${script}# typed`);
+    });
+
+    suite.test(OpenLocalShell, "a save conflict in the close confirm keeps the tab with its banner", async (fixture) => {
+        const document = await fixture.conflicting("deploy.sh", "# typed", "changed on disk\n");
+
+        await fixture.requestCloseAndConfirm(document);
+        await fixture.answer(dialogSaveButton);
+        await document.waitForSaveConflict();
+        assert.equal(await document.isOpen(), true);
+        assert.equal(await document.isDirty(), true);
+        assert.equal(fixture.read("deploy.sh"), "changed on disk\n");
+    });
+
+    suite.test(OpenLocalShell, "a file changed on disk shows the conflict on save, Overwrite writes the editor's text", async (fixture) => {
+        const document = await fixture.conflicting("deploy.sh", "# typed", "changed on disk\n");
+
+        await document.pressSave();
+        await document.waitForSaveConflict();
+        assert.equal(fixture.read("deploy.sh"), "changed on disk\n");
+
+        await document.overwrite();
+        await document.waitForDirty(false);
+        assert.equal(await document.hasSaveConflict(), false);
+        assert.equal(fixture.read("deploy.sh"), `${script}# typed`);
+    });
+
+    suite.test(OpenLocalShell, "Reload after a save conflict replaces the text with the file's", async (fixture) => {
+        const document = await fixture.conflicting("deploy.sh", "# typed", "changed on disk\n");
+        await document.pressSave();
+        await document.waitForSaveConflict();
+
+        await document.reload();
+        await document.waitForDirty(false);
+        assert.equal(await document.hasSaveConflict(), false);
+        assert.equal(fixture.read("deploy.sh"), "changed on disk\n");
+
+        await document.typeAtEnd("# after the reload");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.read("deploy.sh"), "changed on disk\n# after the reload");
     });
 
     suite.test(OpenLocalShell, "a saved layout leaves the open documents out", async (fixture) => {
