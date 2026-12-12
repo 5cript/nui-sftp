@@ -78,7 +78,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #d08a2c;
+    background: var(--document-editor-unsaved-color);
 }
 
 .document-editor-read-only {
@@ -107,7 +107,8 @@
 
 @container document-editor (width < 560px) {
     .document-editor-origin-label,
-    .document-editor-save-state-text {
+    .document-editor-save-state-text,
+    .document-editor-read-only-text {
         display: none;
     }
 
