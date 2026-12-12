@@ -2,6 +2,7 @@
 
 #include <nui-file-explorer/texts.hpp>
 #include <nui-file-explorer/tile_size.hpp>
+#include <nui-file-explorer/tile_size_name.hpp>
 
 #include <gtest/gtest.h>
 
@@ -23,7 +24,7 @@ namespace NuiFileExplorer::Test
         EXPECT_EQ(SharedData::defaultFileGridTileSize, TileSize::Medium);
     }
 
-    TEST(TileSizeTests, MoreSizesAreSmallerThanTheDefaultThanLarger)
+    TEST(TileSizeTests, MoreSizesBelowTheDefaultThanAbove)
     {
         const auto defaultIndex = static_cast<std::size_t>(SharedData::defaultFileGridTileSize);
         const auto smallerCount = defaultIndex;
@@ -82,5 +83,23 @@ namespace NuiFileExplorer::Test
         for (auto const& name : texts.viewMenu.tileSizeNames)
             EXPECT_FALSE(name.empty());
         EXPECT_EQ(texts.viewMenu.tileSizeNames[static_cast<std::size_t>(TileSize::Compact)], "Compact");
+    }
+
+    TEST(TileSizeTests, OnlyTheDefaultSizeIsMarkedInItsName)
+    {
+        const Texts texts{};
+
+        EXPECT_EQ(describedTileSizeName(texts.viewMenu, TileSize::Medium), "Medium (default)");
+        EXPECT_EQ(describedTileSizeName(texts.viewMenu, TileSize::Compact), "Compact");
+        EXPECT_EQ(tileSizeName(texts.viewMenu, TileSize::Medium), "Medium");
+    }
+
+    TEST(TileSizeTests, ValuesOutsideTheEnumHaveNoName)
+    {
+        const Texts texts{};
+        const auto outside = static_cast<TileSize>(tileSizeCount);
+
+        EXPECT_FALSE(tileSizeName(texts.viewMenu, outside).has_value());
+        EXPECT_FALSE(describedTileSizeName(texts.viewMenu, outside).has_value());
     }
 }

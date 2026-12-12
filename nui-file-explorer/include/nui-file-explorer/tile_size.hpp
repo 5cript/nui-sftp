@@ -43,9 +43,9 @@ namespace NuiFileExplorer
 
     /**
      * @brief The metrics of each tile size, indexed by its enum value. Medium is the size of the tiles before they
-     * could be changed.
+     * could be changed. Built with std::to_array, so a missing or extra entry does not compile.
      */
-    constexpr std::array<TileMetrics, tileSizeCount> tileMetricsTable{{
+    constexpr std::array<TileMetrics, tileSizeCount> tileMetricsTable = std::to_array<TileMetrics>({
         {.iconSize = 24u, .tileWidth = 64u, .verticalPadding = 6u, .fontSize = 9u, .borderRadius = 6u, .labelInset = 2u},
         {.iconSize = 32u, .tileWidth = 76u, .verticalPadding = 8u, .fontSize = 10u, .borderRadius = 7u, .labelInset = 2u},
         {.iconSize = 40u, .tileWidth = 84u, .verticalPadding = 8u, .fontSize = 11u, .borderRadius = 8u, .labelInset = 2u},
@@ -53,7 +53,7 @@ namespace NuiFileExplorer
         {.iconSize = 64u, .tileWidth = 112u, .verticalPadding = 12u, .fontSize = 13u, .borderRadius = 10u, .labelInset = 0u},
         {.iconSize = 80u, .tileWidth = 132u, .verticalPadding = 12u, .fontSize = 14u, .borderRadius = 10u, .labelInset = 0u},
         {.iconSize = 96u, .tileWidth = 152u, .verticalPadding = 14u, .fontSize = 15u, .borderRadius = 10u, .labelInset = 0u},
-    }};
+    });
     static_assert(static_cast<std::size_t>(TileSize::Tiny) == 0u);
     static_assert(static_cast<std::size_t>(TileSize::Medium) == 4u);
     static_assert(static_cast<std::size_t>(TileSize::Huge) == tileSizeCount - 1u);

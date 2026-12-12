@@ -2,8 +2,9 @@
 #include <frontend/settings/addressable_setting.hpp>
 #include <frontend/settings/nullopt_reset.hpp>
 #include <frontend/dialog/input_dialog.hpp>
+#include <frontend/file_explorer/file_explorer_texts.hpp>
 
-#include <fmt/format.h>
+#include <nui-file-explorer/tile_size_name.hpp>
 
 using namespace std::string_literals;
 
@@ -193,30 +194,7 @@ GeneralSettings::GeneralSettings(
             },
             [](SharedData::FileGridTileSize size) -> std::string
             {
-                const auto name = [size]() -> std::string
-                {
-                    switch (size)
-                    {
-                        case SharedData::FileGridTileSize::Tiny:
-                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "tiny");
-                        case SharedData::FileGridTileSize::Smaller:
-                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "smaller");
-                        case SharedData::FileGridTileSize::Small:
-                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "small");
-                        case SharedData::FileGridTileSize::Compact:
-                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "compact");
-                        case SharedData::FileGridTileSize::Medium:
-                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "medium");
-                        case SharedData::FileGridTileSize::Large:
-                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "large");
-                        case SharedData::FileGridTileSize::Huge:
-                            return language->get("fileExplorer", "viewMenu", "tileSizeNames", "huge");
-                    }
-                    return "???";
-                }();
-                if (size == SharedData::defaultFileGridTileSize)
-                    return fmt::format("{} ({})", name, language->get("fileExplorer", "viewMenu", "defaultTileSize"));
-                return name;
+                return NuiFileExplorer::describedTileSizeName(fileExplorerViewMenuTexts(), size).value_or("???");
             },
         },
         .fileGridExtensionIcons = MapSetting<>{
