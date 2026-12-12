@@ -213,6 +213,32 @@
     &[aria-pressed="false"]>.document-editor-menu-check {
         visibility: hidden;
     }
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+.document-editor-language-filter {
+    padding: 0 2px 4px;
+
+    & input {
+        box-sizing: border-box;
+        width: 100%;
+    }
+}
+
+.document-editor-language-choices {
+    display: flex;
+    flex-direction: column;
+    max-height: 16rem;
+    overflow-y: auto;
+}
+
+.document-editor-language-more {
+    margin-top: 4px;
+    border-top: 1px solid var(--border-color-fields);
+    border-radius: 0 0 4px 4px;
 }
 
 .document-editor-menu-check svg {

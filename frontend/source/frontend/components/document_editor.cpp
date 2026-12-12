@@ -2,6 +2,7 @@
 #include <frontend/components/document_editor.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
+#include <frontend/documents/languages.hpp>
 #include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
 #include <utility/language.hpp>
@@ -108,10 +109,11 @@ namespace Components
         std::string pathTooltip(Documents::Document const& document)
         {
             return fmt::format(
-                "{}\n{} · {} · {}",
+                "{}\n{} · {} · {} · {}",
                 document.origin.toUtf8(),
                 encodingName(document.byteOrderMark.value()),
                 lineEndingName(document.lineEnding.value()),
+                Documents::languageNameOf(document.language.value()),
                 fmt::format(fmt::runtime(language->get("documentEditor", "sizeBytes")), document.savedBytes.size())
             );
         }
@@ -274,7 +276,9 @@ namespace Components
                 span{
                     class_ = "document-editor-path",
                     TEST_ID("document-path")
-                    title = observe(document.lineEnding, document.byteOrderMark, document.saveState).generate(
+                    title = observe(
+                        document.lineEnding, document.byteOrderMark, document.language, document.saveState
+                    ).generate(
                         [&document]() {
                             return pathTooltip(document);
                         }

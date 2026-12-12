@@ -214,6 +214,10 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
         return monaco.languages.getLanguages();
     },
 
+    setModelLanguage(model: monaco.editor.ITextModel, language: string) {
+        monaco.editor.setModelLanguage(model, language);
+    },
+
     setLanguage(editor: monaco.editor.IStandaloneCodeEditor, language: string) {
         const model = editor.getModel();
         if (model)

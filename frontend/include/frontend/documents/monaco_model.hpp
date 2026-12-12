@@ -69,6 +69,11 @@ namespace Documents
         void pushLineEnding(TextDocument::LineEnding lineEnding);
 
         /**
+         * @brief Shows the text in the language with the Monaco id @p language.
+         */
+        void setLanguage(std::string const& language);
+
+        /**
          * @brief Creates an editor in @p host that shows the model. Dispose it with codeEditor.dispose, the model
          *        stays.
          */
