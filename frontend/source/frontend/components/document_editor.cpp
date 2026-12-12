@@ -416,8 +416,6 @@ namespace Components
          */
         void goToLineEnd(std::size_t line)
         {
-            if (!isSet(editor))
-                return;
             auto position = Nui::val::object();
             position.set("lineNumber", line);
             position.set("column", editor.call<Nui::val>("getModel").call<Nui::val>("getLineMaxColumn", line));
@@ -427,32 +425,62 @@ namespace Components
         }
 
         /**
-         * @brief The banner under the header about the lone CR at the end of @p line before an empty line: saved,
-         *        the two read back as one CRLF.
+         * @brief Goes to the end of the first of @p lines whose end comes after the cursor, from the first again after
+         *        the last.
          */
-        Nui::ElementRenderer loneCrBanner(std::size_t line)
+        void goToNextLineEnd(std::vector<std::size_t> const& lines)
+        {
+            if (!isSet(editor))
+                return;
+            const auto position = editor.call<Nui::val>("getPosition");
+            if (!isSet(position))
+                return;
+            const auto cursorLine = position["lineNumber"].as<std::size_t>();
+            const auto maxColumn =
+                editor.call<Nui::val>("getModel").call<Nui::val>("getLineMaxColumn", cursorLine).as<std::size_t>();
+            const auto next =
+                TextDocument::nextLineEndAfter(lines, cursorLine, position["column"].as<std::size_t>() < maxColumn);
+            if (next)
+                goToLineEnd(*next);
+        }
+
+        /**
+         * @brief The banner under the header about the lone CRs before an empty line, at the end of the lines
+         *        @p ambiguous: saved, each with the empty line reads back as one CRLF. It names the first and counts
+         *        the others.
+         */
+        Nui::ElementRenderer loneCrBanner(Documents::Document const& document, std::vector<std::size_t> const& ambiguous)
         {
             using namespace Nui::Attributes;
             using Nui::Attributes::title;
 
+            const auto first = ambiguous.front();
+            const auto text = ambiguous.size() == 1u
+                ? fmt::format(fmt::runtime(language->get("documentEditor", "loneCr")), first, first + 1u)
+                : fmt::format(
+                      fmt::runtime(language->get("documentEditor", "loneCrMore")),
+                      first,
+                      first + 1u,
+                      ambiguous.size() - 1u
+                  );
             // clang-format off
             return Snc::messageStrip({
-                .text = fmt::format(fmt::runtime(language->get("documentEditor", "loneCr")), line, line + 1u),
+                .text = text,
                 .styleVariant = Snc::StyleVariant::Warning,
                 .actions = Snc::button({
                     .text = language->get("documentEditor", "goToLine"),
                     .attributes = {
                         TEST_ID("document-lone-cr-go-to-line")
                         type = "button",
-                        onClick = [this, line]() {
-                            goToLineEnd(line);
+                        onClick = [this, &document]() {
+                            goToNextLineEnd(document.rawTextFacts.value().ambiguousLines);
                         },
                     },
                 }),
                 .attributes = {
                     TEST_ID("document-lone-cr")
                     "data-class"_attr = "document-editor-banner",
-                    title = language->get("documentEditor", "loneCrTooltip"),
+                    title = language->get("documentEditor", ambiguous.size() == 1u ? "loneCrTooltip" : "loneCrMoreTooltip"),
                 },
             });
             // clang-format on
@@ -474,7 +502,7 @@ namespace Components
                     auto const& ambiguous = document.rawTextFacts.value().ambiguousLines;
                     if (ambiguous.empty())
                         return Nui::nil();
-                    return loneCrBanner(ambiguous.front());
+                    return loneCrBanner(document, ambiguous);
                 }
             );
             // clang-format on

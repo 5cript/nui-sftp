@@ -1553,6 +1553,8 @@ documentEditor:
   escapedTooltip: "Bytes, die kein gültiges UTF-8 sind"
   loneCr: "Zeile {} endet mit einem einzelnen CR und Zeile {} ist leer. Nach dem Speichern werden beide als ein CRLF gelesen."
   loneCrTooltip: "Nach dem Speichern werden die beiden als ein CRLF-Zeilenumbruch gelesen."
+  loneCrMore: "Zeile {} endet mit einem einzelnen CR und Zeile {} ist leer, dazu {} weitere solche Stellen. Nach dem Speichern wird jedes solche Paar als ein CRLF gelesen."
+  loneCrMoreTooltip: "Nach dem Speichern werden jedes einzelne CR und die leere Zeile danach als ein CRLF-Zeilenumbruch gelesen. Zur Zeile geht sie der Reihe nach durch."
   goToLine: "Zur Zeile"
   endingCrHover: "Einzelnes CR (0x0D)"
   endingAmbiguousHover: "Einzelnes CR (0x0D) vor einer leeren Zeile. Nach dem Speichern werden beide als ein CRLF gelesen."
