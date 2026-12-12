@@ -147,34 +147,115 @@ export class DocumentEditor {
     }
 
     /**
-     * Waits until the Raw text markers in the shown lines are these, in the order of the page: the labels after line
-     * ends ("CRLF", "CR", a lone CR before an empty line as "CR~") and the bytes of the escapes ("E9"). Monaco
-     * renders decorations with their class names only, so this reads those.
+     * Waits until the Raw text markers in the shown lines are these, each as its line and its text, in the order of
+     * the lines: the labels after line ends ("1:CRLF", a lone CR before an empty line as "3:CR~") and the bytes of
+     * the escapes ("2:E9"). Monaco renders decorations with their class names only, so this reads those.
      */
     waitForMarkers(endings: string[], escapes: string[], options: WaitOptions = {}): Promise<boolean> {
-        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
         const expected = JSON.stringify({endings, escapes});
         return this.owner.page.waitFor<boolean>(
-            `(() => { const editor = document.querySelector(${JSON.stringify(editor)});
-                if (!editor) return null;
-                const endings = [...editor.querySelectorAll(".raw-text-ending")].map((ending) =>
-                    ending.textContent + (ending.classList.contains("raw-text-ending-ambiguous") ? "~" : ""));
-                const escapes = [...editor.querySelectorAll(".raw-text-escape-label")].map((escape) => escape.textContent);
-                return JSON.stringify({endings, escapes}) === ${JSON.stringify(expected)} ? true : null; })()`,
+            `(() => { const shown = ${this.shownMarkersScript()};
+                return shown !== null && JSON.stringify({endings: shown.endings, escapes: shown.escapes}) === ${JSON.stringify(expected)}
+                    ? true : null; })()`,
             `the markers ${expected}`,
             options,
         );
     }
 
-    /** Waits until the editor shows the line, by its number in the gutter, and resolves how many ending markers it shows. */
-    endingMarkersWithLine(line: number, options: WaitOptions = {}): Promise<number> {
-        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
-        return this.owner.page.waitFor<number>(
-            `(() => { const editor = document.querySelector(${JSON.stringify(editor)});
-                const numbers = [...(editor?.querySelectorAll(".line-numbers") ?? [])].map((number) => number.textContent);
-                return numbers.includes(${JSON.stringify(String(line))})
-                    ? editor.querySelectorAll(".raw-text-ending").length : null; })()`,
+    /**
+     * Waits until the editor shows the line, by its number in the gutter, and resolves the numbers of the lines it
+     * shows and its ending markers, as waitForMarkers writes them.
+     */
+    markersWithLine(line: number, options: WaitOptions = {}): Promise<{lines: number[]; endings: string[]}> {
+        return this.owner.page.waitFor<{lines: number[]; endings: string[]}>(
+            `(() => { const shown = ${this.shownMarkersScript()};
+                return shown !== null && shown.lines.includes(${line}) ? {lines: shown.lines, endings: shown.endings} : null; })()`,
             `line ${line} to be shown`,
+            options,
+        );
+    }
+
+    /** Hovers the ending marker of the line and waits until Monaco's hover shows the text. */
+    async waitForEndingHover(line: number, text: string, options: WaitOptions = {}): Promise<void> {
+        await this.markerOfLine(".raw-text-ending", line, options);
+        await this.element.element(`.view-line[data-test-line="${line}"] .raw-text-ending`).hover(options);
+        await this.waitForHover(text, options);
+    }
+
+    /** Hovers the escape box of the line and waits until Monaco's hover shows the text. */
+    async waitForEscapeHover(line: number, text: string, options: WaitOptions = {}): Promise<void> {
+        await this.markerOfLine(".raw-text-escape-label", line, options);
+        await this.element.element(`.view-line[data-test-line="${line}"] .raw-text-escape-label`).hover(options);
+        await this.waitForHover(text, options);
+    }
+
+    /** Waits until a marker of the class is on the line, which also marks each view line with its number. */
+    private markerOfLine(markerClass: string, line: number, options: WaitOptions): Promise<boolean> {
+        return this.owner.page.waitFor<boolean>(
+            `(() => { const shown = ${this.shownMarkersScript()};
+                return shown !== null && document.querySelector(${JSON.stringify(`.view-line[data-test-line="${line}"] ${markerClass}`)}) !== null
+                    ? true : null; })()`,
+            `a marker ${markerClass} on line ${line}`,
+            options,
+        );
+    }
+
+    /** Waits until Monaco's hover in the editor shows the text. */
+    private async waitForHover(text: string, options: WaitOptions): Promise<void> {
+        const hover = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} .monaco-hover:not(.hidden) .hover-contents`;
+        await this.owner.page.waitFor<boolean>(
+            `document.querySelector(${JSON.stringify(hover)})?.textContent.trim() === ${JSON.stringify(text)} ? true : null`,
+            `the hover "${text}"`,
+            options,
+        );
+    }
+
+    /**
+     * A script that resolves the numbers of the shown lines and their markers as "line:text" sorted by line, or null
+     * without the editor. A view line's number is the gutter entry's at the same top; it is also written to the view
+     * line as data-test-line, for selectors.
+     */
+    private shownMarkersScript(): string {
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        return `(() => { const editor = document.querySelector(${JSON.stringify(editor)});
+            if (!editor) return null;
+            const numbers = new Map([...editor.querySelectorAll(".margin-view-overlays > div")].map((overlay) =>
+                [overlay.style.top, Number(overlay.querySelector(".line-numbers")?.textContent)]));
+            const lineOfView = (viewLine) => { const line = numbers.get(viewLine.style.top);
+                viewLine.dataset.testLine = String(line); return line; };
+            const lines = [...editor.querySelectorAll(".view-line")].map(lineOfView).sort((first, second) => first - second);
+            const markers = (selector, text) => [...editor.querySelectorAll(selector)]
+                .map((marker) => ({line: lineOfView(marker.closest(".view-line")), text: text(marker)}))
+                .sort((first, second) => first.line - second.line)
+                .map((marker) => marker.line + ":" + marker.text);
+            return {
+                lines,
+                endings: markers(".raw-text-ending", (ending) =>
+                    ending.textContent + (ending.classList.contains("raw-text-ending-ambiguous") ? "~" : "")),
+                escapes: markers(".raw-text-escape-label", (escape) => escape.textContent),
+            }; })()`;
+    }
+
+    /**
+     * Makes the document's view narrower than 560 px, where the bar hides its less important items: drags the dock's
+     * split handle at its left edge to the right, and waits until it is that narrow.
+     */
+    async makeNarrow(options: WaitOptions = {}): Promise<void> {
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        const handle = await this.owner.page.waitFor<{x: number; y: number; target: number}>(
+            `(() => { const view = document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect();
+                if (!view || view.width === 0) return null;
+                const handles = [...document.querySelectorAll(".lm-DockPanel-handle, .lm-SplitPanel-handle")].map((handle) => handle.getBoundingClientRect())
+                    .filter((box) => box.height > 0 && Math.abs(box.right - view.left) < 12);
+                if (handles.length === 0) return null;
+                return {x: handles[0].left + handles[0].width / 2, y: view.top + view.height / 2, target: view.right - 400}; })()`,
+            "the split handle at the left of the document",
+            options,
+        );
+        await this.owner.page.drag(handle.x, handle.y, handle.target, handle.y);
+        await this.owner.page.waitFor<boolean>(
+            `(document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect().width ?? 1e9) < 560 ? true : null`,
+            "the document to be narrower than 560 px",
             options,
         );
     }
@@ -282,9 +363,9 @@ export class DocumentEditor {
         await this.element.byTestId(`document-new-line-ending-${lineEnding}`).click(options);
     }
 
-    /** Whether the Raw text menu of the ending for new lines has the ending checked. */
-    async newLineEndingIs(lineEnding: "lf" | "crlf" | "cr"): Promise<boolean> {
-        return (await this.element.byTestId(`document-new-line-ending-${lineEnding}`).attribute("aria-pressed")) === "true";
+    /** Waits until the Raw text menu of the ending for new lines has the ending checked. */
+    waitForNewLineEnding(lineEnding: "lf" | "crlf" | "cr", options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(`document-new-line-ending-${lineEnding}`).waitForAttribute("aria-pressed", "true", options);
     }
 
     /** Makes saves write a byte order mark, or none, through the bar's menu. */

@@ -519,9 +519,63 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("legacy.ini");
 
         // LF is the ending for new lines: the CRLF and the lone CR are marked, and the Latin-1 byte.
-        await document.waitForMarkers(["CRLF", "CR"], ["E9"]);
+        await document.waitForMarkers(["1:CRLF", "3:CR"], ["2:E9"]);
+        await document.waitForEscapeHover(2, "Byte 0xE9, not valid UTF-8. Saved unchanged.");
+        await document.waitForEndingHover(3, "Lone CR (0x0D)");
+        await document.waitForEndingHover(1, "CRLF, differs from the ending for new lines LF");
         await document.chooseNewLineEnding("crlf");
-        await document.waitForMarkers(["LF", "CR"], ["E9"]);
+        await document.waitForMarkers(["2:LF", "3:CR"], ["2:E9"]);
+    });
+
+    suite.test(OpenLocalShell, "Raw text markers follow undo and redo to their lines", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+
+        // A new first line moves every other line down by one.
+        await document.pressInText("Control+Home");
+        await document.type("\n");
+        await document.waitForMarkers(["2:CRLF", "4:CR"], ["3:E9"]);
+        await document.press("Control+Z");
+        await document.waitForMarkers(["1:CRLF", "3:CR"], ["2:E9"]);
+        await document.press("Control+Y");
+        await document.waitForMarkers(["2:CRLF", "4:CR"], ["3:E9"]);
+    });
+
+    suite.test(OpenLocalShell, "typing on both sides of an escaped byte keeps its box and its byte", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+
+        // After and before the 0xE9 at the end of line 2.
+        await document.pressInText("Control+Home");
+        await document.press("ArrowDown");
+        await document.press("End");
+        await document.type("x");
+        await document.press("ArrowLeft");
+        await document.press("ArrowLeft");
+        await document.type("y");
+        await document.waitForMarkers(["1:CRLF", "3:CR"], ["2:E9"]);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("legacy.ini"), legacyIni.replace("\xE9", "y\xE9x"));
+    });
+
+    suite.test(OpenLocalShell, "a read-only Raw text file shows its counts without a menu", async (fixture) => {
+        fs.chmodSync(fixture.pathOf("locked.txt"), 0o644);
+        fixture.writeBytes("locked.txt", legacyIni);
+        fs.chmodSync(fixture.pathOf("locked.txt"), 0o444);
+        const document = await fixture.open("locked.txt");
+        assert.equal(await document.isReadOnly(), true);
+        assert.equal(await document.mode(), "raw");
+
+        await document.waitForBarText("new-line-ending", "LF 1 · CRLF 1 · CR 1");
+        assert.equal(await document.barItemHasMenu("new-line-ending"), false);
+    });
+
+    suite.test(OpenLocalShell, "a narrow Raw text tab hides the escaped count, the counts stay", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+        await document.waitForBarText("escaped", "1 escaped");
+
+        await document.makeNarrow();
+        await document.barItem("escaped").waitForStyle("display", "none");
+        await document.waitForBarText("new-line-ending", "LF 1 · CRLF 1 · CR 1");
     });
 
     suite.test(OpenLocalShell, "the Raw text bar counts each line ending and the escaped bytes as the text changes", async (fixture) => {
@@ -539,6 +593,13 @@ new Suite("Editor").define((suite) => {
         await document.press("End");
         await document.press("Backspace");
         await document.barItem("escaped").waitForAttribute("hidden", true);
+
+        // Only counts above 0 show, a text without line breaks the ending for new lines.
+        await document.pressInText("Control+A");
+        await document.type("x");
+        await document.waitForBarText("new-line-ending", "CR 0");
+        await document.type("\ny");
+        await document.waitForBarText("new-line-ending", "CR 1");
     });
 
     suite.test(OpenLocalShell, "a lone CR before an empty line shows a banner whose Go to line goes there", async (fixture) => {
@@ -551,7 +612,8 @@ new Suite("Editor").define((suite) => {
             await document.press(key);
         await document.waitForLoneCrBanner(true);
         assert.match(await document.loneCrBannerText(), /Line 3 ends with a lone CR and line 4 is empty/);
-        await document.waitForMarkers(["CRLF", "CR~"], ["E9"]);
+        await document.waitForMarkers(["1:CRLF", "3:CR~"], ["2:E9"]);
+        await document.waitForEndingHover(3, "Lone CR (0x0D) before an empty line. Saved, the two read back as one CRLF.");
 
         await document.pressInText("Control+Home");
         await document.goToLoneCr();
@@ -566,8 +628,10 @@ new Suite("Editor").define((suite) => {
 
         // Every third line ends in CRLF, LF is the ending for new lines. The markers made at the top reach no further.
         await document.pressInText("Control+End");
-        const markers = await document.endingMarkersWithLine(mergedMatchCount);
-        assert.ok(markers > 0, `${markers} markers at the end`);
+        const shown = await document.markersWithLine(mergedMatchCount);
+        const crLfLines = shown.lines.filter((line) => line <= mergedMatchCount && (line - 1) % 3 === 0);
+        assert.ok(crLfLines.length > 0);
+        assert.deepEqual(shown.endings, crLfLines.map((line) => `${line}:CRLF`));
     });
 
     suite.test(OpenLocalShell, "undoing back to the opened text in Raw text saves the file's bytes again", async (fixture) => {
@@ -629,7 +693,7 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("legacy.ini");
 
         await document.chooseNewLineEnding("crlf");
-        assert.equal(await document.newLineEndingIs("crlf"), true);
+        await document.waitForNewLineEnding("crlf");
         assert.equal(await document.isDirty(), false);
         await document.typeAtEnd("\nx");
         await document.waitForDirty(true);
@@ -675,6 +739,8 @@ new Suite("Editor").define((suite) => {
         await document.reload();
         await document.waitForDirty(false);
         assert.equal(await document.hasSaveConflict(), false);
+        // One each of CRLF, CR and LF: LF is the ending for new lines.
+        await document.waitForMarkers(["1:CRLF", "2:CR"], []);
         await document.typeAtEnd("fourth");
         await document.waitForDirty(true);
         await document.pressSave();
