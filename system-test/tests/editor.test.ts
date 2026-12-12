@@ -841,13 +841,16 @@ new Suite("Editor").define((suite) => {
         assert.equal(fixture.readBytes("locked.txt"), mixedEndings);
     });
 
-    suite.test(OpenLocalShell, "a binary file opens in Hex with its bytes, Raw text is there for it", async (fixture) => {
+    suite.test(OpenLocalShell, "a binary file opens in Hex with its bytes, the bar names the byte under the cursor", async (fixture) => {
         const document = await fixture.open("data.bin");
         assert.equal(await document.mode(), "hex");
         assert.equal(await document.selectedModeTab(), "hex");
         await document.waitForBytesPerRow(16);
         await document.waitForHexRows(hexRows(binary, 16));
         await document.waitForHexCursor(0);
+        await document.waitForBarText("hex-offset", "0x00000000 (0)");
+        await document.waitForBarText("hex-byte", "Byte 0x89 (137)");
+        await document.waitForBarText("hex-size", `${binary.length} bytes`);
 
         // Raw text shows any bytes, Text comes after it where it can.
         assert.equal(await document.modeDisabled("raw"), false);
@@ -861,9 +864,12 @@ new Suite("Editor").define((suite) => {
 
         await document.clickHexByte(4);
         await document.waitForHexCursor(4);
+        await document.waitForBarText("hex-byte", "Byte 0x0D (13) CR");
         await document.waitForHexFocused();
         await document.press("ArrowRight");
         await document.waitForHexCursor(5);
+        await document.waitForBarText("hex-offset", "0x00000005 (5)");
+        await document.waitForBarText("hex-byte", "Byte 0x0A (10) LF");
         await document.press("ArrowDown");
         await document.waitForHexCursor(21);
         await document.press("End");

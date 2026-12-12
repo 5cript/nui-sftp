@@ -75,4 +75,15 @@ namespace TextDocument
         HexMove move,
         std::size_t pageRows
     );
+
+    /**
+     * @brief An offset as the bar shows it: "0x00000035 (53)".
+     */
+    std::string describeOffset(std::size_t offset);
+
+    /**
+     * @brief A byte as the bar shows it: "0xE9 (233)", with its name where it has one: "0x0D (13) CR",
+     *        "0x61 (97) 'a'".
+     */
+    std::string describeByte(unsigned char byte);
 }

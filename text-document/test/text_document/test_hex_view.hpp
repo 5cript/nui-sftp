@@ -108,4 +108,17 @@ namespace TextDocument::Test
         EXPECT_EQ(movedHexCursor(97u, 100u, eight, HexMove::PageDown, 4u), 97u);
         EXPECT_EQ(movedHexCursor(3u, 100u, eight, HexMove::PageDown, 0u), 11u);
     }
+
+    TEST(HexViewTests, TheBarDescribesOffsetsAndBytes)
+    {
+        EXPECT_EQ(describeOffset(53u), "0x00000035 (53)");
+        EXPECT_EQ(describeOffset(0x123456789u), "0x123456789 (4886718345)");
+        EXPECT_EQ(describeByte(0xE9u), "0xE9 (233)");
+        EXPECT_EQ(describeByte('\r'), "0x0D (13) CR");
+        EXPECT_EQ(describeByte('\n'), "0x0A (10) LF");
+        EXPECT_EQ(describeByte(0u), "0x00 (0) NUL");
+        EXPECT_EQ(describeByte('a'), "0x61 (97) 'a'");
+        EXPECT_EQ(describeByte(' '), "0x20 (32) ' '");
+        EXPECT_EQ(describeByte(0x7Fu), "0x7F (127)");
+    }
 }
