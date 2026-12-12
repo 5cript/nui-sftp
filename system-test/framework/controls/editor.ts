@@ -261,6 +261,17 @@ export class DocumentEditor {
         await this.element.byTestId(`document-line-ending-${lineEnding}`).click(options);
     }
 
+    /** In Raw text gives new lines the ending through the bar's menu. */
+    async chooseNewLineEnding(lineEnding: "lf" | "crlf" | "cr", options: WaitOptions = {}): Promise<void> {
+        await this.barItem("new-line-ending").click(options);
+        await this.element.byTestId(`document-new-line-ending-${lineEnding}`).click(options);
+    }
+
+    /** Whether the Raw text menu of the ending for new lines has the ending checked. */
+    async newLineEndingIs(lineEnding: "lf" | "crlf" | "cr"): Promise<boolean> {
+        return (await this.element.byTestId(`document-new-line-ending-${lineEnding}`).attribute("aria-pressed")) === "true";
+    }
+
     /** Makes saves write a byte order mark, or none, through the bar's menu. */
     async chooseEncoding(byteOrderMark: boolean, options: WaitOptions = {}): Promise<void> {
         await this.barItem("encoding").click(options);
@@ -356,7 +367,7 @@ export class DocumentEditor {
 const modes = ["text", "raw", "hex"];
 
 /** The items of the bottom bar that tests read or use. */
-export type BarItem = "cursor" | "line-ending" | "encoding" | "language";
+export type BarItem = "cursor" | "line-ending" | "new-line-ending" | "escaped" | "encoding" | "language";
 
 /** The document tab of a path, whether it is open or not. */
 export function documentEditor(owner: PageOwner, path: string): DocumentEditor {

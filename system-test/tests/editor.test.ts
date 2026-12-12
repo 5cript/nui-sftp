@@ -520,8 +520,25 @@ new Suite("Editor").define((suite) => {
 
         // LF is the ending for new lines: the CRLF and the lone CR are marked, and the Latin-1 byte.
         await document.waitForMarkers(["CRLF", "CR"], ["E9"]);
-        await document.chooseLineEnding("crlf");
+        await document.chooseNewLineEnding("crlf");
         await document.waitForMarkers(["LF", "CR"], ["E9"]);
+    });
+
+    suite.test(OpenLocalShell, "the Raw text bar counts each line ending and the escaped bytes as the text changes", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+        await document.waitForBarText("new-line-ending", "LF 1 · CRLF 1 · CR 1");
+        await document.waitForBarText("escaped", "1 escaped");
+
+        await document.chooseNewLineEnding("cr");
+        await document.typeAtEnd("\nx");
+        await document.waitForBarText("new-line-ending", "LF 1 · CRLF 1 · CR 2");
+
+        // The end of "name = Caf" + 0xE9 on line 2.
+        await document.pressInText("Control+Home");
+        await document.press("ArrowDown");
+        await document.press("End");
+        await document.press("Backspace");
+        await document.barItem("escaped").waitForAttribute("hidden", true);
     });
 
     suite.test(OpenLocalShell, "Raw text markers follow the lines the editor shows", async (fixture) => {
@@ -591,8 +608,8 @@ new Suite("Editor").define((suite) => {
     suite.test(OpenLocalShell, "the ending for new lines in Raw text changes no line and saves on new ones", async (fixture) => {
         const document = await fixture.open("legacy.ini");
 
-        await document.chooseLineEnding("crlf");
-        await document.waitForBarText("line-ending", "CRLF");
+        await document.chooseNewLineEnding("crlf");
+        assert.equal(await document.newLineEndingIs("crlf"), true);
         assert.equal(await document.isDirty(), false);
         await document.typeAtEnd("\nx");
         await document.waitForDirty(true);
