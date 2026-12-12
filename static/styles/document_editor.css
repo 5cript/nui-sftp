@@ -228,6 +228,17 @@
     }
 }
 
+.document-editor-language-hint {
+    padding: 4px 4px 0;
+    color: var(--color-secondary);
+    font-size: 0.7rem;
+}
+
+.document-editor-menu-choice[data-enter-target="true"] {
+    box-shadow: inset 2px 0 var(--theme-color);
+    background: color-mix(in srgb, var(--theme-color) 12%, transparent);
+}
+
 .document-editor-language-choices {
     display: flex;
     flex-direction: column;
@@ -307,5 +318,12 @@
 @keyframes document-editor-tab-spin {
     to {
         transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .lm-TabBar-tab[data-saving] .lm-TabBar-tabLabel::after,
+    .document-editor-save-state .script-nui-spinner {
+        animation: none;
     }
 }

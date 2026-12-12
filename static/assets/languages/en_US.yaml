@@ -1581,6 +1581,7 @@ documentEditor:
   plainText: "Plain text"
   moreLanguages: "More languages..."
   filterLanguages: "Filter languages"
+  enterChooses: "Enter: {}"
   find: "Find"
   findTooltip: "Find (Ctrl+F)"
 sessionArea:

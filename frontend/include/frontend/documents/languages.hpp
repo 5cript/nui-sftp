@@ -3,6 +3,7 @@
 #include <paths/local_path.hpp>
 #include <text_document/language_match.hpp>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,7 +29,8 @@ namespace Documents
     std::string languageNameOf(TextDocument::Language const& language);
 
     /**
-     * @brief The name of the language @p id to show, the id itself for an unknown one.
+     * @brief The name of the language @p id to show.
+     * @return Nothing for an id Monaco does not know.
      */
-    std::string languageNameOf(std::string const& id);
+    std::optional<std::string> languageNameOf(std::string const& id);
 }

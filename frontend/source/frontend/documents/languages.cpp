@@ -78,11 +78,11 @@ namespace Documents
         return std::string{TextDocument::languageName(known)};
     }
 
-    std::string languageNameOf(std::string const& id)
+    std::optional<std::string> languageNameOf(std::string const& id)
     {
         const auto found = std::ranges::find(languages(), id, &TextDocument::Language::id);
         if (found == languages().end())
-            return id;
+            return std::nullopt;
         return languageNameOf(*found);
     }
 }
