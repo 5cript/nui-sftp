@@ -8,6 +8,8 @@ namespace TextDocument
 {
     namespace
     {
+        constexpr std::string_view twoByteOrderMarks = "\xEF\xBB\xBF\xEF\xBB\xBF";
+
         struct EndingCounts
         {
             std::size_t lineFeeds{0};
@@ -110,7 +112,7 @@ namespace TextDocument
             return {.mode = DocumentMode::Hex, .lineEnding = ending};
         const bool oneEnding =
             counts.carriageReturns == 0u && (counts.lineFeeds == 0u || counts.carriageReturnLineFeeds == 0u);
-        if (oneEnding && isValidUtf8(bytes))
+        if (oneEnding && !bytes.starts_with(twoByteOrderMarks) && isValidUtf8(bytes))
             return {.mode = DocumentMode::Text, .lineEnding = ending};
         return {.mode = DocumentMode::RawText, .lineEnding = ending};
     }

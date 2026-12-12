@@ -48,6 +48,23 @@ namespace TextDocument::Test
             LineEnding::CrLf
         );
         expectDetection("\ttabs\fand form feeds\t\n", DocumentMode::Text, LineEnding::Lf);
+        expectDetection("line\xE2\x80\xA8separator\xE2\x80\xA9paragraph\n", DocumentMode::Text, LineEnding::Lf);
+    }
+
+    TEST(DetectTests, TwoByteOrderMarksAreRawText)
+    {
+        expectDetection(
+            "\xEF\xBB\xBF\xEF\xBB\xBF"
+            "x\n",
+            DocumentMode::RawText,
+            LineEnding::Lf
+        );
+        expectDetection(
+            "\xEF\xBB\xBF"
+            "x\xEF\xBB\xBF\n",
+            DocumentMode::Text,
+            LineEnding::Lf
+        );
     }
 
     TEST(DetectTests, NoLineBreakLeavesTheEndingToTheSetting)
@@ -64,6 +81,7 @@ namespace TextDocument::Test
         expectDetection("one\ntwo\r", DocumentMode::RawText, LineEnding::Lf);
         expectDetection("a\rb\rc\r", DocumentMode::RawText, LineEnding::Cr);
         expectDetection("a\r\nb\rc\r", DocumentMode::RawText, LineEnding::Cr);
+        expectDetection("a\r\n\r", DocumentMode::RawText, LineEnding::CrLf);
     }
 
     TEST(DetectTests, TiesGoToLfThenCrLf)
