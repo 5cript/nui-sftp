@@ -29,6 +29,7 @@ add_library(
         process/process_store.cpp
         process/environment.cpp
         documents/document_store.cpp
+        documents/document_store_rpc.cpp
         documents/local_file_facts.cpp
         file_tracking/batching_remote.cpp
         file_tracking/bulk_entry_progress.cpp

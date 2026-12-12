@@ -1,6 +1,7 @@
 #pragma once
 
 #include <backend/session.hpp>
+#include <backend/documents/document_store.hpp>
 #include <backend/file_tracking/local_watch_manager.hpp>
 #include <backend/ftp/certificate_trust.hpp>
 #include <backend/ftp/certificate_trust_store.hpp>
@@ -390,6 +391,8 @@ class SessionManager
     BulkResumeRegistry bulkResumeRegistry_{};
     /** @brief Shared with the queue of every session, so a kept transfer outlives a reconnect. */
     std::shared_ptr<KeptTransferRegistry> keptTransferRegistry_{std::make_shared<KeptTransferRegistry>()};
+    /** @brief Outlives the sessions, on the strand. */
+    Documents::DocumentStore documents_{Documents::editorSizeLimit};
 };
 
 /**
