@@ -58,9 +58,9 @@ namespace NuiFileExplorer
              */
             std::string defaultTileSize{"default"};
             /**
-             * @brief Indexed by TileSize.
+             * @brief Indexed by TileSize. Built with std::to_array, so a missing or extra name does not compile.
              */
-            std::array<std::string, tileSizeCount> tileSizeNames{
+            std::array<std::string, tileSizeCount> tileSizeNames = std::to_array<std::string>({
                 "Tiny",
                 "Smaller",
                 "Small",
@@ -68,7 +68,7 @@ namespace NuiFileExplorer
                 "Medium",
                 "Large",
                 "Huge",
-            };
+            });
         };
 
         struct Columns

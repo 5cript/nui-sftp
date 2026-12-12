@@ -5,6 +5,9 @@
 #include <nlohmann/json.hpp>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <string>
+
 namespace Test
 {
     TEST(UiOptionsTests, OutdatedDefaultIconPathsPointAtTheShippedIcons)
@@ -49,14 +52,15 @@ namespace Test
         EXPECT_EQ(options.fileGridExtensionIcons, defaults);
     }
 
-    TEST(UiOptionsTests, AProfileWithoutATileSizeLoadsWithoutOne)
+    TEST(UiOptionsTests, AProfileWithoutATileSizeLoadsWithoutAMissingFieldWarning)
     {
-        auto json = nlohmann::json(Persistence::UiOptions{});
-        json.erase("fileGridTileSize");
+        const auto json = nlohmann::json(Persistence::UiOptions{});
+        ASSERT_FALSE(json.contains("fileGridTileSize"));
 
         const auto options = json.get<Persistence::UiOptions>();
 
         EXPECT_FALSE(options.fileGridTileSize.has_value());
+        EXPECT_FALSE(std::ranges::contains(options.defaultedMissingMembers(), std::string{"fileGridTileSize"}));
     }
 
     TEST(UiOptionsTests, TheTileSizeIsWrittenAndReadByName)

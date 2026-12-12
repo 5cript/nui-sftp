@@ -3,6 +3,31 @@
 
 #include <fmt/format.h>
 
+#include <array>
+#include <string>
+
+NuiFileExplorer::Texts::ViewMenu fileExplorerViewMenuTexts()
+{
+    return {
+        .style = language->get("fileExplorer", "viewMenu", "style"),
+        .icons = language->get("fileExplorer", "viewMenu", "icons"),
+        .table = language->get("fileExplorer", "viewMenu", "table"),
+        .tileSize = language->get("fileExplorer", "viewMenu", "tileSize"),
+        .smallerTiles = language->get("fileExplorer", "viewMenu", "smallerTiles"),
+        .largerTiles = language->get("fileExplorer", "viewMenu", "largerTiles"),
+        .defaultTileSize = language->get("fileExplorer", "viewMenu", "defaultTileSize"),
+        .tileSizeNames = std::to_array<std::string>({
+            language->get("fileExplorer", "viewMenu", "tileSizeNames", "tiny"),
+            language->get("fileExplorer", "viewMenu", "tileSizeNames", "smaller"),
+            language->get("fileExplorer", "viewMenu", "tileSizeNames", "small"),
+            language->get("fileExplorer", "viewMenu", "tileSizeNames", "compact"),
+            language->get("fileExplorer", "viewMenu", "tileSizeNames", "medium"),
+            language->get("fileExplorer", "viewMenu", "tileSizeNames", "large"),
+            language->get("fileExplorer", "viewMenu", "tileSizeNames", "huge"),
+        }),
+    };
+}
+
 NuiFileExplorer::Texts fileExplorerTexts()
 {
     return {
@@ -29,26 +54,7 @@ NuiFileExplorer::Texts fileExplorerTexts()
                 .modificationTimeAscending = language->get("fileExplorer", "sortMenu", "modificationTimeAscending"),
                 .modificationTimeDescending = language->get("fileExplorer", "sortMenu", "modificationTimeDescending"),
             },
-        .viewMenu =
-            {
-                .style = language->get("fileExplorer", "viewMenu", "style"),
-                .icons = language->get("fileExplorer", "viewMenu", "icons"),
-                .table = language->get("fileExplorer", "viewMenu", "table"),
-                .tileSize = language->get("fileExplorer", "viewMenu", "tileSize"),
-                .smallerTiles = language->get("fileExplorer", "viewMenu", "smallerTiles"),
-                .largerTiles = language->get("fileExplorer", "viewMenu", "largerTiles"),
-                .defaultTileSize = language->get("fileExplorer", "viewMenu", "defaultTileSize"),
-                .tileSizeNames =
-                    {
-                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "tiny"),
-                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "smaller"),
-                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "small"),
-                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "compact"),
-                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "medium"),
-                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "large"),
-                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "huge"),
-                    },
-            },
+        .viewMenu = fileExplorerViewMenuTexts(),
         .columns =
             {
                 .name = language->get("fileExplorer", "columns", "name"),
