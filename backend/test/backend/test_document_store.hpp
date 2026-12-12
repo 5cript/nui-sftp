@@ -1,8 +1,11 @@
 #pragma once
 
 #include <backend/documents/document_store.hpp>
+#include <backend/documents/document_store_rpc.hpp>
+#include <paths/native.hpp>
 #include <utility/temporary_directory.hpp>
 
+#include <nui/base64/base64.hpp>
 #include <gtest/gtest.h>
 
 #ifndef _WIN32
@@ -14,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 
 extern std::filesystem::path temporaryRoot;
@@ -260,5 +264,40 @@ namespace Test
         ASSERT_FALSE(reset.has_value());
         EXPECT_EQ(reset.error().failure, DocumentSaveFailure::UnknownDocument);
         EXPECT_EQ(read(root_.path() / "second.txt"), "second");
+    }
+
+    TEST_F(DocumentStoreTests, AnswersCarryTheBytesAsBase64)
+    {
+        const std::string binary{"\0\r\n\xFF", 4u};
+        const auto path = write("file.bin", binary);
+        const auto opened = Documents::answerOpen(store_, {{"path", Paths::nativeToUtf8(path)}});
+        ASSERT_TRUE(opened.at("success").get<bool>()) << opened.dump();
+        EXPECT_EQ(Nui::base64Decode(opened.at("data").get<std::string>()), binary);
+        EXPECT_TRUE(opened.at("readOnly").is_null());
+
+        const auto saved = Documents::answerSave(
+            store_, {{"documentId", opened.at("documentId")}, {"data", Nui::base64Encode(std::string{"\xFE\0", 2u})}}
+        );
+        EXPECT_EQ(saved, (nlohmann::json{{"success", true}}));
+        EXPECT_EQ(read(path), std::string("\xFE\0", 2u));
+    }
+
+    TEST_F(DocumentStoreTests, FailedAnswersNameTheFailure)
+    {
+        const auto path = write("over.txt", std::string(sizeLimit + 1u, 'a'));
+        const auto tooLarge = Documents::answerOpen(store_, {{"path", Paths::nativeToUtf8(path)}});
+        EXPECT_FALSE(tooLarge.at("success").get<bool>());
+        EXPECT_EQ(tooLarge.at("failure"), "TooLarge");
+        EXPECT_EQ(tooLarge.at("size"), sizeLimit + 1u);
+
+        const auto unknown = Documents::answerSave(store_, {{"documentId", "unknown"}, {"data", ""}});
+        EXPECT_FALSE(unknown.at("success").get<bool>());
+        EXPECT_EQ(unknown.at("failure"), "UnknownDocument");
+        EXPECT_FALSE(unknown.at("error").get<std::string>().empty());
+
+        EXPECT_THROW(Documents::answerOpen(store_, {{"path", "relative/path"}}), std::invalid_argument);
+        EXPECT_THROW(
+            Documents::answerSave(store_, {{"documentId", "unknown"}, {"data", "not base64!"}}), std::invalid_argument
+        );
     }
 }

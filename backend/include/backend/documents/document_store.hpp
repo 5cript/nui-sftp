@@ -15,6 +15,11 @@
 
 namespace Documents
 {
+    /**
+     * @brief The largest file the editor opens.
+     */
+    constexpr std::uintmax_t editorSizeLimit = 10u * 1024u * 1024u;
+
     struct OpenedDocument
     {
         Ids::DocumentId id{};
