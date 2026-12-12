@@ -18,6 +18,7 @@
 
 #include <fmt/chrono.h>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <nui/frontend/attributes.hpp>
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/utility/functions.hpp>
@@ -28,6 +29,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace Components
 {
@@ -104,18 +106,21 @@ namespace Components
         }
 
         /**
-         * @brief The path's tooltip: the path, and on a second line what narrow tabs hide from the bottom bar.
+         * @brief The path's tooltip: the path, and on a second line what narrow tabs hide from the bottom bar. A
+         *        language Monaco does not know is left out.
          */
         std::string pathTooltip(Documents::Document const& document)
         {
-            return fmt::format(
-                "{}\n{} · {} · {} · {}",
-                document.origin.toUtf8(),
+            std::vector<std::string> details{
                 encodingName(document.byteOrderMark.value()),
                 lineEndingName(document.lineEnding.value()),
-                Documents::languageNameOf(document.language.value()),
+            };
+            if (auto languageName = Documents::languageNameOf(document.language.value()))
+                details.push_back(std::move(*languageName));
+            details.push_back(
                 fmt::format(fmt::runtime(language->get("documentEditor", "sizeBytes")), document.savedBytes.size())
             );
+            return fmt::format("{}\n{}", document.origin.toUtf8(), fmt::join(details, " · "));
         }
 
         /**

@@ -18,8 +18,9 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -122,6 +123,17 @@ namespace Components
         }
     }
 
+    namespace
+    {
+        /**
+         * @brief The name of the language @p id for the bar, empty for an unknown one.
+         */
+        std::string shownLanguageName(std::string const& id)
+        {
+            return Documents::languageNameOf(id).value_or(std::string{});
+        }
+    }
+
     std::string lineEndingName(TextDocument::LineEnding lineEnding)
     {
         return lineEnding == TextDocument::LineEnding::CrLf ? "CRLF" : "LF";
@@ -160,6 +172,12 @@ namespace Components
         Nui::Observed<bool> allLanguages{false};
         /** @brief What the listed languages are filtered by, while all are listed. */
         Nui::Observed<std::string> languageFilter{};
+        /** @brief The language Enter in the filter takes, none while the filter is empty or leaves none. */
+        Nui::Observed<std::optional<std::string>> enterTarget{};
+        /** @brief The language menu's filter field, to focus it. */
+        std::weak_ptr<Nui::Dom::BasicElement> languageFilterElement{};
+        /** @brief All languages in the menu's order: by name, plain text first. */
+        std::vector<TextDocument::Language const*> listedLanguages{};
 
         Implementation(Documents::DocumentStore* store, Ids::DocumentId id)
             : store{store}
@@ -305,14 +323,13 @@ namespace Components
             };
         }
 
+        /**
+         * @brief The language item: the shown language's name, a menu to change it.
+         */
         static BarItem<std::string> languageItem()
         {
             return {
-                .name =
-                    [](std::string const& shown)
-                {
-                    return Documents::languageNameOf(shown);
-                },
+                .name = &shownLanguageName,
                 .tooltip = language->get("documentEditor", "language"),
                 .testId = "document-language",
                 .itemClass = "document-editor-bar-item document-editor-bar-item-low",
@@ -387,11 +404,17 @@ namespace Components
             );
         }
 
-        std::string languageFilterId() const
+        /**
+         * @brief The id of the language menu's element @p part, unique per document.
+         */
+        std::string languageMenuId(std::string_view part) const
         {
-            return fmt::format("document-language-filter-{}", id.value());
+            return fmt::format("document-language-{}-{}", part, id.value());
         }
 
+        /**
+         * @brief Shows the text in the language @p chosen, closes the menu and gives the focus back to the text.
+         */
         void chooseLanguage(std::string const& chosen)
         {
             store->setLanguage(id, chosen);
@@ -400,29 +423,37 @@ namespace Components
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
 
+        /**
+         * @brief Lists all languages in the menu and focuses its filter.
+         */
         void showAllLanguages()
         {
             allLanguages = true;
             Nui::globalEventContext.executeActiveEventsImmediately();
-            const auto filter = Nui::val::global("document").call<Nui::val>("getElementById", languageFilterId());
-            if (isSet(filter))
-                filter.call<void>("focus");
+            if (const auto filter = languageFilterElement.lock())
+                filter->val().call<void>("focus");
         }
 
         /**
-         * @brief Chooses the first language the filter leaves, as Enter in the filter does.
+         * @brief Takes the filter's new text @p filter and the language Enter takes with it.
          */
-        void chooseFirstFiltered(std::vector<TextDocument::Language const*> const& listed)
+        void filterLanguages(std::string filter)
         {
-            const auto first = std::ranges::find_if(
-                listed,
-                [this](TextDocument::Language const* listedLanguage)
-                {
-                    return TextDocument::namesContain(*listedLanguage, languageFilter.value());
-                }
-            );
-            if (first != listed.end())
-                chooseLanguage((*first)->id);
+            languageFilter = std::move(filter);
+            enterTarget = TextDocument::firstContaining(listedLanguages, languageFilter.value());
+            Nui::globalEventContext.executeActiveEventsImmediately();
+        }
+
+        /**
+         * @brief Chooses the language the filter marks, as Enter in the filter does. Nothing while none is marked or
+         *        an input method composes text.
+         */
+        void chooseEnterTarget(Nui::WebApi::KeyboardEvent const& event)
+        {
+            if (event.key() != "Enter" || event.isComposing() || !enterTarget.value())
+                return;
+            const auto target = *enterTarget.value();
+            chooseLanguage(target);
         }
 
         /**
@@ -438,108 +469,142 @@ namespace Components
         }
 
         /**
-         * @brief The languages by name ignoring case, plain text first.
+         * @brief The language menu's choice of @p listed, hidden while not listed, marked while Enter takes it.
          */
-        static std::vector<TextDocument::Language const*> languagesByName()
+        Nui::ElementRenderer languageChoice(
+            Documents::Document const& document,
+            TextDocument::Language const& listed,
+            std::function<void(std::string)> const& chosen
+        )
         {
-            std::vector<TextDocument::Language const*> listed;
-            for (auto const& known : Documents::languages())
-                listed.push_back(&known);
-            std::ranges::sort(
-                listed,
-                [](TextDocument::Language const* left, TextDocument::Language const* right)
+            using namespace Nui::Attributes;
+
+            // clang-format off
+            return menuChoice<std::string>(
+                document.language,
+                {listed.id, Documents::languageNameOf(listed), "", fmt::format("document-language-{}", listed.id)},
+                chosen,
                 {
-                    const auto leftPlain = left->id == Documents::plainText;
-                    const auto rightPlain = right->id == Documents::plainText;
-                    if (leftPlain != rightPlain)
-                        return leftPlain;
-                    const auto lower = [](char character)
-                    {
-                        return std::tolower(static_cast<unsigned char>(character));
-                    };
-                    return std::ranges::lexicographical_compare(
-                        TextDocument::languageName(*left), TextDocument::languageName(*right), {}, lower, lower
-                    );
+                    "hidden"_prop = observe(allLanguages, languageFilter, document.language).generate(
+                        [this, &listed, &document]() {
+                            return !languageListed(listed, document.language.value());
+                        }
+                    ),
+                    "data-enter-target"_attr = observe(enterTarget).generate(
+                        [&listed](std::optional<std::string> const& target) {
+                            return target == listed.id ? std::string{"true"} : std::string{"false"};
+                        }
+                    ),
                 }
             );
-            return listed;
+            // clang-format on
         }
 
+        /**
+         * @brief The text of the hint which language Enter takes, empty for none.
+         */
+        static std::string enterHint(std::optional<std::string> const& target)
+        {
+            if (!target)
+                return {};
+            return fmt::format(
+                fmt::runtime(language->get("documentEditor", "enterChooses")),
+                Documents::languageNameOf(*target).value_or(std::string{})
+            );
+        }
+
+        /**
+         * @brief The language menu's filter field with the hint which language Enter takes.
+         */
+        Nui::ElementRenderer languageFilterField()
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Elements::div;
+
+            const auto filterLabel = language->get("documentEditor", "filterLanguages");
+            // clang-format off
+            return div{
+                class_ = "document-editor-language-filter",
+                "hidden"_prop = observe(allLanguages).generate([](bool all) { return !all; }),
+            }(
+                Snc::textInput({
+                    .value = languageFilter,
+                    .attributes = {
+                        TEST_ID("document-language-filter")
+                        placeHolder = filterLabel,
+                        "aria-label"_attr = filterLabel,
+                        "aria-controls"_attr = languageMenuId("choices"),
+                        "aria-describedby"_attr = languageMenuId("hint"),
+                        "autocomplete"_attr = "off",
+                        "spellcheck"_attr = "false",
+                        reference = [this](std::weak_ptr<Nui::Dom::BasicElement>&& element) {
+                            languageFilterElement = std::move(element);
+                        },
+                        onInput = [this](Nui::val event) {
+                            filterLanguages(event["target"]["value"].as<std::string>());
+                        },
+                        onKeyDown = [this](Nui::WebApi::KeyboardEvent event) {
+                            chooseEnterTarget(event);
+                        },
+                    },
+                    .dontUpdateValue = true,
+                }),
+                div{
+                    class_ = "document-editor-language-hint",
+                    TEST_ID("document-language-hint")
+                    Nui::Attributes::id = languageMenuId("hint"),
+                    "hidden"_prop = observe(enterTarget).generate([](std::optional<std::string> const& target) {
+                        return !target.has_value();
+                    }),
+                }(observe(enterTarget).generate([](std::optional<std::string> const& target) {
+                    return enterHint(target);
+                }))
+            );
+            // clang-format on
+        }
+
+        /**
+         * @brief Makes the language menu: the common languages and the shown one, "More languages..." lists all with
+         *        a filter. Closing it goes back to the common ones.
+         */
         void makeLanguageMenu(Documents::Document const& document)
         {
             using namespace Nui::Elements;
             using namespace Nui::Attributes;
             using Nui::Elements::div;
 
-            auto listed = languagesByName();
+            listedLanguages = TextDocument::sortedByName(Documents::languages(), Documents::plainText);
             const std::function<void(std::string)> chosen = [this](std::string const& value)
             {
                 chooseLanguage(value);
             };
             std::vector<Nui::ElementRenderer> choices;
-            choices.reserve(listed.size());
-            for (auto const* const listedLanguage : listed)
-            {
-                choices.push_back(
-                    menuChoice<std::string>(
-                        document.language,
-                        {listedLanguage->id,
-                            Documents::languageNameOf(*listedLanguage),
-                            "",
-                            fmt::format("document-language-{}", listedLanguage->id)},
-                        chosen,
-                        {"hidden"_prop = observe(allLanguages, languageFilter, document.language)
-                                .generate(
-                                    [this, listedLanguage, &document]()
-                                    {
-                                        return !languageListed(*listedLanguage, document.language.value());
-                                    }
-                                )}
-                    )
-                );
-            }
+            choices.reserve(listedLanguages.size());
+            for (auto const* const listed : listedLanguages)
+                choices.push_back(languageChoice(document, *listed, chosen));
             const auto title = language->get("documentEditor", "language");
-            const auto filterLabel = language->get("documentEditor", "filterLanguages");
             // clang-format off
             languageMenu = std::make_unique<Snc::Popover>(
                 Snc::Popover::Options{
                     .id = fmt::format("document-language-{}", id.value()),
+                    .attributes = {TEST_ID("document-language-menu")},
                     .onToggle = [this](bool open) {
                         if (open)
                             return;
                         allLanguages = false;
                         languageFilter = std::string{};
+                        enterTarget = std::nullopt;
                         Nui::globalEventContext.executeActiveEventsImmediately();
                     },
                 },
                 div{class_ = "document-editor-menu", role = "group", "aria-label"_attr = title}(
                     div{class_ = "document-editor-menu-title"}(title),
+                    languageFilterField(),
                     div{
-                        class_ = "document-editor-language-filter",
-                        "hidden"_prop = observe(allLanguages).generate([](bool all) { return !all; }),
+                        class_ = "document-editor-language-choices",
+                        Nui::Attributes::id = languageMenuId("choices"),
                     }(
-                        Snc::textInput({
-                            .value = languageFilter,
-                            .attributes = {
-                                TEST_ID("document-language-filter")
-                                Nui::Attributes::id = languageFilterId(),
-                                placeHolder = filterLabel,
-                                "aria-label"_attr = filterLabel,
-                                "autocomplete"_attr = "off",
-                                "spellcheck"_attr = "false",
-                                onInput = [this](Nui::val event) {
-                                    languageFilter = event["target"]["value"].as<std::string>();
-                                    Nui::globalEventContext.executeActiveEventsImmediately();
-                                },
-                                onKeyDown = [this, listed](Nui::WebApi::KeyboardEvent event) {
-                                    if (event.key() == "Enter")
-                                        chooseFirstFiltered(listed);
-                                },
-                            },
-                            .dontUpdateValue = true,
-                        })
-                    ),
-                    div{class_ = "document-editor-language-choices"}(
                         Nui::range(std::move(choices)),
                         [](long long, Nui::ElementRenderer const& choice) -> Nui::ElementRenderer {
                             return choice;

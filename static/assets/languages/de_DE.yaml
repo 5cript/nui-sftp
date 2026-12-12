@@ -1562,6 +1562,7 @@ documentEditor:
   plainText: "Nur Text"
   moreLanguages: "Weitere Sprachen..."
   filterLanguages: "Sprachen filtern"
+  enterChooses: "Eingabetaste: {}"
   find: "Suchen"
   findTooltip: "Suchen (Strg+F)"
 sessionArea:
