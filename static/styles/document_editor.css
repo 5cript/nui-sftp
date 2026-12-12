@@ -292,13 +292,16 @@
 }
 
 .hex-view {
+    --hex-view-font-size: 14px;
+    --hex-view-row-height: 19px;
+    --hex-view-padding: 4px;
+
     flex: 1 1 auto;
     min-height: 0;
     position: relative;
     overflow: auto;
-    padding-top: 4px;
     font-family: Inconsolata, Hack, JetBrains Mono, Terminus, Fixed, monospace;
-    font-size: 14px;
+    font-size: var(--hex-view-font-size);
     white-space: pre;
     outline: none;
     cursor: default;
@@ -306,8 +309,8 @@
 
 .hex-view-row {
     display: flex;
-    height: 19px;
-    line-height: 19px;
+    height: var(--hex-view-row-height);
+    line-height: var(--hex-view-row-height);
 }
 
 .hex-view-row[hidden] {
@@ -327,8 +330,14 @@
 
 .hex-view-rows {
     position: absolute;
-    top: 0;
+    top: var(--hex-view-padding);
     left: 0;
+
+    &>.hex-view-row {
+        position: absolute;
+        top: 0;
+        left: 0;
+    }
 }
 
 .hex-view-offset {
@@ -353,7 +362,8 @@
 .hex-view-ascii {
     flex: none;
     padding: 0 1ch 0 1.5ch;
-    border-left: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+    /* A shadow takes no width, which the row's width in characters leaves out. */
+    box-shadow: inset 1px 0 color-mix(in srgb, currentColor 15%, transparent);
 }
 
 .hex-view .hex-line-break {

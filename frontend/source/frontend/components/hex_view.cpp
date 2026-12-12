@@ -11,6 +11,7 @@
 #include <nui/frontend/utility/functions.hpp>
 #include <nui/frontend/val.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -69,17 +70,24 @@ namespace Components
     struct HexView::Implementation
     {
         /**
-         * @brief A row element and what it shows.
+         * @brief A row element and what it shows. Row r of the bytes always takes the same element, r modulo the
+         *        number of elements, so scrolling writes only the rows that come into sight.
          */
         struct ShownRow
         {
+            /** @brief The row, placed at its own height. */
             Nui::val element;
-            Nui::val offset;
-            Nui::val bytes;
-            Nui::val ascii;
+            /** @brief The offset of the row's first byte. */
+            Nui::val offsetPane;
+            /** @brief The bytes as hex digits. */
+            Nui::val hexPane;
+            /** @brief The bytes as ASCII. */
+            Nui::val asciiPane;
             /** @brief The offset of its first byte, nothing while it is hidden. */
             std::optional<std::size_t> start{};
-            std::string bytesMarkup{};
+            /** @brief Its distance from the first row's top, in pixels. */
+            double top{-1.0};
+            std::string hexMarkup{};
             std::string asciiMarkup{};
         };
 
@@ -92,13 +100,15 @@ namespace Components
         Nui::val probe{Nui::val::undefined()};
         /** @brief As high as all rows together, so the view scrolls through them. */
         Nui::val sizer{Nui::val::undefined()};
-        /** @brief Holds the rows in sight, moved to where they are. */
+        /** @brief Holds the rows in sight, each placed at its own height. */
         Nui::val rowsLayer{Nui::val::undefined()};
         Nui::val resizeObserver{Nui::val::undefined()};
         std::vector<ShownRow> shownRows{};
         Nui::Observed<TextDocument::BytesPerRow> bytesPerRow{TextDocument::BytesPerRow::Sixteen};
         double characterWidth{0.0};
         double rowHeight{0.0};
+        /** @brief The space above the first row and below the last, in pixels. */
+        double padding{0.0};
         /** @brief Shows the rows anew when the cursor moves, also when the store moved it. */
         Nui::ListenRemover<Nui::Observed<std::size_t>> cursorListener{};
         /** @brief Shows the rows anew when the bytes change. */
@@ -123,6 +133,8 @@ namespace Components
 
         void attach(Nui::val element, Documents::Document const& document)
         {
+            if (isSet(view))
+                return;
             view = std::move(element);
             probe = makeElement("div", "hex-view-row hex-view-probe", "hex-probe");
             probe.set("textContent", std::string(probeLength, '0'));
@@ -171,6 +183,7 @@ namespace Components
                 return false;
             characterWidth = width / static_cast<double>(probeLength);
             rowHeight = height;
+            padding = rowsLayer["offsetTop"].as<double>();
             return true;
         }
 
@@ -195,13 +208,13 @@ namespace Components
         {
             ShownRow row{
                 .element = makeElement("div", "hex-view-row", "hex-row"),
-                .offset = makeElement("span", "hex-view-offset", "hex-row-offset"),
-                .bytes = makeElement("span", "hex-view-bytes", "hex-row-bytes"),
-                .ascii = makeElement("span", "hex-view-ascii", "hex-row-ascii"),
+                .offsetPane = makeElement("span", "hex-view-offset", "hex-row-offset"),
+                .hexPane = makeElement("span", "hex-view-bytes", "hex-row-bytes"),
+                .asciiPane = makeElement("span", "hex-view-ascii", "hex-row-ascii"),
             };
-            row.bytes["dataset"].set("pane", std::string{"bytes"});
-            row.ascii["dataset"].set("pane", std::string{"ascii"});
-            row.element.call<void>("append", row.offset, row.bytes, row.ascii);
+            row.hexPane["dataset"].set("pane", std::string{"bytes"});
+            row.asciiPane["dataset"].set("pane", std::string{"ascii"});
+            row.element.call<void>("append", row.offsetPane, row.hexPane, row.asciiPane);
             row.element.set("hidden", true);
             rowsLayer.call<void>("appendChild", row.element);
             return row;
@@ -228,17 +241,23 @@ namespace Components
             {
                 if (!shown.start)
                     shown.element.set("hidden", false);
-                shown.offset.set("textContent", TextDocument::formatOffset(start));
+                shown.offsetPane.set("textContent", TextDocument::formatOffset(start));
                 shown.start = start;
             }
-            if (markup->hex != shown.bytesMarkup)
+            const auto top = static_cast<double>(row) * rowHeight;
+            if (shown.top != top)
             {
-                shown.bytes.set("innerHTML", markup->hex);
-                shown.bytesMarkup = std::move(markup->hex);
+                shown.element["style"].set("transform", fmt::format("translateY({}px)", top));
+                shown.top = top;
+            }
+            if (markup->hex != shown.hexMarkup)
+            {
+                shown.hexPane.set("innerHTML", markup->hex);
+                shown.hexMarkup = std::move(markup->hex);
             }
             if (markup->ascii != shown.asciiMarkup)
             {
-                shown.ascii.set("innerHTML", markup->ascii);
+                shown.asciiPane.set("innerHTML", markup->ascii);
                 shown.asciiMarkup = std::move(markup->ascii);
             }
         }
@@ -254,15 +273,16 @@ namespace Components
             const auto bytes = Documents::hexBytesOf(*document);
             const auto perRow = bytesPerRow.value();
             const auto rowCount = TextDocument::hexRowCount(bytes.size(), perRow);
-            sizer["style"].set("height", fmt::format("{}px", static_cast<double>(rowCount) * rowHeight));
-            const auto first = static_cast<std::size_t>(view["scrollTop"].as<double>() / rowHeight);
+            sizer["style"].set("height", fmt::format("{}px", static_cast<double>(rowCount) * rowHeight + 2.0 * padding));
+            const auto scrolled = std::max(view["scrollTop"].as<double>() - padding, 0.0);
+            const auto first = static_cast<std::size_t>(scrolled / rowHeight);
             const auto inSight =
                 static_cast<std::size_t>(std::ceil(view["clientHeight"].as<double>() / rowHeight)) + 1u;
             while (shownRows.size() < inSight)
                 shownRows.push_back(makeRow());
-            rowsLayer["style"].set("transform", fmt::format("translateY({}px)", static_cast<double>(first) * rowHeight));
-            for (std::size_t index = 0; index < shownRows.size(); ++index)
-                showRow(shownRows[index], bytes, first + index, perRow, document->hexCursor.value());
+            const auto slots = shownRows.size();
+            for (auto row = first; row < first + slots; ++row)
+                showRow(shownRows[row % slots], bytes, row, perRow, document->hexCursor.value());
         }
 
         /**
@@ -274,13 +294,13 @@ namespace Components
             if (document == nullptr || !isSet(view) || rowHeight <= 0.0)
                 return;
             const auto row = document->hexCursor.value() / static_cast<std::size_t>(bytesPerRow.value());
-            const auto top = static_cast<double>(row) * rowHeight;
+            const auto top = padding + static_cast<double>(row) * rowHeight;
             const auto scrollTop = view["scrollTop"].as<double>();
             const auto height = view["clientHeight"].as<double>();
             if (top < scrollTop)
-                view.set("scrollTop", top);
+                view.set("scrollTop", top - padding);
             else if (top + rowHeight > scrollTop + height)
-                view.set("scrollTop", top + rowHeight - height);
+                view.set("scrollTop", top + rowHeight + padding - height);
         }
 
         /**
@@ -326,10 +346,12 @@ namespace Components
         }
 
         /**
-         * @brief Puts the cursor on the byte clicked in either pane.
+         * @brief Puts the cursor on the byte clicked with the main button in either pane.
          */
         void mouseDown(Nui::val const& event)
         {
+            if (event["button"].as<int>() != 0)
+                return;
             const auto target = event["target"];
             const auto pane = target["parentElement"];
             if (!isSet(pane) || !pane["dataset"]["pane"].isString())
