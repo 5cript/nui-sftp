@@ -11,6 +11,8 @@ const unusualTerminators = "a b c\n";
 /** One byte more than the editor opens. */
 const tooLargeSize = 10 * 1024 * 1024 + 1;
 const tooLargeHeader = "Too Large for the Editor";
+/** How long the header shows a successful save. */
+const saveMomentMilliseconds = 4_000;
 /** The close confirm's Save and Discard are the dialog's Yes and No. */
 const saveAnswer = "yes";
 const discardAnswer = "no";
@@ -318,7 +320,42 @@ new Suite("Editor").define((suite) => {
         await document.pressSave();
         await document.waitForDirty(false);
         assert.equal(fixture.read("notes.txt"), script.replaceAll("\n", "\r\n"));
-        assert.match(await document.saveStateText(), /^Saved \d\d:\d\d$/);
+        assert.match(await document.waitForSaved(), /^Saved \d\d:\d\d$/);
+    });
+
+    suite.test(OpenLocalShell, "Reload after a saved BOM and a line ending switch takes the file's, clean", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.chooseEncoding(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        await document.chooseLineEnding("crlf");
+        await document.waitForDirty(true);
+        fixture.write("notes.txt", "changed on disk\n");
+
+        await fixture.saveIntoConflict(document);
+        await document.reload();
+        await document.waitForBarText("line-ending", "LF");
+        await document.waitForBarText("encoding", "UTF-8");
+        await document.waitForDirty(false);
+    });
+
+    suite.test(OpenLocalShell, "the header shows a save for a moment, a later save for a moment of its own", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.typeAtEnd("a");
+        await document.pressSave();
+        await document.waitForSaved();
+        const firstShown = Date.now();
+
+        // The scenario: a second save while the first one is still shown.
+        await new Promise((resolve) => setTimeout(resolve, saveMomentMilliseconds / 2));
+        await document.typeAtEnd("b");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        await document.waitForSaved();
+
+        await document.waitForNoSaveState({timeoutMilliseconds: 2 * saveMomentMilliseconds});
+        // The first save's moment ended while the second one was shown: the header kept showing it.
+        assert.ok(Date.now() - firstShown >= saveMomentMilliseconds * 1.25);
     });
 
     suite.test(OpenLocalShell, "the encoding menu adds and drops the byte order mark", async (fixture) => {

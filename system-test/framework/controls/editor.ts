@@ -146,6 +146,22 @@ export class DocumentEditor {
         return (await this.element.byTestId(saveStateId).texts())[0] ?? "";
     }
 
+    /** Waits until the header shows a save that succeeded a moment ago, and resolves its text. */
+    waitForSaved(options: WaitOptions = {}): Promise<string> {
+        const saveState = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(saveStateId)}`;
+        return this.owner.page.waitFor<string>(
+            `(() => { const text = document.querySelector(${JSON.stringify(saveState)})?.textContent.trim() ?? "";
+                return text.startsWith("Saved ") ? text : null; })()`,
+            "the header to show a save",
+            options,
+        );
+    }
+
+    /** Waits until the header's save state shows nothing. */
+    waitForNoSaveState(options: WaitOptions = {}): Promise<void> {
+        return this.element.element(byTestId(saveStateId), "").waitForCount(1, options);
+    }
+
     /** An item of the bottom bar. */
     barItem(item: BarItem): PageElement {
         return this.element.byTestId(`document-${item}`);
@@ -158,7 +174,7 @@ export class DocumentEditor {
 
     /** Whether the bar item opens a menu, rather than only showing its value. */
     async barItemHasMenu(item: BarItem): Promise<boolean> {
-        return (await this.barItem(item).attribute("aria-haspopup")) === "menu";
+        return this.barItem(item).hasAttribute("popovertarget");
     }
 
     /** Switches every line to the ending through the bar's menu. */
