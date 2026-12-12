@@ -699,6 +699,7 @@ Nui::ElementRenderer Toolbar::operator()()
         Snc::button({
             .icon = Ui5Icons::save(),
             .attributes = {
+                TEST_ID("save-layout")
                 Nui::Attributes::title = language->get("toolbar", "saveLayout"),
                 disabled = Nui::observe(impl_->sessionArea->hasActiveSession()).generate(
                     [](bool hasSession) -> std::optional<bool> {

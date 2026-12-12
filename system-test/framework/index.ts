@@ -16,6 +16,7 @@ export {
     Terminal,
     TransferLimit,
 } from "./controls/session_components.ts";
+export {DocumentEditor, documentEditor, documentEditors} from "./controls/editor.ts";
 export {defaultConnectTimeoutMilliseconds, defaultEndTimeoutMilliseconds, Session, Sessions} from "./controls/sessions.ts";
 export type {SessionState} from "./controls/sessions.ts";
 export {Settings} from "./controls/settings.ts";
@@ -24,7 +25,7 @@ export type {FixtureContext} from "./fixture.ts";
 export {Home} from "./home.ts";
 export type {Configuration} from "./home.ts";
 export {byAttribute, byTestId, defaultPageTimeoutMilliseconds, Page, PageElement, PageError} from "./page.ts";
-export type {WaitOptions} from "./page.ts";
+export type {MouseButton, WaitOptions} from "./page.ts";
 export {Relay} from "./relay.ts";
 export type {RelayOptions, RelayTarget} from "./relay.ts";
 export {SshServer} from "./ssh_server.ts";

@@ -120,7 +120,8 @@ export class Session {
     readonly id: string;
     /** The name of the session configuration it was opened from. */
     readonly name: string;
-    private readonly owner: PageOwner;
+    /** The application the session is in. */
+    readonly owner: PageOwner;
 
     constructor(owner: PageOwner, id: string, name: string) {
         this.owner = owner;
