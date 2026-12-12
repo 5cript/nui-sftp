@@ -12,4 +12,8 @@ add_library(
 
 target_include_directories(text-document PUBLIC "${CMAKE_CURRENT_LIST_DIR}/../../include")
 target_link_libraries(text-document PRIVATE core-target)
-target_link_libraries(text-document PUBLIC ids)
+target_link_libraries(text-document PUBLIC ids nlohmann_json::nlohmann_json)
+if (EMSCRIPTEN)
+    # The ids convert to Nui values in the frontend.
+    target_link_libraries(text-document PUBLIC nui-frontend)
+endif()
