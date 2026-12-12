@@ -1,0 +1,122 @@
+.document-editor {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    container-type: inline-size;
+    container-name: document-editor;
+}
+
+.document-editor-top {
+    flex: none;
+}
+
+.document-editor-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 6px 0 8px;
+    box-sizing: border-box;
+    border-bottom: 1px solid var(--border-color-fields);
+    font-size: 0.8rem;
+    white-space: nowrap;
+}
+
+.document-editor-origin {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    color: var(--theme-color);
+}
+
+.document-editor-origin svg,
+.document-editor-read-only svg {
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
+}
+
+.document-editor-origin-label {
+    color: var(--color-secondary);
+}
+
+.document-editor-path {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: Inconsolata, Hack, JetBrains Mono, Terminus, Fixed, monospace;
+    user-select: text;
+}
+
+.document-editor-directories {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--color-secondary);
+}
+
+.document-editor-file-name {
+    flex: none;
+}
+
+.document-editor-save-area,
+.document-editor-save-state > span,
+.document-editor-read-only {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+}
+
+.document-editor-save-state {
+    color: var(--color-secondary);
+}
+
+.document-editor-unsaved-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #d08a2c;
+}
+
+.document-editor-read-only {
+    color: var(--color-secondary);
+}
+
+.script-nui-message-strip[data-class="document-editor-banner"] {
+    min-height: 28px;
+    border-radius: 0;
+}
+
+.document-editor-text {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.script-nui-button[data-class="document-editor-save"] {
+    height: 22px;
+    padding: 0 0.6em;
+
+    &>svg {
+        width: 14px;
+        height: 14px;
+    }
+}
+
+@container document-editor (width < 560px) {
+    .document-editor-origin-label,
+    .document-editor-save-state-text {
+        display: none;
+    }
+
+    .script-nui-button[data-class="document-editor-save"] {
+        font-size: 0;
+        gap: 0;
+    }
+}
+
+.lm-TabBar-tab[data-dirty] .lm-TabBar-tabLabel::after {
+    content: " \25CF";
+}

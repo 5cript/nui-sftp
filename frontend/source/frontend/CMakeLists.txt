@@ -197,6 +197,7 @@ target_sources(
         terminal/ssh_engine.cpp
         terminal/ssh_channel.cpp
         components/code_editor.cpp
+        components/document_editor.cpp
         documents/document_store.cpp
         documents/monaco_model.cpp
         onboarding/onboarding.cpp
@@ -325,6 +326,7 @@ nui_prepare_emscripten_target(
         "${CMAKE_SOURCE_DIR}/static/styles/command_history_panel.css"
         "${CMAKE_SOURCE_DIR}/static/styles/command_snippets_panel.css"
         "${CMAKE_SOURCE_DIR}/static/styles/code_editor.css"
+        "${CMAKE_SOURCE_DIR}/static/styles/document_editor.css"
         "${CMAKE_SOURCE_DIR}/static/styles/images/caretdown.png"
         "${CMAKE_SOURCE_DIR}/static/styles/images/caretleft.png"
         "${CMAKE_SOURCE_DIR}/static/styles/images/caretright.png"
