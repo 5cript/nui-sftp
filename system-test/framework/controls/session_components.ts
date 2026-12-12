@@ -17,6 +17,9 @@ const itemSelector = "[data-index]";
 /** The popup menu component renders the entries of a context menu with this class. */
 const menuItemSelector = ".script-nui-popup-menu__item";
 const openInEditorLabel = "Open in Editor";
+/** Lumino renders the label of a dock tab with this class; documents open in front of the file explorer's tab. */
+const dockTabLabelSelector = ".lm-TabBar-tabLabel";
+const fileExplorerTabLabel = "File Explorer";
 
 export class SessionComponent {
     readonly session: Session;
@@ -53,12 +56,14 @@ export class FileGrid extends SessionComponent {
     }
 
     /**
-     * Opens a local file with "Open in Editor" from its context menu. Resolves its document, which is open once the
-     * file was read; a file that cannot be opened shows a dialog instead.
+     * Opens a local file with "Open in Editor" from its context menu, after bringing the file explorer's tab to the
+     * front. Resolves its document, which is open once the file was read; a file that cannot be opened shows a dialog
+     * instead.
      *
      * @param directory The directory the local side lists, the file's path is made from it.
      */
     async openInEditor(directory: string, name: string, options: WaitOptions = {}): Promise<DocumentEditor> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
         const item = this.localItem(name);
         await item.click(options);
         await item.rightClick(options);
