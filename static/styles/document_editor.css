@@ -8,7 +8,8 @@
     container-name: document-editor;
 }
 
-.document-editor-top {
+.document-editor-top,
+.document-editor-notices {
     flex: none;
 }
 
