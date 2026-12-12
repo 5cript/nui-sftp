@@ -2,6 +2,7 @@
 #include <text_document/raw_text_lines.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <ranges>
 #include <tuple>
@@ -225,6 +226,7 @@ namespace TextDocument
 
     std::size_t endingsOtherThan(EndingCounts const& counts, LineEnding ending)
     {
+        assert(ending != LineEnding::None && "None is the last line's, it ends no line");
         switch (ending)
         {
             case LineEnding::Lf:

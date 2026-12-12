@@ -446,4 +446,3 @@ namespace TextDocument::Test
         EXPECT_EQ(endingsOtherThan(EndingCounts{.lf = 3}, LineEnding::Lf), 0u);
     }
 }
-
