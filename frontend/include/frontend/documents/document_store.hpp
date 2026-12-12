@@ -53,6 +53,11 @@ namespace Documents
         std::optional<SharedData::DocumentReadOnlyReason> readOnly{};
         Nui::Observed<bool> dirty{false};
         Nui::Observed<SaveState> saveState{SaveState::Idle};
+        /**
+         * @brief Whether saveState is Failed. Changes only when that does, for views that swap their header for the
+         *        failure banner and keep it while a save goes from Idle to Saving and back.
+         */
+        Nui::Observed<bool> saveFailed{false};
         /** @brief Why the last save failed, while saveState is Failed. */
         SaveFailure lastSaveFailure{};
         /** @brief The text of a document in Text mode, none in the other modes yet. */
