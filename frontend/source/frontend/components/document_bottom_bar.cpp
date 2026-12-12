@@ -2,9 +2,11 @@
 #include <frontend/documents/languages.hpp>
 #include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
+#include <text_document/raw_text_lines.hpp>
 #include <text_document/raw_text_markers.hpp>
 #include <utility/language.hpp>
 
+#include <script-nui-components/button.hpp>
 #include <script-nui-components/popover.hpp>
 #include <script-nui-components/tab_strip.hpp>
 #include <script-nui-components/text_input.hpp>
@@ -148,15 +150,66 @@ namespace Components
         }
 
         /**
-         * @brief The key of the mode strip's tab for the mode the document is shown in.
+         * @brief The key of the mode strip's tab for @p mode.
          */
-        std::string modeKeyOf(Documents::Document const& document)
+        std::string modeKeyOf(TextDocument::DocumentMode mode)
         {
-            if (document.rawText)
-                return "raw";
-            if (document.model)
-                return "text";
+            switch (mode)
+            {
+                case TextDocument::DocumentMode::Text:
+                    return "text";
+                case TextDocument::DocumentMode::RawText:
+                    return "raw";
+                case TextDocument::DocumentMode::Hex:
+                    break;
+            }
             return "hex";
+        }
+
+        /**
+         * @brief The mode of the mode strip's tab @p key, nothing for an unknown key.
+         */
+        std::optional<TextDocument::DocumentMode> modeOfKey(std::string_view key)
+        {
+            if (key == "text")
+                return TextDocument::DocumentMode::Text;
+            if (key == "raw")
+                return TextDocument::DocumentMode::RawText;
+            if (key == "hex")
+                return TextDocument::DocumentMode::Hex;
+            return std::nullopt;
+        }
+
+        /**
+         * @brief What switching a Raw text document to Text does to its lines: how many change their ending, or that
+         *        all get one once the endings are lost. Empty when no line changes.
+         */
+        std::string switchToTextEffect(Documents::Document const& document)
+        {
+            const auto ending = TextDocument::textEndingFor(document.lineEnding.value());
+            const auto name = lineEndingName(ending).value();
+            auto const& counts = document.rawTextFacts.value().endingCounts;
+            if (!counts)
+                return fmt::format(fmt::runtime(language->get("documentEditor", "switchToTextLost")), name);
+            const auto changed = TextDocument::endingsOtherThan(*counts, ending);
+            if (changed == 0u)
+                return {};
+            if (changed == 1u)
+                return fmt::format(fmt::runtime(language->get("documentEditor", "switchToTextLine")), name);
+            return fmt::format(fmt::runtime(language->get("documentEditor", "switchToTextLines")), changed, name);
+        }
+
+        /**
+         * @brief The tooltip of the Text tab: why it is disabled in Raw text with escapes, empty otherwise.
+         */
+        std::string textTabTooltip(Documents::Document const& document)
+        {
+            const auto escaped = document.rawTextFacts.value().escapedCount;
+            if (document.mode.value() != TextDocument::DocumentMode::RawText || escaped == 0u)
+                return {};
+            if (escaped == 1u)
+                return language->get("documentEditor", "textNotAvailableOne");
+            return fmt::format(fmt::runtime(language->get("documentEditor", "textNotAvailable")), escaped);
         }
     }
 
@@ -185,6 +238,7 @@ namespace Components
     {
         Documents::DocumentStore* store;
         Ids::DocumentId id;
+        std::function<void(TextDocument::DocumentMode)> onSwitchMode;
         /** @brief The Monaco editor that shows the document, undefined until attach. */
         Nui::val editor{Nui::val::undefined()};
         /** @brief Follows the cursor of the editor until detach. */
@@ -197,8 +251,12 @@ namespace Components
         Nui::Observed<int> column{1};
         /** @brief Whether Monaco's find widget is open. */
         Nui::Observed<bool> findOpen{false};
-        /** @brief The mode the document opened in, the strip shows no other yet. */
+        /** @brief The key of the mode strip's selected tab: the document's mode, Text while its confirm is open. */
         std::shared_ptr<Nui::Observed<std::string>> shownMode{std::make_shared<Nui::Observed<std::string>>("text")};
+        /** @brief Asks before Raw text goes to Text. */
+        std::unique_ptr<Snc::Popover> switchToTextConfirm{};
+        /** @brief The confirm's Switch to Text button, to focus it. */
+        std::weak_ptr<Nui::Dom::BasicElement> switchToTextButton{};
         /** @brief The line ending's menu in Text, none for read-only documents. */
         std::unique_ptr<Snc::Popover> lineEndingMenu{};
         /** @brief The menu of the ending of new lines in Raw text, none for read-only documents. */
@@ -218,17 +276,23 @@ namespace Components
         /** @brief All languages in the menu's order: by name, plain text first. */
         std::vector<TextDocument::Language const*> listedLanguages{};
 
-        Implementation(Documents::DocumentStore* store, Ids::DocumentId id)
+        Implementation(
+            Documents::DocumentStore* store,
+            Ids::DocumentId id,
+            std::function<void(TextDocument::DocumentMode)> onSwitchMode
+        )
             : store{store}
             , id{std::move(id)}
+            , onSwitchMode{std::move(onSwitchMode)}
         {
             auto const* const document = store->find(this->id);
             if (document == nullptr)
                 return;
-            *shownMode = modeKeyOf(*document);
+            *shownMode = modeKeyOf(document->mode.value());
             if (!document->readOnly)
                 makeMenus(*document);
             makeLanguageMenu(*document);
+            makeSwitchToTextConfirm(*document);
         }
 
         ~Implementation()
@@ -290,24 +354,78 @@ namespace Components
                 editor.call<void>("focus");
         }
 
+        /**
+         * @brief Selects the tab of the document's mode in the strip.
+         */
+        void showMode(Documents::Document const& document)
+        {
+            *shownMode = modeKeyOf(document.mode.value());
+            Nui::globalEventContext.executeActiveEventsImmediately();
+        }
+
+        /**
+         * @brief Whether the strip's tab for @p mode is enabled: the document's mode, or one it can switch to.
+         */
+        bool modeEnabled(Documents::Document const& document, TextDocument::DocumentMode mode) const
+        {
+            return document.mode.value() == mode || store->canSwitchMode(id, mode);
+        }
+
+        /**
+         * @brief Switches to the mode of the tab @p key, Raw text to Text after the confirm.
+         */
+        void selectMode(Documents::Document const& document, std::string const& key)
+        {
+            const auto mode = modeOfKey(key);
+            // The arrow keys reach the disabled tabs too.
+            if (!mode || *mode == document.mode.value() || !store->canSwitchMode(id, *mode))
+                return showMode(document);
+            if (*mode == TextDocument::DocumentMode::Text)
+            {
+                switchToTextConfirm->open();
+                if (const auto button = switchToTextButton.lock())
+                    button->val().call<void>("focus");
+                return;
+            }
+            onSwitchMode(*mode);
+            showMode(document);
+        }
+
+        /**
+         * @brief The tab strip of the modes; a tab whose mode the document cannot switch to now is disabled.
+         */
         Nui::ElementRenderer modeStrip(Documents::Document const& document)
         {
             using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+            using TextDocument::DocumentMode;
 
-            const auto shown = modeKeyOf(document);
-
+            const auto disabledUnlessSwitchable = [this, &document](DocumentMode mode)
+            {
+                return observe(document.mode, document.rawTextFacts, document.saveState)
+                    .generate([this, &document, mode]() {
+                        return !modeEnabled(document, mode);
+                    });
+            };
             // clang-format off
             return Snc::tabStrip({
                 .tabs = {
                     {
                         .key = "text",
                         .title = language->get("documentEditor", "modeText"),
-                        .attributes = {TEST_ID("document-mode-text") disabled = shown != "text"},
+                        .attributes = {
+                            TEST_ID("document-mode-text")
+                            disabled = disabledUnlessSwitchable(DocumentMode::Text),
+                            title = observe(document.mode, document.rawTextFacts).generate([&document]() {
+                                return textTabTooltip(document);
+                            }),
+                            switchToTextConfirm->anchor(),
+                        },
                     },
                     {
                         .key = "raw",
                         .title = language->get("documentEditor", "modeRawText"),
-                        .attributes = {TEST_ID("document-mode-raw") disabled = shown != "raw"},
+                        .attributes = {TEST_ID("document-mode-raw") disabled = disabledUnlessSwitchable(DocumentMode::RawText)},
                     },
                     {
                         .key = "hex",
@@ -316,16 +434,80 @@ namespace Components
                     },
                 },
                 .selected = shownMode,
-                .onSelect = [this, shown](std::string const& key) {
-                    // The arrow keys reach the disabled tabs too.
-                    if (key == shown)
-                        return;
-                    *shownMode = shown;
-                    Nui::globalEventContext.executeActiveEventsImmediately();
+                .onSelect = [this, &document](std::string const& key) {
+                    selectMode(document, key);
                 },
                 .label = language->get("documentEditor", "mode"),
                 .attributes = {"data-class"_attr = "document-editor-modes"},
             });
+            // clang-format on
+        }
+
+        /**
+         * @brief Makes the confirm before Raw text goes to Text: how many lines change their ending, that the undo
+         *        history goes. Closing it without a choice stays in Raw text.
+         */
+        void makeSwitchToTextConfirm(Documents::Document const& document)
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Elements::div;
+
+            const auto title = language->get("documentEditor", "switchToTextTitle");
+            // clang-format off
+            switchToTextConfirm = std::make_unique<Snc::Popover>(
+                Snc::Popover::Options{
+                    .id = fmt::format("document-switch-to-text-{}", id.value()),
+                    .attributes = {TEST_ID("document-switch-to-text")},
+                    .onToggle = [this, &document](bool open) {
+                        if (!open)
+                            showMode(document);
+                    },
+                },
+                div{class_ = "document-editor-menu", role = "group", "aria-label"_attr = title}(
+                    div{class_ = "document-editor-menu-title"}(title),
+                    div{
+                        class_ = "document-editor-menu-text",
+                        TEST_ID("document-switch-to-text-effect")
+                        "hidden"_prop = observe(document.rawTextFacts, document.lineEnding).generate([&document]() {
+                            return switchToTextEffect(document).empty();
+                        }),
+                    }(observe(document.rawTextFacts, document.lineEnding).generate([&document]() {
+                        return switchToTextEffect(document);
+                    })),
+                    div{class_ = "document-editor-menu-text"}(language->get("documentEditor", "switchToTextUndo")),
+                    div{class_ = "document-editor-menu-actions"}(
+                        Snc::button({
+                            .text = language->get("documentEditor", "switchToText"),
+                            .attributes = {
+                                TEST_ID("document-switch-to-text-confirm")
+                                type = "button",
+                                reference = [this](std::weak_ptr<Nui::Dom::BasicElement>&& element) {
+                                    switchToTextButton = std::move(element);
+                                },
+                                onClick = [this, &document]() {
+                                    switchToTextConfirm->close();
+                                    onSwitchMode(TextDocument::DocumentMode::Text);
+                                    showMode(document);
+                                },
+                            },
+                            .styleVariant = Snc::StyleVariant::Primary,
+                        }),
+                        Snc::button({
+                            .text = language->get("documentEditor", "stayInRawText"),
+                            .attributes = {
+                                TEST_ID("document-switch-to-text-cancel")
+                                type = "button",
+                                onClick = [this, &document]() {
+                                    switchToTextConfirm->close();
+                                    showMode(document);
+                                    focusText();
+                                },
+                            },
+                        })
+                    )
+                )
+            );
             // clang-format on
         }
 
@@ -423,12 +605,13 @@ namespace Components
             );
         }
 
+        /**
+         * @brief Makes the menus of a document that can be edited, those of both modes: it can switch.
+         */
         void makeMenus(Documents::Document const& document)
         {
-            if (document.rawText)
-                makeNewLineEndingMenu(document);
-            else
-                makeLineEndingMenu(document);
+            makeLineEndingMenu(document);
+            makeNewLineEndingMenu(document);
             makeMenu<bool>(
                 encodingMenu,
                 encodingItem(),
@@ -849,9 +1032,20 @@ namespace Components
          */
         Nui::ElementRenderer lineItems(Documents::Document const& document)
         {
-            if (document.rawText)
-                return Nui::Elements::fragment(lineEndingsItem(document), escapedItem(document));
-            return menuItem(lineEndingItem(), document.lineEnding, lineEndingMenu.get());
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Elements::span;
+
+            // clang-format off
+            return span{class_ = "document-editor-bar-lines"}(
+                observe(document.mode),
+                [this, &document]() -> Nui::ElementRenderer {
+                    if (document.mode.value() == TextDocument::DocumentMode::RawText)
+                        return fragment(lineEndingsItem(document), escapedItem(document));
+                    return menuItem(lineEndingItem(), document.lineEnding, lineEndingMenu.get());
+                }
+            );
+            // clang-format on
         }
 
         Nui::ElementRenderer findButton()
@@ -893,6 +1087,7 @@ namespace Components
                 TEST_ID("document-bar")
             }(
                 modeStrip(document),
+                (*switchToTextConfirm)(),
                 span{class_ = "document-editor-bar-spacer"}(),
                 cursorItem(),
                 lineItems(document),
@@ -904,8 +1099,12 @@ namespace Components
         }
     };
 
-    DocumentBottomBar::DocumentBottomBar(Documents::DocumentStore* store, Ids::DocumentId id)
-        : impl_{std::make_unique<Implementation>(store, std::move(id))}
+    DocumentBottomBar::DocumentBottomBar(
+        Documents::DocumentStore* store,
+        Ids::DocumentId id,
+        std::function<void(TextDocument::DocumentMode)> onSwitchMode
+    )
+        : impl_{std::make_unique<Implementation>(store, std::move(id), std::move(onSwitchMode))}
     {}
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(DocumentBottomBar);

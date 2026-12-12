@@ -3,6 +3,7 @@
 #include <log/log.hpp>
 #include <text_document/byte_order_mark.hpp>
 #include <text_document/escape_codec.hpp>
+#include <text_document/raw_text_lines.hpp>
 #include <utility/enum_string_convert.hpp>
 #include <utility/language.hpp>
 
@@ -123,6 +124,15 @@ namespace Documents
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
 
+        /**
+         * @brief Whether a save or a reload of the document is under way.
+         */
+        bool busy(Document const& document)
+        {
+            const auto state = document.saveState.value();
+            return state == SaveState::Saving || state == SaveState::Reloading;
+        }
+
         void setSaveState(Document& document, SaveState state)
         {
             document.saveState = state;
@@ -219,15 +229,19 @@ namespace Documents
         return id;
     }
 
-    void DocumentStore::createModel(Document& document)
+    std::function<void(bool)> DocumentStore::dirtyFollower(Document& document)
     {
-        const auto onDirtyChange = lifetime_.guarded(
+        return lifetime_.guarded(
             [this, rawDocument = &document](bool)
             {
                 updateDirty(*rawDocument);
                 Nui::globalEventContext.executeActiveEventsImmediately();
             }
         );
+    }
+
+    void DocumentStore::createModel(Document& document)
+    {
         document.lineEnding = document.detection.lineEnding.value_or(TextDocument::LineEnding::Lf);
         switch (document.detection.mode)
         {
@@ -237,17 +251,7 @@ namespace Documents
                 document.byteOrderMark = split.byteOrderMark;
                 document.savedByteOrderMark = split.byteOrderMark;
                 document.language = languageOf(document.origin, split.text);
-                document.model = std::make_unique<MonacoModel>(
-                    std::string{split.text},
-                    document.language.value(),
-                    document.lineEnding.value(),
-                    onDirtyChange,
-                    [rawDocument = &document](TextDocument::LineEnding lineEnding)
-                    {
-                        rawDocument->lineEnding = lineEnding;
-                        Nui::globalEventContext.executeActiveEventsImmediately();
-                    }
-                );
+                makeTextModel(document, std::string{split.text});
                 return;
             }
             case TextDocument::DocumentMode::RawText:
@@ -256,28 +260,100 @@ namespace Documents
                 document.byteOrderMark = decoded.byteOrderMark;
                 document.savedByteOrderMark = decoded.byteOrderMark;
                 document.language = languageOf(document.origin, decoded.text);
-                document.rawText = std::make_unique<RawTextModel>(
-                    TextDocument::splitLines(decoded.text),
-                    document.lineEnding.value(),
-                    document.language.value(),
-                    onDirtyChange,
-                    lifetime_.guarded(
-                        [this, rawDocument = &document]()
-                        {
-                            showLinesLost(*rawDocument);
-                        }
-                    ),
-                    [rawDocument = &document]()
-                    {
-                        updateRawTextFacts(*rawDocument);
-                    }
-                );
-                updateRawTextFacts(document);
+                makeRawTextModel(document, TextDocument::splitLines(decoded.text));
                 return;
             }
             case TextDocument::DocumentMode::Hex:
                 return;
         }
+    }
+
+    void DocumentStore::makeTextModel(Document& document, std::string const& text)
+    {
+        document.model = std::make_unique<MonacoModel>(
+            text,
+            document.language.value(),
+            document.lineEnding.value(),
+            dirtyFollower(document),
+            [rawDocument = &document](TextDocument::LineEnding lineEnding)
+            {
+                rawDocument->lineEnding = lineEnding;
+                Nui::globalEventContext.executeActiveEventsImmediately();
+            }
+        );
+        document.mode = TextDocument::DocumentMode::Text;
+    }
+
+    void DocumentStore::makeRawTextModel(Document& document, TextDocument::SplitText split)
+    {
+        document.rawText = std::make_unique<RawTextModel>(
+            std::move(split),
+            document.lineEnding.value(),
+            document.language.value(),
+            dirtyFollower(document),
+            lifetime_.guarded(
+                [this, rawDocument = &document]()
+                {
+                    showLinesLost(*rawDocument);
+                }
+            ),
+            [rawDocument = &document]()
+            {
+                updateRawTextFacts(*rawDocument);
+            }
+        );
+        document.mode = TextDocument::DocumentMode::RawText;
+        updateRawTextFacts(document);
+    }
+
+    bool DocumentStore::canSwitchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode) const
+    {
+        auto const* const document = find(id);
+        if (document == nullptr || busy(*document))
+            return false;
+        switch (mode)
+        {
+            case TextDocument::DocumentMode::Text:
+                return document->rawText && document->rawTextFacts.value().escapedCount == 0u;
+            case TextDocument::DocumentMode::RawText:
+                return document->model != nullptr;
+            case TextDocument::DocumentMode::Hex:
+                break;
+        }
+        return false;
+    }
+
+    void DocumentStore::switchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode)
+    {
+        if (!canSwitchMode(id, mode))
+            return;
+        auto& document = *mutableDocument(id);
+        if (mode == TextDocument::DocumentMode::RawText)
+        {
+            auto decoded = TextDocument::decodeEscaped(bytesOf(document).value());
+            // Gone once the new model is there, editors showing it show none then.
+            const auto textModel = std::move(document.model);
+            document.byteOrderMark = decoded.byteOrderMark;
+            makeRawTextModel(document, TextDocument::splitLines(decoded.text));
+        }
+        else
+        {
+            const auto lost = linesLost(document);
+            const auto rawText = std::move(document.rawText);
+            document.lineEnding = TextDocument::textEndingFor(document.lineEnding.value());
+            makeTextModel(document, rawText->model().text());
+            document.rawTextFacts = RawTextFacts{};
+            // Saves work again.
+            if (lost && document.saveState.value() == SaveState::Failed)
+            {
+                document.lastSaveFailure = SaveFailure{};
+                setSaveState(document, SaveState::Idle);
+            }
+        }
+        if (bytesOf(document) != document.savedBytes)
+            monacoModelOf(document)->markUnsaved();
+        updateDirty(document);
+        Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
     void DocumentStore::showLinesLost(Document& document)
@@ -488,8 +564,9 @@ namespace Documents
     void DocumentStore::updateDirty(Document& document)
     {
         auto const* const model = monacoModelOf(document);
-        const auto dirty =
-            (model != nullptr && model->dirty()) || document.byteOrderMark.value() != document.savedByteOrderMark;
+        // Read-only documents have nothing to save, also after a switch of their mode changed line endings.
+        const auto dirty = !document.readOnly &&
+            ((model != nullptr && model->dirty()) || document.byteOrderMark.value() != document.savedByteOrderMark);
         if (dirty == document.dirty.value())
             return;
         document.dirty = dirty;

@@ -224,6 +224,20 @@
     }
 }
 
+.document-editor-menu-text {
+    padding: 0 6px 4px;
+}
+
+.document-editor-menu-actions {
+    display: flex;
+    gap: 6px;
+    padding: 4px 6px 2px;
+}
+
+.document-editor-bar-lines {
+    display: contents;
+}
+
 .document-editor-language-filter {
     padding: 0 2px 4px;
 

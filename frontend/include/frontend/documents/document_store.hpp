@@ -77,6 +77,8 @@ namespace Documents
          *        stays in Raw text when its file reloads as Text.
          */
         TextDocument::Detection detection{};
+        /** @brief The mode the document is shown in, the one its model is for. */
+        Nui::Observed<TextDocument::DocumentMode> mode{TextDocument::DocumentMode::Text};
         /** @brief Saves start the file with a UTF-8 byte order mark, which the text leaves out. */
         Nui::Observed<bool> byteOrderMark{false};
         /** @brief Whether the file as last opened or saved starts with one. */
@@ -194,6 +196,20 @@ namespace Documents
         void setLineEnding(Ids::DocumentId const& id, TextDocument::LineEnding lineEnding);
 
         /**
+         * @brief Whether the document can be shown in @p mode now, another than its own: Text in Raw text while that
+         *        holds no escapes, Raw text in Text. Neither while a save or a reload is under way.
+         */
+        bool canSwitchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode) const;
+
+        /**
+         * @brief Shows the document in @p mode, with a new model and no undo history, where canSwitchMode allows it.
+         *        Raw text takes the bytes the text stands for. Text gives every line the ending textEndingFor() makes
+         *        of the ending of new lines; it is also the way out of lost line endings. The document is unsaved
+         *        when its bytes then differ from the saved ones. Editors showing the old model show none after it.
+         */
+        void switchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode);
+
+        /**
          * @brief Makes saves start the file with a byte order mark, or not. Refused for read-only documents.
          */
         void setByteOrderMark(Ids::DocumentId const& id, bool byteOrderMark);
@@ -244,6 +260,22 @@ namespace Documents
          * @brief Gives @p document the model its detected mode calls for.
          */
         void createModel(Document& document);
+
+        /**
+         * @brief Gives @p document a Text model of @p text, in its language and line ending.
+         */
+        void makeTextModel(Document& document, std::string const& text);
+
+        /**
+         * @brief Gives @p document a Raw text model of the escaped text @p split, in its language, with its line
+         *        ending for new lines.
+         */
+        void makeRawTextModel(Document& document, TextDocument::SplitText split);
+
+        /**
+         * @brief What the model of @p document calls when its dirty state flips.
+         */
+        std::function<void(bool)> dirtyFollower(Document& document);
 
         /**
          * @brief Shows that the line endings of a Raw text document were lost, as a failed save: none can succeed.

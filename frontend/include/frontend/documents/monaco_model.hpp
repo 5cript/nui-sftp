@@ -5,6 +5,7 @@
 #include <nui/frontend/val.hpp>
 
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace Documents
@@ -60,6 +61,12 @@ namespace Documents
         void markSaved(int version);
 
         /**
+         * @brief Makes no state of the text the saved one, for a text made from another model that differs from what
+         *        was saved. Undo cannot reach it; the next save marks its state saved.
+         */
+        void markUnsaved();
+
+        /**
          * @brief Replaces the text and the line ending for new lines, without undo history, and makes that the saved
          *        state.
          */
@@ -101,7 +108,8 @@ namespace Documents
         std::function<void(TextDocument::LineEnding)> onLineEndingChange_;
         /** @brief Called with each content change event, before the dirty state follows it. */
         std::function<void(Nui::val const&)> onContentChange_;
-        int savedVersion_{0};
+        /** @brief The version last marked saved, nothing once markUnsaved made none of them saved. */
+        std::optional<int> savedVersion_{};
         bool dirty_{false};
         /** @brief The line ending of every line, as the last content change reported it. */
         TextDocument::LineEnding lineEnding_;

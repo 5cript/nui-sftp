@@ -2,12 +2,14 @@
 
 #include <frontend/documents/document_store.hpp>
 #include <ids/ids.hpp>
+#include <text_document/detect.hpp>
 #include <text_document/line_endings.hpp>
 
 #include <nui/frontend/element_renderer.hpp>
 #include <nui/frontend/val.hpp>
 #include <roar/detail/pimpl_special_functions.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -31,7 +33,15 @@ namespace Components
     class DocumentBottomBar
     {
       public:
-        DocumentBottomBar(Documents::DocumentStore* store, Ids::DocumentId id);
+        /**
+         * @param onSwitchMode Called with the mode the user chose to show the document in, after a confirm where one
+         *                     is asked.
+         */
+        DocumentBottomBar(
+            Documents::DocumentStore* store,
+            Ids::DocumentId id,
+            std::function<void(TextDocument::DocumentMode)> onSwitchMode
+        );
         ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentBottomBar);
 
         /**
