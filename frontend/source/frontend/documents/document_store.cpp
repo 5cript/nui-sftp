@@ -1,10 +1,10 @@
 #include <frontend/documents/document_store.hpp>
 #include <log/log.hpp>
+#include <text_document/byte_order_mark.hpp>
 #include <utility/enum_string_convert.hpp>
 
 #include <nui/base64/base64.hpp>
 #include <nui/frontend/rpc_client.hpp>
-#include <nui/frontend/val.hpp>
 
 #include <stdexcept>
 #include <string_view>
@@ -14,8 +14,6 @@ namespace Documents
 {
     namespace
     {
-        constexpr std::string_view byteOrderMark = "\xEF\xBB\xBF";
-
         bool succeeded(Nui::val const& reply)
         {
             return reply.hasOwnProperty("success") && reply["success"].as<bool>();
@@ -29,16 +27,21 @@ namespace Documents
         }
 
         /**
-         * @brief The failure a reply names, nothing when it names none.
+         * @brief The enumerator a reply names under @p key, nothing when it names none or an unknown one.
          */
-        template <typename FailureT>
-        std::optional<FailureT> failureOf(Nui::val const& reply)
+        template <typename EnumT>
+        std::optional<EnumT> enumeratorOf(Nui::val const& reply, char const* key)
         {
-            if (!reply.hasOwnProperty("failure"))
+            if (!reply.hasOwnProperty(key) || !reply[key].isString())
                 return std::nullopt;
+            return Utility::tryEnumFromString<EnumT>(reply[key].as<std::string>());
+        }
+
+        std::optional<std::string> decodedBase64(std::string const& encoded)
+        {
             try
             {
-                return Utility::enumFromString<FailureT>(reply["failure"].as<std::string>());
+                return Nui::base64Decode(encoded);
             }
             catch (std::invalid_argument const&)
             {
@@ -53,47 +56,31 @@ namespace Documents
             return parameters;
         }
 
-        /**
-         * @brief The document of an open reply: its bytes, mode, byte order mark and, in Text mode, its model, which
-         *        sets its dirty state and calls @p onDirtyChange.
-         */
-        std::unique_ptr<Document> documentOf(
-            Nui::val const& reply,
-            Paths::LocalPath const& path,
-            int owner,
-            std::function<void(Ids::DocumentId const&, bool)> onDirtyChange
-        )
+        void closeInBackend(Ids::DocumentId const& id)
         {
-            auto document = std::make_unique<Document>(Document{
-                .id = Ids::makeDocumentId(reply["documentId"].as<std::string>()),
-                .origin = path,
-                .owner = owner,
-                .savedBytes = Nui::base64Decode(reply["data"].as<std::string>()),
-            });
-            if (!reply["readOnly"].isNull())
-            {
-                document->readOnly =
-                    Utility::enumFromString<SharedData::DocumentReadOnlyReason>(reply["readOnly"].as<std::string>());
-            }
-            document->detection = TextDocument::detect(document->savedBytes);
-            if (document->detection.mode != TextDocument::DocumentMode::Text)
-                return document;
-
-            std::string_view text{document->savedBytes};
-            document->byteOrderMark = text.starts_with(byteOrderMark);
-            if (document->byteOrderMark)
-                text.remove_prefix(byteOrderMark.size());
-            document->model = std::make_unique<MonacoModel>(
-                std::string{text},
-                "plaintext",
-                document->detection.lineEnding.value_or(TextDocument::LineEnding::Lf),
-                [rawDocument = document.get(), onDirtyChange = std::move(onDirtyChange)](bool dirty)
+            Nui::RpcClient::callWithBackChannel(
+                "DocumentStore::close",
+                [](Nui::val const& reply)
                 {
-                    rawDocument->dirty = dirty;
-                    onDirtyChange(rawDocument->id, dirty);
-                }
+                    if (!succeeded(reply))
+                        Log::error("DocumentStore::close failed: {}", errorOf(reply));
+                },
+                parametersOf(id)
             );
-            return document;
+        }
+
+        /**
+         * @brief Closes the document a successful open reply names in the backend, for a reply nobody takes.
+         */
+        void closeAnswered(Nui::val const& reply)
+        {
+            if (succeeded(reply) && reply.hasOwnProperty("documentId") && reply["documentId"].isString())
+                closeInBackend(Ids::makeDocumentId(reply["documentId"].as<std::string>()));
+        }
+
+        std::unexpected<OpenFailure> openFailure(std::string message)
+        {
+            return std::unexpected(OpenFailure{.message = std::move(message)});
         }
     }
 
@@ -115,19 +102,24 @@ namespace Documents
         std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
     )
     {
+        const auto request = nextOpen_++;
+        pendingOpens_.emplace(request, owner);
         auto parameters = Nui::val::object();
         parameters.set("path", path.toUtf8());
         Nui::RpcClient::callWithBackChannel(
             "DocumentStore::open",
             lifetime_.guarded(
-                [this, path, owner, onOpened = std::move(onOpened)](Nui::val reply)
+                [this, request, path, owner, onOpened = std::move(onOpened)](Nui::val reply)
                 {
+                    // Its session slot was closed meanwhile, nobody shows the document.
+                    if (pendingOpens_.erase(request) == 0u)
+                        return closeAnswered(reply);
                     if (!succeeded(reply))
                     {
                         return onOpened(
                             std::unexpected(
                                 OpenFailure{
-                                    .failure = failureOf<SharedData::DocumentOpenFailure>(reply),
+                                    .failure = enumeratorOf<SharedData::DocumentOpenFailure>(reply, "failure"),
                                     .message = errorOf(reply),
                                     .size = reply.hasOwnProperty("size")
                                         ? static_cast<std::uintmax_t>(reply["size"].as<double>())
@@ -136,58 +128,102 @@ namespace Documents
                             )
                         );
                     }
-                    auto document = documentOf(
-                        reply,
-                        path,
-                        owner,
-                        lifetime_.guarded(
-                            [this](Ids::DocumentId const& id, bool dirty)
-                            {
-                                openDocuments_.setUnsaved(id, dirty);
-                                Nui::globalEventContext.executeActiveEventsImmediately();
-                            }
-                        )
-                    );
-                    const auto id = document->id;
-                    openDocuments_.add(id, owner);
-                    documents_.insert_or_assign(id, std::move(document));
-                    onOpened(id);
+                    onOpened(add(reply, path, owner));
                 }
             ),
             parameters
         );
     }
 
+    std::expected<Ids::DocumentId, OpenFailure>
+    DocumentStore::add(Nui::val const& reply, Paths::LocalPath const& path, int owner)
+    {
+        if (!reply.hasOwnProperty("documentId") || !reply["documentId"].isString() || !reply.hasOwnProperty("data") ||
+            !reply["data"].isString())
+        {
+            return openFailure("The answer holds no document");
+        }
+        const auto id = Ids::makeDocumentId(reply["documentId"].as<std::string>());
+        if (documents_.contains(id))
+        {
+            Log::error("DocumentStore::open answered the id of an open document");
+            return openFailure("The document is open already");
+        }
+        auto bytes = decodedBase64(reply["data"].as<std::string>());
+        const auto readOnly = enumeratorOf<SharedData::DocumentReadOnlyReason>(reply, "readOnly");
+        const auto hasReadOnly = reply.hasOwnProperty("readOnly") && !reply["readOnly"].isNull();
+        if (!bytes || readOnly.has_value() != hasReadOnly)
+        {
+            closeInBackend(id);
+            return openFailure(
+                bytes ? "The answer names an unknown read-only reason" : "The answer's data is not base64"
+            );
+        }
+
+        auto document = std::make_unique<Document>(
+            Document{.id = id, .origin = path, .owner = owner, .savedBytes = std::move(*bytes), .readOnly = readOnly}
+        );
+        document->detection = TextDocument::detect(document->savedBytes);
+        if (document->detection.mode == TextDocument::DocumentMode::Text)
+        {
+            const auto split = TextDocument::splitByteOrderMark(document->savedBytes);
+            document->byteOrderMark = split.byteOrderMark;
+            document->model = std::make_unique<MonacoModel>(
+                std::string{split.text},
+                "plaintext",
+                document->detection.lineEnding.value_or(TextDocument::LineEnding::Lf),
+                lifetime_.guarded(
+                    [this, rawDocument = document.get()](bool dirty)
+                    {
+                        rawDocument->dirty = dirty;
+                        openDocuments_.setUnsaved(rawDocument->id, dirty);
+                        Nui::globalEventContext.executeActiveEventsImmediately();
+                    }
+                )
+            );
+        }
+        openDocuments_.add(id, owner);
+        documents_.emplace(id, std::move(document));
+        return id;
+    }
+
     void DocumentStore::save(Ids::DocumentId const& id, std::function<void(std::expected<void, SaveFailure>)> onSaved)
     {
-        auto* document = find(id);
+        auto const* const document = find(id);
         if (document == nullptr || !document->model)
             return onSaved(std::unexpected(SaveFailure{.message = "The document has no text to save"}));
 
-        auto bytes = document->byteOrderMark ? std::string{byteOrderMark} : std::string{};
-        bytes += document->model->text();
+        // The version goes with the text: edits made while the save is under way stay unsaved.
+        auto bytes = TextDocument::joinByteOrderMark(document->byteOrderMark, document->model->text());
+        const auto version = document->model->version();
         auto parameters = parametersOf(id);
         parameters.set("data", Nui::base64Encode(bytes));
         Nui::RpcClient::callWithBackChannel(
             "DocumentStore::save",
             lifetime_.guarded(
-                [this, id, bytes = std::move(bytes), onSaved = std::move(onSaved)](Nui::val reply) mutable
+                [this,
+                    id,
+                    bytes = std::move(bytes),
+                    version,
+                    model = document->model.get(),
+                    onSaved = std::move(onSaved)](Nui::val reply) mutable
                 {
                     if (!succeeded(reply))
                     {
                         return onSaved(
                             std::unexpected(
                                 SaveFailure{
-                                    .failure = failureOf<SharedData::DocumentSaveFailure>(reply),
+                                    .failure = enumeratorOf<SharedData::DocumentSaveFailure>(reply, "failure"),
                                     .message = errorOf(reply),
                                 }
                             )
                         );
                     }
-                    if (auto* document = find(id))
+                    // A document closed or given another model meanwhile keeps its own state.
+                    if (auto* const saved = mutableDocument(id); saved != nullptr && saved->model.get() == model)
                     {
-                        document->savedBytes = std::move(bytes);
-                        document->model->markSaved();
+                        saved->savedBytes = std::move(bytes);
+                        saved->model->markSaved(version);
                     }
                     onSaved({});
                 }
@@ -200,24 +236,31 @@ namespace Documents
     {
         openDocuments_.remove(id);
         documents_.erase(id);
-        Nui::RpcClient::callWithBackChannel(
-            "DocumentStore::close",
-            [](Nui::val const& reply)
-            {
-                if (!succeeded(reply))
-                    Log::error("DocumentStore::close failed: {}", errorOf(reply));
-            },
-            parametersOf(id)
-        );
+        closeInBackend(id);
     }
 
     void DocumentStore::closeDocumentsOf(int owner)
     {
+        std::erase_if(
+            pendingOpens_,
+            [owner](auto const& pending)
+            {
+                return pending.second == owner;
+            }
+        );
         for (auto const& id : openDocuments_.documentsOf(owner))
             close(id);
     }
 
-    Document* DocumentStore::find(Ids::DocumentId const& id)
+    Document const* DocumentStore::find(Ids::DocumentId const& id) const
+    {
+        const auto document = documents_.find(id);
+        if (document == documents_.end())
+            return nullptr;
+        return document->second.get();
+    }
+
+    Document* DocumentStore::mutableDocument(Ids::DocumentId const& id)
     {
         const auto document = documents_.find(id);
         if (document == documents_.end())

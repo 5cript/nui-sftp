@@ -118,6 +118,8 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     // Overflow widgets on <body> would sit below a modal <dialog> in the top layer.
     fixedOverflowWidgets: false,
     formatOnPaste: true,
+    // The default prompt offers to delete U+2028 and U+2029, which would change the bytes of a Text file.
+    unusualLineTerminators: "off",
 });
 
 (globalThis as any).codeEditor = {

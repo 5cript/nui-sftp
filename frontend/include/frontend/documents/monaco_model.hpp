@@ -19,6 +19,7 @@ namespace Documents
     {
       public:
         /**
+         * @param language A Monaco language id, "plaintext" for none.
          * @param lineEnding Lf or CrLf, what new lines get.
          * @param onDirtyChange Called with the new state each time it flips.
          */
@@ -39,12 +40,20 @@ namespace Documents
          */
         std::string text() const;
 
+        /**
+         * @brief Whether the model differs from the state last marked saved.
+         */
         bool dirty() const;
 
         /**
-         * @brief Makes the current state the saved one.
+         * @brief The state of the text as Monaco's alternative version id, to be marked saved once it is.
          */
-        void markSaved();
+        int version() const;
+
+        /**
+         * @brief Makes @p version, taken with the text that was saved, the saved state. Edits made since stay dirty.
+         */
+        void markSaved(int version);
 
         /**
          * @brief Creates an editor in @p host that shows the model. Dispose it with codeEditor.dispose, the model

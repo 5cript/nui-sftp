@@ -55,7 +55,7 @@ namespace Components
             if (isSet(editor))
             {
                 settings.initialValue = editor.call<std::string>("getValue");
-                auto model = editor.call<Nui::val>("getModel");
+                const auto model = editor.call<Nui::val>("getModel");
                 codeEditorUtility().call<void>("dispose", editor);
                 if (isSet(model))
                     model.call<void>("dispose");
