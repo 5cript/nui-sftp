@@ -1,6 +1,7 @@
 #pragma once
 
 #include <frontend/documents/monaco_model.hpp>
+#include <frontend/documents/raw_text_model.hpp>
 #include <frontend/test_injections.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
@@ -76,7 +77,8 @@ namespace Documents
         Nui::Observed<bool> byteOrderMark{false};
         /** @brief Whether the file as last opened or saved starts with one. */
         bool savedByteOrderMark{false};
-        /** @brief The ending of every line of the text in Text mode, undo included. */
+        /** @brief The ending of every line of the text in Text mode, undo included. In Raw text the ending of new
+         * lines. */
         Nui::Observed<TextDocument::LineEnding> lineEnding{TextDocument::LineEnding::Lf};
         /** @brief The Monaco id of the language the text is shown in. */
         Nui::Observed<std::string> language{};
@@ -101,9 +103,17 @@ namespace Documents
         std::uint64_t savesShown{0u};
         /** @brief How many saves got an answer, for tests to wait on one whose answer looks like the state before. */
         TEST_ONLY(Nui::Observed<std::size_t> answeredSaves{0u};)
-        /** @brief The text of a document in Text mode, none in the other modes yet. */
+        /** @brief The text of a document in Text mode. */
         std::unique_ptr<MonacoModel> model{};
+        /** @brief The text of a document in Raw text. */
+        std::unique_ptr<RawTextModel> rawText{};
     };
+
+    /**
+     * @brief The Monaco model of the document's text, in Text or in Raw text, nothing in Hex.
+     */
+    MonacoModel* monacoModelOf(Document& document);
+    MonacoModel const* monacoModelOf(Document const& document);
 
     struct OpenFailure
     {
@@ -148,8 +158,7 @@ namespace Documents
         );
 
         /**
-         * @brief Saves the text of the document. Only documents in Text mode have one yet. Its saveState follows the
-         *        save.
+         * @brief Saves the text of the document, in Text or in Raw text. Its saveState follows the save.
          */
         void save(
             Ids::DocumentId const& id,
@@ -159,14 +168,15 @@ namespace Documents
 
         /**
          * @brief Answers a save conflict by replacing the text with the file's, which the next save checks against,
-         *        and drops the edits and their undo history. Refused without a conflict. A file that is no longer text
-         *        is refused with NotText. A refused reload keeps the text and the conflict.
+         *        and drops the edits and their undo history. Refused without a conflict. A document in Text whose file
+         *        is no longer Text is refused with NotText; Raw text takes any file. A refused reload keeps the text
+         *        and the conflict.
          */
         void reload(Ids::DocumentId const& id, std::function<void(std::expected<void, OpenFailure>)> onReloaded);
 
         /**
-         * @brief Gives every line of the text @p lineEnding, as a step of its undo history. Refused for read-only
-         *        documents.
+         * @brief In Text gives every line of the text @p lineEnding, as a step of its undo history. In Raw text makes
+         *        it the ending of new lines. Refused for read-only documents.
          */
         void setLineEnding(Ids::DocumentId const& id, TextDocument::LineEnding lineEnding);
 
@@ -216,6 +226,16 @@ namespace Documents
          *        against it, or why it cannot.
          */
         std::expected<void, OpenFailure> takeReload(Document& document, Nui::val const& reply);
+
+        /**
+         * @brief Gives @p document the model its detected mode calls for.
+         */
+        void createModel(Document& document);
+
+        /**
+         * @brief The bytes the document's text stands for, nothing when it has none or its line endings are lost.
+         */
+        std::optional<std::string> bytesOf(Document const& document) const;
 
         /**
          * @brief Adds the document of a successful open reply, or why it cannot be added.

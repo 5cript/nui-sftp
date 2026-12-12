@@ -23,13 +23,15 @@ namespace Documents
          * @param lineEnding Lf or CrLf, what new lines get.
          * @param onDirtyChange Called with the new state each time it flips.
          * @param onLineEndingChange Called with the new line ending each time it changes, an undo included.
+         * @param onContentChange Called with each content change event, before the dirty state follows it.
          */
         MonacoModel(
             std::string const& text,
             std::string const& language,
             TextDocument::LineEnding lineEnding,
             std::function<void(bool dirty)> onDirtyChange,
-            std::function<void(TextDocument::LineEnding)> onLineEndingChange
+            std::function<void(TextDocument::LineEnding)> onLineEndingChange,
+            std::function<void(Nui::val const& event)> onContentChange = {}
         );
         ~MonacoModel();
         MonacoModel(MonacoModel const&) = delete;
@@ -79,6 +81,11 @@ namespace Documents
          */
         Nui::val attach(Nui::val const& host, bool readOnly) const;
 
+        /**
+         * @brief The Monaco model itself.
+         */
+        Nui::val const& handle() const;
+
       private:
         void updateDirty();
 
@@ -92,6 +99,7 @@ namespace Documents
         std::function<void(bool)> onDirtyChange_;
         /** @brief Called with the new line ending each time it changes. */
         std::function<void(TextDocument::LineEnding)> onLineEndingChange_;
+        std::function<void(Nui::val const&)> onContentChange_;
         int savedVersion_{0};
         bool dirty_{false};
         /** @brief The line ending of every line, as the last content change reported it. */

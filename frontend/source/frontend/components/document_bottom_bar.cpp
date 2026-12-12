@@ -134,11 +134,33 @@ namespace Components
         {
             return Documents::languageNameOf(id).value_or(std::string{});
         }
+
+        /**
+         * @brief The key of the mode strip's tab for the mode the document is shown in.
+         */
+        std::string modeKeyOf(Documents::Document const& document)
+        {
+            if (document.rawText)
+                return "raw";
+            if (document.model)
+                return "text";
+            return "hex";
+        }
     }
 
     std::string lineEndingName(TextDocument::LineEnding lineEnding)
     {
-        return lineEnding == TextDocument::LineEnding::CrLf ? "CRLF" : "LF";
+        switch (lineEnding)
+        {
+            case TextDocument::LineEnding::CrLf:
+                return "CRLF";
+            case TextDocument::LineEnding::Cr:
+                return "CR";
+            case TextDocument::LineEnding::Lf:
+            case TextDocument::LineEnding::None:
+                break;
+        }
+        return "LF";
     }
 
     std::string encodingName(bool byteOrderMark)
@@ -162,7 +184,7 @@ namespace Components
         Nui::Observed<int> column{1};
         /** @brief Whether Monaco's find widget is open. */
         Nui::Observed<bool> findOpen{false};
-        /** @brief Only Text exists yet, the strip always shows it. */
+        /** @brief The mode the document opened in, the strip shows no other yet. */
         std::shared_ptr<Nui::Observed<std::string>> shownMode{std::make_shared<Nui::Observed<std::string>>("text")};
         /** @brief The line ending's menu, none for read-only documents. */
         std::unique_ptr<Snc::Popover> lineEndingMenu{};
@@ -188,6 +210,7 @@ namespace Components
             auto const* const document = store->find(this->id);
             if (document == nullptr)
                 return;
+            *shownMode = modeKeyOf(*document);
             if (!document->readOnly)
                 makeMenus(*document);
             makeLanguageMenu(*document);
@@ -252,9 +275,11 @@ namespace Components
                 editor.call<void>("focus");
         }
 
-        Nui::ElementRenderer modeStrip()
+        Nui::ElementRenderer modeStrip(Documents::Document const& document)
         {
             using namespace Nui::Attributes;
+
+            const auto shown = modeKeyOf(document);
 
             // clang-format off
             return Snc::tabStrip({
@@ -262,12 +287,12 @@ namespace Components
                     {
                         .key = "text",
                         .title = language->get("documentEditor", "modeText"),
-                        .attributes = {TEST_ID("document-mode-text")},
+                        .attributes = {TEST_ID("document-mode-text") disabled = shown != "text"},
                     },
                     {
                         .key = "raw",
                         .title = language->get("documentEditor", "modeRawText"),
-                        .attributes = {TEST_ID("document-mode-raw") disabled = true},
+                        .attributes = {TEST_ID("document-mode-raw") disabled = shown != "raw"},
                     },
                     {
                         .key = "hex",
@@ -276,11 +301,11 @@ namespace Components
                     },
                 },
                 .selected = shownMode,
-                .onSelect = [this](std::string const& key) {
+                .onSelect = [this, shown](std::string const& key) {
                     // The arrow keys reach the disabled tabs too.
-                    if (key == "text")
+                    if (key == shown)
                         return;
-                    *shownMode = std::string{"text"};
+                    *shownMode = shown;
                     Nui::globalEventContext.executeActiveEventsImmediately();
                 },
                 .label = language->get("documentEditor", "mode"),
@@ -713,7 +738,7 @@ namespace Components
                 class_ = "document-editor-bar",
                 TEST_ID("document-bar")
             }(
-                modeStrip(),
+                modeStrip(document),
                 span{class_ = "document-editor-bar-spacer"}(),
                 cursorItem(),
                 menuItem(lineEndingItem(), document.lineEnding, lineEndingMenu.get()),

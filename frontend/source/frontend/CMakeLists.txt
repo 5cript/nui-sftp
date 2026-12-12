@@ -203,6 +203,7 @@ target_sources(
         documents/document_store.cpp
         documents/languages.cpp
         documents/monaco_model.cpp
+        documents/raw_text_model.cpp
         documents/unsaved_sequence.cpp
         onboarding/onboarding.cpp
         file_explorer/side_model.cpp
