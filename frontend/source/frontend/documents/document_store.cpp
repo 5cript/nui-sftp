@@ -314,7 +314,8 @@ namespace Documents
         switch (mode)
         {
             case TextDocument::DocumentMode::Text:
-                return document->rawText && document->rawTextFacts.value().escapedCount == 0u;
+                return document->rawText && document->rawTextFacts.value().escapedCount == 0u &&
+                    TextDocument::textEndingFor(document->lineEnding.value()).has_value();
             case TextDocument::DocumentMode::RawText:
                 return document->model != nullptr;
             case TextDocument::DocumentMode::Hex:
@@ -340,7 +341,7 @@ namespace Documents
         {
             const auto lost = linesLost(document);
             const auto rawText = std::move(document.rawText);
-            document.lineEnding = TextDocument::textEndingFor(document.lineEnding.value());
+            document.lineEnding = TextDocument::textEndingFor(document.lineEnding.value()).value();
             makeTextModel(document, rawText->model().text());
             document.rawTextFacts = RawTextFacts{};
             // Saves work again.
