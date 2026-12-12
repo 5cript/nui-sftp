@@ -23,13 +23,16 @@ namespace Documents
     struct OpenedDocument
     {
         Ids::DocumentId id{};
+        /** @brief The file's content. */
         std::string bytes{};
+        /** @brief Why the document is read-only, nothing when it is editable. */
         std::optional<SharedData::DocumentReadOnlyReason> readOnly{};
     };
 
     struct OpenError
     {
         SharedData::DocumentOpenFailure failure{SharedData::DocumentOpenFailure::ReadFailed};
+        /** @brief The system's message, empty for NotAFile and TooLarge. */
         std::string message{};
         /** @brief The file's size, for TooLarge. */
         std::uintmax_t size{0u};
@@ -38,15 +41,21 @@ namespace Documents
     struct SaveError
     {
         SharedData::DocumentSaveFailure failure{SharedData::DocumentSaveFailure::WriteFailed};
+        /** @brief The system's message, empty for UnknownDocument, ReadOnly and Conflict. */
         std::string message{};
     };
 
     /**
      * @brief The documents open in the editor, by id, with the state a save checks against. Outlives the sessions.
      *
-     * A save writes a temporary file next to the target (a link's target) and renames it over it, with the target's
-     * permissions. It is refused when the file changed or vanished since it was opened or last saved, judged by size
-     * and modification time.
+     * A save writes a temporary file next to the target (a link's target), readable by its owner alone while it is
+     * written, and renames it over the target with the target's permissions. It is refused when the file changed or
+     * vanished since it was opened or last saved, judged by size and modification time before the write and again
+     * before the rename.
+     *
+     * Known limits of the rename: other hard links of the file keep the old content, and of the file's metadata only
+     * the permissions are kept. The group, ACLs, extended attributes (SELinux labels, macOS tags), Windows attributes
+     * and alternate data streams are those of a new file in the folder.
      */
     class DocumentStore
     {
@@ -57,6 +66,11 @@ namespace Documents
          */
         explicit DocumentStore(std::uintmax_t sizeLimit, LocalFileStat stat = statLocalFile);
 
+        /**
+         * @brief Reads the file at @p path (a link's target) and keeps it under a new id. Refuses missing files
+         *        (NotFound), anything but a regular file (NotAFile) and files over the size limit (TooLarge). Files
+         *        of another user or write-protected files open read-only.
+         */
         std::expected<OpenedDocument, OpenError> openLocal(Paths::LocalPath const& path);
 
         /**
@@ -66,6 +80,8 @@ namespace Documents
         std::expected<void, SaveError> save(Ids::DocumentId const& id, std::string_view bytes);
 
         /**
+         * @brief Forgets the document.
+         *
          * @return False for an unknown document.
          */
         bool close(Ids::DocumentId const& id);
