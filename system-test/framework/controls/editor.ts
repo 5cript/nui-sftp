@@ -11,6 +11,7 @@ const overwriteId = "document-overwrite";
 const reloadId = "document-reload";
 const saveStateId = "document-save-state";
 const findId = "document-find";
+const hexViewId = "document-hex";
 const pathAttribute = "path";
 const dirtyAttribute = "data-test-dirty";
 const answeredSavesAttribute = "data-test-answered-saves";
@@ -152,22 +153,22 @@ export class DocumentEditor {
     }
 
     /** Clicks the mode strip's tab of the mode. */
-    chooseMode(mode: "text" | "raw", options: WaitOptions = {}): Promise<void> {
+    chooseMode(mode: Mode, options: WaitOptions = {}): Promise<void> {
         return this.element.byTestId(`document-mode-${mode}`).click(options);
     }
 
     /** Waits until the document is shown in the mode. */
-    waitForMode(mode: "text" | "raw", options: WaitOptions = {}): Promise<void> {
+    waitForMode(mode: Mode, options: WaitOptions = {}): Promise<void> {
         return this.element.waitForAttribute("data-test-mode", mode, options);
     }
 
     /** Whether the mode strip's tab of the mode is disabled. */
-    modeDisabled(mode: "text" | "raw" | "hex"): Promise<boolean> {
+    modeDisabled(mode: Mode): Promise<boolean> {
         return this.element.byTestId(`document-mode-${mode}`).hasAttribute("disabled");
     }
 
     /** Waits until the mode strip's tab of the mode is disabled, or enabled. */
-    waitForModeDisabled(mode: "text" | "raw" | "hex", disabled: boolean, options: WaitOptions = {}): Promise<void> {
+    waitForModeDisabled(mode: Mode, disabled: boolean, options: WaitOptions = {}): Promise<void> {
         return this.element.byTestId(`document-mode-${mode}`).waitForAttribute("disabled", disabled, options);
     }
 
@@ -195,7 +196,7 @@ export class DocumentEditor {
     }
 
     /** The tooltip of the mode strip's tab of the mode. */
-    async modeTooltip(mode: "text" | "raw" | "hex"): Promise<string> {
+    async modeTooltip(mode: Mode): Promise<string> {
         return (await this.element.byTestId(`document-mode-${mode}`).attribute("title")) ?? "";
     }
 
@@ -234,7 +235,97 @@ export class DocumentEditor {
         return this.element.byTestId(`document-switch-to-${to}-cancel`).click(options);
     }
 
-    /** Switches to the mode through its tab and the confirm, and waits until the mode strip shows it. */
+    /** The label of the confirm's button that stays in the mode shown. */
+    async switchCancelText(to: "text" | "raw"): Promise<string> {
+        return (await this.element.byTestId(`document-switch-to-${to}-cancel`).texts())[0] ?? "";
+    }
+
+    /** The Hex view of the document. */
+    hexView(): PageElement {
+        return this.element.byTestId(hexViewId);
+    }
+
+    /** Waits until the Hex view's cursor is on the byte at the offset. */
+    waitForHexCursor(offset: number, options: WaitOptions = {}): Promise<void> {
+        return this.hexView().waitForAttribute("data-test-cursor", String(offset), options);
+    }
+
+    /** Waits until the Hex view shows this many bytes per row. */
+    waitForBytesPerRow(count: 8 | 16, options: WaitOptions = {}): Promise<void> {
+        return this.hexView().waitForAttribute("data-test-bytes-per-row", String(count), options);
+    }
+
+    /** The rows the Hex view shows, each as its offset, hex digits and ASCII column. */
+    hexRows(): Promise<HexRow[]> {
+        return this.owner.page.evaluate<HexRow[]>(this.hexRowsExpression());
+    }
+
+    /** Waits until the Hex view shows these rows. */
+    async waitForHexRows(rows: HexRow[], options: WaitOptions = {}): Promise<void> {
+        const expected = JSON.stringify(rows);
+        await this.owner.page.waitFor<boolean>(
+            `JSON.stringify(${this.hexRowsExpression()}) === ${JSON.stringify(expected)} ? true : null`,
+            `the hex rows ${expected}`,
+            options,
+        );
+    }
+
+    /** Waits until the Hex view shows these rows first, whatever follows them. */
+    async waitForFirstHexRows(rows: HexRow[], options: WaitOptions = {}): Promise<void> {
+        const expected = JSON.stringify(rows);
+        await this.owner.page.waitFor<boolean>(
+            `JSON.stringify(${this.hexRowsExpression()}.slice(0, ${rows.length})) === ${JSON.stringify(expected)} ? true : null`,
+            `the first hex rows ${expected}`,
+            options,
+        );
+    }
+
+    private hexRowsExpression(): string {
+        const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        return `(() => {
+            const view = document.querySelector(${JSON.stringify(view)});
+            const text = (row, id) => row.querySelector(\`[data-test-id="\${id}"]\`).textContent;
+            return [...(view?.querySelectorAll('[data-test-id="hex-row"]') ?? [])].filter((row) => !row.hidden)
+                .map((row) => ({offset: text(row, "hex-row-offset"), hex: text(row, "hex-row-bytes"), ascii: text(row, "hex-row-ascii")}));
+        })()`;
+    }
+
+    /** How many row elements the Hex view has, shown or not. */
+    hexRowElementCount(): Promise<number> {
+        return this.hexView().byTestId("hex-row").count();
+    }
+
+    /** Clicks the byte at the offset in the Hex view, in its hex digits or in the ASCII column. */
+    async clickHexByte(offset: number, pane: "bytes" | "ascii" = "bytes", options: WaitOptions = {}): Promise<void> {
+        const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        const point = await this.owner.page.waitFor<{x: number; y: number}>(
+            `(() => { const view = document.querySelector(${JSON.stringify(view)});
+                const perRow = Number(view?.getAttribute("data-test-bytes-per-row"));
+                const start = ${offset} - ${offset} % perRow;
+                const offsetText = start.toString(16).toUpperCase().padStart(8, "0");
+                const row = [...(view?.querySelectorAll('[data-test-id="hex-row"]') ?? [])]
+                    .find((row) => !row.hidden && row.querySelector('[data-test-id="hex-row-offset"]').textContent === offsetText);
+                const cell = row?.querySelector('[data-test-id="hex-row-${pane}"]').children[${offset} - start];
+                if (!cell) return null;
+                const box = cell.getBoundingClientRect();
+                return {x: box.left + box.width / 2, y: box.top + box.height / 2}; })()`,
+            `the byte at ${offset} in the hex view`,
+            options,
+        );
+        await this.owner.page.clickAt(point.x, point.y);
+    }
+
+    /** Waits until the focus is in the Hex view. */
+    async waitForHexFocused(options: WaitOptions = {}): Promise<void> {
+        const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        await this.owner.page.waitFor<boolean>(
+            `document.activeElement === document.querySelector(${JSON.stringify(view)}) ? true : null`,
+            "the focus in the hex view",
+            options,
+        );
+    }
+
+    /** Switches to the mode through its tab and the confirm, and waits until the document is shown in it. */
     async switchMode(to: "text" | "raw", options: WaitOptions = {}): Promise<void> {
         await this.chooseMode(to, options);
         await this.confirmSwitch(to, options);
@@ -351,6 +442,28 @@ export class DocumentEditor {
      * split handle at its left edge to the right, and waits until it is that narrow.
      */
     async makeNarrow(options: WaitOptions = {}): Promise<void> {
+        await this.dragLeftEdge(400, options);
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        await this.owner.page.waitFor<boolean>(
+            `(document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect().width ?? 1e9) < 560 ? true : null`,
+            "the document to be narrower than 560 px",
+            options,
+        );
+    }
+
+    /** Makes the document's view at least 900 px wide: drags the dock's split handle at its left edge to the left. */
+    async makeWide(options: WaitOptions = {}): Promise<void> {
+        await this.dragLeftEdge(1000, options);
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        await this.owner.page.waitFor<boolean>(
+            `(document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect().width ?? 0) >= 900 ? true : null`,
+            "the document to be at least 900 px wide",
+            options,
+        );
+    }
+
+    /** Drags the dock's split handle at the left edge of the document's view to width pixels left of its right edge. */
+    private async dragLeftEdge(width: number, options: WaitOptions): Promise<void> {
         const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
         const handle = await this.owner.page.waitFor<{x: number; y: number; target: number}>(
             `(() => { const view = document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect();
@@ -358,16 +471,11 @@ export class DocumentEditor {
                 const handles = [...document.querySelectorAll(".lm-DockPanel-handle, .lm-SplitPanel-handle")].map((handle) => handle.getBoundingClientRect())
                     .filter((box) => box.height > 0 && Math.abs(box.right - view.left) < 12);
                 if (handles.length === 0) return null;
-                return {x: handles[0].left + handles[0].width / 2, y: view.top + view.height / 2, target: view.right - 400}; })()`,
+                return {x: handles[0].left + handles[0].width / 2, y: view.top + view.height / 2, target: view.right - ${width}}; })()`,
             "the split handle at the left of the document",
             options,
         );
         await this.owner.page.drag(handle.x, handle.y, handle.target, handle.y);
-        await this.owner.page.waitFor<boolean>(
-            `(document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect().width ?? 1e9) < 560 ? true : null`,
-            "the document to be narrower than 560 px",
-            options,
-        );
     }
 
     /** Waits until the banner about a lone CR before an empty line is shown, or gone. */
@@ -580,7 +688,23 @@ export class DocumentEditor {
 const modes = ["text", "raw", "hex"];
 
 /** The items of the bottom bar that tests read or use. */
-export type BarItem = "cursor" | "line-ending" | "new-line-ending" | "escaped" | "encoding" | "language";
+export type BarItem =
+    | "cursor"
+    | "line-ending"
+    | "new-line-ending"
+    | "escaped"
+    | "encoding"
+    | "language";
+
+/** A mode of the mode strip. */
+export type Mode = "text" | "raw" | "hex";
+
+/** A row of the Hex view: its offset, its bytes as hex digits and as ASCII. */
+export interface HexRow {
+    offset: string;
+    hex: string;
+    ascii: string;
+}
 
 /** The document tab of a path, whether it is open or not. */
 export function documentEditor(owner: PageOwner, path: string): DocumentEditor {
