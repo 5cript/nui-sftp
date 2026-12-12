@@ -26,6 +26,7 @@ const namedKeys: Record<string, {code: string; keyCode: number}> = {
     Escape: {code: "Escape", keyCode: 27},
     End: {code: "End", keyCode: 35},
     Home: {code: "Home", keyCode: 36},
+    ArrowLeft: {code: "ArrowLeft", keyCode: 37},
     ArrowDown: {code: "ArrowDown", keyCode: 40},
     F1: {code: "F1", keyCode: 112},
 };
@@ -173,6 +174,23 @@ export class Page {
         await mouse("mouseReleased", 0);
     }
 
+    /** Moves the real mouse to a place of the viewport, without a click. */
+    async moveMouseTo(x: number, y: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
+    }
+
+    /** Drags with the left mouse button from one place of the viewport to another, in steps. */
+    async drag(fromX: number, fromY: number, toX: number, toY: number, steps = 10): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x: fromX, y: fromY});
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mousePressed", x: fromX, y: fromY, button: "left", buttons: 1, clickCount: 1});
+        for (let step = 1; step <= steps; ++step) {
+            const x = fromX + ((toX - fromX) * step) / steps;
+            const y = fromY + ((toY - fromY) * step) / steps;
+            await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y, button: "left", buttons: 1});
+        }
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseReleased", x: toX, y: toY, button: "left", buttons: 0, clickCount: 1});
+    }
+
     /** Puts text where the focus is, the way an input method inserts it: no key events. */
     async insertText(text: string): Promise<void> {
         await this.connection.send("Input.insertText", {text});
@@ -180,7 +198,7 @@ export class Page {
 
     /**
      * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
-     * key is a letter or one of Backspace, Tab, Enter, Escape, End, Home, ArrowDown and F1.
+     * key is a letter or one of Backspace, Tab, Enter, Escape, End, Home, ArrowLeft, ArrowDown and F1.
      */
     async press(chord: string): Promise<void> {
         const parts = chord.split("+");
@@ -244,6 +262,15 @@ export class PageElement {
         await this.page.clickAt(point.x, point.y, button);
     }
 
+    /** Moves the real mouse onto the element's center once it is visible, not covered and no longer moving. */
+    async hover(options: WaitOptions = {}): Promise<void> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
+        if (!point.ok)
+            throw new TimeoutError(`waited ${timeout} ms to hover ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        await this.page.moveMouseTo(point.x, point.y);
+    }
+
     /** Clicks with the right mouse button, see click(). */
     rightClick(options: WaitOptions = {}): Promise<void> {
         return this.click(options, "right");
@@ -297,6 +324,17 @@ export class PageElement {
         const found = result.exists ? `it is ${JSON.stringify(result.actual)}` : "no element matches";
         const wanted = typeof expected === "boolean" ? `${name} to be ${expected ? "set" : "gone"}` : `${name}="${expected}"`;
         throw new TimeoutError(`waited ${timeout} ms for ${wanted} on ${this}, ${found}${await this.page.openDialogsNote()}`);
+    }
+
+    /** Waits until the computed style of the element has the value for the property. */
+    async waitForStyle(property: string, expected: string, options: WaitOptions = {}): Promise<void> {
+        await this.page.waitFor<boolean>(
+            `(() => { const element = __systemTest.resolveAll(${this.specText()})[0];
+                return element && getComputedStyle(element).getPropertyValue(${JSON.stringify(property)}) === ${JSON.stringify(expected)}
+                    ? true : null; })()`,
+            `${property}: ${expected} on ${this}`,
+            options,
+        );
     }
 
     /** Waits until the element has the class, whatever other classes it has. */
