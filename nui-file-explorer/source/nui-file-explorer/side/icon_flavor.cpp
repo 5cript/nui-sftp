@@ -9,11 +9,42 @@
 #include <nui/frontend/api/abort_signal.hpp>
 #include <nui/frontend/api/drag_event.hpp>
 
+#include <cassert>
+#include <string>
+
 using namespace std::string_literals;
 using namespace std::chrono_literals;
 
 namespace NuiFileExplorer
 {
+    namespace
+    {
+        /**
+         * @brief Sets the tile metrics of @p size as CSS variables of the grid, and its column width.
+         */
+        std::string gridStyle(TileSize size)
+        {
+            const auto metrics = tileMetrics(size);
+            if (!metrics)
+            {
+                assert(false && "tile size outside the enum");
+                Nui::WebApi::Console::error("Tile size outside the enum, the grid keeps its stylesheet defaults.");
+                return {};
+            }
+            return fmt::format(
+                "--nui-file-grid-icon-size: {}px; --nui-file-grid-tile-padding: {}px; "
+                "--nui-file-grid-tile-font-size: {}px; --nui-file-grid-tile-radius: {}px; "
+                "--nui-file-grid-tile-label-inset: {}px; grid-template-columns: repeat(auto-fit, {}px);",
+                metrics->iconSize,
+                metrics->verticalPadding,
+                metrics->fontSize,
+                metrics->borderRadius,
+                metrics->labelInset,
+                metrics->tileWidth
+            );
+        }
+    }
+
     IconFlavor::IconFlavor(Side& side, Side* otherSide)
         : FlavorImplementation{side, otherSide}
     {}
@@ -236,12 +267,8 @@ namespace NuiFileExplorer
             }(),
             div{
                 class_ = "nui-file-grid-icons-grid",
-                style = observe(impl().iconSize, impl().iconSpacing).generate([this]() {
-                    return fmt::format(
-                        "--nui-file-grid-icon-size: {}px; grid-template-columns: repeat(auto-fit, {}px);",
-                        impl().iconSize.value(),
-                        impl().iconSize.value() + impl().iconSpacing.value()
-                    );
+                style = observe(impl().tileSize).generate([this]() {
+                    return gridStyle(impl().tileSize.value());
                 }),
                 !(reference = [this](std::weak_ptr<Nui::Dom::BasicElement> const& ref) {
                     gridRef_ = ref;

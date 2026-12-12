@@ -528,8 +528,7 @@ namespace NuiFileExplorer
 
     void Side::flavor(Flavor value)
     {
-        impl_->flavor = value;
-        impl_->selectionManager.setFlavor(value);
+        impl_->setFlavor(value);
         Nui::globalEventContext.executeActiveEventsImmediately();
     }
     Flavor Side::flavor() const
@@ -537,23 +536,13 @@ namespace NuiFileExplorer
         return impl_->flavor.value();
     }
 
-    void Side::iconSize(unsigned int value)
+    void Side::tileSize(TileSize value)
     {
-        impl_->iconSize = value;
-        Nui::globalEventContext.executeActiveEventsImmediately();
+        impl_->tileSize = value;
     }
-    unsigned int Side::iconSize() const
+    TileSize Side::tileSize() const
     {
-        return impl_->iconSize.value();
-    }
-    void Side::iconSpacing(unsigned int value)
-    {
-        impl_->iconSpacing = value;
-        Nui::globalEventContext.executeActiveEventsImmediately();
-    }
-    unsigned int Side::iconSpacing() const
-    {
-        return impl_->iconSpacing.value();
+        return impl_->tileSize.value();
     }
 
     bool Side::showHiddenFiles() const

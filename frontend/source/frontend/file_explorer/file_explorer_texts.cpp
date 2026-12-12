@@ -33,6 +33,20 @@ NuiFileExplorer::Texts fileExplorerTexts()
             {
                 .icons = language->get("fileExplorer", "viewMenu", "icons"),
                 .table = language->get("fileExplorer", "viewMenu", "table"),
+                .tileSize = language->get("fileExplorer", "viewMenu", "tileSize"),
+                .smallerTiles = language->get("fileExplorer", "viewMenu", "smallerTiles"),
+                .largerTiles = language->get("fileExplorer", "viewMenu", "largerTiles"),
+                .defaultTileSize = language->get("fileExplorer", "viewMenu", "defaultTileSize"),
+                .tileSizeNames =
+                    {
+                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "tiny"),
+                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "smaller"),
+                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "small"),
+                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "compact"),
+                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "medium"),
+                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "large"),
+                        language->get("fileExplorer", "viewMenu", "tileSizeNames", "huge"),
+                    },
             },
         .columns =
             {

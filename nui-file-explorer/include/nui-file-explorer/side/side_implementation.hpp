@@ -2,11 +2,12 @@
 
 #include <nui-file-explorer/side_model_interface.hpp>
 #include <nui-file-explorer/item_with_internals.hpp>
-#include <nui-file-explorer/icon_size.hpp>
+#include <nui-file-explorer/tile_size.hpp>
 #include <nui-file-explorer/side/side_settings.hpp>
 #include <nui-file-explorer/side/selection_manager.hpp>
 #include <nui-file-explorer/side/pending_selection.hpp>
 #include <nui-file-explorer/side/item_order.hpp>
+#include <nui-file-explorer/side/tile_size_stepper.hpp>
 
 #include <nui/frontend/val.hpp>
 
@@ -40,8 +41,7 @@ namespace NuiFileExplorer
         Nui::Observed<std::vector<ItemWithInternals>> items{};
         Nui::Observed<Flavor> flavor{Flavor::Icons};
         SelectionManager selectionManager{items, flavor.value()};
-        Nui::Observed<unsigned int> iconSize{static_cast<unsigned int>(IconSize::Medium)};
-        Nui::Observed<unsigned int> iconSpacing{48u};
+        Nui::Observed<TileSize> tileSize;
         Nui::Observed<std::pair<SortCriterion, bool>> sorting{{SortCriterion::Name, true}};
         Nui::Observed<bool> showHiddenFiles{false};
         Nui::Observed<Texts> texts{};
@@ -237,14 +237,13 @@ namespace NuiFileExplorer
                 ),
             });
 
-            viewMenu.setItems({
+            std::vector<Snc::PopupMenu::Entry> viewItems{
                 Snc::PopupMenu::item(
                     texts.value().viewMenu.icons,
                     std::string{},
                     [this]()
                     {
-                        flavor = Flavor::Icons;
-                        selectionManager.setFlavor(flavor.value());
+                        setFlavor(Flavor::Icons);
                         Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
@@ -253,17 +252,57 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        flavor = Flavor::Table;
-                        selectionManager.setFlavor(flavor.value());
+                        setFlavor(Flavor::Table);
                         Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
-            });
+            };
+            if (flavor.value() == Flavor::Icons)
+            {
+                viewItems.push_back(Snc::PopupMenu::separator());
+                viewItems.push_back(Snc::PopupMenu::custom(
+                    [this]()
+                    {
+                        return tileSizeStepper({
+                            .tileSize = tileSize,
+                            .texts = texts.value().viewMenu,
+                            .onPick =
+                                [this](TileSize size)
+                            {
+                                pickTileSize(size);
+                            },
+                        });
+                    }
+                ));
+            }
+            viewMenu.setItems(std::move(viewItems));
+        }
+
+        /**
+         * @brief Switches between the icon and the table view. The View menu shows the tile size only in the icon
+         * view. Syncing the change is left to the caller.
+         */
+        void setFlavor(Flavor value)
+        {
+            flavor = value;
+            selectionManager.setFlavor(value);
+            setMenuItems();
+        }
+
+        /**
+         * @brief Applies the tile size the user picked and reports it. Syncing the change is left to the caller.
+         */
+        void pickTileSize(TileSize size)
+        {
+            tileSize = size;
+            if (settings.onTileSizeChanged)
+                settings.onTileSizeChanged(size);
         }
 
         SideImplementation(SideSettings settings, std::unique_ptr<ISideModel> model)
             : settings{std::move(settings)}
             , model{std::move(model)}
+            , tileSize{this->settings.tileSize}
             , showHiddenFiles{this->settings.showHiddenFiles}
             , texts{this->settings.texts}
             , pageSize{std::max(1, this->settings.pageSize)}

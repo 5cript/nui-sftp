@@ -1,0 +1,85 @@
+#pragma once
+
+#include <nui-file-explorer/texts.hpp>
+#include <nui-file-explorer/tile_size.hpp>
+
+#include <gtest/gtest.h>
+
+#include <cstddef>
+
+namespace NuiFileExplorer::Test
+{
+    TEST(TileSizeTests, MediumKeepsTheTileOfEarlierVersions)
+    {
+        const auto medium = tileMetrics(TileSize::Medium);
+
+        ASSERT_TRUE(medium.has_value());
+        EXPECT_EQ(medium->iconSize, 64u);
+        EXPECT_EQ(medium->tileWidth, 112u);
+        EXPECT_EQ(medium->verticalPadding, 12u);
+        EXPECT_EQ(medium->borderRadius, 10u);
+        EXPECT_EQ(medium->labelInset, 0u);
+        EXPECT_EQ(SharedData::defaultFileGridTileSize, TileSize::Medium);
+    }
+
+    TEST(TileSizeTests, MoreSizesAreSmallerThanTheDefaultThanLarger)
+    {
+        const auto defaultIndex = static_cast<std::size_t>(SharedData::defaultFileGridTileSize);
+        const auto smallerCount = defaultIndex;
+        const auto largerCount = tileSizeCount - defaultIndex - 1u;
+
+        EXPECT_GT(smallerCount, largerCount);
+    }
+
+    TEST(TileSizeTests, IconsAndTilesGrowWithEverySize)
+    {
+        for (std::size_t index = 1u; index < tileSizeCount; ++index)
+        {
+            const auto smaller = tileMetrics(static_cast<TileSize>(index - 1u));
+            const auto larger = tileMetrics(static_cast<TileSize>(index));
+            ASSERT_TRUE(smaller.has_value());
+            ASSERT_TRUE(larger.has_value());
+            EXPECT_LT(smaller->iconSize, larger->iconSize) << "at index " << index;
+            EXPECT_LT(smaller->tileWidth, larger->tileWidth) << "at index " << index;
+            EXPECT_LE(smaller->fontSize, larger->fontSize) << "at index " << index;
+        }
+    }
+
+    TEST(TileSizeTests, EveryTileHasRoomBesideItsIcon)
+    {
+        for (std::size_t index = 0u; index < tileSizeCount; ++index)
+        {
+            const auto metrics = tileMetrics(static_cast<TileSize>(index));
+            ASSERT_TRUE(metrics.has_value());
+            EXPECT_GE(metrics->tileWidth, metrics->iconSize + 2u * metrics->labelInset + 32u) << "at index " << index;
+        }
+    }
+
+    TEST(TileSizeTests, StepsGoOneSizeAndStopAtTheEnds)
+    {
+        EXPECT_EQ(smallerTileSize(TileSize::Medium), TileSize::Compact);
+        EXPECT_EQ(largerTileSize(TileSize::Medium), TileSize::Large);
+        EXPECT_EQ(largerTileSize(TileSize::Tiny), TileSize::Smaller);
+        EXPECT_EQ(smallerTileSize(TileSize::Huge), TileSize::Large);
+        EXPECT_FALSE(smallerTileSize(TileSize::Tiny).has_value());
+        EXPECT_FALSE(largerTileSize(TileSize::Huge).has_value());
+    }
+
+    TEST(TileSizeTests, ValuesOutsideTheEnumHaveNoMetricsAndNoSteps)
+    {
+        const auto outside = static_cast<TileSize>(tileSizeCount);
+
+        EXPECT_FALSE(tileMetrics(outside).has_value());
+        EXPECT_FALSE(smallerTileSize(outside).has_value());
+        EXPECT_FALSE(largerTileSize(outside).has_value());
+    }
+
+    TEST(TileSizeTests, EverySizeHasADefaultName)
+    {
+        const Texts texts{};
+
+        for (auto const& name : texts.viewMenu.tileSizeNames)
+            EXPECT_FALSE(name.empty());
+        EXPECT_EQ(texts.viewMenu.tileSizeNames[static_cast<std::size_t>(TileSize::Compact)], "Compact");
+    }
+}

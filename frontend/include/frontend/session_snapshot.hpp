@@ -26,8 +26,6 @@ struct FileExplorerSideSnapshot
     std::filesystem::path currentPath;
     NuiFileExplorer::Flavor flavor{NuiFileExplorer::Flavor::Icons};
     bool showHiddenFiles{false};
-    unsigned int iconSize{0};
-    unsigned int iconSpacing{0};
     std::pair<NuiFileExplorer::SortCriterion, bool> sort{NuiFileExplorer::SortCriterion::Name, true};
     std::optional<bool> placesOpen{std::nullopt};
     bool placesWide{false};
