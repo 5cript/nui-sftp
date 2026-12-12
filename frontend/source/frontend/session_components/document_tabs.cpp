@@ -84,12 +84,14 @@ struct DocumentTabs::Implementation
                     fmt::runtime(language->get("documentEditor", "tooLargeText")), fileNameOf(path), failure.size
                 ),
                 .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
-                .onClose =
+                // The session may be gone by the answer.
+                .onClose = lifetime.guarded(
                     [openExternally = std::move(openExternally)](std::optional<ConfirmDialog::Button> button)
-                {
-                    if (button == ConfirmDialog::Button::Yes && openExternally)
-                        openExternally();
-                },
+                    {
+                        if (button == ConfirmDialog::Button::Yes && openExternally)
+                            openExternally();
+                    }
+                ),
             });
             return;
         }
