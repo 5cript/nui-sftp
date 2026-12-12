@@ -16,9 +16,12 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 extern std::filesystem::path temporaryRoot;
 
@@ -56,6 +59,24 @@ namespace Test
             return static_cast<std::size_t>(
                 std::distance(std::filesystem::directory_iterator{root_.path()}, std::filesystem::directory_iterator{})
             );
+        }
+
+        /**
+         * @brief A store whose @p call -th look at a file, counted from 1, runs @p action first.
+         */
+        static Documents::DocumentStore storeActingOnStat(std::size_t call, std::function<void()> action)
+        {
+            return Documents::DocumentStore{
+                sizeLimit,
+                [calls = std::make_shared<std::size_t>(0u),
+                    call,
+                    action = std::move(action)](std::filesystem::path const& path)
+                {
+                    if (++*calls == call)
+                        action();
+                    return Documents::statLocalFile(path);
+                }
+            };
         }
 
         Utility::TemporaryDirectory root_{temporaryRoot, true};
@@ -96,9 +117,11 @@ namespace Test
     TEST_F(DocumentStoreTests, SavesThroughATemporaryFileAndKeepsThePermissions)
     {
         const auto path = write("file.txt", "before");
+#ifndef _WIN32
         using enum std::filesystem::perms;
         const auto permissions = owner_read | owner_write | group_read;
         std::filesystem::permissions(path, permissions);
+#endif
         const auto opened = store_.openLocal(local(path));
         ASSERT_TRUE(opened.has_value());
 #ifndef _WIN32
@@ -108,9 +131,13 @@ namespace Test
 
         ASSERT_TRUE(store_.save(opened->id, "after").has_value());
         EXPECT_EQ(read(path), "after");
-        EXPECT_EQ(std::filesystem::status(path).permissions(), permissions);
+        EXPECT_NE(
+            std::filesystem::status(path).permissions() & std::filesystem::perms::owner_write,
+            std::filesystem::perms::none
+        );
         EXPECT_EQ(entriesInRoot(), 1u) << "no temporary file is left";
 #ifndef _WIN32
+        EXPECT_EQ(std::filesystem::status(path).permissions(), permissions);
         struct ::stat after{};
         ASSERT_EQ(::stat(path.c_str(), &after), 0);
         EXPECT_NE(after.st_ino, before.st_ino) << "a new file took the place of the old one";
@@ -142,6 +169,66 @@ namespace Test
         EXPECT_EQ(read(path), "same size elsewh");
     }
 
+    // Calls of the stat: 1 opens, 2 checks before the write, 3 checks before the rename.
+    TEST_F(DocumentStoreTests, RefusesASaveAfterAChangeDuringTheWrite)
+    {
+        const auto path = write("file.txt", "before");
+        auto store = storeActingOnStat(
+            3u,
+            [&path]()
+            {
+                std::ofstream{path, std::ios::binary} << "written elsewhere";
+            }
+        );
+        const auto opened = store.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+
+        const auto saved = store.save(opened->id, "after");
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::Conflict);
+        EXPECT_EQ(read(path), "written elsewhere");
+        EXPECT_EQ(entriesInRoot(), 1u) << "no temporary file is left";
+    }
+
+#ifndef _WIN32
+    TEST_F(DocumentStoreTests, TheNewContentIsTheOwnersAloneUntilItReplacesTheFile)
+    {
+        const auto path = write("file.txt", "before");
+        using enum std::filesystem::perms;
+        std::filesystem::permissions(path, owner_read | owner_write | group_read | others_read);
+        std::vector<std::filesystem::perms> temporaryPermissions{};
+        auto store = storeActingOnStat(
+            3u,
+            [this, &path, &temporaryPermissions]()
+            {
+                for (auto const& entry : std::filesystem::directory_iterator{root_.path()})
+                {
+                    if (entry.path() != path)
+                        temporaryPermissions.push_back(entry.symlink_status().permissions());
+                }
+            }
+        );
+        const auto opened = store.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+
+        ASSERT_TRUE(store.save(opened->id, "after").has_value());
+        ASSERT_EQ(temporaryPermissions.size(), 1u);
+        EXPECT_EQ(temporaryPermissions.front(), owner_read | owner_write);
+        EXPECT_EQ(std::filesystem::status(path).permissions(), owner_read | owner_write | group_read | others_read);
+    }
+#endif
+
+    TEST_F(DocumentStoreTests, SavesFilesWithLongNames)
+    {
+        const auto path = write(std::string(246u, 'a') + ".txt", "before");
+        const auto opened = store_.openLocal(local(path));
+        ASSERT_TRUE(opened.has_value());
+
+        const auto saved = store_.save(opened->id, "after");
+        ASSERT_TRUE(saved.has_value()) << saved.error().message;
+        EXPECT_EQ(read(path), "after");
+    }
+
     TEST_F(DocumentStoreTests, RefusesASaveOfAVanishedFile)
     {
         const auto path = write("file.txt", "before");
@@ -158,7 +245,10 @@ namespace Test
     TEST_F(DocumentStoreTests, WritesTheTargetOfALink)
     {
         const auto target = write("target.txt", "before");
-        std::filesystem::create_symlink(target, root_.path() / "link.txt");
+        std::error_code error{};
+        std::filesystem::create_symlink(target, root_.path() / "link.txt", error);
+        if (error)
+            GTEST_SKIP() << "no links here: " << error.message();
         const auto opened = store_.openLocal(local(root_.path() / "link.txt"));
         ASSERT_TRUE(opened.has_value());
 
