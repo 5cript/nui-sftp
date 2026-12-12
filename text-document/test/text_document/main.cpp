@@ -3,6 +3,7 @@
 #include "test_escape_codec.hpp"
 #include "test_hex_rows.hpp"
 #include "test_line_endings.hpp"
+#include "test_open_documents.hpp"
 #include "test_terminator_table.hpp"
 
 #include <gtest/gtest.h>
