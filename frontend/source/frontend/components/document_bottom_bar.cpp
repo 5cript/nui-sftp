@@ -2,6 +2,7 @@
 #include <frontend/documents/languages.hpp>
 #include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
+#include <text_document/hex_view.hpp>
 #include <text_document/raw_text_lines.hpp>
 #include <text_document/raw_text_markers.hpp>
 #include <utility/language.hpp>
@@ -1226,6 +1227,57 @@ namespace Components
             // clang-format on
         }
 
+        /**
+         * @brief The items of Hex: the cursor's offset, the byte under it and the size of the bytes.
+         */
+        static Nui::ElementRenderer hexItems(Documents::Document const& document)
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+            using Nui::Elements::span;
+
+            const auto byteText = [&document]() -> std::string
+            {
+                const auto bytes = Documents::hexBytesOf(document);
+                const auto cursor = document.hexCursor.value();
+                if (cursor >= bytes.size())
+                    return {};
+                return fmt::format(
+                    fmt::runtime(language->get("documentEditor", "hexByte")),
+                    TextDocument::describeByte(static_cast<unsigned char>(bytes[cursor]))
+                );
+            };
+            // clang-format off
+            return fragment(
+                span{
+                    class_ = "document-editor-bar-item",
+                    TEST_ID("document-hex-offset")
+                    title = language->get("documentEditor", "hexOffsetTooltip"),
+                }(observe(document.hexCursor).generate([](std::size_t cursor) {
+                    return TextDocument::describeOffset(cursor);
+                })),
+                span{
+                    class_ = "document-editor-bar-item document-editor-bar-item-mid",
+                    TEST_ID("document-hex-byte")
+                    title = language->get("documentEditor", "hexByteTooltip"),
+                    "hidden"_prop = observe(document.hexCursor, document.hexBytesChanges).generate([byteText]() {
+                        return byteText().empty();
+                    }),
+                }(observe(document.hexCursor, document.hexBytesChanges).generate(byteText)),
+                span{
+                    class_ = "document-editor-bar-item document-editor-bar-item-low",
+                    TEST_ID("document-hex-size")
+                    title = language->get("documentEditor", "hexSizeTooltip"),
+                }(observe(document.hexBytesChanges).generate([&document]() {
+                    return fmt::format(
+                        fmt::runtime(language->get("documentEditor", "hexSize")), Documents::hexBytesOf(document).size()
+                    );
+                }))
+            );
+            // clang-format on
+        }
+
         Nui::ElementRenderer findButton()
         {
             using namespace Nui::Elements;
@@ -1272,7 +1324,7 @@ namespace Components
                     observe(document.mode),
                     [this, &document]() -> Nui::ElementRenderer {
                         if (document.mode.value() == TextDocument::DocumentMode::Hex)
-                            return Nui::nil();
+                            return hexItems(document);
                         return fragment(
                             cursorItem(),
                             lineItems(document),

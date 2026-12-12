@@ -188,4 +188,24 @@ namespace TextDocument
         }
         return from;
     }
+
+    std::string describeOffset(std::size_t offset)
+    {
+        return "0x" + formatOffset(offset) + " (" + std::to_string(offset) + ")";
+    }
+
+    std::string describeByte(unsigned char byte)
+    {
+        auto description = std::string{"0x"} + hexDigits[byte >> 4u] + hexDigits[byte & 0xFu] + " (" +
+            std::to_string(byte) + ")";
+        if (byte == '\r')
+            return description + " CR";
+        if (byte == '\n')
+            return description + " LF";
+        if (byte == 0u)
+            return description + " NUL";
+        if (isPrintable(byte))
+            return description + " '" + static_cast<char>(byte) + "'";
+        return description;
+    }
 }

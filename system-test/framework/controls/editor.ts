@@ -724,7 +724,10 @@ export type BarItem =
     | "new-line-ending"
     | "escaped"
     | "encoding"
-    | "language";
+    | "language"
+    | "hex-offset"
+    | "hex-byte"
+    | "hex-size";
 
 /** A mode of the mode strip. */
 export type Mode = "text" | "raw" | "hex";
