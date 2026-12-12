@@ -179,15 +179,16 @@ namespace Documents
         if (found == entries_.end())
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::UnknownDocument});
         auto& entry = found->second;
-        return readFile(entry.path).transform(
-            [&entry](ReadFile read)
-            {
-                auto revision = Ids::generateId().value();
-                entry.pendingReload =
-                    PendingReload{.revision = revision, .size = read.facts.size, .modified = read.facts.modified};
-                return ReloadedDocument{.bytes = std::move(read.bytes), .revision = std::move(revision)};
-            }
-        );
+        return readFile(entry.path)
+            .transform(
+                [&entry](ReadFile read)
+                {
+                    auto revision = Ids::generateId().value();
+                    entry.pendingReload =
+                        PendingReload{.revision = revision, .size = read.facts.size, .modified = read.facts.modified};
+                    return ReloadedDocument{.bytes = std::move(read.bytes), .revision = std::move(revision)};
+                }
+            );
     }
 
     bool DocumentStore::adoptReload(Ids::DocumentId const& id, std::string const& revision)

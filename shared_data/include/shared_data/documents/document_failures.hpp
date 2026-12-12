@@ -13,8 +13,9 @@ namespace SharedData
 
     /**
      * @brief Why an open or a reload was refused. UnknownDocument: a reload of a document the store does not know.
+     *        NotText: the editor refused a reload whose bytes are not Text mode (until Raw text can take them).
      */
-    BOOST_DEFINE_ENUM_CLASS(DocumentOpenFailure, NotFound, NotAFile, TooLarge, ReadFailed, UnknownDocument)
+    BOOST_DEFINE_ENUM_CLASS(DocumentOpenFailure, NotFound, NotAFile, TooLarge, ReadFailed, UnknownDocument, NotText)
 
     /**
      * @brief Why a save was refused. Vanished and Conflict: the file was deleted or changed since it was opened or

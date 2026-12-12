@@ -25,12 +25,7 @@ namespace Documents
         TextDocument::LineEnding lineEnding,
         std::function<void(bool dirty)> onDirtyChange
     )
-        : model_{codeEditorUtility().call<Nui::val>(
-              "createModel",
-              text,
-              language,
-              endOfLineOf(lineEnding)
-          )}
+        : model_{codeEditorUtility().call<Nui::val>("createModel", text, language, endOfLineOf(lineEnding))}
         , onDirtyChange_{std::move(onDirtyChange)}
         , savedVersion_{version()}
     {

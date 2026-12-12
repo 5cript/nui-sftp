@@ -2,73 +2,39 @@
 #include <frontend/dialog/localized_button_labels.hpp>
 #include <frontend/documents/document_store.hpp>
 #include <frontend/documents/unsaved_sequence.hpp>
+#include <text_document/unsaved_sequence.hpp>
 #include <utility/language.hpp>
 
 #include <fmt/format.h>
 
-#include <cstddef>
 #include <expected>
 #include <memory>
 #include <optional>
-#include <string>
 #include <utility>
 
 namespace Documents
 {
     namespace
     {
-        struct Sequence
-        {
-            UnsavedSequenceParams params;
-            std::size_t next{0u};
-            std::vector<Ids::DocumentId> discarded{};
-        };
+        using TextDocument::UnsavedAnswer;
 
-        std::string fileNameOf(Paths::LocalPath const& path)
+        UnsavedAnswer answerOf(std::optional<ConfirmDialog::Button> button)
         {
-            if (const auto name = path.filename(); name)
-                return name->value();
-            return path.toUtf8();
-        }
-
-        void askNext(std::shared_ptr<Sequence> const& sequence);
-
-        void answer(std::shared_ptr<Sequence> const& sequence, std::optional<ConfirmDialog::Button> button)
-        {
-            auto const& id = sequence->params.documents[sequence->next];
+            if (button == ConfirmDialog::Button::Yes)
+                return UnsavedAnswer::Save;
             if (button == ConfirmDialog::Button::No)
-            {
-                sequence->discarded.push_back(id);
-                ++sequence->next;
-                return askNext(sequence);
-            }
-            if (button != ConfirmDialog::Button::Yes)
-                return;
-            sequence->params.store->save(
-                id,
-                [sequence](std::expected<void, SaveFailure> const& saved)
-                {
-                    if (!saved)
-                        return;
-                    ++sequence->next;
-                    askNext(sequence);
-                }
-            );
+                return UnsavedAnswer::Discard;
+            // Cancel, Escape and a dialog replaced by another one.
+            return UnsavedAnswer::Cancel;
         }
 
-        void askNext(std::shared_ptr<Sequence> const& sequence)
+        void
+        ask(UnsavedSequenceParams const& params, Ids::DocumentId const& id, std::function<void(UnsavedAnswer)> answer)
         {
-            auto& params = sequence->params;
-            while (sequence->next < params.documents.size() &&
-                   !params.store->openDocuments().isUnsaved(params.documents[sequence->next]))
-            {
-                ++sequence->next;
-            }
-            if (sequence->next == params.documents.size())
-                return params.onAnswered(std::move(sequence->discarded));
-
-            auto const& id = params.documents[sequence->next];
             auto const* const document = params.store->find(id);
+            // Only known documents have unsaved changes; one closed meanwhile has nothing left to lose.
+            if (document == nullptr)
+                return answer(UnsavedAnswer::Discard);
             if (params.show)
                 params.show(id);
             auto buttonLabels = localizedButtonLabels();
@@ -83,10 +49,9 @@ namespace Documents
                 .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No | ConfirmDialog::Button::Cancel,
                 .focusButton = ConfirmDialog::Button::Yes,
                 .buttonLabels = std::move(buttonLabels),
-                .onClose =
-                    [sequence](std::optional<ConfirmDialog::Button> button)
+                .onClose = [answer = std::move(answer)](std::optional<ConfirmDialog::Button> button)
                 {
-                    answer(sequence, button);
+                    answer(answerOf(button));
                 },
             });
         }
@@ -94,6 +59,33 @@ namespace Documents
 
     void askAboutUnsaved(UnsavedSequenceParams params)
     {
-        askNext(std::make_shared<Sequence>(Sequence{.params = std::move(params)}));
+        auto shared = std::make_shared<UnsavedSequenceParams>(std::move(params));
+        TextDocument::askAboutUnsaved(
+            shared->documents,
+            {
+                .isUnsaved =
+                    [shared](Ids::DocumentId const& id)
+                {
+                    return shared->store->openDocuments().isUnsaved(id);
+                },
+                .ask =
+                    [shared](Ids::DocumentId const& id, std::function<void(UnsavedAnswer)> answer)
+                {
+                    ask(*shared, id, std::move(answer));
+                },
+                .save =
+                    [shared](Ids::DocumentId const& id, std::function<void(bool)> done)
+                {
+                    shared->store->save(
+                        id,
+                        [done = std::move(done)](std::expected<void, SaveFailure> const& saved)
+                        {
+                            done(saved.has_value());
+                        }
+                    );
+                },
+                .onAnswered = std::move(shared->onAnswered),
+            }
+        );
     }
 }

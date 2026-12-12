@@ -34,7 +34,9 @@ namespace Documents
         Saving,
         Failed,
         /** @brief The file changed elsewhere since it was opened, reloaded or last saved. */
-        Conflict
+        Conflict,
+        /** @brief The answer Reload to a conflict is under way. Saves are refused meanwhile. */
+        Reloading
     };
 
     /**
@@ -80,7 +82,7 @@ namespace Documents
          *        for a banner and keep it while a save goes from Idle to Saving and back.
          */
         Nui::Observed<SaveProblem> saveProblem{SaveProblem::None};
-        /** @brief Why the last save failed, while saveState is Failed or Conflict. */
+        /** @brief Why the last save failed, while saveState is Failed, Conflict or Reloading. */
         SaveFailure lastSaveFailure{};
         /** @brief The text of a document in Text mode, none in the other modes yet. */
         std::unique_ptr<MonacoModel> model{};
@@ -94,6 +96,11 @@ namespace Documents
         /** @brief The file's size, for TooLarge. */
         std::uintmax_t size{0u};
     };
+
+    /**
+     * @brief The file name of a document's path for display, the whole path when it has none.
+     */
+    std::string fileNameOf(Paths::LocalPath const& path);
 
     /**
      * @brief The documents open in the editor, outside the sessions, with the backend's DocumentStore behind them.
@@ -134,9 +141,9 @@ namespace Documents
         );
 
         /**
-         * @brief Replaces the text with the file's, which the next save checks against, and drops the edits and their
-         *        undo history. A file that is no longer text is refused with a message and no failure; the document
-         *        keeps its text then.
+         * @brief Answers a save conflict by replacing the text with the file's, which the next save checks against,
+         *        and drops the edits and their undo history. Refused without a conflict. A file that is no longer text
+         *        is refused with NotText. A refused reload keeps the text and the conflict.
          */
         void reload(Ids::DocumentId const& id, std::function<void(std::expected<void, OpenFailure>)> onReloaded);
 
@@ -159,6 +166,12 @@ namespace Documents
 
       private:
         Document* mutableDocument(Ids::DocumentId const& id);
+
+        /**
+         * @brief Puts the file of a successful reload reply into the document and makes the backend check saves
+         *        against it, or why it cannot.
+         */
+        std::expected<void, OpenFailure> takeReload(Document& document, Nui::val const& reply);
 
         /**
          * @brief Adds the document of a successful open reply, or why it cannot be added.

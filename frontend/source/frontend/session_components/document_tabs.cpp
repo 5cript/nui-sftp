@@ -22,13 +22,6 @@ namespace
     {
         return Nui::val::global("contentPanelManager");
     }
-
-    std::string fileNameOf(Paths::LocalPath const& path)
-    {
-        if (const auto name = path.filename(); name)
-            return name->value();
-        return path.toUtf8();
-    }
 }
 
 struct DocumentTabs::Implementation
@@ -63,7 +56,7 @@ struct DocumentTabs::Implementation
     static Nui::val titleOf(Documents::Document const& document)
     {
         auto title = Nui::val::object();
-        title.set("label", fileNameOf(document.origin));
+        title.set("label", Documents::fileNameOf(document.origin));
         title.set("caption", document.origin.toUtf8());
         title.set("dirty", document.dirty.value());
         return title;
@@ -82,7 +75,9 @@ struct DocumentTabs::Implementation
             params.confirmDialog->open({
                 .headerText = language->get("documentEditor", "tooLargeHeader"),
                 .text = fmt::format(
-                    fmt::runtime(language->get("documentEditor", "tooLargeText")), fileNameOf(path), failure.size
+                    fmt::runtime(language->get("documentEditor", "tooLargeText")),
+                    Documents::fileNameOf(path),
+                    failure.size
                 ),
                 .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
                 // The session may be gone by the answer.
@@ -98,7 +93,9 @@ struct DocumentTabs::Implementation
         }
         params.confirmDialog->open({
             .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-            .headerText = fmt::format(fmt::runtime(language->get("documentEditor", "openFailedHeader")), fileNameOf(path)),
+            .headerText = fmt::format(
+                fmt::runtime(language->get("documentEditor", "openFailedHeader")), Documents::fileNameOf(path)
+            ),
             .text = failure.message,
             .buttons = ConfirmDialog::Button::Ok,
         });
@@ -184,11 +181,12 @@ void DocumentTabs::requestClose(std::string const& documentId)
         .store = impl_->params.store,
         .confirmDialog = impl_->params.confirmDialog,
         .documents = {id},
-        .show =
+        .show = impl_->lifetime.guarded(
             [this](Ids::DocumentId const& shown)
-        {
-            contentPanelManager().call<bool>("activateDocumentTab", impl_->params.sessionLayoutId, shown.value());
-        },
+            {
+                contentPanelManager().call<bool>("activateDocumentTab", impl_->params.sessionLayoutId, shown.value());
+            }
+        ),
         // The session may be gone by the answer, its documents with it.
         .onAnswered = impl_->lifetime.guarded(
             [close](std::vector<Ids::DocumentId> const&)

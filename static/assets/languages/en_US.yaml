@@ -1541,6 +1541,10 @@ documentEditor:
   reloadFailedHeader: "Could Not Reload '{}'"
   reloadTooLarge: "The file is now {} bytes, too large for the editor. Your version stays in the editor."
   reloadNotText: "The file on disk is no longer plain text. Your version stays in the editor."
+  reloadNotFound: "The file no longer exists. Your version stays in the editor."
+  reloadNotAFile: "The path is no longer a file. Your version stays in the editor."
+  reloadReadFailed: "The file could not be read. Your version stays in the editor."
+  reloadFailed: "The file could not be reloaded. Your version stays in the editor."
   unsavedHeader: "Save Changes to '{}'?"
   discard: "Discard"
 sessionArea:

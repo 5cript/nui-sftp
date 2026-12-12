@@ -2,7 +2,6 @@
 #include <log/log.hpp>
 #include <text_document/byte_order_mark.hpp>
 #include <utility/enum_string_convert.hpp>
-#include <utility/language.hpp>
 
 #include <nui/base64/base64.hpp>
 #include <nui/frontend/rpc_client.hpp>
@@ -85,7 +84,9 @@ namespace Documents
             {
                 case SaveState::Failed:
                     return SaveProblem::Failed;
+                // The conflict banner stays while its Reload runs.
                 case SaveState::Conflict:
+                case SaveState::Reloading:
                     return SaveProblem::Conflict;
                 case SaveState::Idle:
                 case SaveState::Saving:
@@ -196,8 +197,9 @@ namespace Documents
                     [this, rawDocument = document.get()](bool dirty)
                     {
                         rawDocument->dirty = dirty;
-                        // Back at the saved text, a failed save has nothing left to retry or overwrite.
-                        if (!dirty && problemOf(rawDocument->saveState.value()) != SaveProblem::None)
+                        // Back at the saved text, a failed save has nothing left to retry. A conflict stays: the
+                        // file still differs, and Reload is still an answer.
+                        if (!dirty && rawDocument->saveState.value() == SaveState::Failed)
                             setSaveState(*rawDocument, SaveState::Idle);
                         openDocuments_.setUnsaved(rawDocument->id, dirty);
                         Nui::globalEventContext.executeActiveEventsImmediately();
@@ -219,6 +221,8 @@ namespace Documents
         auto* const document = mutableDocument(id);
         if (document == nullptr || !document->model)
             return onSaved(std::unexpected(SaveFailure{.message = "The document has no text to save"}));
+        if (document->saveState.value() == SaveState::Reloading)
+            return onSaved(std::unexpected(SaveFailure{.message = "The document is being reloaded"}));
         setSaveState(*document, SaveState::Saving);
 
         // The version goes with the text: edits made while the save is under way stay unsaved.
@@ -272,51 +276,67 @@ namespace Documents
         );
     }
 
-    void DocumentStore::reload(
-        Ids::DocumentId const& id,
-        std::function<void(std::expected<void, OpenFailure>)> onReloaded
-    )
+    void
+    DocumentStore::reload(Ids::DocumentId const& id, std::function<void(std::expected<void, OpenFailure>)> onReloaded)
     {
-        auto const* const document = find(id);
-        if (document == nullptr || !document->model)
-            return onReloaded(std::unexpected(OpenFailure{.message = "The document has no text to reload"}));
+        auto* const document = mutableDocument(id);
+        if (document == nullptr || !document->model || document->saveState.value() != SaveState::Conflict)
+            return onReloaded(std::unexpected(OpenFailure{.message = "The document has no conflict to reload"}));
+        // Saves wait: one sent meanwhile would be marked saved with the text from before the reload.
+        setSaveState(*document, SaveState::Reloading);
+        Nui::globalEventContext.executeActiveEventsImmediately();
         Nui::RpcClient::callWithBackChannel(
             "DocumentStore::reload",
             lifetime_.guarded(
                 [this, id, model = document->model.get(), onReloaded = std::move(onReloaded)](Nui::val reply)
                 {
-                    if (!succeeded(reply))
-                        return onReloaded(std::unexpected(openFailureOf(reply)));
                     auto* const reloaded = mutableDocument(id);
                     // A document closed or given another model meanwhile keeps its own state.
                     if (reloaded == nullptr || reloaded->model.get() != model)
                         return onReloaded({});
-                    auto bytes = reply.hasOwnProperty("data") && reply["data"].isString()
-                        ? decodedBase64(reply["data"].as<std::string>())
-                        : std::nullopt;
-                    if (!bytes)
-                        return onReloaded(std::unexpected(OpenFailure{.message = "The answer holds no text"}));
-                    const auto detection = TextDocument::detect(*bytes);
-                    if (detection.mode != TextDocument::DocumentMode::Text)
-                    {
-                        return onReloaded(
-                            std::unexpected(OpenFailure{.message = language->get("documentEditor", "reloadNotText")})
-                        );
-                    }
-                    const auto split = TextDocument::splitByteOrderMark(*bytes);
-                    reloaded->detection = detection;
-                    reloaded->byteOrderMark = split.byteOrderMark;
-                    reloaded->model->replaceSaved(
-                        std::string{split.text}, detection.lineEnding.value_or(TextDocument::LineEnding::Lf)
-                    );
-                    reloaded->savedBytes = std::move(*bytes);
-                    setSaveState(*reloaded, SaveState::Idle);
+                    auto taken = succeeded(reply)
+                        ? takeReload(*reloaded, reply)
+                        : std::expected<void, OpenFailure>{std::unexpected(openFailureOf(reply))};
+                    setSaveState(*reloaded, taken ? SaveState::Idle : SaveState::Conflict);
                     Nui::globalEventContext.executeActiveEventsImmediately();
-                    onReloaded({});
+                    onReloaded(std::move(taken));
                 }
             ),
             parametersOf(id)
         );
+    }
+
+    std::expected<void, OpenFailure> DocumentStore::takeReload(Document& document, Nui::val const& reply)
+    {
+        auto bytes = reply.hasOwnProperty("data") && reply["data"].isString()
+            ? decodedBase64(reply["data"].as<std::string>())
+            : std::nullopt;
+        if (!bytes || !reply.hasOwnProperty("revision") || !reply["revision"].isString())
+            return std::unexpected(OpenFailure{.message = "The answer holds no text"});
+        const auto detection = TextDocument::detect(*bytes);
+        if (detection.mode != TextDocument::DocumentMode::Text)
+            return std::unexpected(OpenFailure{.failure = SharedData::DocumentOpenFailure::NotText});
+
+        const auto split = TextDocument::splitByteOrderMark(*bytes);
+        auto text = std::string{split.text};
+        document.detection = detection;
+        document.byteOrderMark = split.byteOrderMark;
+        document.savedBytes = std::move(*bytes);
+        document.model->replaceSaved(text, detection.lineEnding.value_or(TextDocument::LineEnding::Lf));
+
+        // Saves check against the reloaded file from now on. RPCs keep their order, so this comes before any save.
+        auto parameters = parametersOf(document.id);
+        parameters.set("revision", reply["revision"]);
+        Nui::RpcClient::callWithBackChannel(
+            "DocumentStore::adoptReload",
+            [](Nui::val const& adopted)
+            {
+                if (!succeeded(adopted))
+                    Log::error("DocumentStore::adoptReload was refused, the next save will meet the conflict again");
+            },
+            parameters
+        );
+        return {};
     }
 
     void DocumentStore::close(Ids::DocumentId const& id)
@@ -353,6 +373,13 @@ namespace Documents
         if (document == documents_.end())
             return nullptr;
         return document->second.get();
+    }
+
+    std::string fileNameOf(Paths::LocalPath const& path)
+    {
+        if (const auto name = path.filename(); name)
+            return name->value();
+        return path.toUtf8();
     }
 
     TextDocument::OpenDocuments const& DocumentStore::openDocuments() const
