@@ -27,7 +27,7 @@ namespace Documents
               std::string{lineEnding == TextDocument::LineEnding::CrLf ? "\r\n" : "\n"}
           )}
         , onDirtyChange_{std::move(onDirtyChange)}
-        , savedVersion_{model_.call<int>("getAlternativeVersionId")}
+        , savedVersion_{version()}
     {
         changeSubscription_ = model_.call<Nui::val>(
             "onDidChangeContent",
@@ -57,9 +57,14 @@ namespace Documents
         return dirty_;
     }
 
-    void MonacoModel::markSaved()
+    int MonacoModel::version() const
     {
-        savedVersion_ = model_.call<int>("getAlternativeVersionId");
+        return model_.call<int>("getAlternativeVersionId");
+    }
+
+    void MonacoModel::markSaved(int version)
+    {
+        savedVersion_ = version;
         updateDirty();
     }
 
@@ -72,7 +77,7 @@ namespace Documents
 
     void MonacoModel::updateDirty()
     {
-        const auto dirty = model_.call<int>("getAlternativeVersionId") != savedVersion_;
+        const auto dirty = version() != savedVersion_;
         if (dirty == dirty_)
             return;
         dirty_ = dirty;

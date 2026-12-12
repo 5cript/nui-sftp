@@ -9,6 +9,7 @@
 #include <utility/lifetime_token.hpp>
 
 #include <nui/event_system/observed_value.hpp>
+#include <nui/frontend/val.hpp>
 
 #include <cstdint>
 #include <expected>
@@ -96,20 +97,30 @@ namespace Documents
         void close(Ids::DocumentId const& id);
 
         /**
-         * @brief Closes every document of the session slot @p owner.
+         * @brief Closes every document of the session slot @p owner, also those whose open is still under way.
          */
         void closeDocumentsOf(int owner);
 
         /**
          * @return Nothing for an unknown document.
          */
-        Document* find(Ids::DocumentId const& id);
+        Document const* find(Ids::DocumentId const& id) const;
 
         TextDocument::OpenDocuments const& openDocuments() const;
 
       private:
+        Document* mutableDocument(Ids::DocumentId const& id);
+
+        /**
+         * @brief Adds the document of a successful open reply, or why it cannot be added.
+         */
+        std::expected<Ids::DocumentId, OpenFailure> add(Nui::val const& reply, Paths::LocalPath const& path, int owner);
+
         std::unordered_map<Ids::DocumentId, std::unique_ptr<Document>, Ids::IdHash> documents_{};
         TextDocument::OpenDocuments openDocuments_{};
+        /** @brief The session slot of each open request without a reply yet, by request number. */
+        std::unordered_map<std::uint64_t, int> pendingOpens_{};
+        std::uint64_t nextOpen_{0u};
         Utility::LifetimeToken lifetime_{};
     };
 }
