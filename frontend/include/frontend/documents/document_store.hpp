@@ -1,6 +1,7 @@
 #pragma once
 
 #include <frontend/documents/monaco_model.hpp>
+#include <frontend/test_injections.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <shared_data/documents/document_failures.hpp>
@@ -11,6 +12,7 @@
 #include <nui/event_system/observed_value.hpp>
 #include <nui/frontend/val.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -84,6 +86,8 @@ namespace Documents
         Nui::Observed<SaveProblem> saveProblem{SaveProblem::None};
         /** @brief Why the last save failed, while saveState is Failed, Conflict or Reloading. */
         SaveFailure lastSaveFailure{};
+        /** @brief How many saves got an answer, for tests to wait on one whose answer looks like the state before. */
+        TEST_ONLY(Nui::Observed<std::size_t> answeredSaves{0u};)
         /** @brief The text of a document in Text mode, none in the other modes yet. */
         std::unique_ptr<MonacoModel> model{};
     };

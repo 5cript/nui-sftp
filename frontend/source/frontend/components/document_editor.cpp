@@ -364,6 +364,7 @@ namespace Components
             TEST_ATTRIBUTE("document-id", impl_->id.value())
             TEST_ATTRIBUTE("path", document->origin.toUtf8())
             TEST_ATTRIBUTE("dirty", document->dirty)
+            TEST_ATTRIBUTE("answered-saves", document->answeredSaves)
         }(
             div{class_ = "document-editor-top"}(
                 // Only a problem swaps the header, Idle and Saving keep it (and a focused Save).

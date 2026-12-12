@@ -242,6 +242,7 @@ namespace Documents
                     onSaved = std::move(onSaved)](Nui::val reply) mutable
                 {
                     auto* const saved = mutableDocument(id);
+                    TEST_ONLY(if (saved != nullptr) saved->answeredSaves = saved->answeredSaves.value() + 1u;)
                     if (!succeeded(reply))
                     {
                         auto failure = SaveFailure{
