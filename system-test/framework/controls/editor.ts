@@ -214,6 +214,14 @@ export class DocumentEditor {
         await this.element.element(byTestId("document-language-hint"), hint).waitForCount(1, options);
     }
 
+    /** The ids of the languages the open language menu lists, top to bottom. */
+    listedLanguages(): Promise<string[]> {
+        const choices = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} .document-editor-language-choices > button:not([hidden])`;
+        return this.owner.page.evaluate<string[]>(`[...document.querySelectorAll(${JSON.stringify(choices)})]
+            .sort((upper, lower) => upper.getBoundingClientRect().top - lower.getBoundingClientRect().top)
+            .map((choice) => choice.getAttribute("data-test-id").slice("document-language-".length))`);
+    }
+
     /** Waits until the language menu lists the language, or leaves it out. */
     waitForLanguageListed(id: string, listed: boolean, options: WaitOptions = {}): Promise<void> {
         return this.element.byTestId(`document-language-${id}`).waitForAttribute("hidden", !listed, options);
