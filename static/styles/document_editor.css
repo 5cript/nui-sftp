@@ -210,7 +210,7 @@
         background: color-mix(in srgb, var(--theme-color) 18%, transparent);
     }
 
-    &[aria-checked="false"]>.document-editor-menu-check {
+    &[aria-pressed="false"]>.document-editor-menu-check {
         visibility: hidden;
     }
 }
