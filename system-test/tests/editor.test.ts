@@ -674,12 +674,12 @@ new Suite("Editor").define((suite) => {
         for (const key of ["ArrowDown", "ArrowDown", "ArrowRight", "ArrowRight"])
             await document.press(key);
         await document.chooseMode("text");
-        await document.waitForSwitchToTextConfirm(true);
+        await document.waitForSwitchConfirm("text", true);
         await document.waitForSwitchToTextEffect("2 lines change their ending to LF.");
-        await document.confirmSwitchToText();
+        await document.confirmSwitch("text");
 
         await document.waitForMode("text");
-        await document.waitForSwitchToTextConfirm(false);
+        await document.waitForSwitchConfirm("text", false);
         await document.waitForBarText("line-ending", "LF");
         await document.waitForBarText("cursor", "Ln 3, Col 3");
         await document.waitForMarkers([], []);
@@ -693,46 +693,74 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("mixed.txt");
 
         await document.chooseMode("text");
-        await document.waitForSwitchToTextConfirm(true);
-        await document.stayInRawText();
-        await document.waitForSwitchToTextConfirm(false);
+        await document.waitForSwitchConfirm("text", true);
+        await document.cancelSwitch("text");
+        await document.waitForSwitchConfirm("text", false);
         await document.waitForMode("raw");
 
         await document.chooseMode("text");
-        await document.waitForSwitchToTextConfirm(true);
+        await document.waitForSwitchConfirm("text", true);
         await document.press("Escape");
-        await document.waitForSwitchToTextConfirm(false);
+        await document.waitForSwitchConfirm("text", false);
         await document.waitForMode("raw");
         await document.waitForMarkers(["1:CRLF", "2:CRLF"], []);
         await document.waitForDirty(false);
     });
 
-    suite.test(OpenLocalShell, "Text goes to Raw text and back without changes, clean, its edits kept without undo", async (fixture) => {
+    suite.test(OpenLocalShell, "Text goes to Raw text after its confirm and back without changes, clean", async (fixture) => {
         const document = await fixture.open("notes.txt");
 
         await document.chooseMode("raw");
+        await document.waitForSwitchConfirm("raw", true);
+        await document.confirmSwitch("raw");
         await document.waitForMode("raw");
-        await document.waitForSwitchToTextConfirm(false);
+        await document.waitForSwitchConfirm("raw", false);
         await document.waitForBarText("new-line-ending", `LF ${script.split("\n").length - 1}`);
         await document.waitForDirty(false);
 
         await document.chooseMode("text");
-        await document.waitForSwitchToTextConfirm(true);
+        await document.waitForSwitchConfirm("text", true);
         assert.equal(await document.switchToTextEffectHidden(), true);
-        await document.confirmSwitchToText();
+        await document.confirmSwitch("text");
         await document.waitForMode("text");
         await document.waitForDirty(false);
+    });
 
-        // An edit stays, the switch is not a step an undo takes back.
+    suite.test(OpenLocalShell, "Stay in Text keeps the undo history, a switch keeps the edits but not their undo", async (fixture) => {
+        const document = await fixture.open("notes.txt");
         await document.typeAtEnd("!");
         await document.waitForDirty(true);
+
         await document.chooseMode("raw");
-        await document.waitForMode("raw");
+        await document.waitForSwitchConfirm("raw", true);
+        await document.cancelSwitch("raw");
+        await document.waitForSwitchConfirm("raw", false);
+        await document.waitForMode("text");
+        await document.pressInText("Control+Z");
+        await document.waitForDirty(false);
+
+        await document.typeAtEnd("?");
+        await document.switchMode("raw");
         await document.waitForDirty(true);
         await document.pressInText("Control+Z");
         await document.pressSave();
         await document.waitForDirty(false);
-        assert.equal(fixture.read("notes.txt"), `${script}!`);
+        assert.equal(fixture.read("notes.txt"), `${script}?`);
+    });
+
+    suite.test(OpenLocalShell, "Text is not offered while new lines end in CR in Raw text", async (fixture) => {
+        const document = await fixture.open("mixed.txt");
+        assert.equal(await document.modeDisabled("text"), false);
+
+        await document.chooseNewLineEnding("cr");
+        await document.waitForNewLineEnding("cr");
+        await document.waitForModeDisabled("text", true);
+        assert.equal(await document.modeTooltip("text"), "Not available while new lines end in CR. Choose LF or CRLF for new lines first.");
+
+        await document.chooseNewLineEnding("crlf");
+        await document.waitForModeDisabled("text", false);
+        await document.chooseMode("text");
+        await document.waitForSwitchToTextEffect("4 lines change their ending to CRLF.");
     });
 
     suite.test(OpenLocalShell, "Text is not offered while Raw text holds escaped bytes, the tooltip says how many", async (fixture) => {
@@ -754,7 +782,7 @@ new Suite("Editor").define((suite) => {
         await document.waitForNewLineEnding("crlf");
         await document.chooseMode("text");
         await document.waitForSwitchToTextEffect("2 lines change their ending to CRLF.");
-        await document.confirmSwitchToText();
+        await document.confirmSwitch("text");
         await document.waitForMode("text");
         await document.waitForBarText("line-ending", "CRLF");
         await document.pressSave();
@@ -772,10 +800,9 @@ new Suite("Editor").define((suite) => {
 
         await document.chooseMode("text");
         await document.waitForSwitchToTextEffect("2 lines change their ending to LF.");
-        await document.confirmSwitchToText();
+        await document.confirmSwitch("text");
         await document.waitForMode("text");
-        await document.chooseMode("raw");
-        await document.waitForMode("raw");
+        await document.switchMode("raw");
         await document.waitForDirty(false);
         assert.equal(fixture.readBytes("locked.txt"), mixedEndings);
     });

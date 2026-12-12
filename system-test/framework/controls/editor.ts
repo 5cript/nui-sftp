@@ -161,14 +161,19 @@ export class DocumentEditor {
         return this.element.byTestId(`document-mode-${mode}`).hasAttribute("disabled");
     }
 
+    /** Waits until the mode strip's tab of the mode is disabled, or enabled. */
+    waitForModeDisabled(mode: "text" | "raw" | "hex", disabled: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(`document-mode-${mode}`).waitForAttribute("disabled", disabled, options);
+    }
+
     /** The tooltip of the mode strip's tab of the mode. */
     async modeTooltip(mode: "text" | "raw" | "hex"): Promise<string> {
         return (await this.element.byTestId(`document-mode-${mode}`).attribute("title")) ?? "";
     }
 
-    /** Waits until the confirm before Raw text goes to Text is open, or closed. */
-    waitForSwitchToTextConfirm(open: boolean, options: WaitOptions = {}): Promise<void> {
-        return this.element.element(`${byTestId("document-switch-to-text")}:popover-open`).waitForCount(open ? 1 : 0, options);
+    /** Waits until the confirm before a switch to the mode is open, or closed. */
+    waitForSwitchConfirm(to: "text" | "raw", open: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(`${byTestId(`document-switch-to-${to}`)}:popover-open`).waitForCount(open ? 1 : 0, options);
     }
 
     /** Waits until the confirm before Raw text goes to Text says this about the line endings. */
@@ -181,14 +186,21 @@ export class DocumentEditor {
         return this.element.byTestId("document-switch-to-text-effect").hasAttribute("hidden");
     }
 
-    /** Clicks Switch to Text in the confirm. */
-    confirmSwitchToText(options: WaitOptions = {}): Promise<void> {
-        return this.element.byTestId("document-switch-to-text-confirm").click(options);
+    /** Clicks the button of the confirm that switches to the mode. */
+    confirmSwitch(to: "text" | "raw", options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(`document-switch-to-${to}-confirm`).click(options);
     }
 
-    /** Clicks Stay in Raw text in the confirm. */
-    stayInRawText(options: WaitOptions = {}): Promise<void> {
-        return this.element.byTestId("document-switch-to-text-cancel").click(options);
+    /** Clicks the button of the confirm that stays in the mode shown. */
+    cancelSwitch(to: "text" | "raw", options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(`document-switch-to-${to}-cancel`).click(options);
+    }
+
+    /** Switches to the mode through its tab and the confirm, and waits until the mode strip shows it. */
+    async switchMode(to: "text" | "raw", options: WaitOptions = {}): Promise<void> {
+        await this.chooseMode(to, options);
+        await this.confirmSwitch(to, options);
+        await this.waitForMode(to, options);
     }
 
     /**
