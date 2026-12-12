@@ -3,7 +3,6 @@
 #include "utf8_sequence.hpp"
 
 #include <array>
-#include <cstdint>
 
 namespace TextDocument
 {
