@@ -9,6 +9,7 @@ add_library(
         line_endings.cpp
         open_documents.cpp
         terminator_table.cpp
+        unsaved_sequence.cpp
 )
 
 target_include_directories(text-document PUBLIC "${CMAKE_CURRENT_LIST_DIR}/../../include")
