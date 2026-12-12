@@ -28,6 +28,11 @@ namespace TextDocument
     std::string_view languageName(Language const& language);
 
     /**
+     * @brief Whether the id or a name of @p language contains @p part, ignoring case. All contain the empty text.
+     */
+    bool namesContain(Language const& language, std::string_view part);
+
+    /**
      * @brief The program a "#!" line names, lower case and without its directories and version: "python" for
      *        "#!/usr/bin/env python3". The options and variables given to env are skipped.
      * @return Nothing when @p firstLine is no such line.
