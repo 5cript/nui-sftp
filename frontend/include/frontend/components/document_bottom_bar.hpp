@@ -42,11 +42,13 @@ namespace Components
          * @brief Makes the bar of the document @p id in @p store.
          *
          * @param onSwitchMode Called with the mode the user chose to show the document in, after its confirm.
+         * @param onFocus Gives the focus back to what shows the document, after a menu or a confirm.
          */
         DocumentBottomBar(
             Documents::DocumentStore* store,
             Ids::DocumentId id,
-            std::function<void(TextDocument::DocumentMode)> onSwitchMode
+            std::function<void(TextDocument::DocumentMode)> onSwitchMode,
+            std::function<void()> onFocus
         );
         ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentBottomBar);
 
