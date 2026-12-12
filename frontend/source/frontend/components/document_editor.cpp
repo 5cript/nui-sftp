@@ -447,6 +447,8 @@ namespace Components
          */
         void goToLineEnd(std::size_t line)
         {
+            if (!isSet(editor))
+                return;
             auto position = Nui::val::object();
             position.set("lineNumber", line);
             position.set("column", editor.call<Nui::val>("getModel").call<Nui::val>("getLineMaxColumn", line));
@@ -480,10 +482,13 @@ namespace Components
          *        @p ambiguous: saved, each with the empty line reads back as one CRLF. It names the first and counts
          *        the others.
          */
-        Nui::ElementRenderer loneCrBanner(Documents::Document const& document, std::vector<std::size_t> const& ambiguous)
+        Nui::ElementRenderer
+        loneCrBanner(Documents::Document const& document, std::vector<std::size_t> const& ambiguous)
         {
             using namespace Nui::Attributes;
             using Nui::Attributes::title;
+
+            const auto tooltip = ambiguous.size() == 1u ? "loneCrTooltip" : "loneCrMoreTooltip";
 
             const auto first = ambiguous.front();
             const auto text = ambiguous.size() == 1u
@@ -511,7 +516,7 @@ namespace Components
                 .attributes = {
                     TEST_ID("document-lone-cr")
                     "data-class"_attr = "document-editor-banner",
-                    title = language->get("documentEditor", ambiguous.size() == 1u ? "loneCrTooltip" : "loneCrMoreTooltip"),
+                    title = language->get("documentEditor", tooltip),
                 },
             });
             // clang-format on
@@ -589,6 +594,9 @@ namespace Components
             TEST_ATTRIBUTE("document-id", impl_->id.value())
             TEST_ATTRIBUTE("path", document->origin.toUtf8())
             TEST_ATTRIBUTE("dirty", document->dirty)
+            TEST_ATTRIBUTE("mode", observe(document->mode).generate([](TextDocument::DocumentMode mode) {
+                return modeKeyOf(mode);
+            }))
             TEST_ATTRIBUTE("answered-saves", document->answeredSaves)
         }(
             div{class_ = "document-editor-top"}(

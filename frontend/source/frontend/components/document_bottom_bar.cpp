@@ -150,23 +150,6 @@ namespace Components
         }
 
         /**
-         * @brief The key of the mode strip's tab for @p mode.
-         */
-        std::string modeKeyOf(TextDocument::DocumentMode mode)
-        {
-            switch (mode)
-            {
-                case TextDocument::DocumentMode::Text:
-                    return "text";
-                case TextDocument::DocumentMode::RawText:
-                    return "raw";
-                case TextDocument::DocumentMode::Hex:
-                    break;
-            }
-            return "hex";
-        }
-
-        /**
          * @brief The mode of the mode strip's tab @p key, nothing for an unknown key.
          */
         std::optional<TextDocument::DocumentMode> modeOfKey(std::string_view key)
@@ -202,13 +185,20 @@ namespace Components
         }
 
         /**
+         * @brief Whether a save or a reload of the document is under way, which no switch of the mode waits for.
+         */
+        bool busy(Documents::Document const& document)
+        {
+            const auto state = document.saveState.value();
+            return state == Documents::SaveState::Saving || state == Documents::SaveState::Reloading;
+        }
+
+        /**
          * @brief The tooltip of the Text tab in Raw text: why it is disabled, by escapes or by new lines ending in a
          *        lone CR. Empty otherwise.
          */
         std::string textTabTooltip(Documents::Document const& document)
         {
-            if (document.mode.value() != TextDocument::DocumentMode::RawText)
-                return {};
             const auto escaped = document.rawTextFacts.value().escapedCount;
             if (escaped == 1u)
                 return language->get("documentEditor", "textNotAvailableOne");
@@ -217,6 +207,34 @@ namespace Components
             if (!TextDocument::textEndingFor(document.lineEnding.value()))
                 return language->get("documentEditor", "textNotAvailableCr");
             return {};
+        }
+
+        /**
+         * @brief The tooltip of the mode strip's tab for @p mode: why the document cannot switch to it now, empty when
+         *        it can or shows it.
+         */
+        std::string modeTabTooltip(Documents::Document const& document, TextDocument::DocumentMode mode)
+        {
+            if (document.mode.value() == mode)
+                return {};
+            if (busy(document))
+                return language->get("documentEditor", "modeBusy");
+            if (mode == TextDocument::DocumentMode::Text)
+                return textTabTooltip(document);
+            return {};
+        }
+
+        /**
+         * @brief Whether the focus is on nothing or on a tab of a mode strip, where Escape on a confirm leaves it: on
+         *        the tab that opened it.
+         */
+        bool focusLeftOnModes()
+        {
+            const auto page = Nui::val::global("document");
+            const auto focused = page["activeElement"];
+            if (!isSet(focused) || focused.strictlyEquals(page["body"]))
+                return true;
+            return isSet(focused.call<Nui::val>("closest", std::string{"[data-class=\"document-editor-modes\"]"}));
         }
 
         /**
@@ -230,6 +248,20 @@ namespace Components
             /** @brief Names the confirm's elements: document-switch-to-<key>, -confirm, -cancel. */
             std::string key;
         };
+    }
+
+    std::string modeKeyOf(TextDocument::DocumentMode mode)
+    {
+        switch (mode)
+        {
+            case TextDocument::DocumentMode::Text:
+                return "text";
+            case TextDocument::DocumentMode::RawText:
+                return "raw";
+            case TextDocument::DocumentMode::Hex:
+                break;
+        }
+        return "hex";
     }
 
     std::optional<std::string> lineEndingName(TextDocument::LineEnding lineEnding)
@@ -257,6 +289,7 @@ namespace Components
     {
         Documents::DocumentStore* store;
         Ids::DocumentId id;
+        /** @brief Called with the mode the user chose to show the document in, after its confirm. */
         std::function<void(TextDocument::DocumentMode)> onSwitchMode;
         /** @brief The Monaco editor that shows the document, undefined until attach. */
         Nui::val editor{Nui::val::undefined()};
@@ -438,6 +471,13 @@ namespace Components
                         return !modeEnabled(document, mode);
                     });
             };
+            const auto tooltip = [&document](DocumentMode mode)
+            {
+                return observe(document.mode, document.rawTextFacts, document.lineEnding, document.saveState)
+                    .generate([&document, mode]() {
+                        return modeTabTooltip(document, mode);
+                    });
+            };
             // clang-format off
             return Snc::tabStrip({
                 .tabs = {
@@ -447,11 +487,7 @@ namespace Components
                         .attributes = {
                             TEST_ID("document-mode-text")
                             disabled = disabledUnlessSwitchable(DocumentMode::Text),
-                            title = observe(document.mode, document.rawTextFacts, document.lineEnding).generate(
-                                [&document]() {
-                                    return textTabTooltip(document);
-                                }
-                            ),
+                            title = tooltip(DocumentMode::Text),
                             switchToText.popover->anchor(),
                         },
                     },
@@ -461,6 +497,7 @@ namespace Components
                         .attributes = {
                             TEST_ID("document-mode-raw")
                             disabled = disabledUnlessSwitchable(DocumentMode::RawText),
+                            title = tooltip(DocumentMode::RawText),
                             switchToRawText.popover->anchor(),
                         },
                     },
@@ -496,20 +533,28 @@ namespace Components
             using Nui::Elements::div;
 
             auto& confirm = confirmOf(mode);
+            // A read-only document has no undo history to lose.
+            Nui::ElementRenderer undoLine = Nui::nil();
+            if (!document.readOnly)
+                undoLine = div{class_ = "document-editor-menu-text"}(language->get("documentEditor", "switchUndo"));
             // clang-format off
             confirm.popover = std::make_unique<Snc::Popover>(
                 Snc::Popover::Options{
                     .id = fmt::format("document-switch-to-{}-{}", texts.key, id.value()),
                     .attributes = {TEST_ID(fmt::format("document-switch-to-{}", texts.key))},
                     .onToggle = [this, &document](bool open) {
-                        if (!open)
-                            showMode(document);
+                        if (open)
+                            return;
+                        showMode(document);
+                        // A click elsewhere keeps the focus where it went.
+                        if (focusLeftOnModes())
+                            focusText();
                     },
                 },
                 div{class_ = "document-editor-menu", role = "group", "aria-label"_attr = texts.title}(
                     div{class_ = "document-editor-menu-title"}(texts.title),
                     std::move(effect),
-                    div{class_ = "document-editor-menu-text"}(language->get("documentEditor", "switchUndo")),
+                    std::move(undoLine),
                     div{class_ = "document-editor-menu-actions"}(
                         Snc::button({
                             .text = texts.confirm,
@@ -567,9 +612,11 @@ namespace Components
                 div{
                     class_ = "document-editor-menu-text",
                     TEST_ID("document-switch-to-text-effect")
-                    "hidden"_prop = observe(document.rawTextFacts, document.lineEnding).generate([&document]() {
-                        return switchToTextEffect(document).empty();
-                    }),
+                    "hidden"_prop = observe(document.rawTextFacts, document.lineEnding).generate(
+                        [&document]() {
+                            return switchToTextEffect(document).empty();
+                        }
+                    ),
                 }(observe(document.rawTextFacts, document.lineEnding).generate([&document]() {
                     return switchToTextEffect(document);
                 }))
