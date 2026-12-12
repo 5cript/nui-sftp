@@ -13,6 +13,8 @@ const pythonScript = "#!/usr/bin/env python3\nprint('hello')\n";
 const unusualTerminators = "a b c\n";
 /** Mixed line endings, a lone CR and a byte that is not UTF-8 (a Latin-1 "é"): the file opens in Raw text. */
 const legacyIni = "[core]\r\nname = Caf\xE9\nretries = 3\rend";
+/** Two lines ending in CRLF among four ending in LF. */
+const mixedEndings = "one\r\ntwo\r\nthree\nfour\nfive\nsix\n";
 /** Three lines ending in a lone CR, each before a line of one letter. */
 const loneCrs = "a\rb\nc\rd\ne\rf\n";
 /** A UTF-8 byte order mark, one character per byte. */
@@ -49,6 +51,7 @@ class OpenLocalShell extends Fixture {
         this.writeBytes("legacy.ini", legacyIni);
         this.writeBytes("items.txt", manyItems);
         this.writeBytes("lone-crs.txt", loneCrs);
+        this.writeBytes("mixed.txt", mixedEndings);
         this.write("locked.txt", script);
         fs.chmodSync(this.pathOf("locked.txt"), 0o444);
         // Sparse: only its size counts.
@@ -659,6 +662,122 @@ new Suite("Editor").define((suite) => {
         await document.waitForLoneCrBannerText(
             "Line 1 ends with a lone CR and line 2 is empty, and 1 more like it. Saved, each such pair reads back as one CRLF.",
         );
+    });
+
+    suite.test(OpenLocalShell, "Raw text goes to Text after a confirm that counts the lines whose ending changes", async (fixture) => {
+        const document = await fixture.open("mixed.txt");
+        assert.equal(await document.mode(), "raw");
+        await document.waitForMarkers(["1:CRLF", "2:CRLF"], []);
+
+        // Line 3, column 3.
+        await document.pressInText("Control+Home");
+        for (const key of ["ArrowDown", "ArrowDown", "ArrowRight", "ArrowRight"])
+            await document.press(key);
+        await document.chooseMode("text");
+        await document.waitForSwitchToTextConfirm(true);
+        await document.waitForSwitchToTextEffect("2 lines change their ending to LF.");
+        await document.confirmSwitchToText();
+
+        await document.waitForMode("text");
+        await document.waitForSwitchToTextConfirm(false);
+        await document.waitForBarText("line-ending", "LF");
+        await document.waitForBarText("cursor", "Ln 3, Col 3");
+        await document.waitForMarkers([], []);
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("mixed.txt"), mixedEndings.replaceAll("\r\n", "\n"));
+    });
+
+    suite.test(OpenLocalShell, "Stay in Raw text and Escape keep Raw text and its text", async (fixture) => {
+        const document = await fixture.open("mixed.txt");
+
+        await document.chooseMode("text");
+        await document.waitForSwitchToTextConfirm(true);
+        await document.stayInRawText();
+        await document.waitForSwitchToTextConfirm(false);
+        await document.waitForMode("raw");
+
+        await document.chooseMode("text");
+        await document.waitForSwitchToTextConfirm(true);
+        await document.press("Escape");
+        await document.waitForSwitchToTextConfirm(false);
+        await document.waitForMode("raw");
+        await document.waitForMarkers(["1:CRLF", "2:CRLF"], []);
+        await document.waitForDirty(false);
+    });
+
+    suite.test(OpenLocalShell, "Text goes to Raw text and back without changes, clean, its edits kept without undo", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+
+        await document.chooseMode("raw");
+        await document.waitForMode("raw");
+        await document.waitForSwitchToTextConfirm(false);
+        await document.waitForBarText("new-line-ending", `LF ${script.split("\n").length - 1}`);
+        await document.waitForDirty(false);
+
+        await document.chooseMode("text");
+        await document.waitForSwitchToTextConfirm(true);
+        assert.equal(await document.switchToTextEffectHidden(), true);
+        await document.confirmSwitchToText();
+        await document.waitForMode("text");
+        await document.waitForDirty(false);
+
+        // An edit stays, the switch is not a step an undo takes back.
+        await document.typeAtEnd("!");
+        await document.waitForDirty(true);
+        await document.chooseMode("raw");
+        await document.waitForMode("raw");
+        await document.waitForDirty(true);
+        await document.pressInText("Control+Z");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.read("notes.txt"), `${script}!`);
+    });
+
+    suite.test(OpenLocalShell, "Text is not offered while Raw text holds escaped bytes, the tooltip says how many", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+        assert.equal(await document.modeDisabled("text"), true);
+        assert.equal(await document.modeTooltip("text"), "Not available: 1 escaped byte");
+
+        // The end of "name = Caf" + 0xE9 on line 2.
+        await document.pressInText("Control+Home");
+        await document.press("ArrowDown");
+        await document.press("End");
+        await document.press("Backspace");
+        await document.barItem("escaped").waitForAttribute("hidden", true);
+        assert.equal(await document.modeDisabled("text"), false);
+        assert.equal(await document.modeTooltip("text"), "");
+
+        // Text takes the ending for new lines: the LF of line 2 and the lone CR of line 3 change.
+        await document.chooseNewLineEnding("crlf");
+        await document.waitForNewLineEnding("crlf");
+        await document.chooseMode("text");
+        await document.waitForSwitchToTextEffect("2 lines change their ending to CRLF.");
+        await document.confirmSwitchToText();
+        await document.waitForMode("text");
+        await document.waitForBarText("line-ending", "CRLF");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("legacy.ini"), "[core]\r\nname = Caf\r\nretries = 3\r\nend");
+    });
+
+    suite.test(OpenLocalShell, "a read-only document switches modes and stays clean, also when endings change", async (fixture) => {
+        fs.chmodSync(fixture.pathOf("locked.txt"), 0o644);
+        fixture.writeBytes("locked.txt", mixedEndings);
+        fs.chmodSync(fixture.pathOf("locked.txt"), 0o444);
+        const document = await fixture.open("locked.txt");
+        assert.equal(await document.isReadOnly(), true);
+        assert.equal(await document.mode(), "raw");
+
+        await document.chooseMode("text");
+        await document.waitForSwitchToTextEffect("2 lines change their ending to LF.");
+        await document.confirmSwitchToText();
+        await document.waitForMode("text");
+        await document.chooseMode("raw");
+        await document.waitForMode("raw");
+        await document.waitForDirty(false);
+        assert.equal(fixture.readBytes("locked.txt"), mixedEndings);
     });
 
     suite.test(OpenLocalShell, "Raw text markers follow the lines the editor shows", async (fixture) => {
