@@ -34,12 +34,12 @@ const saveMomentMilliseconds = 4_000;
 const saveAnswer = "yes";
 const discardAnswer = "no";
 
-/** The rows the Hex view shows of the bytes, one character per byte, at perRow bytes per row. */
 /** The bytes, one per character, as Copy gives them from the hex pane: "23 21 2F". */
 function hexOf(bytes: string): string {
     return [...bytes].map((char) => char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")).join(" ");
 }
 
+/** The rows the Hex view shows of the bytes, one character per byte, at perRow bytes per row. */
 function hexRows(bytes: string, perRow: number): HexRow[] {
     const rows: HexRow[] = [];
     for (let start = 0; start < bytes.length; start += perRow) {
@@ -1179,6 +1179,157 @@ new Suite("Editor").define((suite) => {
         await document.press("ArrowLeft");
         await document.waitForHexSelection(null);
         await document.barItem("hex-selection").waitForAttribute("hidden", true);
+    });
+
+    suite.test(OpenLocalShell, "find in Hex selects a match, Enter, F3, Shift+Enter and the buttons step through all and wrap", async (fixture) => {
+        // Three NULs start at 8, 19 and 26; 16 and 17 are only two.
+        const document = await fixture.open("data.bin");
+        await document.waitForHexRows(hexRows(binary, 16));
+        await document.clickHexByte(0);
+        await document.press("Control+F");
+        await document.waitForHexFind(true);
+        await document.waitForFind(true);
+
+        await document.findInHex("00 00 00", "hex");
+        await document.waitForHexSelection({begin: 8, end: 11});
+        await document.waitForHexFindCount("1 of 3");
+        await document.waitForHexMatchCount("bytes", 9);
+        await document.waitForHexMatchCount("ascii", 9);
+        await document.press("Enter");
+        await document.waitForHexSelection({begin: 19, end: 22});
+        await document.waitForHexFindCount("2 of 3");
+        await document.press("F3");
+        await document.waitForHexSelection({begin: 26, end: 29});
+        await document.waitForHexCursor(28);
+        await document.waitForHexFindCount("3 of 3");
+        await document.press("Enter");
+        await document.waitForHexSelection({begin: 8, end: 11});
+        await document.waitForHexFindCount("1 of 3");
+        await document.press("Shift+Enter");
+        await document.waitForHexSelection({begin: 26, end: 29});
+        await document.clickHexFind("previous");
+        await document.waitForHexSelection({begin: 19, end: 22});
+        await document.clickHexFind("next");
+        await document.waitForHexSelection({begin: 26, end: 29});
+
+        // Off a match the count has no index, the next match is the one after the cursor.
+        await document.clickHexByte(17);
+        await document.waitForHexFindCount("? of 3");
+        await document.press("F3");
+        await document.waitForHexSelection({begin: 19, end: 22});
+        await document.press("Shift+F3");
+        await document.waitForHexSelection({begin: 8, end: 11});
+    });
+
+    suite.test(OpenLocalShell, "find in Hex takes text, tells hex it cannot read and no match, Escape closes it and F3 goes on", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.waitForHexRows(hexRows(binary, 16));
+        await document.find();
+        await document.waitForHexFind(true);
+
+        await document.findInHex("IHDR", "text");
+        await document.waitForHexSelection({begin: 12, end: 16});
+        await document.waitForHexFindCount("1 of 1");
+        await document.findInHex("0g", "hex");
+        await document.waitForHexFindCount("Not hex bytes");
+        await document.waitForHexMatchCount("bytes", 0);
+        await document.findInHex("ff ff", "hex");
+        await document.waitForHexFindCount("No results");
+        await document.waitForHexSelection({begin: 12, end: 16});
+        // Typing searches from the selection's start.
+        await document.findInHex("0x00,0x00,0x00", "hex");
+        await document.waitForHexSelection({begin: 19, end: 22});
+        await document.waitForHexFindCount("2 of 3");
+
+        await document.press("Escape");
+        await document.waitForHexFind(false);
+        await document.waitForFind(false);
+        await document.waitForHexFocused();
+        await document.waitForHexMatchCount("bytes", 0);
+        await document.press("F3");
+        await document.waitForHexSelection({begin: 26, end: 29});
+        await document.press("Shift+F3");
+        await document.waitForHexSelection({begin: 19, end: 22});
+        await document.waitForHexFind(false);
+
+        // Opened again it keeps what it looked for.
+        await document.press("Control+F");
+        await document.waitForHexFind(true);
+        await document.waitForHexFindCount("2 of 3");
+        await document.clickHexFind("close");
+        await document.waitForHexFind(false);
+        await document.waitForHexFocused();
+    });
+
+    suite.test(OpenLocalShell, "find in Hex scrolls a match into sight and tints it across two rows", async (fixture) => {
+        // Rows of 16: the match starts at 0xBBD, in the row 0xBB0, and ends in the next one.
+        const bytes = `${"-".repeat(3005)}needle${"-".repeat(1000)}`;
+        // The file is listed already; its bytes are read when it opens.
+        fixture.writeBytes("notes.txt", bytes);
+        const document = await fixture.open("notes.txt");
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.waitForBytesPerRow(16);
+        await document.press("Control+F");
+        await document.findInHex("needle", "text");
+        await document.waitForHexSelection({begin: 3005, end: 3011});
+        await document.waitForHexMatchCount("bytes", 6);
+        assert.equal(await document.hexRowInView("00000BC0"), true);
+    });
+
+    suite.test(OpenLocalShell, "Go to offset by Ctrl+G and the bar takes hex after 0x or decimal, refuses what it cannot go to", async (fixture) => {
+        const bytes = "-".repeat(4096);
+        // The file is listed already; its bytes are read when it opens.
+        fixture.writeBytes("notes.txt", bytes);
+        const document = await fixture.open("notes.txt");
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.waitForBytesPerRow(16);
+        await document.clickHexByte(1);
+        await document.press("Shift+ArrowRight");
+        await document.waitForHexSelection({begin: 1, end: 3});
+
+        await document.press("Control+G");
+        await document.waitForHexGoTo(true);
+        await document.type("0xFA0");
+        await document.press("Enter");
+        await document.waitForHexCursor(4000);
+        await document.waitForHexGoTo(false);
+        await document.waitForHexFocused();
+        await document.waitForHexSelection(null);
+        assert.equal(await document.hexRowInView("00000FA0"), true);
+
+        await document.goToOffset();
+        await document.waitForHexGoTo(true);
+        await document.type("17");
+        await document.press("Enter");
+        await document.waitForHexCursor(17);
+
+        await document.press("Control+G");
+        await document.type("4096");
+        await document.press("Enter");
+        await document.waitForGoToRefusal("Past the end, the last byte is at 0x00000FFF (4095)");
+        await document.press("Control+A");
+        await document.type("FA0");
+        await document.press("Enter");
+        await document.waitForGoToRefusal("Not an offset: hex after 0x, else decimal");
+        await document.press("Escape");
+        await document.waitForHexGoTo(false);
+        await document.waitForHexFocused();
+        await document.waitForHexCursor(17);
+
+        fixture.write("readme", "");
+        const empty = await fixture.open("readme");
+        await empty.chooseMode("hex");
+        await empty.waitForMode("hex");
+        await empty.press("Control+G");
+        await empty.type("0");
+        await empty.press("Enter");
+        await empty.waitForGoToRefusal("The file has no bytes");
+        await empty.press("Escape");
+        await empty.press("Control+F");
+        await empty.findInHex("00", "hex");
+        await empty.waitForHexFindCount("No results");
     });
 
     suite.test(OpenLocalShell, "a drag selects bytes in its column, Shift and a click extend the selection, a click ends it", async (fixture) => {

@@ -12,6 +12,9 @@ const reloadId = "document-reload";
 const saveStateId = "document-save-state";
 const findId = "document-find";
 const hexViewId = "document-hex";
+const hexFindId = "hex-find";
+const hexGoToId = "hex-go-to";
+const goToOffsetId = "document-go-to-offset";
 const pathAttribute = "path";
 const dirtyAttribute = "data-test-dirty";
 const answeredSavesAttribute = "data-test-answered-saves";
@@ -433,13 +436,60 @@ export class DocumentEditor {
     }
 
     /** Waits until this many bytes of the pane are tinted as selected in the rows the Hex view shows. */
-    async waitForHexSelectedCount(pane: HexPane, count: number, options: WaitOptions = {}): Promise<void> {
+    waitForHexSelectedCount(pane: HexPane, count: number, options: WaitOptions = {}): Promise<void> {
+        return this.waitForHexTintCount(pane, "hex-selected", count, options);
+    }
+
+    /** Waits until this many bytes of the pane are tinted as find matches in the rows the Hex view shows. */
+    waitForHexMatchCount(pane: HexPane, count: number, options: WaitOptions = {}): Promise<void> {
+        return this.waitForHexTintCount(pane, "hex-match", count, options);
+    }
+
+    private async waitForHexTintCount(pane: HexPane, tint: string, count: number, options: WaitOptions): Promise<void> {
         const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
         await this.owner.page.waitFor<boolean>(
-            `[...document.querySelectorAll(${JSON.stringify(view)} + ' [data-test-id="hex-row"]:not([hidden]) [data-test-id="hex-row-${pane}"] .hex-selected')].length === ${count} ? true : null`,
-            `${count} selected bytes in the ${pane} pane`,
+            `[...document.querySelectorAll(${JSON.stringify(view)} + ' [data-test-id="hex-row"]:not([hidden]) [data-test-id="hex-row-${pane}"] .${tint}')].length === ${count} ? true : null`,
+            `${count} bytes tinted ${tint} in the ${pane} pane`,
             options,
         );
+    }
+
+    /** Waits until the Hex view's find widget is shown, or hidden. */
+    waitForHexFind(open: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(hexFindId).waitForAttribute("hidden", !open, options);
+    }
+
+    /** Chooses hex or text in the open find widget and types the text into its field instead of what it held. */
+    async findInHex(text: string, as: "hex" | "text", options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId(`hex-find-${as}`).click(options);
+        await this.element.byTestId("hex-find-input").click(options);
+        await this.press("Control+A");
+        await this.type(text);
+    }
+
+    /** Waits until the find widget tells where the match is, "2 of 3", or why there is none. */
+    waitForHexFindCount(text: string, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(byTestId("hex-find-count"), text).waitForCount(1, options);
+    }
+
+    /** Clicks a button of the find widget. */
+    clickHexFind(button: "previous" | "next" | "close", options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(`hex-find-${button}`).click(options);
+    }
+
+    /** Clicks the bar's Go to offset. */
+    goToOffset(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(goToOffsetId).click(options);
+    }
+
+    /** Waits until the Go to offset field is shown, or hidden. */
+    waitForHexGoTo(open: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(hexGoToId).waitForAttribute("hidden", !open, options);
+    }
+
+    /** Waits until the Go to offset field tells why it did not go. */
+    waitForGoToRefusal(text: string, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(byTestId("hex-go-to-refusal"), text).waitForCount(1, options);
     }
 
     /** Waits until the Hex view selects the bytes from begin up to end, without end; null for no selection. */
