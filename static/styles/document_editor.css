@@ -291,6 +291,15 @@
     min-height: 0;
 }
 
+.hex-view-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
 .hex-view-frame {
     position: relative;
     display: flex;

@@ -168,6 +168,14 @@ namespace Components
         Nui::val copiedCallback{Nui::val::undefined()};
         /** @brief Tells that the clipboard refused a copy, for every copy. */
         Nui::val copyFailedCallback{Nui::val::undefined()};
+        /** @brief Shows the rows anew and announces the cursor when it goes to the other pane. */
+        Nui::ListenRemover<Nui::Observed<TextDocument::HexPane>> paneListener{};
+        /** @brief The polite live region that tells screen readers where the cursor is, undefined until shown. */
+        Nui::val announcer{Nui::val::undefined()};
+        /** @brief Announces the cursor once the task that moved it ends, so its steps make one announcement. */
+        Nui::val announceCallback{Nui::val::undefined()};
+        /** @brief Whether announceCallback is queued. */
+        bool announcePending{false};
         /** @brief Keeps the clipboard's late answers from a destroyed view. */
         Utility::LifetimeToken lifetime{};
         HexFind find;
@@ -256,6 +264,7 @@ namespace Components
                 [this](std::size_t)
                 {
                     render();
+                    queueAnnouncement();
                 }
             );
             bytesListener = Nui::smartListen(
@@ -263,6 +272,7 @@ namespace Components
                 [this](std::uint64_t)
                 {
                     render();
+                    queueAnnouncement();
                 }
             );
             anchorListener = Nui::smartListen(
@@ -270,8 +280,24 @@ namespace Components
                 [this](std::optional<std::size_t> const&)
                 {
                     render();
+                    queueAnnouncement();
                 }
             );
+            paneListener = Nui::smartListen(
+                pane,
+                [this](TextDocument::HexPane)
+                {
+                    render();
+                    queueAnnouncement();
+                }
+            );
+            announceCallback = Nui::bind(lifetime.guarded(
+                [this]()
+                {
+                    announcePending = false;
+                    announce();
+                }
+            ));
             frameCallback = Nui::bind(
                 [this](Nui::val const&)
                 {
@@ -625,6 +651,77 @@ namespace Components
         }
 
         /**
+         * @brief What the live region says about the cursor: its offset, its byte, its pane and the selection's
+         *        length.
+         */
+        std::string announcement(Documents::Document const& document) const
+        {
+            const auto bytes = Documents::hexBytesOf(document);
+            const auto column = language->get(
+                "documentEditor", pane.value() == TextDocument::HexPane::Bytes ? "hexColumnBytes" : "hexColumnAscii"
+            );
+            if (bytes.empty())
+                return fmt::format(fmt::runtime(language->get("documentEditor", "hexAnnounceEmpty")), column);
+            const auto cursor = std::min(document.hexCursor.value(), bytes.size() - 1u);
+            const auto offset = TextDocument::describeOffset(cursor);
+            const auto byte = TextDocument::describeByte(static_cast<unsigned char>(bytes[cursor]));
+            const auto selection = Documents::hexSelectionOf(document);
+            if (!selection)
+                return fmt::format(fmt::runtime(language->get("documentEditor", "hexAnnounce")), offset, byte, column);
+            const auto length = selection->end - selection->begin;
+            if (length == 1u)
+            {
+                return fmt::format(
+                    fmt::runtime(language->get("documentEditor", "hexAnnounceSelectionOne")), offset, byte, column
+                );
+            }
+            return fmt::format(
+                fmt::runtime(language->get("documentEditor", "hexAnnounceSelection")), offset, byte, column, length
+            );
+        }
+
+        /**
+         * @brief Announces the cursor once the current task ends.
+         */
+        void queueAnnouncement()
+        {
+            if (announcePending || !isSet(announceCallback))
+                return;
+            announcePending = true;
+            Nui::val::global("queueMicrotask")(announceCallback);
+        }
+
+        /**
+         * @brief Tells screen readers where the cursor is, when that changed since the last time.
+         */
+        void announce()
+        {
+            auto const* const document = store->find(id);
+            if (document == nullptr || !isSet(announcer))
+                return;
+            const auto text = announcement(*document);
+            if (announcer["textContent"].as<std::string>() != text)
+                announcer.set("textContent", text);
+        }
+
+        /**
+         * @brief Moves the cursor to the other pane on Tab and Shift+Tab. False for other keys and where the key leaves
+         *        the view.
+         */
+        bool tabKey(Nui::WebApi::KeyboardEvent const& event)
+        {
+            if (event.key() != "Tab" || event.ctrlKey() || event.metaKey() || event.altKey())
+                return false;
+            const auto next = TextDocument::hexPaneAfterTab(pane.value(), event.shiftKey());
+            if (!next)
+                return false;
+            event.preventDefault();
+            pane = *next;
+            Nui::globalEventContext.executeActiveEventsImmediately();
+            return true;
+        }
+
+        /**
          * @brief Copies the selection, or the cursor's byte without one, as the cursor's pane shows the bytes.
          */
         void copy(Documents::Document const& document)
@@ -648,7 +745,7 @@ namespace Components
             const auto key = event.key();
             const auto control = event.ctrlKey() || event.metaKey();
             auto const* const document = store->find(id);
-            if (document == nullptr || editorKey(event) || closeKey(event))
+            if (document == nullptr || editorKey(event) || closeKey(event) || tabKey(event))
                 return;
             if (control && (key == "c" || key == "C"))
             {
@@ -883,7 +980,9 @@ namespace Components
                 return pane == TextDocument::HexPane::Bytes ? "bytes" : "ascii";
             }))
             tabIndex = 0,
+            "role"_attr = "application",
             "aria-label"_attr = language->get("documentEditor", "hexView"),
+            "aria-description"_attr = language->get("documentEditor", "hexViewKeys"),
             onScroll = [this]() {
                 impl_->render();
                 // The wheel moved other bytes under a held drag.
@@ -909,6 +1008,14 @@ namespace Components
             },
             reference.onMaterialize([this, &document](Nui::val element) {
                 impl_->attach(std::move(element), document);
+            }),
+        }(), div{
+            class_ = "hex-view-announcement",
+            TEST_ID("hex-announcement")
+            "aria-live"_attr = "polite",
+            "aria-atomic"_attr = "true",
+            reference.onMaterialize([this](Nui::val element) {
+                impl_->announcer = std::move(element);
             }),
         }(), impl_->find(document), impl_->goTo());
         // clang-format on
