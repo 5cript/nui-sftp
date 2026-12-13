@@ -8,6 +8,7 @@
 
 #include <fmt/format.h>
 #include <nui/event_system/listen.hpp>
+#include <nui/frontend/api/keyboard_event.hpp>
 #include <nui/frontend/attributes.hpp>
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/utility/functions.hpp>
@@ -457,27 +458,27 @@ namespace Components
                 .call<void>("then", copiedCallback, copyFailedCallback);
         }
 
-        void keyDown(Nui::val const& event)
+        void keyDown(Nui::WebApi::KeyboardEvent const& event)
         {
-            const auto key = event["key"].as<std::string>();
-            const auto control = event["ctrlKey"].as<bool>() || event["metaKey"].as<bool>();
+            const auto key = event.key();
+            const auto control = event.ctrlKey() || event.metaKey();
             auto const* const document = store->find(id);
             if (document == nullptr)
                 return;
             if (control && (key == "s" || key == "S"))
             {
-                event.call<void>("preventDefault");
+                event.preventDefault();
                 return onSave();
             }
             if (control && (key == "c" || key == "C"))
             {
-                event.call<void>("preventDefault");
+                event.preventDefault();
                 return copy(*document);
             }
             const auto byteCount = Documents::hexBytesOf(*document).size();
             if (control && (key == "a" || key == "A"))
             {
-                event.call<void>("preventDefault");
+                event.preventDefault();
                 if (byteCount != 0u)
                     store->selectHexBytes(id, 0u, byteCount - 1u);
                 return;
@@ -485,13 +486,13 @@ namespace Components
             const auto move = moveOf(key, control);
             if (!move)
                 return;
-            event.call<void>("preventDefault");
+            event.preventDefault();
             moveCursorTo(
                 *document,
                 TextDocument::movedHexCursor(
                     document->hexCursor.value(), byteCount, bytesPerRow.value(), *move, pageRows()
                 ),
-                event["shiftKey"].as<bool>()
+                event.shiftKey()
             );
         }
 
@@ -690,7 +691,7 @@ namespace Components
                 // The wheel moved other bytes under a held drag.
                 impl_->extendDrag();
             },
-            onKeyDown = [this](Nui::val event) {
+            onKeyDown = [this](Nui::WebApi::KeyboardEvent event) {
                 impl_->keyDown(event);
             },
             "pointerdown"_event = [this](Nui::val event) {
