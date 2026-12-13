@@ -249,6 +249,15 @@ namespace NuiFileExplorer
                     }
                 ),
                 Snc::PopupMenu::item(
+                    texts.value().viewMenu.tiles,
+                    std::string{},
+                    [this]()
+                    {
+                        setFlavor(Flavor::Tiles);
+                        Nui::globalEventContext.executeActiveEventsImmediately();
+                    }
+                ),
+                Snc::PopupMenu::item(
                     texts.value().viewMenu.table,
                     std::string{},
                     [this]()
@@ -258,7 +267,7 @@ namespace NuiFileExplorer
                     }
                 ),
             };
-            if (flavor.value() == Flavor::Icons)
+            if (flavor.value() != Flavor::Table)
             {
                 viewItems.push_back(Snc::PopupMenu::separator());
                 viewItems.push_back(Snc::PopupMenu::custom(
@@ -280,8 +289,8 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief Switches between the icon and the table view. The View menu shows the tile size only in the icon
-         * view. Syncing the change is left to the caller.
+         * @brief Switches between the icon, tiles and table view. The View menu shows the tile size only in the icon
+         * and tiles view. Syncing the change is left to the caller.
          */
         void setFlavor(Flavor value)
         {

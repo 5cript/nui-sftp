@@ -19,35 +19,103 @@ namespace NuiFileExplorer
 {
     namespace
     {
-        /**
-         * @brief Sets the tile metrics of @p size as CSS variables of the grid, and its column width.
-         */
-        std::string gridStyle(TileSize size)
+        std::string missingMetrics()
         {
-            const auto metrics = tileMetrics(size);
-            if (!metrics)
-            {
-                assert(false && "tile size outside the enum");
-                Nui::WebApi::Console::error("Tile size outside the enum, the grid keeps its stylesheet defaults.");
-                return {};
-            }
-            return fmt::format(
-                "--nui-file-grid-icon-size: {}px; --nui-file-grid-tile-padding: {}px; "
-                "--nui-file-grid-tile-font-size: {}px; --nui-file-grid-tile-radius: {}px; "
-                "--nui-file-grid-tile-label-inset: {}px; grid-template-columns: repeat(auto-fit, {}px);",
-                metrics->iconSize,
-                metrics->verticalPadding,
-                metrics->fontSize,
-                metrics->borderRadius,
-                metrics->labelInset,
-                metrics->tileWidth
-            );
+            assert(false && "tile size outside the enum");
+            Nui::WebApi::Console::error("Tile size outside the enum, the grid keeps its stylesheet defaults.");
+            return {};
+        }
+
+        /**
+         * @brief Sets the icon view metrics of @p size as CSS variables of the grid, and its column width.
+         */
+        std::string iconsGridStyle(TileSize size)
+        {
+            return tileMetrics(size)
+                .transform(
+                    [](TileMetrics const& metrics)
+                    {
+                        return fmt::format(
+                            "--nui-file-grid-icon-size: {}px; --nui-file-grid-tile-padding: {}px; "
+                            "--nui-file-grid-tile-font-size: {}px; --nui-file-grid-tile-radius: {}px; "
+                            "--nui-file-grid-tile-label-inset: {}px; grid-template-columns: repeat(auto-fit, {}px);",
+                            metrics.iconSize,
+                            metrics.verticalPadding,
+                            metrics.fontSize,
+                            metrics.borderRadius,
+                            metrics.labelInset,
+                            metrics.tileWidth
+                        );
+                    }
+                )
+                .or_else(
+                    []()
+                    {
+                        return std::optional{missingMetrics()};
+                    }
+                )
+                .value();
+        }
+
+        /**
+         * @brief Sets the tiles view metrics of @p size as CSS variables of the grid, and its column width.
+         */
+        std::string tilesGridStyle(TileSize size)
+        {
+            return tilesViewMetrics(size)
+                .transform(
+                    [](TilesViewMetrics const& metrics)
+                    {
+                        return fmt::format(
+                            "--nui-file-grid-icon-size: {}px; --nui-file-grid-tile-padding: {}px; "
+                            "--nui-file-grid-tile-font-size: {}px; --nui-file-grid-tile-radius: {}px; "
+                            "grid-template-columns: repeat(auto-fit, {}px);",
+                            metrics.iconSize,
+                            metrics.padding,
+                            metrics.fontSize,
+                            metrics.borderRadius,
+                            metrics.tileWidth
+                        );
+                    }
+                )
+                .or_else(
+                    []()
+                    {
+                        return std::optional{missingMetrics()};
+                    }
+                )
+                .value();
         }
     }
 
-    IconFlavor::IconFlavor(Side& side, Side* otherSide)
+    IconFlavor::IconFlavor(Side& side, Side* otherSide, Layout layout)
         : FlavorImplementation{side, otherSide}
+        , layout_{layout}
     {}
+
+    Nui::ElementRenderer IconFlavor::itemLabel(ItemWithInternals const& item) const
+    {
+        using namespace Nui::Attributes;
+        using Nui::Elements::div;
+
+        if (layout_ == Layout::Icons)
+            return div{}(item.displayFilename);
+
+        const auto detail = [](bool shown, std::string const& text) -> Nui::ElementRenderer
+        {
+            if (!shown)
+                return Nui::nil();
+            return div{class_ = "nui-file-grid-tile-detail"}(text);
+        };
+        const auto hasDetails = !item.item.isParentLink;
+        const auto hasSize = hasDetails && item.item.type != Item::Type::Directory;
+
+        return div{class_ = "nui-file-grid-tile-text"}(
+            div{class_ = "nui-file-grid-tile-name"}(item.displayFilename),
+            detail(hasSize, item.displaySize),
+            detail(hasDetails, item.displayMtime)
+        );
+    }
 
     IconFlavor::~IconFlavor()
     {
@@ -266,9 +334,13 @@ namespace NuiFileExplorer
                 },
             }(),
             div{
-                class_ = "nui-file-grid-icons-grid",
+                class_ = layout_ == Layout::Tiles
+                    ? "nui-file-grid-icons-grid nui-file-grid-tiles"
+                    : "nui-file-grid-icons-grid",
                 style = observe(impl().tileSize).generate([this]() {
-                    return gridStyle(impl().tileSize.value());
+                    if (layout_ == Layout::Tiles)
+                        return tilesGridStyle(impl().tileSize.value());
+                    return iconsGridStyle(impl().tileSize.value());
                 }),
                 !(reference = [this](std::weak_ptr<Nui::Dom::BasicElement> const& ref) {
                     gridRef_ = ref;
@@ -374,8 +446,7 @@ namespace NuiFileExplorer
                                 ? "--nui-file-grid-icon-filter: hue-rotate(120deg)"
                                 : "--nui-file-grid-icon-filter: invert(100%) brightness(2)",
                         }(),
-                        div{
-                        }(item.displayFilename)
+                        itemLabel(item)
                     );
                 }
             )

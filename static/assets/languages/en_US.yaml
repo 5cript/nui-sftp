@@ -74,6 +74,7 @@ fileExplorer:
   viewMenu:
     style: "Style"
     icons: "Icons"
+    tiles: "Tiles"
     table: "Table"
     tileSize: "Tile size"
     smallerTiles: "Smaller tiles"
@@ -1308,7 +1309,7 @@ settings:
       fileGridPageSize: "FileGrid items per page"
       fileGridPageSizeHelpText: "Maximum number of items shown per page in the file grid. The pagination footer hides itself when the directory (or filtered match set) fits within one page. Higher values reduce paging but may slow rendering of very large directories."
       fileGridTileSize: "FileGrid tile size"
-      fileGridTileSizeHelpText: "Size of the tiles in the icon view of the file grid, for every session. Also changed in the View menu of each file grid."
+      fileGridTileSizeHelpText: "Size of the tiles in the icon and tiles view of the file grid, for every session. Also changed in the View menu of each file grid."
       fileGridTileSizeSearchTags: "icons, zoom, thumbnails, density"
       fileGridExtensionIcons: "FileGrid Extension Icons"
       fileGridExtensionIconsHelpText: "Mapping of file extensions to icon paths used in the file grid view. Specify the file extension (e.g., '.txt') as the key and the corresponding icon path as the value."

@@ -325,6 +325,54 @@
     translate: 0 -50%;
 }
 
+.nui-file-grid-tiles .nui-file-grid-item-icons {
+    flex-direction: row;
+    gap: var(--nui-file-grid-tile-padding, 6px);
+    padding: var(--nui-file-grid-tile-padding, 6px);
+    text-align: start;
+
+    & img {
+        flex: 0 0 auto;
+    }
+
+    &[data-type="Symbolic Link"]>div::before {
+        content: none;
+    }
+
+    &[data-type="Symbolic Link"] .nui-file-grid-tile-name::before {
+        content: "⤷";
+        margin-right: 4px;
+    }
+
+    & .nui-file-grid-tile-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        text-align: start;
+    }
+
+    & .nui-file-grid-tile-text div {
+        margin: 0;
+        padding: 0;
+        text-align: start;
+    }
+
+    & .nui-file-grid-tile-detail {
+        font-weight: 400;
+        font-size: calc(var(--nui-file-grid-tile-font-size, 13px) - 1px);
+        opacity: 0.75;
+    }
+}
+
+.nui-file-grid-tiles .nui-file-grid-item-icons.pending-delete::after {
+    top: 50%;
+    left: calc(var(--nui-file-grid-tile-padding, 6px) + var(--nui-file-grid-icon-size, 48px) * 0.2);
+    translate: 0 -50%;
+}
+
 .nui-file-grid-origin-local,
 .nui-file-grid-origin-remote {
     --nui-file-grid-origin-color: var(--nui-file-grid-origin-accent, var(--nui-file-grid-color));
