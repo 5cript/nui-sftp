@@ -415,6 +415,16 @@ namespace FileTransferProtocol::Test
         return true;
     }
 
+    bool ServedTree::makeLink(std::string_view path, std::string target)
+    {
+        std::scoped_lock lock{mutex_};
+        const auto parent = creatableAt(root_, path);
+        if (!parent)
+            return false;
+        parent->back()->children.push_back(servedLink(std::string{splitLast(path).second}, std::move(target)));
+        return true;
+    }
+
     bool ServedTree::rename(std::string_view from, std::string_view to)
     {
         std::scoped_lock lock{mutex_};
@@ -461,6 +471,17 @@ namespace FileTransferProtocol::Test
         if (!chain)
             return false;
         chain->back()->modified = std::move(time);
+        return true;
+    }
+
+    bool ServedTree::setPermissions(std::string_view path, std::string permissions)
+    {
+        std::scoped_lock lock{mutex_};
+        int hops{0};
+        const auto chain = walk(Chain{&root_}, path, true, hops);
+        if (!chain)
+            return false;
+        chain->back()->permissions = std::move(permissions);
         return true;
     }
 
@@ -570,6 +591,27 @@ namespace FileTransferProtocol::Test
         if (!tree_->setModified(absolute(path), std::string{time}))
             return replying("550 Could not set file modification time.");
         return replying(fmt::format("213 Modify={}; {}", time, path));
+    }
+
+    Script TreeResponder::site(std::string_view argument)
+    {
+        const auto [command, rest] = verbAndArgument(argument);
+        if (command != "CHMOD")
+            return replying("550 Permission denied.");
+        const auto [modeText, path] = verbAndArgument(rest);
+        unsigned mode{0u};
+        const auto parsed = std::from_chars(modeText.data(), modeText.data() + modeText.size(), mode, 8);
+        if (parsed.ec != std::errc{} || parsed.ptr != modeText.data() + modeText.size() || mode > 07777u)
+            return replying("501 Syntax error in parameters or arguments.");
+        std::string permissions{};
+        for (unsigned bit = 0u; bit < 9u; ++bit)
+        {
+            const auto set = (mode & (0400u >> bit)) != 0u;
+            permissions += set ? "rwx"[bit % 3u] : '-';
+        }
+        if (!tree_->setPermissions(absolute(path), std::move(permissions)))
+            return replying("550 SITE CHMOD command failed.");
+        return replying("200 SITE CHMOD command ok.");
     }
 
     Script TreeResponder::answer(std::string_view line)
@@ -701,7 +743,7 @@ namespace FileTransferProtocol::Test
         if (verb == "STAT" || verb == "MLSD" || verb == "MLST")
             return replying("500 Unknown command.");
         if (verb == "SITE")
-            return replying("550 Permission denied.");
+            return site(argument);
         return replying("502 Command not implemented.");
     }
 
