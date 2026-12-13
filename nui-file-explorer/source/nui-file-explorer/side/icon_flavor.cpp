@@ -10,6 +10,7 @@
 #include <nui/frontend/api/drag_event.hpp>
 
 #include <cassert>
+#include <optional>
 #include <string>
 
 using namespace std::string_literals;
@@ -19,11 +20,24 @@ namespace NuiFileExplorer
 {
     namespace
     {
-        std::string missingMetrics()
+        /**
+         * @brief The grid style @p format makes of @p metrics, or no style for a tile size outside the enum.
+         */
+        template <typename MetricsType, typename FormatterType>
+        std::string gridStyleOrDefault(std::optional<MetricsType> const& metrics, FormatterType const& format)
         {
-            assert(false && "tile size outside the enum");
-            Nui::WebApi::Console::error("Tile size outside the enum, the grid keeps its stylesheet defaults.");
-            return {};
+            return metrics.transform(format)
+                .or_else(
+                    []() -> std::optional<std::string>
+                    {
+                        assert(false && "tile size outside the enum");
+                        Nui::WebApi::Console::error(
+                            "Tile size outside the enum, the grid keeps its stylesheet defaults."
+                        );
+                        return std::string{};
+                    }
+                )
+                .value();
         }
 
         /**
@@ -31,30 +45,23 @@ namespace NuiFileExplorer
          */
         std::string iconsGridStyle(TileSize size)
         {
-            return tileMetrics(size)
-                .transform(
-                    [](TileMetrics const& metrics)
-                    {
-                        return fmt::format(
-                            "--nui-file-grid-icon-size: {}px; --nui-file-grid-tile-padding: {}px; "
-                            "--nui-file-grid-tile-font-size: {}px; --nui-file-grid-tile-radius: {}px; "
-                            "--nui-file-grid-tile-label-inset: {}px; grid-template-columns: repeat(auto-fit, {}px);",
-                            metrics.iconSize,
-                            metrics.verticalPadding,
-                            metrics.fontSize,
-                            metrics.borderRadius,
-                            metrics.labelInset,
-                            metrics.tileWidth
-                        );
-                    }
-                )
-                .or_else(
-                    []()
-                    {
-                        return std::optional{missingMetrics()};
-                    }
-                )
-                .value();
+            return gridStyleOrDefault(
+                tileMetrics(size),
+                [](TileMetrics const& metrics)
+                {
+                    return fmt::format(
+                        "--nui-file-grid-icon-size: {}px; --nui-file-grid-tile-padding: {}px; "
+                        "--nui-file-grid-tile-font-size: {}px; --nui-file-grid-tile-radius: {}px; "
+                        "--nui-file-grid-tile-label-inset: {}px; grid-template-columns: repeat(auto-fit, {}px);",
+                        metrics.iconSize,
+                        metrics.verticalPadding,
+                        metrics.fontSize,
+                        metrics.borderRadius,
+                        metrics.labelInset,
+                        metrics.tileWidth
+                    );
+                }
+            );
         }
 
         /**
@@ -62,29 +69,22 @@ namespace NuiFileExplorer
          */
         std::string tilesGridStyle(TileSize size)
         {
-            return tilesViewMetrics(size)
-                .transform(
-                    [](TilesViewMetrics const& metrics)
-                    {
-                        return fmt::format(
-                            "--nui-file-grid-icon-size: {}px; --nui-file-grid-tile-padding: {}px; "
-                            "--nui-file-grid-tile-font-size: {}px; --nui-file-grid-tile-radius: {}px; "
-                            "grid-template-columns: repeat(auto-fit, {}px);",
-                            metrics.iconSize,
-                            metrics.padding,
-                            metrics.fontSize,
-                            metrics.borderRadius,
-                            metrics.tileWidth
-                        );
-                    }
-                )
-                .or_else(
-                    []()
-                    {
-                        return std::optional{missingMetrics()};
-                    }
-                )
-                .value();
+            return gridStyleOrDefault(
+                tilesViewMetrics(size),
+                [](TilesViewMetrics const& metrics)
+                {
+                    return fmt::format(
+                        "--nui-file-grid-icon-size: {}px; --nui-file-grid-tile-padding: {}px; "
+                        "--nui-file-grid-tile-font-size: {}px; --nui-file-grid-tile-radius: {}px; "
+                        "grid-template-columns: repeat(auto-fit, {}px);",
+                        metrics.iconSize,
+                        metrics.padding,
+                        metrics.fontSize,
+                        metrics.borderRadius,
+                        metrics.tileWidth
+                    );
+                }
+            );
         }
     }
 
