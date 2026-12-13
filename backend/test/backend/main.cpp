@@ -41,6 +41,7 @@
 #include "test_settled_changes.hpp"
 #include "test_tracking_state.hpp"
 #include "test_tracker.hpp"
+#include "test_tracker_documents.hpp"
 #include "test_batching_remote.hpp"
 #include "test_conflict_list.hpp"
 #include "test_failure_list.hpp"

@@ -96,6 +96,11 @@ namespace Test
                 cancels.emplace_back(destination.value(), partial);
             }
 
+            void cancelOperation(Ids::OperationId const& operationId) override
+            {
+                cancelledOperations.push_back(operationId);
+            }
+
             std::expected<void, std::string>
             discardPartialUpload(Paths::RemotePath const& destination, OnEnded onEnded) override
             {
@@ -161,6 +166,7 @@ namespace Test
 
             std::vector<Queued> queued{};
             std::vector<std::pair<std::string, FileTracking::PartialFile>> cancels{};
+            std::vector<Ids::OperationId> cancelledOperations{};
             bool failQueueing{false};
         };
 
@@ -350,6 +356,36 @@ namespace Test
         ASSERT_EQ(inner_->of("upload").size(), 2u);
         EXPECT_EQ(inner_->of("upload")[0]->paths.front(), "/srv/item.txt");
         EXPECT_EQ(inner_->of("upload")[1]->paths.front(), "/srv/directory");
+    }
+
+    TEST_F(BatchingRemoteTest, ContentGoesAtOnceAndARefusalIsTheCallersToHandle)
+    {
+        const auto uploadContent = [this]()
+        {
+            return remote_->upload(
+                FileTracking::UploadRequest{
+                    .source =
+                        FileTracking::UploadContent{
+                            .bytes = std::make_shared<std::string const>("echo hello\n"),
+                        },
+                    .destination = remote("/srv/deploy.sh"),
+                    .createMissingDirectories = true,
+                },
+                recordUploadAs("deploy.sh"),
+                {}
+            );
+        };
+        upload("a.txt");
+
+        ASSERT_TRUE(uploadContent().has_value());
+
+        // Handed on within the call, while the gathered file still waits for the quiet time.
+        ASSERT_EQ(inner_->of("upload").size(), 1u);
+        EXPECT_EQ(inner_->of("upload").front()->paths.front(), "/srv/deploy.sh");
+        EXPECT_TRUE(inner_->of("uploadAll").empty());
+        inner_->failQueueing = true;
+        EXPECT_FALSE(uploadContent().has_value());
+        EXPECT_FALSE(ended_.contains("deploy.sh"));
     }
 
     TEST_F(BatchingRemoteTest, DeletesGatheredTogetherGoAsOneBulkAndAloneOnTheirOwn)

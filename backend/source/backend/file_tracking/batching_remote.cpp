@@ -30,6 +30,14 @@ namespace FileTracking
         };
 
         /**
+         * @brief The local file of a gathered upload, content is never gathered.
+         */
+        Paths::LocalPath const& gatheredSource(UploadRequest const& request)
+        {
+            return std::get<Paths::LocalPath>(request.source);
+        }
+
+        /**
          * @brief Whether @p request may go in a bulk: a regular file smaller than @p aloneFromBytes. Symbolic links
          *        and directories keep the single upload that handles them, and so does what must not create the
          *        directories above it, refreshes or continues a partial file. A large file goes alone, so it can be
@@ -40,11 +48,11 @@ namespace FileTracking
             if (!request.createMissingDirectories || request.refreshListing || request.continuesPartialOf)
                 return false;
             std::error_code statusError;
-            if (std::filesystem::symlink_status(request.source.native(), statusError).type() !=
+            if (std::filesystem::symlink_status(gatheredSource(request).native(), statusError).type() !=
                 std::filesystem::file_type::regular)
                 return false;
             std::error_code sizeError;
-            const auto size = std::filesystem::file_size(request.source.native(), sizeError);
+            const auto size = std::filesystem::file_size(gatheredSource(request).native(), sizeError);
             return !sizeError && size < aloneFromBytes;
         }
 
@@ -79,7 +87,7 @@ namespace FileTracking
         UploadEnd refusedUpload(UploadRequest const& request, std::string const& error)
         {
             std::error_code statusError;
-            if (std::filesystem::symlink_status(request.source.native(), statusError).type() ==
+            if (std::filesystem::symlink_status(gatheredSource(request).native(), statusError).type() ==
                 std::filesystem::file_type::not_found)
                 return {.reason = SharedData::OperationCompletionReason::Canceled};
             return {
@@ -192,7 +200,9 @@ namespace FileTracking
                     !queued)
                 {
                     // A temporary file an editor already renamed or removed ends up here.
-                    Log::warn("FileTracking: did not upload '{}': {}", upload.request.source.toUtf8(), queued.error());
+                    Log::warn(
+                        "FileTracking: did not upload '{}': {}", gatheredSource(upload.request).toUtf8(), queued.error()
+                    );
                     if (upload.onEnded)
                         upload.onEnded(refusedUpload(upload.request, queued.error()));
                 }
@@ -289,6 +299,9 @@ namespace FileTracking
     std::expected<void, std::string>
     BatchingRemote::upload(UploadRequest const& request, OnUploadEnded onEnded, OnUploadProgress onProgress)
     {
+        // Content never joins a bulk, it goes at once.
+        if (!localSourceOf(request))
+            return impl_->inner->upload(request, std::move(onEnded), std::move(onProgress));
         impl_->uploads.push_back(
             {.request = request, .onEnded = std::move(onEnded), .onProgress = std::move(onProgress)}
         );
@@ -311,6 +324,11 @@ namespace FileTracking
                     onEnded({.reason = SharedData::OperationCompletionReason::Canceled});
             }
         );
+    }
+
+    void BatchingRemote::cancelOperation(Ids::OperationId const& operationId)
+    {
+        impl_->inner->cancelOperation(operationId);
     }
 
     std::expected<void, std::string>
