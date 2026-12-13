@@ -33,6 +33,7 @@ const namedKeys: Record<string, {code: string; keyCode: number}> = {
     ArrowRight: {code: "ArrowRight", keyCode: 39},
     ArrowDown: {code: "ArrowDown", keyCode: 40},
     F1: {code: "F1", keyCode: 112},
+    F3: {code: "F3", keyCode: 114},
 };
 
 /** The bits of the modifiers held, by their names: ["Control", "Shift"]. */
@@ -249,8 +250,8 @@ export class Page {
 
     /**
      * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
-     * key is a letter or one of Backspace, Tab, Enter, Escape, End, Home, PageUp, PageDown, the arrows and
-     * F1.
+     * key is a letter or one of Backspace, Tab, Enter, Escape, End, Home, PageUp, PageDown, the arrows, F1
+     * and F3.
      */
     async press(chord: string): Promise<void> {
         const parts = chord.split("+");
