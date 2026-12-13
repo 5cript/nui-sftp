@@ -1184,11 +1184,17 @@ new Suite("Editor").define((suite) => {
     suite.test(OpenLocalShell, "screen readers hear where the Hex cursor is, Tab moves it to the other column and leaves at the ends", async (fixture) => {
         const document = await fixture.open("data.bin");
         await document.waitForHexRows(hexRows(binary, 16));
-        assert.equal(await document.hexView().attribute("role"), "application");
-
+        assert.deepEqual(await document.hexAccessibility(), {
+            role: "application",
+            describedBy: ["hex-position", "hex-keys"],
+            live: "polite",
+            atomic: "true",
+        });
+        // Taking the focus reads the view's description with the cursor.
         await document.clickHexByte(0);
         await document.waitForHexFocused();
-        await document.waitForHexAnnouncement("Offset 0x00000000 (0), byte 0x89 (137), hex column");
+        await document.waitForHexPosition("Offset 0x00000000 (0), byte 0x89 (137), hex column");
+
         await document.recordHexAnnouncements();
         await document.press("ArrowRight");
         await document.waitForHexAnnouncement("Offset 0x00000001 (1), byte 0x50 (80) 'P', hex column");
@@ -1213,21 +1219,29 @@ new Suite("Editor").define((suite) => {
         ]);
         assert.equal(await document.copyFromHex(), "PN");
 
-        // Tab in the ASCII column and Shift+Tab in the hex one leave the view, the keys back return to that column.
+        // Tab in the ASCII column and Shift+Tab in the hex one leave the view, the keys back return to that column,
+        // which the description tells as the focus comes back, without the live region.
+        await document.recordHexAnnouncements();
         await document.press("Tab");
-        await document.waitForHexFocusLeft();
+        await document.waitForHexFocusLeft("forward");
         await document.press("Shift+Tab");
         await document.waitForHexFocused();
         await document.waitForHexPane("ascii");
+        await document.waitForHexPosition("Offset 0x00000002 (2), byte 0x4E (78) 'N', ASCII column, 2 bytes selected");
+        assert.deepEqual(await document.hexAnnouncements(), []);
         await document.press("Shift+Tab");
         await document.waitForHexPane("bytes");
         await document.waitForHexFocused();
         assert.equal(await document.copyFromHex(), "50 4E");
         await document.press("Shift+Tab");
-        await document.waitForHexFocusLeft();
+        await document.waitForHexFocusLeft("back");
         await document.press("Tab");
         await document.waitForHexFocused();
         await document.waitForHexPane("bytes");
+
+        // Tab with Alt is not the view's: the cursor stays in its column. The press returns once the page handled it.
+        await document.press("Alt+Tab");
+        assert.equal(await document.hexView().attribute("data-test-pane"), "bytes");
 
         // A click in the other column moves the cursor and its column in one announcement.
         await document.recordHexAnnouncements();
@@ -1235,14 +1249,69 @@ new Suite("Editor").define((suite) => {
         await document.waitForHexAnnouncement("Offset 0x00000005 (5), byte 0x0A (10) LF, ASCII column");
         assert.deepEqual(await document.hexAnnouncements(), ["Offset 0x00000005 (5), byte 0x0A (10) LF, ASCII column"]);
 
-        // A file without bytes says so.
+        // Ctrl+A selects all and says so.
+        const last = binary.length - 1;
+        await document.press("Control+A");
+        await document.waitForHexAnnouncement(
+            `Offset 0x${last.toString(16).toUpperCase().padStart(8, "0")} (${last}), byte 0x21 (33) '!', ASCII column, ${binary.length} bytes selected`,
+        );
+
+        // A file without bytes says so, from the switch to Hex on.
         fixture.write("readme", "");
         const empty = await fixture.open("readme");
         await empty.chooseMode("hex");
         await empty.waitForMode("hex");
         await empty.waitForHexFocused();
+        await empty.waitForHexPosition("Empty file, hex column");
         await empty.press("Tab");
-        await empty.waitForHexAnnouncement("ASCII column, the file has no bytes");
+        await empty.waitForHexAnnouncement("Empty file, ASCII column");
+        await empty.press("Shift+Tab");
+        await empty.waitForHexAnnouncement("Empty file, hex column");
+    });
+
+    suite.test(OpenLocalShell, "the Hex view speaks only while it has the focus, find speaks only in its widget", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.waitForHexRows(hexRows(binary, 16));
+        await document.clickHexByte(0);
+        await document.waitForHexFocused();
+        const match = "Offset 0x0000000F (15), byte 0x52 (82) 'R', ASCII column, 4 bytes selected";
+
+        // Typing in the find field: the count speaks, the view only follows in its description.
+        await document.recordHexAnnouncements();
+        await document.press("Control+F");
+        await document.waitForHexFind(true);
+        await document.findInHex("IHDR", "text");
+        await document.waitForHexFindCount("1 of 1");
+        await document.waitForHexPosition(match);
+        assert.equal(await document.hexFindCountLive(), "polite");
+        assert.deepEqual(await document.hexAnnouncements(), []);
+
+        // With the focus back in the view the count is quiet and a match in the other column is one announcement.
+        await document.clickHexByte(0);
+        await document.waitForHexFocused();
+        await document.waitForHexPane("bytes");
+        assert.equal(await document.hexFindCountLive(), "off");
+        await document.recordHexAnnouncements();
+        await document.press("F3");
+        await document.waitForHexAnnouncement(match);
+        assert.deepEqual(await document.hexAnnouncements(), [match]);
+
+        // Tab from the ASCII column goes into the open widget, Shift+Tab from there back to the view.
+        await document.press("Tab");
+        await document.waitForHexFindFocused();
+        await document.press("Shift+Tab");
+        await document.waitForHexFocused();
+        await document.waitForHexPane("ascii");
+
+        // Go to offset gives the focus back to the view, whose description tells where the cursor went.
+        await document.recordHexAnnouncements();
+        await document.press("Control+G");
+        await document.waitForHexGoTo(true);
+        await document.type("2");
+        await document.press("Enter");
+        await document.waitForHexFocused();
+        await document.waitForHexPosition("Offset 0x00000002 (2), byte 0x4E (78) 'N', ASCII column");
+        assert.deepEqual(await document.hexAnnouncements(), []);
     });
 
     suite.test(OpenLocalShell, "find in Hex selects a match, Enter, F3, Shift+Enter and the buttons step through all and wrap", async (fixture) => {
@@ -1539,6 +1608,8 @@ new Suite("Editor").define((suite) => {
         await document.waitForHexSelection(null);
         await document.waitForHexFindCount("? of 2");
         await document.waitForHexMatchCount("bytes", 8);
+        // The focus is on the reload button, the view's description follows the cursor kept on the last byte.
+        await document.waitForHexPosition("Offset 0x00000009 (9), byte 0x0A (10) LF, ASCII column");
     });
 
     suite.test(OpenLocalShell, "a drag selects bytes in its column, Shift and a click extend the selection, a click ends it", async (fixture) => {
