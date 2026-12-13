@@ -569,6 +569,50 @@ export class DocumentEditor {
         );
     }
 
+    /** Waits until the focus left the Hex view for another element of the page. */
+    async waitForHexFocusLeft(options: WaitOptions = {}): Promise<void> {
+        const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        await this.owner.page.waitFor<boolean>(
+            `document.activeElement !== null && document.activeElement !== document.body
+                && document.activeElement !== document.querySelector(${JSON.stringify(view)}) ? true : null`,
+            "the focus on another element than the hex view",
+            options,
+        );
+    }
+
+    /** Waits until the live region of the Hex view tells screen readers this text. */
+    waitForHexAnnouncement(text: string, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(byTestId("hex-announcement"), text).waitForCount(1, options);
+    }
+
+    /** Starts noting every text the live region of the Hex view takes, for hexAnnouncements. */
+    async recordHexAnnouncements(): Promise<void> {
+        const region = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId("hex-announcement")}`;
+        await this.owner.page.evaluate(`(() => {
+            const region = document.querySelector(${JSON.stringify(region)});
+            globalThis.__hexAnnouncements = [];
+            globalThis.__hexAnnouncementObserver?.disconnect();
+            // One task's changes arrive together, so each record gives the text it set.
+            globalThis.__hexAnnouncementObserver = new MutationObserver((records) => {
+                for (const record of records) {
+                    if (record.type === "characterData")
+                        globalThis.__hexAnnouncements.push(record.target.data);
+                    for (const node of record.addedNodes)
+                        globalThis.__hexAnnouncements.push(node.textContent);
+                }
+            });
+            globalThis.__hexAnnouncementObserver.observe(region, {childList: true, characterData: true, subtree: true});
+        })()`);
+    }
+
+    /** The texts the live region of the Hex view took since recordHexAnnouncements, which stops noting them. */
+    hexAnnouncements(): Promise<string[]> {
+        return this.owner.page.evaluate<string[]>(`(() => {
+            globalThis.__hexAnnouncementObserver?.disconnect();
+            return globalThis.__hexAnnouncements ?? [];
+        })()`);
+    }
+
     /** Switches to the mode through its tab and the confirm, and waits until the document is shown in it. */
     async switchMode(to: "text" | "raw", options: WaitOptions = {}): Promise<void> {
         await this.chooseMode(to, options);
