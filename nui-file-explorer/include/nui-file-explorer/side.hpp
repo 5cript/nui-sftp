@@ -300,6 +300,7 @@ namespace NuiFileExplorer
       private:
         std::unique_ptr<SideImplementation> impl_;
         std::unique_ptr<IconFlavor> iconFlavor_;
+        std::unique_ptr<IconFlavor> tilesFlavor_;
         std::unique_ptr<TableFlavor> tableFlavor_;
         std::unique_ptr<Places> places_;
     };

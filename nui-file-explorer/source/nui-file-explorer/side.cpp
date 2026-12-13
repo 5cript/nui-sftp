@@ -48,12 +48,14 @@ namespace NuiFileExplorer
     Side::Side(SideSettings settings, std::unique_ptr<ISideModel> model)
         : impl_(std::make_unique<SideImplementation>(std::move(settings), std::move(model)))
         , iconFlavor_{}
+        , tilesFlavor_{}
         , tableFlavor_{}
         , places_{}
     {}
     void Side::initialize(Side* otherSide)
     {
-        iconFlavor_ = std::make_unique<IconFlavor>(*this, otherSide);
+        iconFlavor_ = std::make_unique<IconFlavor>(*this, otherSide, IconFlavor::Layout::Icons);
+        tilesFlavor_ = std::make_unique<IconFlavor>(*this, otherSide, IconFlavor::Layout::Tiles);
         tableFlavor_ = std::make_unique<TableFlavor>(*this, otherSide);
         impl_->otherSide = otherSide;
 
@@ -334,6 +336,8 @@ namespace NuiFileExplorer
                         [this]() -> Nui::ElementRenderer {
                             if (impl_->flavor.value() == Flavor::Icons)
                                 return (*iconFlavor_)();
+                            if (impl_->flavor.value() == Flavor::Tiles)
+                                return (*tilesFlavor_)();
                             if (impl_->flavor.value() == Flavor::Table)
                                 return (*tableFlavor_)();
                             return div{}();

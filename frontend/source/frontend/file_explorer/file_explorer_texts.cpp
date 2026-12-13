@@ -11,6 +11,7 @@ NuiFileExplorer::Texts::ViewMenu fileExplorerViewMenuTexts()
     return {
         .style = language->get("fileExplorer", "viewMenu", "style"),
         .icons = language->get("fileExplorer", "viewMenu", "icons"),
+        .tiles = language->get("fileExplorer", "viewMenu", "tiles"),
         .table = language->get("fileExplorer", "viewMenu", "table"),
         .tileSize = language->get("fileExplorer", "viewMenu", "tileSize"),
         .smallerTiles = language->get("fileExplorer", "viewMenu", "smallerTiles"),

@@ -42,10 +42,11 @@ namespace NuiFileExplorer
         struct ViewMenu
         {
             /**
-             * @brief Section header above the icon and table views.
+             * @brief Section header above the icon, tiles and table views.
              */
             std::string style{"Style"};
             std::string icons{"Icons"};
+            std::string tiles{"Tiles"};
             std::string table{"Table"};
             /**
              * @brief Caption of the tile size row, followed by the name of the current size.

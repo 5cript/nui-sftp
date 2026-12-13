@@ -16,12 +16,30 @@ namespace NuiFileExplorer
 {
     class Side;
 
+    /**
+     * @brief The items in a grid of tiles, for the icon and the tiles view.
+     */
     class IconFlavor : public FlavorImplementation
     {
       public:
         static constexpr std::chrono::milliseconds boxDragMinimumTimeToDifferentiateClick{150};
 
-        IconFlavor(Side& impl, Side* otherSide);
+        /**
+         * @brief How a tile shows its item.
+         */
+        enum class Layout
+        {
+            /**
+             * @brief The name below the icon.
+             */
+            Icons,
+            /**
+             * @brief Name, size and modification time beside the icon.
+             */
+            Tiles
+        };
+
+        IconFlavor(Side& impl, Side* otherSide, Layout layout);
         ~IconFlavor();
         IconFlavor(const IconFlavor&) = delete;
         IconFlavor& operator=(const IconFlavor&) = delete;
@@ -35,8 +53,14 @@ namespace NuiFileExplorer
         void onBoxDragMouseUp(Nui::WebApi::MouseEvent event);
         void onBoxDragStart(Nui::WebApi::MouseEvent event);
 
+        /**
+         * @brief The name below the icon, or name, size and modification time beside it.
+         */
+        Nui::ElementRenderer itemLabel(ItemWithInternals const& item) const;
+
       private:
         Nui::MoveDetector moveDetector_{};
+        Layout layout_;
 
         std::weak_ptr<Nui::Dom::BasicElement> gridRef_{};
         std::weak_ptr<Nui::Dom::BasicElement> selectBox_{};
