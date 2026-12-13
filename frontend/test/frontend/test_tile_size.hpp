@@ -94,6 +94,46 @@ namespace NuiFileExplorer::Test
         EXPECT_EQ(tileSizeName(texts.viewMenu, TileSize::Medium), "Medium");
     }
 
+    TEST(TileSizeTests, TilesViewTilesGrowWithEverySize)
+    {
+        for (std::size_t index = 1u; index < tileSizeCount; ++index)
+        {
+            const auto smaller = tilesViewMetrics(static_cast<TileSize>(index - 1u));
+            const auto larger = tilesViewMetrics(static_cast<TileSize>(index));
+            ASSERT_TRUE(smaller.has_value());
+            ASSERT_TRUE(larger.has_value());
+            EXPECT_LT(smaller->iconSize, larger->iconSize) << "at index " << index;
+            EXPECT_LT(smaller->tileWidth, larger->tileWidth) << "at index " << index;
+            EXPECT_LT(smaller->fontSize, larger->fontSize) << "at index " << index;
+        }
+    }
+
+    TEST(TileSizeTests, TilesViewHasRoomForTheModificationTimeBesideTheIcon)
+    {
+        for (std::size_t index = 0u; index < tileSizeCount; ++index)
+        {
+            const auto metrics = tilesViewMetrics(static_cast<TileSize>(index));
+            ASSERT_TRUE(metrics.has_value());
+            const auto textWidth = metrics->tileWidth - metrics->iconSize - 3u * metrics->padding;
+            // "2026-12-13 14:22:05" is 19 characters, about 0.55 em each.
+            EXPECT_GE(textWidth, 11u * metrics->fontSize) << "at index " << index;
+        }
+    }
+
+    TEST(TileSizeTests, TilesViewMediumHasTheIconOfWindowsTiles)
+    {
+        const auto medium = tilesViewMetrics(TileSize::Medium);
+
+        ASSERT_TRUE(medium.has_value());
+        EXPECT_EQ(medium->iconSize, 48u);
+        EXPECT_EQ(medium->fontSize, 13u);
+    }
+
+    TEST(TileSizeTests, ValuesOutsideTheEnumHaveNoTilesViewMetrics)
+    {
+        EXPECT_FALSE(tilesViewMetrics(static_cast<TileSize>(tileSizeCount)).has_value());
+    }
+
     TEST(TileSizeTests, ValuesOutsideTheEnumHaveNoName)
     {
         const Texts texts{};
