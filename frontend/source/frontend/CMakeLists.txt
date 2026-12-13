@@ -264,6 +264,10 @@ else()
     set(DEPENDANT_COMPILE_OPTIONS "-O2")
     set(PARCEL_ARGS "--no-source-maps")
 endif()
+if (NUI_SFTP_TEST_INJECTIONS)
+    # Embind checks the argument count of bound functors only with assertions.
+    list(APPEND DEPENDANT_LINK_OPTIONS "-sASSERTIONS=1")
+endif()
 
 nui_prepare_emscripten_target(
     NO_NPM_INSTALL
