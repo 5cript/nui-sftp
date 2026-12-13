@@ -215,4 +215,32 @@ namespace TextDocument::Test
         EXPECT_EQ(findPrevious(bytes, pattern, 10u), 100'000u);
         EXPECT_EQ(countMatchesBefore(bytes, pattern, bytes.size()), 2u);
     }
+
+    TEST(ByteSearchTests, AMatchsPositionCountsTheMatchesBeforeIt)
+    {
+        const std::string bytes = "aaba";
+        const auto second = matchPositionOf(bytes, "a", 1u);
+        EXPECT_EQ(second.index, 2u);
+        EXPECT_EQ(second.total, 3u);
+        // Not on a match, past the end or without a pattern there is no index.
+        const auto between = matchPositionOf(bytes, "a", 2u);
+        EXPECT_FALSE(between.index);
+        EXPECT_EQ(between.total, 3u);
+        EXPECT_FALSE(matchPositionOf(bytes, "a", 9u).index);
+        EXPECT_FALSE(matchPositionOf(bytes, "a", std::nullopt).index);
+        EXPECT_FALSE(matchPositionOf(bytes, "ab", 3u).index);
+        const auto none = matchPositionOf(bytes, "c", 0u);
+        EXPECT_FALSE(none.index);
+        EXPECT_EQ(none.total, 0u);
+    }
+
+    TEST(ByteSearchTests, AMatchsPositionStopsAtTheLimit)
+    {
+        const std::string bytes(matchCountLimit + 1u, '\0');
+        const std::string pattern(1u, '\0');
+        const auto last = matchPositionOf(bytes, pattern, matchCountLimit - 1u);
+        EXPECT_EQ(last.index, matchCountLimit);
+        EXPECT_FALSE(last.total);
+        EXPECT_FALSE(matchPositionOf(bytes, pattern, matchCountLimit).index);
+    }
 }

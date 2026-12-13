@@ -41,4 +41,21 @@ namespace TextDocument
      *        pattern, empty when there are more than matchCountLimit.
      */
     std::optional<std::size_t> countMatchesBefore(std::string_view bytes, std::string_view pattern, std::size_t before);
+
+    /**
+     * @brief Where a match is among all matches, as the find widget shows it: "3 of 9".
+     */
+    struct MatchPosition
+    {
+        /** @brief The match's number from 1, nothing past matchCountLimit or for no match. */
+        std::optional<std::size_t> index{};
+        /** @brief How many matches there are, nothing past matchCountLimit. */
+        std::optional<std::size_t> total{};
+    };
+
+    /**
+     * @brief The position of the match of @p pattern at @p match among all, without an index where @p match is not
+     *        one.
+     */
+    MatchPosition matchPositionOf(std::string_view bytes, std::string_view pattern, std::optional<std::size_t> match);
 }

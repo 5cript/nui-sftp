@@ -72,6 +72,8 @@ namespace TextDocument
         std::optional<HexRange> selection{};
         /** @brief The pane the cursor is in, the one Copy copies from. */
         HexPane pane{HexPane::Bytes};
+        /** @brief The bytes find looks for, every match of them is marked; empty while nothing is searched. */
+        std::string_view found{};
     };
 
     /**
@@ -119,6 +121,12 @@ namespace TextDocument
         HexMove move,
         std::size_t pageRows
     );
+
+    /**
+     * @brief The offset typed into Go to offset: hex digits after 0x, else decimal digits, spaces around allowed.
+     *        Nothing for anything else.
+     */
+    std::optional<std::size_t> parseOffset(std::string_view text);
 
     /**
      * @brief An offset as the bar shows it: "0x00000035 (53)".
