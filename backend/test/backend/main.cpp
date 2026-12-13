@@ -59,6 +59,7 @@
 #include "test_ftp_upload_checks.hpp"
 #include "test_protocol_transfers.hpp"
 #include "test_protocol_tree_operations.hpp"
+#include "test_content_upload.hpp"
 #include "test_protocol_sync_checks.hpp"
 #include "test_compared_state_check.hpp"
 #include "test_operation_queue.hpp"
