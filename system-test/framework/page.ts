@@ -35,6 +35,15 @@ const namedKeys: Record<string, {code: string; keyCode: number}> = {
     F1: {code: "F1", keyCode: 112},
 };
 
+/** The bits of the modifiers held, by their names: ["Control", "Shift"]. */
+function modifierBitsOf(held: string[]): number {
+    return held.reduce((bits, modifier) => {
+        if (modifierBits[modifier] === undefined)
+            throw new Error(`no such modifier: ${modifier}`);
+        return bits | modifierBits[modifier];
+    }, 0);
+}
+
 const toolkitSource = fs.readFileSync(path.join(import.meta.dirname, "page_toolkit.js"), "utf8");
 
 /** The page threw while it ran code of a test. */
@@ -169,10 +178,11 @@ export class Page {
         return this.element(byTestId(id, attributes));
     }
 
-    /** A click with the real mouse at a place of the viewport. */
-    async clickAt(x: number, y: number, button: MouseButton = "left"): Promise<void> {
+    /** A click with the real mouse at a place of the viewport, with modifiers held: ["Shift"]. */
+    async clickAt(x: number, y: number, button: MouseButton = "left", held: string[] = []): Promise<void> {
+        const modifiers = modifierBitsOf(held);
         const mouse = (type: string, buttons: number): Promise<unknown> =>
-            this.connection.send("Input.dispatchMouseEvent", {type, x, y, button, buttons, clickCount: 1});
+            this.connection.send("Input.dispatchMouseEvent", {type, x, y, button, buttons, clickCount: 1, modifiers});
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
         await mouse("mousePressed", mouseButtonBits[button]);
         await mouse("mouseReleased", 0);
@@ -195,6 +205,29 @@ export class Page {
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseReleased", x: toX, y: toY, button: "left", buttons: 0, clickCount: 1});
     }
 
+    /** Presses the left mouse button at a place of the viewport and holds it, until mouseUpAt. */
+    async mouseDownAt(x: number, y: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1});
+    }
+
+    /** Moves the real mouse with the left button held. */
+    async moveHeldMouseTo(x: number, y: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y, button: "left", buttons: 1});
+    }
+
+    /** Releases the left mouse button held since mouseDownAt. */
+    async mouseUpAt(x: number, y: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1});
+    }
+
+    /** The text in the clipboard. */
+    async clipboardText(): Promise<string> {
+        // The grant replaces all others, writing stays allowed.
+        await this.connection.send("Browser.grantPermissions", {permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"]});
+        return this.evaluate<string>("navigator.clipboard.readText()");
+    }
+
     /** Puts text where the focus is, the way an input method inserts it: no key events. */
     async insertText(text: string): Promise<void> {
         await this.connection.send("Input.insertText", {text});
@@ -208,11 +241,7 @@ export class Page {
     async press(chord: string): Promise<void> {
         const parts = chord.split("+");
         const key = parts.pop()!;
-        const modifiers = parts.reduce((bits, modifier) => {
-            if (modifierBits[modifier] === undefined)
-                throw new Error(`no such modifier: ${modifier}`);
-            return bits | modifierBits[modifier];
-        }, 0);
+        const modifiers = modifierBitsOf(parts);
         const named = namedKeys[key];
         if (named === undefined && !/^[A-Za-z]$/.test(key))
             throw new Error(`no such key: ${key}`);
