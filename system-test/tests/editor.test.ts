@@ -1074,6 +1074,94 @@ new Suite("Editor").define((suite) => {
         await document.waitForHexRows(hexRows(onDisk, 16));
     });
 
+    suite.test(OpenLocalShell, "Shift and the keys select in Hex, Ctrl+C copies hex from the hex column, text from the ASCII one", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.waitForHexRows(hexRows(binary, 16));
+        await document.barItem("hex-selection").waitForAttribute("hidden", true);
+
+        // Without a selection Ctrl+C copies the cursor's byte.
+        await document.clickHexByte(0);
+        await document.waitForHexFocused();
+        assert.equal(await document.copyFromHex(), "89");
+
+        await document.clickHexByte(1);
+        await document.press("Shift+ArrowRight");
+        await document.press("Shift+ArrowRight");
+        await document.waitForHexSelection({begin: 1, end: 4});
+        await document.waitForHexCursor(3);
+        await document.waitForBarText("hex-selection", "Sel 3");
+        assert.equal(await document.copyFromHex(), "50 4E 47");
+
+        // A lone 0x89 is no UTF-8 and copies as U+FFFD, C4 89 is one character.
+        await document.clickHexByte(32, "ascii");
+        await document.waitForHexPane("ascii");
+        await document.waitForHexSelection(null);
+        await document.press("Shift+ArrowRight");
+        await document.press("Shift+ArrowRight");
+        await document.waitForHexSelection({begin: 32, end: 35});
+        assert.equal(await document.copyFromHex(), "�<&");
+        await document.press("Shift+ArrowLeft");
+        await document.press("Shift+ArrowLeft");
+        await document.press("Shift+ArrowLeft");
+        await document.waitForHexSelection({begin: 31, end: 33});
+        assert.equal(await document.copyFromHex(), "ĉ");
+
+        // Ctrl+A selects all, a switch of the mode keeps the selection, a step without Shift ends it.
+        await document.press("Control+A");
+        await document.waitForHexSelection({begin: 0, end: binary.length});
+        await document.waitForBarText("hex-selection", `Sel ${binary.length}`);
+        await document.chooseMode("raw");
+        await document.waitForMode("raw");
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        await document.waitForHexSelection({begin: 0, end: binary.length});
+        await document.press("ArrowLeft");
+        await document.waitForHexSelection(null);
+        await document.barItem("hex-selection").waitForAttribute("hidden", true);
+    });
+
+    suite.test(OpenLocalShell, "a drag selects bytes in its column, Shift and a click extend the selection, a click ends it", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.waitForHexRows(hexRows(binary, 16));
+
+        await document.dragHexBytes(2, 20);
+        await document.waitForHexSelection({begin: 2, end: 21});
+        await document.waitForHexCursor(20);
+        await document.waitForHexPane("bytes");
+        await document.shiftClickHexByte(5);
+        await document.waitForHexSelection({begin: 2, end: 6});
+        await document.waitForHexCursor(5);
+        await document.clickHexByte(9);
+        await document.waitForHexCursor(9);
+        await document.waitForHexSelection(null);
+
+        // Backwards in the ASCII column.
+        await document.dragHexBytes(15, 12, "ascii");
+        await document.waitForHexSelection({begin: 12, end: 16});
+        await document.waitForHexCursor(12);
+        await document.waitForHexPane("ascii");
+        assert.equal(await document.copyFromHex(), "IHDR");
+    });
+
+    suite.test(OpenLocalShell, "a drag held below the Hex view scrolls it and selects on", async (fixture) => {
+        // 4,096 rows of 16 bytes.
+        const large = "\0".repeat(64 * 1024);
+        fixture.writeBytes("data.bin", large);
+        const document = await fixture.open("data.bin");
+        await document.waitForBytesPerRow(16);
+        await document.waitForFirstHexRows(hexRows(large.slice(0, 32), 16));
+        const rowsInSight = await document.hexRowElementCount();
+
+        await document.pressHexByte(0);
+        await document.moveHeldMouseBelowHex(40);
+        const selection = await document.waitForHexSelectionPast((rowsInSight + 20) * 16);
+        await document.releaseMouseBelowHex(40);
+        assert.equal(selection.begin, 0);
+        const cursor = Number(await document.hexView().attribute("data-test-cursor"));
+        const cursorRow = (cursor - (cursor % 16)).toString(16).toUpperCase().padStart(8, "0");
+        assert.equal(await document.hexRowInView(cursorRow), true);
+    });
+
     suite.test(OpenLocalShell, "a byte order mark stays through Raw text and back, the document clean", async (fixture) => {
         const document = await fixture.open("bom.txt");
         await document.waitForBarText("encoding", "UTF-8 with BOM");
