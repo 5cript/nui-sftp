@@ -68,6 +68,7 @@ namespace TextDocument
     {
         /** @brief The offset of the byte under the cursor. */
         std::size_t cursor{0};
+        /** @brief The selected bytes, nothing without a selection. */
         std::optional<HexRange> selection{};
         /** @brief The pane the cursor is in, the one Copy copies from. */
         HexPane pane{HexPane::Bytes};
@@ -125,8 +126,8 @@ namespace TextDocument
     std::string describeOffset(std::size_t offset);
 
     /**
-     * @brief A byte as the bar shows it: "0xE9 (233)", with its name where it has one: "0x0D (13) CR",
-     *        "0x61 (97) 'a'".
+     * @brief A byte as the bar shows it: "0xE9 (233)", with its name where it has one: "0x0D (13) CR", "0x09 (9)
+     *        TAB", "0x61 (97) 'a'".
      */
     std::string describeByte(unsigned char byte);
 

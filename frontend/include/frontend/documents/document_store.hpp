@@ -7,6 +7,7 @@
 #include <paths/local_path.hpp>
 #include <shared_data/documents/document_failures.hpp>
 #include <text_document/detect.hpp>
+#include <text_document/hex_view.hpp>
 #include <text_document/open_documents.hpp>
 #include <utility/lifetime_token.hpp>
 
@@ -145,6 +146,11 @@ namespace Documents
      * @brief The bytes Hex shows of @p document, its file's when it has no model or is read-only.
      */
     std::string_view hexBytesOf(Document const& document);
+
+    /**
+     * @brief The bytes Hex selects of @p document, nothing without a selection.
+     */
+    std::optional<TextDocument::HexRange> hexSelectionOf(Document const& document);
 
     /**
      * @brief The Monaco model of the document's text, in Text or in Raw text, nothing for a document without one.
