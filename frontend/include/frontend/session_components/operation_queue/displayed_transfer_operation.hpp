@@ -164,7 +164,8 @@ class DisplayedTransferOperation
             return Resumable::Download{
                 .source = remotePath_, .destination = localPath_, .allowOverwrite = allowOverwrite_
             };
-        if (type_ == SharedData::OperationType::Upload)
+        // An editor's save has no local file to send again.
+        if (type_ == SharedData::OperationType::Upload && !localPath_.empty())
             return Resumable::Upload{.source = localPath_, .destination = remotePath_, .allowOverwrite = allowOverwrite_};
         // An archive card does not know the entries it packs, so it cannot be redone.
         return std::nullopt;
@@ -174,7 +175,7 @@ class DisplayedTransferOperation
     /** @brief Shows "0%" until the first progress or the end, then bytes. */
     ScriptNuiComponents::ProgressBar progressBar_;
     Nui::Observed<std::make_signed_t<std::size_t>> bytesPerSecond_{0};
-    /** @brief Empty for an archive upload. */
+    /** @brief Empty for an archive upload and an editor's save. */
     Paths::LocalPath localPath_;
     bool allowOverwrite_{false};
     /** @brief Unset for an archive download. */
