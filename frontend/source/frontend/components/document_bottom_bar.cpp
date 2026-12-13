@@ -327,7 +327,7 @@ namespace Components
         /** @brief Gives the focus back to what shows the document. */
         std::function<void()> onFocus;
         /** @brief Shows the document in Hex, its find widget and Go to offset are the bar's in Hex. */
-        HexView* hexView;
+        HexView& hexView;
         /** @brief The Monaco editor that shows the document, undefined until attach. */
         Nui::val editor{Nui::val::undefined()};
         /** @brief Follows the cursor of the editor until detach. */
@@ -378,7 +378,7 @@ namespace Components
             Ids::DocumentId id,
             std::function<void(TextDocument::DocumentMode)> onSwitchMode,
             std::function<void()> onFocus,
-            HexView* hexView
+            HexView& hexView
         )
             : store{store}
             , id{std::move(id)}
@@ -518,22 +518,16 @@ namespace Components
             const auto disabledUnlessSwitchable = [this, &document](DocumentMode mode)
             {
                 return observe(document.mode, document.rawTextFacts, document.lineEnding, document.saveState)
-                    .generate(
-                        [this, &document, mode]()
-                        {
-                            return !modeEnabled(document, mode);
-                        }
-                    );
+                    .generate([this, &document, mode]() {
+                        return !modeEnabled(document, mode);
+                    });
             };
             const auto tooltip = [&document](DocumentMode mode)
             {
                 return observe(document.mode, document.rawTextFacts, document.lineEnding, document.saveState)
-                    .generate(
-                        [&document, mode]()
-                        {
-                            return modeTabTooltip(document, mode);
-                        }
-                    );
+                    .generate([&document, mode]() {
+                        return modeTabTooltip(document, mode);
+                    });
             };
             // clang-format off
             return Snc::tabStrip({
@@ -789,8 +783,7 @@ namespace Components
             };
             popover = std::make_unique<Snc::Popover>(
                 Snc::Popover::Options{.id = fmt::format("{}-{}", item.testId, id.value())},
-                [&]<std::size_t... Indexes>(std::index_sequence<Indexes...>)
-                {
+                [&]<std::size_t... Indexes>(std::index_sequence<Indexes...>) {
                     return menu(item.menuTitle, menuChoice<ValueT>(shown, choices[Indexes], chosen)...);
                 }(std::make_index_sequence<ChoiceCount>{})
             );
@@ -1304,8 +1297,8 @@ namespace Components
                         fmt::runtime(language->get("documentEditor", "hexSize")), Documents::hexBytesOf(document).size()
                     );
                 })),
-                findButton(hexView->findOpen(), [this]() {
-                    hexView->openFind();
+                findButton(hexView.findOpen(), [this]() {
+                    hexView.openFind();
                 }),
                 goToOffsetButton()
             );
@@ -1355,7 +1348,7 @@ namespace Components
                 "aria-label"_attr = language->get("documentEditor", "goToOffset"),
                 "aria-keyshortcuts"_attr = "Control+G",
                 onClick = [this]() {
-                    hexView->openGoTo();
+                    hexView.openGoTo();
                 },
             }(Ui5Icons::journey_arrive());
             // clang-format on
@@ -1404,7 +1397,7 @@ namespace Components
         Ids::DocumentId id,
         std::function<void(TextDocument::DocumentMode)> onSwitchMode,
         std::function<void()> onFocus,
-        HexView* hexView
+        HexView& hexView
     )
         : impl_{std::make_unique<
               Implementation>(store, std::move(id), std::move(onSwitchMode), std::move(onFocus), hexView)}

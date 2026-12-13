@@ -15,6 +15,7 @@
 #include <nui/frontend/elements.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -41,11 +42,21 @@ namespace Components
 
     struct HexFind::Implementation
     {
+        /**
+         * @brief How many matches there are in a version of the bytes.
+         */
+        struct Counted
+        {
+            /** @brief The Document::hexBytesChanges of the bytes counted. */
+            std::uint64_t bytesVersion{0};
+            /** @brief Nothing past TextDocument::matchCountLimit. */
+            std::optional<std::size_t> total{};
+        };
+
         Documents::DocumentStore* store;
         Ids::DocumentId id;
-        std::function<void(TextDocument::HexRange)> onMatch;
-        std::function<void()> onChange;
-        std::function<void()> onClose;
+        std::function<void(TextDocument::HexRange, TextDocument::HexPane)> onMatch;
+        HexWidgetEvents events;
         Nui::Observed<bool> open{false};
         /** @brief Whether the field holds text, else hex bytes. */
         Nui::Observed<bool> asText{false};
@@ -56,19 +67,20 @@ namespace Components
         Nui::Observed<Snc::ValueState> queryState{Snc::ValueState::Valid};
         Nui::Observed<std::string> invalidMessage{};
         std::weak_ptr<Nui::Dom::BasicElement> field{};
+        std::weak_ptr<Nui::Dom::BasicElement> root{};
+        /** @brief The matches of the pattern, counted once per version of the bytes, nothing before. */
+        std::optional<Counted> counted{};
 
         Implementation(
             Documents::DocumentStore* store,
             Ids::DocumentId id,
-            std::function<void(TextDocument::HexRange)> onMatch,
-            std::function<void()> onChange,
-            std::function<void()> onClose
+            std::function<void(TextDocument::HexRange, TextDocument::HexPane)> onMatch,
+            HexWidgetEvents events
         )
             : store{store}
             , id{std::move(id)}
             , onMatch{std::move(onMatch)}
-            , onChange{std::move(onChange)}
-            , onClose{std::move(onClose)}
+            , events{std::move(events)}
             , invalidMessage{language->get("documentEditor", "hexFindInvalid")}
         {}
 
@@ -88,15 +100,17 @@ namespace Components
 
         void select(std::optional<std::size_t> match)
         {
-            if (match)
-                onMatch({.begin = *match, .end = *match + pattern.value()->size()});
+            if (!match)
+                return;
+            const auto pane = asText.value() ? TextDocument::HexPane::Ascii : TextDocument::HexPane::Bytes;
+            onMatch({.begin = *match, .end = *match + pattern.value()->size()}, pane);
         }
 
         void show()
         {
             open = true;
             Nui::globalEventContext.executeActiveEventsImmediately();
-            onChange();
+            events.onChange();
             if (const auto element = field.lock())
             {
                 element->val().call<void>("focus");
@@ -110,7 +124,7 @@ namespace Components
                 return;
             open = false;
             Nui::globalEventContext.executeActiveEventsImmediately();
-            onChange();
+            events.onChange();
         }
 
         void next()
@@ -143,10 +157,11 @@ namespace Components
         void search()
         {
             pattern = patternOf(query.value(), asText.value());
+            counted.reset();
             const auto invalid = !asText.value() && !query.value().empty() && !pattern.value();
             queryState = invalid ? Snc::ValueState::Invalid : Snc::ValueState::Valid;
             Nui::globalEventContext.executeActiveEventsImmediately();
-            onChange();
+            events.onChange();
             auto const* const document = store->find(id);
             if (document == nullptr || !pattern.value())
                 return;
@@ -158,9 +173,9 @@ namespace Components
         void keyDown(Nui::WebApi::KeyboardEvent const& event)
         {
             const auto key = event.key();
-            if (event.isComposing())
+            if (event.isComposing() || events.onKey(event))
                 return;
-            if (key == "Enter" || key == "F3")
+            if (key == "Enter")
             {
                 event.preventDefault();
                 return event.shiftKey() ? previous() : next();
@@ -169,29 +184,60 @@ namespace Components
             {
                 event.preventDefault();
                 close();
-                onClose();
+                events.onClose();
             }
+        }
+
+        /**
+         * @brief How many matches the pattern has in the document's bytes, nothing past the limit and for no
+         *        pattern. Counted again only when the bytes or the pattern changed.
+         */
+        std::optional<std::size_t> totalOf(Documents::Document const& document)
+        {
+            auto const& bytes = pattern.value();
+            if (!bytes)
+                return std::nullopt;
+            const auto version = document.hexBytesChanges.value();
+            if (!counted || counted->bytesVersion != version)
+            {
+                const auto shown = Documents::hexBytesOf(document);
+                counted = Counted{
+                    .bytesVersion = version,
+                    .total = TextDocument::countMatchesBefore(shown, *bytes, shown.size()),
+                };
+            }
+            return counted->total;
+        }
+
+        /**
+         * @brief Whether there is no match to step to.
+         */
+        bool nothingFound(Documents::Document const& document)
+        {
+            return !pattern.value() || totalOf(document) == 0u;
         }
 
         /**
          * @brief Where the selected match is among all: "3 of 9", "? of 9" where the selection is none, empty while
          *        nothing is looked for.
          */
-        std::string countText(Documents::Document const& document) const
+        std::string countText(Documents::Document const& document)
         {
             if (!open.value() || query.value().empty())
                 return {};
             auto const& bytes = pattern.value();
             if (!bytes)
                 return language->get("documentEditor", "hexFindInvalid");
-            const auto position =
-                TextDocument::matchPositionOf(Documents::hexBytesOf(document), *bytes, selectedMatch(document));
-            if (position.total == 0u)
+            const auto total = totalOf(document);
+            if (total == 0u)
                 return language->get("documentEditor", "hexFindNone");
+            const auto match = selectedMatch(document);
+            const auto number =
+                match ? TextDocument::matchNumberOf(Documents::hexBytesOf(document), *bytes, *match) : std::nullopt;
             return fmt::format(
                 fmt::runtime(language->get("documentEditor", "hexFindCount")),
-                position.index ? std::to_string(*position.index) : std::string{"?"},
-                position.total ? std::to_string(*position.total) : fmt::format("{}+", TextDocument::matchCountLimit)
+                number ? std::to_string(*number) : std::string{"?"},
+                total ? std::to_string(*total) : fmt::format("{}+", TextDocument::matchCountLimit)
             );
         }
 
@@ -218,11 +264,12 @@ namespace Components
             // clang-format on
         }
 
-        Nui::ElementRenderer iconButton(
+        static Nui::ElementRenderer iconButton(
             std::string const& label,
             char const* testId,
             std::function<void()> onPress,
-            Nui::ElementRenderer icon
+            Nui::ElementRenderer icon,
+            Nui::Attribute disabled
         )
         {
             using namespace Nui::Elements;
@@ -236,6 +283,7 @@ namespace Components
                 type = "button",
                 title = label,
                 "aria-label"_attr = label,
+                std::move(disabled),
                 onClick = [onPress = std::move(onPress)]() {
                     onPress();
                 },
@@ -251,10 +299,23 @@ namespace Components
             using Nui::Elements::span;
 
             const auto label = language->get("documentEditor", "find");
+            const auto stepDisabled = [this, &document]()
+            {
+                return "disabled"_prop = observe(open, pattern, document.hexBytesChanges)
+                                             .generate(
+                                                 [this, &document]()
+                                                 {
+                                                     return nothingFound(document);
+                                                 }
+                                             );
+            };
             // clang-format off
             return div{
                 class_ = "hex-find",
                 TEST_ID("hex-find")
+                reference = [this](std::weak_ptr<Nui::Dom::BasicElement>&& element) {
+                    root = std::move(element);
+                },
                 "role"_attr = "dialog",
                 "aria-label"_attr = language->get("documentEditor", "hexFindLabel"),
                 "hidden"_prop = observe(open).generate([](bool shown) { return !shown; }),
@@ -278,6 +339,12 @@ namespace Components
                         },
                         onInput = [this](Nui::val event) {
                             query = event["target"]["value"].as<std::string>();
+                            // An input method searches once it is done.
+                            if (!event["isComposing"].as<bool>())
+                                search();
+                        },
+                        "compositionend"_event = [this](Nui::val event) {
+                            query = event["target"]["value"].as<std::string>();
                             search();
                         },
                         onKeyDown = [this](Nui::WebApi::KeyboardEvent event) {
@@ -299,14 +366,14 @@ namespace Components
                 )),
                 iconButton(language->get("documentEditor", "hexFindPrevious"), "hex-find-previous", [this]() {
                     previous();
-                }, Ui5Icons::navigation_up_arrow()),
+                }, Ui5Icons::navigation_up_arrow(), stepDisabled()),
                 iconButton(language->get("documentEditor", "hexFindNext"), "hex-find-next", [this]() {
                     next();
-                }, Ui5Icons::navigation_down_arrow()),
+                }, Ui5Icons::navigation_down_arrow(), stepDisabled()),
                 iconButton(language->get("documentEditor", "hexFindClose"), "hex-find-close", [this]() {
                     close();
-                    onClose();
-                }, Ui5Icons::decline())
+                    events.onClose();
+                }, Ui5Icons::decline(), "disabled"_prop = false)
             );
             // clang-format on
         }
@@ -315,12 +382,10 @@ namespace Components
     HexFind::HexFind(
         Documents::DocumentStore* store,
         Ids::DocumentId id,
-        std::function<void(TextDocument::HexRange)> onMatch,
-        std::function<void()> onChange,
-        std::function<void()> onClose
+        std::function<void(TextDocument::HexRange, TextDocument::HexPane)> onMatch,
+        HexWidgetEvents events
     )
-        : impl_{std::make_unique<
-              Implementation>(store, std::move(id), std::move(onMatch), std::move(onChange), std::move(onClose))}
+        : impl_{std::make_unique<Implementation>(store, std::move(id), std::move(onMatch), std::move(events))}
     {}
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(HexFind);
@@ -355,6 +420,14 @@ namespace Components
     Nui::Observed<bool> const& HexFind::isOpen() const
     {
         return impl_->open;
+    }
+
+    double HexFind::height() const
+    {
+        const auto element = impl_->root.lock();
+        if (!element)
+            return 0.0;
+        return element->val()["offsetHeight"].as<double>();
     }
 
     Nui::ElementRenderer HexFind::operator()(Documents::Document const& document)

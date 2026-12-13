@@ -142,6 +142,8 @@ namespace Components
         double rowHeight{0.0};
         /** @brief The space above the first row and below the last, in pixels. */
         double padding{0.0};
+        /** @brief The space above the first row for the widget floating over the rows while one is open, in pixels. */
+        double widgetSpace{0.0};
         /** @brief Shows the rows anew when the cursor moves, also when the store moved it. */
         Nui::ListenRemover<Nui::Observed<std::size_t>> cursorListener{};
         /** @brief Shows the rows anew when the bytes change. */
@@ -178,18 +180,11 @@ namespace Components
             , find{
                   store,
                   this->id,
-                  [this](TextDocument::HexRange match)
+                  [this](TextDocument::HexRange match, TextDocument::HexPane matchPane)
                   {
-                      showSelected(match);
+                      showSelected(match, matchPane);
                   },
-                  [this]()
-                  {
-                      render();
-                  },
-                  [this]()
-                  {
-                      focus();
-                  }
+                  widgetEvents()
               }
             , goTo{
                   store,
@@ -199,12 +194,35 @@ namespace Components
                       moveCursor(offset);
                       focus();
                   },
-                  [this]()
-                  {
-                      focus();
-                  }
+                  widgetEvents()
               }
         {}
+
+        /**
+         * @brief What the find widget and Go to offset tell the view: it makes room for them and marks anew, takes
+         *        the focus back, and takes the editor's keys in their fields.
+         */
+        HexWidgetEvents widgetEvents()
+        {
+            return {
+                .onChange =
+                    [this]()
+                {
+                    makeRoomForWidgets();
+                    render();
+                },
+                .onClose =
+                    [this]()
+                {
+                    focus();
+                },
+                .onKey =
+                    [this](Nui::WebApi::KeyboardEvent const& event)
+                {
+                    return editorKey(event);
+                },
+            };
+        }
 
         ~Implementation()
         {
@@ -311,7 +329,7 @@ namespace Components
                 return false;
             characterWidth = width / static_cast<double>(probeLength);
             rowHeight = height;
-            padding = rowsLayer["offsetTop"].as<double>();
+            padding = rowsLayer["offsetTop"].as<double>() - widgetSpace;
             return true;
         }
 
@@ -401,9 +419,9 @@ namespace Components
             const auto perRow = bytesPerRow.value();
             const auto rowCount = TextDocument::hexRowCount(bytes.size(), perRow);
             sizer["style"].set(
-                "height", fmt::format("{}px", static_cast<double>(rowCount) * rowHeight + 2.0 * padding)
+                "height", fmt::format("{}px", static_cast<double>(rowCount) * rowHeight + 2.0 * padding + widgetSpace)
             );
-            const auto scrolled = std::max(view["scrollTop"].as<double>() - padding, 0.0);
+            const auto scrolled = std::max(view["scrollTop"].as<double>() - padding - widgetSpace, 0.0);
             const auto first = static_cast<std::size_t>(scrolled / rowHeight);
             const auto inSight =
                 static_cast<std::size_t>(std::ceil(view["clientHeight"].as<double>() / rowHeight)) + 1u;
@@ -422,21 +440,70 @@ namespace Components
         }
 
         /**
+         * @brief Makes as much room above the first row as the open widget is high, so the first rows can come out
+         *        from under it. The rows in sight stay where they are, unless the view is at its top.
+         */
+        void makeRoomForWidgets()
+        {
+            if (!isSet(view))
+                return;
+            const auto space = std::max(find.height(), goTo.height());
+            if (space == widgetSpace)
+                return;
+            const auto scrollTop = view["scrollTop"].as<double>();
+            const auto moved = space - widgetSpace;
+            widgetSpace = space;
+            rowsLayer["style"].set("marginTop", fmt::format("{}px", space));
+            render();
+            if (scrollTop > 0.0)
+                view.set("scrollTop", std::max(scrollTop + moved, 0.0));
+        }
+
+        /**
+         * @brief The top of row @p row from the top of the view's content, in pixels.
+         */
+        double rowTop(std::size_t row) const
+        {
+            return padding + widgetSpace + static_cast<double>(row) * rowHeight;
+        }
+
+        /**
+         * @brief Whether row @p row is wholly in sight, not under an open widget.
+         */
+        bool rowInSight(std::size_t row) const
+        {
+            const auto scrollTop = view["scrollTop"].as<double>();
+            const auto top = rowTop(row);
+            return top >= scrollTop + widgetSpace && top + rowHeight <= scrollTop + view["clientHeight"].as<double>();
+        }
+
+        /**
+         * @brief Scrolls row @p row into sight where it is not: just so, or with @p center to the middle of what the
+         *        open widget leaves free.
+         */
+        void revealRow(std::size_t row, bool center)
+        {
+            if (!isSet(view) || rowHeight <= 0.0 || rowInSight(row))
+                return;
+            const auto top = rowTop(row);
+            const auto height = view["clientHeight"].as<double>();
+            if (center)
+                view.set("scrollTop", top - widgetSpace - (height - widgetSpace - rowHeight) / 2.0);
+            else if (top < view["scrollTop"].as<double>() + widgetSpace)
+                view.set("scrollTop", top - widgetSpace - padding);
+            else
+                view.set("scrollTop", top + rowHeight + padding - height);
+        }
+
+        /**
          * @brief Scrolls the cursor's row into sight where it is not.
          */
         void revealCursor()
         {
             auto const* const document = store->find(id);
-            if (document == nullptr || !isSet(view) || rowHeight <= 0.0)
+            if (document == nullptr)
                 return;
-            const auto row = document->hexCursor.value() / static_cast<std::size_t>(bytesPerRow.value());
-            const auto top = padding + static_cast<double>(row) * rowHeight;
-            const auto scrollTop = view["scrollTop"].as<double>();
-            const auto height = view["clientHeight"].as<double>();
-            if (top < scrollTop)
-                view.set("scrollTop", top - padding);
-            else if (top + rowHeight > scrollTop + height)
-                view.set("scrollTop", top + rowHeight + padding - height);
+            revealRow(document->hexCursor.value() / static_cast<std::size_t>(bytesPerRow.value()), false);
         }
 
         /**
@@ -474,13 +541,22 @@ namespace Components
         }
 
         /**
-         * @brief Selects the bytes of @p range and scrolls its end into sight.
+         * @brief Selects the bytes of @p range with the cursor in @p rangePane. A range out of sight comes to the
+         *        middle of the view, with its end too where it fits.
          */
-        void showSelected(TextDocument::HexRange range)
+        void showSelected(TextDocument::HexRange range, TextDocument::HexPane rangePane)
         {
+            pane = rangePane;
+            Nui::globalEventContext.executeActiveEventsImmediately();
             store->selectHexBytes(id, range.begin, range.end - 1u);
             render();
-            revealCursor();
+            const auto perRow = static_cast<std::size_t>(bytesPerRow.value());
+            const auto firstRow = range.begin / perRow;
+            const auto lastRow = (range.end - 1u) / perRow;
+            revealRow(firstRow, true);
+            const auto free = view["clientHeight"].as<double>() - widgetSpace;
+            if (static_cast<double>(lastRow - firstRow + 1u) * rowHeight <= free)
+                revealRow(lastRow, false);
             render();
         }
 
@@ -497,34 +573,53 @@ namespace Components
         }
 
         /**
-         * @brief Goes to the next match, with @p back to the previous one. Find may open, Go to offset closes.
+         * @brief Goes to the next match, with @p back to the previous one. Go to offset closes, giving the focus to
+         *        the view; find may open, taking it.
          */
         void findAgain(bool back)
         {
-            goTo.close();
+            if (goTo.isOpen().value())
+            {
+                goTo.close();
+                focus();
+            }
             if (back)
                 return find.previous();
             find.next();
         }
 
         /**
-         * @brief Handles the keys of find and Go to offset: Ctrl+F, F3, Shift+F3, Ctrl+G, and Escape while find is
-         *        open. False for other keys.
+         * @brief Handles the editor's keys, in the view and in the fields of its widgets: Ctrl+S, Ctrl+F, Ctrl+G, F3
+         *        and Shift+F3. False for other keys.
          */
-        bool findKey(Nui::WebApi::KeyboardEvent const& event)
+        bool editorKey(Nui::WebApi::KeyboardEvent const& event)
         {
             const auto key = event.key();
             const auto control = event.ctrlKey() || event.metaKey();
-            if (control && (key == "f" || key == "F"))
+            const auto plainControl = control && !event.shiftKey() && !event.altKey();
+            if (control && (key == "s" || key == "S"))
+                onSave();
+            else if (plainControl && (key == "f" || key == "F"))
                 openFind();
-            else if (control && (key == "g" || key == "G"))
+            else if (plainControl && (key == "g" || key == "G"))
                 openGoTo();
             else if (key == "F3")
                 findAgain(event.shiftKey());
-            else if (key == "Escape" && find.isOpen().value())
-                find.close();
             else
                 return false;
+            event.preventDefault();
+            return true;
+        }
+
+        /**
+         * @brief Closes the open widget on Escape in the view. False for other keys and while none is open.
+         */
+        bool closeKey(Nui::WebApi::KeyboardEvent const& event)
+        {
+            if (event.key() != "Escape" || (!find.isOpen().value() && !goTo.isOpen().value()))
+                return false;
+            find.close();
+            goTo.close();
             event.preventDefault();
             return true;
         }
@@ -553,13 +648,8 @@ namespace Components
             const auto key = event.key();
             const auto control = event.ctrlKey() || event.metaKey();
             auto const* const document = store->find(id);
-            if (document == nullptr || findKey(event))
+            if (document == nullptr || editorKey(event) || closeKey(event))
                 return;
-            if (control && (key == "s" || key == "S"))
-            {
-                event.preventDefault();
-                return onSave();
-            }
             if (control && (key == "c" || key == "C"))
             {
                 event.preventDefault();
@@ -735,6 +825,7 @@ namespace Components
     void HexView::show()
     {
         impl_->resized();
+        impl_->makeRoomForWidgets();
         impl_->revealCursor();
         impl_->render();
         impl_->focus();

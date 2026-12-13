@@ -11,6 +11,7 @@
 #include <nui/frontend/dom/basic_element.hpp>
 #include <nui/frontend/elements.hpp>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -27,36 +28,40 @@ namespace Components
         Documents::DocumentStore* store;
         Ids::DocumentId id;
         std::function<void(std::size_t)> onGo;
-        std::function<void()> onClose;
+        HexWidgetEvents events;
         Nui::Observed<bool> open{false};
         Nui::Observed<std::string> text{};
         /** @brief Why Enter did not go, empty while it has not failed. */
         Nui::Observed<std::string> refusal{};
         Nui::Observed<Snc::ValueState> textState{Snc::ValueState::Valid};
         std::weak_ptr<Nui::Dom::BasicElement> field{};
+        std::weak_ptr<Nui::Dom::BasicElement> root{};
 
         Implementation(
             Documents::DocumentStore* store,
             Ids::DocumentId id,
             std::function<void(std::size_t)> onGo,
-            std::function<void()> onClose
+            HexWidgetEvents events
         )
             : store{store}
             , id{std::move(id)}
             , onGo{std::move(onGo)}
-            , onClose{std::move(onClose)}
+            , events{std::move(events)}
         {}
 
         void refuse(std::string reason)
         {
             refusal = std::move(reason);
             textState = Snc::ValueState::Invalid;
+            Nui::globalEventContext.executeActiveEventsImmediately();
+            // The refusal makes the field higher.
+            events.onChange();
         }
 
         /**
          * @brief Why @p offset cannot be gone to in @p size bytes, nothing where it can.
          */
-        static std::optional<std::string> refusalFor(std::optional<std::size_t> offset, std::size_t size)
+        static std::optional<std::string> refusalFor(std::optional<std::uint64_t> offset, std::size_t size)
         {
             if (!offset)
                 return language->get("documentEditor", "goToOffsetInvalid");
@@ -79,7 +84,7 @@ namespace Components
             if (const auto reason = refusalFor(offset, Documents::hexBytesOf(*document).size()))
                 return refuse(*reason);
             close();
-            onGo(*offset);
+            onGo(static_cast<std::size_t>(*offset));
         }
 
         void show()
@@ -89,20 +94,36 @@ namespace Components
             textState = Snc::ValueState::Valid;
             open = true;
             Nui::globalEventContext.executeActiveEventsImmediately();
+            events.onChange();
             if (const auto element = field.lock())
                 element->val().call<void>("focus");
         }
 
         void close()
         {
+            if (!open.value())
+                return;
             open = false;
             Nui::globalEventContext.executeActiveEventsImmediately();
+            events.onChange();
+        }
+
+        /**
+         * @brief Closes the field when the focus went somewhere outside it.
+         */
+        void focusLeft(Nui::val const& event)
+        {
+            const auto element = root.lock();
+            const auto target = event["relatedTarget"];
+            if (element && !target.isNull() && !target.isUndefined() && element->val().call<bool>("contains", target))
+                return;
+            close();
         }
 
         void keyDown(Nui::WebApi::KeyboardEvent const& event)
         {
             const auto key = event.key();
-            if (event.isComposing())
+            if (event.isComposing() || events.onKey(event))
                 return;
             if (key == "Enter")
             {
@@ -113,7 +134,7 @@ namespace Components
             {
                 event.preventDefault();
                 close();
-                onClose();
+                events.onClose();
             }
         }
 
@@ -129,6 +150,12 @@ namespace Components
             return div{
                 class_ = "hex-go-to",
                 TEST_ID("hex-go-to")
+                reference = [this](std::weak_ptr<Nui::Dom::BasicElement>&& element) {
+                    root = std::move(element);
+                },
+                "focusout"_event = [this](Nui::val event) {
+                    focusLeft(event);
+                },
                 "role"_attr = "dialog",
                 "aria-label"_attr = label,
                 "hidden"_prop = observe(open).generate([](bool shown) { return !shown; }),
@@ -172,9 +199,9 @@ namespace Components
         Documents::DocumentStore* store,
         Ids::DocumentId id,
         std::function<void(std::size_t)> onGo,
-        std::function<void()> onClose
+        HexWidgetEvents events
     )
-        : impl_{std::make_unique<Implementation>(store, std::move(id), std::move(onGo), std::move(onClose))}
+        : impl_{std::make_unique<Implementation>(store, std::move(id), std::move(onGo), std::move(events))}
     {}
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(HexGoTo);
@@ -187,6 +214,19 @@ namespace Components
     void HexGoTo::close()
     {
         impl_->close();
+    }
+
+    Nui::Observed<bool> const& HexGoTo::isOpen() const
+    {
+        return impl_->open;
+    }
+
+    double HexGoTo::height() const
+    {
+        const auto element = impl_->root.lock();
+        if (!element)
+            return 0.0;
+        return element->val()["offsetHeight"].as<double>();
     }
 
     Nui::ElementRenderer HexGoTo::operator()()
