@@ -497,6 +497,17 @@ namespace Components
         }
 
         /**
+         * @brief Goes to the next match, with @p back to the previous one. Find may open, Go to offset closes.
+         */
+        void findAgain(bool back)
+        {
+            goTo.close();
+            if (back)
+                return find.previous();
+            find.next();
+        }
+
+        /**
          * @brief Handles the keys of find and Go to offset: Ctrl+F, F3, Shift+F3, Ctrl+G, and Escape while find is
          *        open. False for other keys.
          */
@@ -508,10 +519,8 @@ namespace Components
                 openFind();
             else if (control && (key == "g" || key == "G"))
                 openGoTo();
-            else if (key == "F3" && event.shiftKey())
-                find.previous();
             else if (key == "F3")
-                find.next();
+                findAgain(event.shiftKey());
             else if (key == "Escape" && find.isOpen().value())
                 find.close();
             else
