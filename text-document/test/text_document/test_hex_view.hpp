@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -240,6 +241,7 @@ namespace TextDocument::Test
         EXPECT_FALSE(parseOffset("-1"));
         EXPECT_FALSE(parseOffset("+1"));
         EXPECT_FALSE(parseOffset("1 2"));
+        EXPECT_EQ(parseOffset("0x100000000"), std::uint64_t{0x100000000u});
         EXPECT_FALSE(parseOffset("0x1FFFFFFFFFFFFFFFF"));
     }
 }

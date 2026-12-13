@@ -121,14 +121,13 @@ namespace TextDocument
         return count;
     }
 
-    MatchPosition matchPositionOf(std::string_view bytes, std::string_view pattern, std::optional<std::size_t> match)
+    std::optional<std::size_t> matchNumberOf(std::string_view bytes, std::string_view pattern, std::size_t match)
     {
-        MatchPosition position{.total = countMatchesBefore(bytes, pattern, bytes.size())};
-        if (!match || pattern.empty() || *match > bytes.size() || bytes.substr(*match, pattern.size()) != pattern)
-            return position;
-        const auto before = countMatchesBefore(bytes, pattern, *match);
-        if (before && *before < matchCountLimit)
-            position.index = *before + 1u;
-        return position;
+        if (pattern.empty() || match > bytes.size() || bytes.substr(match, pattern.size()) != pattern)
+            return std::nullopt;
+        const auto before = countMatchesBefore(bytes, pattern, match);
+        if (!before || *before == matchCountLimit)
+            return std::nullopt;
+        return *before + 1u;
     }
 }

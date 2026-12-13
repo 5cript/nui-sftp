@@ -281,7 +281,7 @@ namespace TextDocument
         return from;
     }
 
-    std::optional<std::size_t> parseOffset(std::string_view text)
+    std::optional<std::uint64_t> parseOffset(std::string_view text)
     {
         constexpr std::string_view spaces = " \t";
         const auto first = text.find_first_not_of(spaces);
@@ -294,7 +294,7 @@ namespace TextDocument
             digits.remove_prefix(2u);
             base = 16;
         }
-        std::size_t offset = 0u;
+        std::uint64_t offset = 0u;
         const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), offset, base);
         if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size())
             return std::nullopt;

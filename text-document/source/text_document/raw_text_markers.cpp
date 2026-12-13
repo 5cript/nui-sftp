@@ -26,12 +26,8 @@ namespace TextDocument
         }
     }
 
-    ColumnRange visibleColumnsOf(
-        double scrollLeft,
-        double width,
-        double characterWidth,
-        std::optional<std::size_t> renderedColumns
-    )
+    ColumnRange
+    visibleColumnsOf(double scrollLeft, double width, double characterWidth, std::optional<std::size_t> renderedColumns)
     {
         assert(characterWidth > 0.0);
         // Column c ends by c times the widest column and starts after c - 1 times the narrowest.
@@ -128,8 +124,12 @@ namespace TextDocument
     std::vector<ShownCount> shownCounts(EndingCounts const& counts, LineEnding defaultEnding)
     {
         std::vector<ShownCount> shown;
-        for (const auto [ending, count] :
-             {std::pair{LineEnding::Lf, counts.lf}, std::pair{LineEnding::CrLf, counts.crLf}, std::pair{LineEnding::Cr, counts.cr}})
+        for (
+            const auto [ending, count] :
+            {std::pair{LineEnding::Lf, counts.lf},
+                std::pair{LineEnding::CrLf, counts.crLf},
+                std::pair{LineEnding::Cr, counts.cr}}
+        )
         {
             if (count > 0u)
                 shown.push_back(ShownCount{.ending = ending, .count = count});

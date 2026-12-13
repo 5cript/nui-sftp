@@ -3,6 +3,7 @@
 #include <text_document/hex_rows.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -124,9 +125,10 @@ namespace TextDocument
 
     /**
      * @brief The offset typed into Go to offset: hex digits after 0x, else decimal digits, spaces around allowed.
-     *        Nothing for anything else.
+     *        Nothing for anything else. 64 bits wide also where std::size_t is not, so an offset too large for it is
+     *        still one, past the end.
      */
-    std::optional<std::size_t> parseOffset(std::string_view text);
+    std::optional<std::uint64_t> parseOffset(std::string_view text);
 
     /**
      * @brief An offset as the bar shows it: "0x00000035 (53)".
