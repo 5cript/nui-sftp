@@ -291,7 +291,7 @@
     min-height: 0;
 }
 
-.hex-view-announcement {
+.hex-view-hidden {
     position: absolute;
     width: 1px;
     height: 1px;
