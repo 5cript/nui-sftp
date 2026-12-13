@@ -220,14 +220,15 @@ namespace Components
                 },
                 std::placeholders::_1
             );
-            // Called once at the start too.
+            // Called once at the start too, with the entries and the observer.
             resizeObserver = Nui::val::global("ResizeObserver")
                                  .new_(Nui::bind(
-                                     [this](Nui::val const&)
+                                     [this](Nui::val const&, Nui::val const&)
                                      {
                                          resized();
                                      },
-                                     std::placeholders::_1
+                                     std::placeholders::_1,
+                                     std::placeholders::_2
                                  ));
             resizeObserver.call<void>("observe", view);
         }
