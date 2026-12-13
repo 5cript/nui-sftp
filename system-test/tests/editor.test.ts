@@ -35,6 +35,11 @@ const saveAnswer = "yes";
 const discardAnswer = "no";
 
 /** The rows the Hex view shows of the bytes, one character per byte, at perRow bytes per row. */
+/** The bytes, one per character, as Copy gives them from the hex pane: "23 21 2F". */
+function hexOf(bytes: string): string {
+    return [...bytes].map((char) => char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")).join(" ");
+}
+
 function hexRows(bytes: string, perRow: number): HexRow[] {
     const rows: HexRow[] = [];
     for (let start = 0; start < bytes.length; start += perRow) {
@@ -1016,6 +1021,19 @@ new Suite("Editor").define((suite) => {
         await document.press("Control+End");
         await document.waitForHexCursor(0);
         assert.deepEqual(await document.hexRows(), []);
+
+        // Nothing to select and nothing to copy: the one copy below is the first the clipboard takes.
+        await document.press("Control+A");
+        await document.press("Shift+ArrowRight");
+        await document.press("Control+C");
+        await document.waitForHexSelection(null);
+        await document.chooseMode("text");
+        await document.waitForMode("text");
+        await document.typeAtEnd("x");
+        await document.chooseMode("hex");
+        await document.waitForMode("hex");
+        assert.equal(await document.copyFromHex(), "78");
+        assert.equal(await document.hexView().attribute("data-test-copies"), "1");
     });
 
     suite.test(OpenLocalShell, "a read-only document's Hex shows the file's bytes, also after Text changed the endings", async (fixture) => {
@@ -1029,6 +1047,9 @@ new Suite("Editor").define((suite) => {
         await document.waitForMode("hex");
         await document.waitForHexRows(hexRows(mixedEndings, 16));
         assert.equal(await document.isDirty(), false);
+        await document.press("Control+A");
+        await document.waitForHexSelection({begin: 0, end: mixedEndings.length});
+        assert.equal(await document.copyFromHex(), hexOf(mixedEndings));
     });
 
     suite.test(OpenLocalShell, "the arrow keys walk the mode strip to Hex and back, the focus stays on the strip", async (fixture) => {
@@ -1067,11 +1088,51 @@ new Suite("Editor").define((suite) => {
         await document.chooseMode("hex");
         await document.waitForMode("hex");
         await document.waitForHexRows(hexRows(`${script}# typed`, 16));
+        await document.press("Control+A");
+        await document.waitForHexSelection({begin: 0, end: script.length + 7});
+        await document.waitForBarText("hex-size", `${script.length + 7} bytes`);
 
         await fixture.saveIntoConflict(document);
         await document.reload();
         await document.waitForDirty(false);
         await document.waitForHexRows(hexRows(onDisk, 16));
+        // Other bytes: the selection is gone.
+        await document.waitForHexSelection(null);
+        await document.waitForBarText("hex-size", `${onDisk.length} bytes`);
+    });
+
+    suite.test(OpenLocalShell, "fewer bytes keep the selection on them, a selection wholly past the end ends", async (fixture) => {
+        // Bytes 0 to 20, "echo hello" at 10.
+        const inside = await fixture.open("deploy.sh");
+        await inside.chooseMode("hex");
+        await inside.waitForMode("hex");
+        await inside.clickHexByte(19);
+        await inside.press("Shift+ArrowUp");
+        await inside.waitForHexSelection({begin: 3, end: 20});
+        await inside.chooseMode("text");
+        await inside.waitForMode("text");
+        await inside.replaceAll("echo hello", "x");
+        await inside.chooseMode("hex");
+        await inside.waitForMode("hex");
+        await inside.waitForHexRows(hexRows("#!/bin/sh\nx\n", 16));
+        await inside.waitForHexSelection({begin: 3, end: 12});
+
+        const past = await fixture.open("notes.txt");
+        await past.chooseMode("hex");
+        await past.waitForMode("hex");
+        await past.clickHexByte(15);
+        await past.press("Shift+End");
+        await past.waitForHexSelection({begin: 15, end: 16});
+        await past.press("Shift+ArrowDown");
+        await past.waitForHexSelection({begin: 15, end: 21});
+        await past.chooseMode("text");
+        await past.waitForMode("text");
+        await past.replaceAll("echo hello", "x");
+        await past.chooseMode("hex");
+        await past.waitForMode("hex");
+        await past.waitForHexCursor(11);
+        await past.waitForHexSelection(null);
+        await past.barItem("hex-selection").waitForAttribute("hidden", true);
     });
 
     suite.test(OpenLocalShell, "Shift and the keys select in Hex, Ctrl+C copies hex from the hex column, text from the ASCII one", async (fixture) => {
@@ -1128,6 +1189,8 @@ new Suite("Editor").define((suite) => {
         await document.waitForHexSelection({begin: 2, end: 21});
         await document.waitForHexCursor(20);
         await document.waitForHexPane("bytes");
+        await document.waitForHexSelectedCount("bytes", 19);
+        await document.waitForHexSelectedCount("ascii", 19);
         await document.shiftClickHexByte(5);
         await document.waitForHexSelection({begin: 2, end: 6});
         await document.waitForHexCursor(5);
@@ -1141,6 +1204,78 @@ new Suite("Editor").define((suite) => {
         await document.waitForHexCursor(12);
         await document.waitForHexPane("ascii");
         assert.equal(await document.copyFromHex(), "IHDR");
+
+        // Shift and a click start a selection at the cursor, in the other pane they keep it and move the cursor there.
+        await document.clickHexByte(12);
+        await document.waitForHexSelection(null);
+        await document.waitForHexSelectedCount("bytes", 0);
+        await document.shiftClickHexByte(13);
+        await document.waitForHexSelection({begin: 12, end: 14});
+        await document.waitForHexPane("bytes");
+        await document.shiftClickHexByte(15, "ascii");
+        await document.waitForHexSelection({begin: 12, end: 16});
+        await document.waitForHexPane("ascii");
+        assert.equal(await document.copyFromHex(), "IHDR");
+
+        // Only the anchor changes: the cursor stays on byte 0, the rows lose their tint.
+        await document.clickHexByte(1);
+        await document.press("Shift+ArrowLeft");
+        await document.waitForHexSelection({begin: 0, end: 2});
+        await document.waitForHexSelectedCount("bytes", 2);
+        await document.press("ArrowLeft");
+        await document.waitForHexSelection(null);
+        await document.waitForHexSelectedCount("bytes", 0);
+        await document.waitForHexSelectedCount("ascii", 0);
+    });
+
+    suite.test(OpenLocalShell, "a press that stays on its byte is a click, a drag ends when its button is up", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.waitForHexRows(hexRows(binary, 16));
+
+        await document.pressHexByte(3);
+        await document.moveHeldMouseToHexByte(3, "bytes", 1.3);
+        await document.releaseMouseOnHexByte(3, "bytes", 1.3);
+        await document.waitForHexCursor(3);
+        await document.waitForHexSelection(null);
+
+        // The left button goes up while the right one is held: a move comes, no pointerup.
+        const page = fixture.application.page;
+        await document.pressHexByte(2);
+        await document.moveHeldMouseToHexByte(5);
+        await document.waitForHexSelection({begin: 2, end: 6});
+        const five = await document.hexByteCenter(5);
+        const nine = await document.hexByteCenter(9);
+        await page.mouseEventAt("mousePressed", five.x, five.y, "right", ["left", "right"]);
+        await page.mouseEventAt("mouseReleased", five.x, five.y, "left", ["right"]);
+        await page.mouseEventAt("mouseMoved", nine.x, nine.y, "none", ["right"]);
+        await page.nextFrames();
+        assert.equal(await document.hexSelectionText(), "2-6");
+        await page.mouseEventAt("mouseReleased", nine.x, nine.y, "right", []);
+    });
+
+    suite.test(OpenLocalShell, "a drag goes to the nearest byte: across the gap of a group, past a short row, in 8 bytes per row", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.waitForHexRows(hexRows(binary, 16));
+
+        // Byte 7 ends 2 characters in, byte 8 starts 4 characters in: the gap's middle is at 3.
+        await document.dragHexBytes(0, 7, "bytes", 2.4);
+        await document.waitForHexSelection({begin: 0, end: 8});
+        await document.dragHexBytes(0, 7, "bytes", 3.2);
+        await document.waitForHexSelection({begin: 0, end: 9});
+        // The last row holds bytes 32 to 40, right of them the hex and the ASCII pane go to byte 40.
+        await document.dragHexBytes(35, 40, "bytes", 12);
+        await document.waitForHexSelection({begin: 35, end: 41});
+        await document.dragHexBytes(33, 40, "ascii", 4);
+        await document.waitForHexSelection({begin: 33, end: 41});
+
+        await document.makeNarrow();
+        await document.waitForBytesPerRow(8);
+        await document.barItem("hex-selection").waitForStyle("display", "none");
+        await document.barItem("hex-byte").waitForStyle("display", "none");
+        await document.barItem("hex-size").waitForStyle("display", "none");
+        await document.waitForBarText("hex-offset", "0x00000028 (40)");
+        await document.dragHexBytes(2, 12);
+        await document.waitForHexSelection({begin: 2, end: 13});
     });
 
     suite.test(OpenLocalShell, "a drag held below the Hex view scrolls it and selects on", async (fixture) => {
@@ -1153,13 +1288,47 @@ new Suite("Editor").define((suite) => {
         const rowsInSight = await document.hexRowElementCount();
 
         await document.pressHexByte(0);
-        await document.moveHeldMouseBelowHex(40);
+        await document.moveHeldMouseByHex("below", 40);
         const selection = await document.waitForHexSelectionPast((rowsInSight + 20) * 16);
-        await document.releaseMouseBelowHex(40);
+        await document.releaseMouseByHex("below", 40);
         assert.equal(selection.begin, 0);
         const cursor = Number(await document.hexView().attribute("data-test-cursor"));
         const cursorRow = (cursor - (cursor % 16)).toString(16).toUpperCase().padStart(8, "0");
         assert.equal(await document.hexRowInView(cursorRow), true);
+    });
+
+    suite.test(OpenLocalShell, "a drag held above the Hex view scrolls it up, back in the view it stops, released it selects no more", async (fixture) => {
+        const large = "\0".repeat(64 * 1024);
+        fixture.writeBytes("data.bin", large);
+        const document = await fixture.open("data.bin");
+        await document.waitForBytesPerRow(16);
+        await document.waitForFirstHexRows(hexRows(large.slice(0, 32), 16));
+        const rowsInSight = await document.hexRowElementCount();
+        await document.clickHexByte(0);
+        await document.press("Control+End");
+        await document.waitForHexCursor(large.length - 1);
+
+        await document.pressHexByte(large.length - 1);
+        await document.moveHeldMouseByHex("above", 40);
+        const selection = await document.waitForHexSelectionBefore(large.length - (rowsInSight + 20) * 16);
+        assert.equal(selection.end, large.length);
+
+        // In the view the scrolling stops.
+        await document.moveHeldMouseByHex("above", 0);
+        await fixture.application.page.nextFrames();
+        const scrolled = await document.hexScrollTop();
+        await fixture.application.page.nextFrames();
+        assert.equal(await document.hexScrollTop(), scrolled);
+        const cursor = Number(await document.hexView().attribute("data-test-cursor"));
+        const cursorRow = (cursor - (cursor % 16)).toString(16).toUpperCase().padStart(8, "0");
+        assert.equal(await document.hexRowInView(cursorRow), true);
+
+        // Released, moves select no more.
+        await document.releaseMouseByHex("above", 0);
+        const released = await document.hexSelectionText();
+        await document.moveMouseToHexByte(cursor - (cursor % 16) + 16 * 3);
+        await fixture.application.page.nextFrames();
+        assert.equal(await document.hexSelectionText(), released);
     });
 
     suite.test(OpenLocalShell, "a byte order mark stays through Raw text and back, the document clean", async (fixture) => {

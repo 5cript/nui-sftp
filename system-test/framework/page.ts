@@ -221,6 +221,20 @@ export class Page {
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1});
     }
 
+    /**
+     * Sends one mouse event at a place of the viewport with these buttons held after it: a press or release of
+     * button, or a move. For chords: press the right button while the left one is held.
+     */
+    async mouseEventAt(type: "mousePressed" | "mouseReleased" | "mouseMoved", x: number, y: number, button: MouseButton | "none", held: MouseButton[]): Promise<void> {
+        const buttons = held.reduce((bits, name) => bits | mouseButtonBits[name], 0);
+        await this.connection.send("Input.dispatchMouseEvent", {type, x, y, button, buttons, clickCount: type === "mouseMoved" ? 0 : 1});
+    }
+
+    /** Resolves after two frames of the page: what a frame started has been drawn. */
+    async nextFrames(): Promise<void> {
+        await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    }
+
     /** The text in the clipboard. */
     async clipboardText(): Promise<string> {
         // The grant replaces all others, writing stays allowed.

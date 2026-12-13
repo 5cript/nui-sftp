@@ -325,8 +325,12 @@ export class DocumentEditor {
         return this.hexView().byTestId("hex-row").count();
     }
 
-    /** The center of the byte at the offset in the Hex view, in its hex digits or in the ASCII column, once shown. */
-    private hexBytePoint(offset: number, pane: HexPane, options: WaitOptions): Promise<{x: number; y: number}> {
+    /**
+     * A place on the byte at the offset in the Hex view, in its hex digits or in the ASCII column, once shown: its
+     * center, or this many characters right of its left edge.
+     */
+    private hexBytePoint(offset: number, pane: HexPane, options: WaitOptions, characters?: number): Promise<{x: number; y: number}> {
+        const across = characters === undefined ? "box.width / 2" : `${characters} * box.width / ${pane === "bytes" ? 2 : 1}`;
         const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
         return this.owner.page.waitFor<{x: number; y: number}>(
             `(() => { const view = document.querySelector(${JSON.stringify(view)});
@@ -338,7 +342,7 @@ export class DocumentEditor {
                 const cell = row?.querySelector('[data-test-id="hex-row-${pane}"]').children[${offset} - start];
                 if (!cell) return null;
                 const box = cell.getBoundingClientRect();
-                return {x: box.left + box.width / 2, y: box.top + box.height / 2}; })()`,
+                return {x: box.left + ${across}, y: box.top + box.height / 2}; })()`,
             `the byte at ${offset} in the hex view`,
             options,
         );
@@ -356,11 +360,37 @@ export class DocumentEditor {
         await this.owner.page.clickAt(point.x, point.y, "left", ["Shift"]);
     }
 
-    /** Drags with the mouse from one byte of the Hex view to another, both in sight, in the same pane. */
-    async dragHexBytes(from: number, to: number, pane: HexPane = "bytes", options: WaitOptions = {}): Promise<void> {
+    /**
+     * Drags with the mouse from one byte of the Hex view to another, both in sight, in the same pane: to its center,
+     * or to this many characters right of its left edge.
+     */
+    async dragHexBytes(from: number, to: number, pane: HexPane = "bytes", toCharacters?: number, options: WaitOptions = {}): Promise<void> {
         const start = await this.hexBytePoint(from, pane, options);
-        const end = await this.hexBytePoint(to, pane, options);
+        const end = await this.hexBytePoint(to, pane, options, toCharacters);
         await this.owner.page.drag(start.x, start.y, end.x, end.y);
+    }
+
+    /** Moves the held mouse onto a byte of the Hex view, this many characters right of its left edge or its center. */
+    async moveHeldMouseToHexByte(offset: number, pane: HexPane = "bytes", characters?: number, options: WaitOptions = {}): Promise<void> {
+        const point = await this.hexBytePoint(offset, pane, options, characters);
+        await this.owner.page.moveHeldMouseTo(point.x, point.y);
+    }
+
+    /** Moves the mouse onto a byte of the Hex view with no button held. */
+    async moveMouseToHexByte(offset: number, pane: HexPane = "bytes", options: WaitOptions = {}): Promise<void> {
+        const point = await this.hexBytePoint(offset, pane, options);
+        await this.owner.page.moveMouseTo(point.x, point.y);
+    }
+
+    /** The center of a byte of the Hex view in the viewport, once shown. */
+    hexByteCenter(offset: number, pane: HexPane = "bytes", options: WaitOptions = {}): Promise<{x: number; y: number}> {
+        return this.hexBytePoint(offset, pane, options);
+    }
+
+    /** Releases the held mouse on a byte of the Hex view, this many characters right of its left edge or its center. */
+    async releaseMouseOnHexByte(offset: number, pane: HexPane = "bytes", characters?: number, options: WaitOptions = {}): Promise<void> {
+        const point = await this.hexBytePoint(offset, pane, options, characters);
+        await this.owner.page.mouseUpAt(point.x, point.y);
     }
 
     /** Presses the mouse on a byte of the Hex view and holds it there, until the page's mouseUpAt. */
@@ -369,31 +399,65 @@ export class DocumentEditor {
         await this.owner.page.mouseDownAt(point.x, point.y);
     }
 
-    /** A place a distance below the Hex view, in its middle. */
-    private pointBelowHex(distance: number): Promise<{x: number; y: number}> {
+    /** A place a distance above or below the Hex view, in its middle; a distance of 0 is its center. */
+    private pointByHex(side: "above" | "below", distance: number): Promise<{x: number; y: number}> {
         const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        const y = side === "above" ? `box.top - ${distance}` : `box.bottom + ${distance}`;
         return this.owner.page.evaluate<{x: number; y: number}>(
             `(() => { const box = document.querySelector(${JSON.stringify(view)}).getBoundingClientRect();
-                return {x: box.left + box.width / 2, y: box.bottom + ${distance}}; })()`,
+                return {x: box.left + box.width / 2, y: ${distance} === 0 ? box.top + box.height / 2 : ${y}}; })()`,
         );
     }
 
-    /** Moves the held mouse a distance below the Hex view. */
-    async moveHeldMouseBelowHex(distance: number): Promise<void> {
-        const point = await this.pointBelowHex(distance);
+    /** Moves the held mouse a distance above or below the Hex view; 0 moves it to the view's center. */
+    async moveHeldMouseByHex(side: "above" | "below", distance: number): Promise<void> {
+        const point = await this.pointByHex(side, distance);
         await this.owner.page.moveHeldMouseTo(point.x, point.y);
     }
 
-    /** Releases the held mouse a distance below the Hex view. */
-    async releaseMouseBelowHex(distance: number): Promise<void> {
-        const point = await this.pointBelowHex(distance);
+    /** Releases the held mouse a distance above or below the Hex view; 0 releases it at the view's center. */
+    async releaseMouseByHex(side: "above" | "below", distance: number): Promise<void> {
+        const point = await this.pointByHex(side, distance);
         await this.owner.page.mouseUpAt(point.x, point.y);
+    }
+
+    /** How far the Hex view is scrolled, in pixels. */
+    hexScrollTop(): Promise<number> {
+        const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        return this.owner.page.evaluate<number>(`document.querySelector(${JSON.stringify(view)}).scrollTop`);
+    }
+
+    /** The Hex view's selection as its test attribute gives it: "begin-end", or "none". */
+    hexSelectionText(): Promise<string | null> {
+        return this.hexView().attribute("data-test-selection");
+    }
+
+    /** Waits until this many bytes of the pane are tinted as selected in the rows the Hex view shows. */
+    async waitForHexSelectedCount(pane: HexPane, count: number, options: WaitOptions = {}): Promise<void> {
+        const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        await this.owner.page.waitFor<boolean>(
+            `[...document.querySelectorAll(${JSON.stringify(view)} + ' [data-test-id="hex-row"]:not([hidden]) [data-test-id="hex-row-${pane}"] .hex-selected')].length === ${count} ? true : null`,
+            `${count} selected bytes in the ${pane} pane`,
+            options,
+        );
     }
 
     /** Waits until the Hex view selects the bytes from begin up to end, without end; null for no selection. */
     waitForHexSelection(range: {begin: number; end: number} | null, options: WaitOptions = {}): Promise<void> {
         const value = range === null ? "none" : `${range.begin}-${range.end}`;
         return this.hexView().waitForAttribute("data-test-selection", value, options);
+    }
+
+    /** Waits until the Hex view's selection begins before the offset and resolves it. */
+    async waitForHexSelectionBefore(offset: number, options: WaitOptions = {}): Promise<{begin: number; end: number}> {
+        const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        return this.owner.page.waitFor<{begin: number; end: number}>(
+            `(() => { const [begin, end] = (document.querySelector(${JSON.stringify(view)})?.getAttribute("data-test-selection") ?? "")
+                    .split("-").map(Number);
+                return begin < ${offset} ? {begin, end} : null; })()`,
+            `a hex selection before ${offset}`,
+            options,
+        );
     }
 
     /** Waits until the Hex view's selection reaches past the offset and resolves it. */
