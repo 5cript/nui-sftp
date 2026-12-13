@@ -472,6 +472,30 @@ export class DocumentEditor {
         return this.element.element(byTestId("hex-find-count"), text).waitForCount(1, options);
     }
 
+    /** Waits until the find widget's previous and next buttons are enabled, or disabled. */
+    async waitForHexFindStepEnabled(enabled: boolean, options: WaitOptions = {}): Promise<void> {
+        for (const button of ["previous", "next"]) {
+            await this.element.byTestId(`hex-find-${button}`).waitForAttribute("disabled", !enabled, options);
+        }
+    }
+
+    /** Whether the byte's middle in the pane can be seen right now, not covered by a widget over the Hex view. */
+    async hexByteUncovered(offset: number, pane: HexPane = "bytes"): Promise<boolean> {
+        const {x, y} = await this.hexByteCenter(offset, pane);
+        return this.owner.page.evaluate<boolean>(
+            `document.elementFromPoint(${x}, ${y})?.closest('[data-test-id="hex-row-${pane}"]') != null`,
+        );
+    }
+
+    /** Whether the find widget lies wholly within the Hex view's width right now. */
+    hexFindWithinView(): Promise<boolean> {
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        return this.owner.page.evaluate<boolean>(`(() => {
+            const find = document.querySelector(${JSON.stringify(`${editor} ${byTestId(hexFindId)}`)}).getBoundingClientRect();
+            const view = document.querySelector(${JSON.stringify(`${editor} ${byTestId(hexViewId)}`)}).getBoundingClientRect();
+            return find.left >= view.left && find.right <= view.right; })()`);
+    }
+
     /** Clicks a button of the find widget. */
     clickHexFind(button: "previous" | "next" | "close", options: WaitOptions = {}): Promise<void> {
         return this.element.byTestId(`hex-find-${button}`).click(options);
@@ -918,7 +942,8 @@ export type BarItem =
     | "hex-offset"
     | "hex-byte"
     | "hex-selection"
-    | "hex-size";
+    | "hex-size"
+    | "go-to-offset";
 
 /** A mode of the mode strip. */
 export type Mode = "text" | "raw" | "hex";
