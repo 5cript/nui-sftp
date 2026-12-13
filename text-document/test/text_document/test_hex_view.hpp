@@ -118,6 +118,7 @@ namespace TextDocument::Test
         EXPECT_EQ(describeByte('\r'), "0x0D (13) CR");
         EXPECT_EQ(describeByte('\n'), "0x0A (10) LF");
         EXPECT_EQ(describeByte(0u), "0x00 (0) NUL");
+        EXPECT_EQ(describeByte('\t'), "0x09 (9) TAB");
         EXPECT_EQ(describeByte('a'), "0x61 (97) 'a'");
         EXPECT_EQ(describeByte(' '), "0x20 (32) ' '");
         EXPECT_EQ(describeByte(0x7Fu), "0x7F (127)");
@@ -189,6 +190,7 @@ namespace TextDocument::Test
     {
         EXPECT_EQ(formatHexCopy(""), "");
         EXPECT_EQ(formatHexCopy(std::string{"\x89PN\0", 4u}), "89 50 4E 00");
+        EXPECT_EQ(formatHexCopy("\xFF"), "FF");
         EXPECT_EQ(formatTextCopy(""), "");
         EXPECT_EQ(formatTextCopy("caf\xC3\xA9\r\n"), "caf\xC3\xA9\r\n");
         // A lone 0xE9 and a sequence cut short are not UTF-8, each of their bytes copies as U+FFFD.

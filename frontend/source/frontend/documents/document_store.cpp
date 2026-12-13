@@ -157,17 +157,21 @@ namespace Documents
         }
 
         /**
-         * @brief Keeps the cursor and the selection of Hex on the bytes it shows, after they changed.
+         * @brief Keeps the cursor and the selection of Hex on the bytes it shows, after they changed. A selection
+         *        wholly past the end ends.
          */
         void clampHexCursor(Document& document)
         {
             const auto last = lastHexOffset(document);
-            if (document.hexCursor.value() > last)
+            const auto cursorPast = document.hexCursor.value() > last;
+            if (cursorPast)
                 document.hexCursor = last;
             const auto anchor = document.hexAnchor.value();
-            if (hexBytesOf(document).empty() && anchor)
+            if (!anchor)
+                return;
+            if (hexBytesOf(document).empty() || (cursorPast && *anchor > last))
                 document.hexAnchor = std::nullopt;
-            else if (anchor && *anchor > last)
+            else if (*anchor > last)
                 document.hexAnchor = last;
         }
 
@@ -574,6 +578,8 @@ namespace Documents
         }
         document.savedBytes = std::move(*bytes);
         updateDirty(document);
+        // Other bytes: the offsets of Hex's selection mean nothing on them.
+        document.hexAnchor = std::nullopt;
         if (document.mode.value() == TextDocument::DocumentMode::Hex)
         {
             document.hexBytes = document.savedBytes;
@@ -745,6 +751,13 @@ namespace Documents
         if (document.rawText)
             return &document.rawText->model();
         return document.model.get();
+    }
+
+    std::optional<TextDocument::HexRange> hexSelectionOf(Document const& document)
+    {
+        return TextDocument::hexSelection(
+            document.hexAnchor.value(), document.hexCursor.value(), hexBytesOf(document).size()
+        );
     }
 
     std::string_view hexBytesOf(Document const& document)

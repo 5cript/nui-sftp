@@ -3,6 +3,7 @@
 #include "utf8_sequence.hpp"
 
 #include <algorithm>
+#include <array>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -109,6 +110,9 @@ namespace TextDocument
             return column * 3u + column / groupSize;
         }
 
+        /**
+         * @brief Appends the two hex digits of @p byte to @p text.
+         */
         void appendHexDigits(std::string& text, unsigned char byte)
         {
             text.push_back(hexDigits[byte >> 4u]);
@@ -263,6 +267,8 @@ namespace TextDocument
             return description + " LF";
         if (byte == 0u)
             return description + " NUL";
+        if (byte == '\t')
+            return description + " TAB";
         if (isPrintable(byte))
             return description + " '" + static_cast<char>(byte) + "'";
         return description;
@@ -270,14 +276,25 @@ namespace TextDocument
 
     std::string formatHexCopy(std::string_view bytes)
     {
+        // Every byte's digits and the space after them, appended whole: Ctrl+A, Ctrl+C on the largest file copies
+        // ten million bytes.
+        static constexpr auto pieces = []()
+        {
+            std::array<std::array<char, 3>, 256> table{};
+            for (std::size_t byte = 0; byte < table.size(); ++byte)
+                table[byte] = {hexDigits[byte >> 4u], hexDigits[byte & 0xFu], ' '};
+            return table;
+        }();
+        if (bytes.empty())
+            return {};
         std::string text{};
         text.reserve(bytes.size() * 3u);
         for (auto const byte : bytes)
         {
-            if (!text.empty())
-                text.push_back(' ');
-            appendHexDigits(text, static_cast<unsigned char>(byte));
+            auto const& piece = pieces[static_cast<unsigned char>(byte)];
+            text.append(piece.data(), piece.size());
         }
+        text.pop_back();
         return text;
     }
 

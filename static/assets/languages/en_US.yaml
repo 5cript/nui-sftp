@@ -1609,6 +1609,7 @@ documentEditor:
   hexByteTooltip: "The byte under the cursor"
   hexSelection: "Sel {}"
   hexSelectionTooltip: "Bytes selected. Ctrl+C copies them as hex from the hex column, as text from the ASCII column"
+  hexCopyFailed: "The bytes could not be copied to the clipboard: {}"
   hexSize: "{} bytes"
   hexSizeTooltip: "Size of the bytes shown, with your unsaved changes"
   cursor: "Ln {}, Col {}"

@@ -1607,6 +1607,7 @@ documentEditor:
   hexByteTooltip: "Das Byte unter dem Cursor"
   hexSelection: "Ausw. {}"
   hexSelectionTooltip: "Ausgewählte Bytes. Strg+C kopiert sie aus der Hex-Spalte als Hex, aus der ASCII-Spalte als Text"
+  hexCopyFailed: "Die Bytes konnten nicht in die Zwischenablage kopiert werden: {}"
   hexSize: "{} Bytes"
   hexSizeTooltip: "Größe der gezeigten Bytes, mit Ihren ungespeicherten Änderungen"
   cursor: "Z. {}, Sp. {}"

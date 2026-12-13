@@ -360,8 +360,15 @@
     width: 50ch;
 }
 
+.hex-view-sixteen .hex-view-ascii {
+    width: calc(16ch + 2.5ch);
+}
+
 .hex-view-ascii {
     flex: none;
+    box-sizing: border-box;
+    /* As wide as eight or sixteen characters, so a click right of a short row goes to its last byte. */
+    width: calc(8ch + 2.5ch);
     padding: 0 1ch 0 1.5ch;
     /* A shadow takes no width, which the row's width in characters leaves out. */
     box-shadow: inset 1px 0 color-mix(in srgb, currentColor 15%, transparent);
@@ -399,14 +406,13 @@
     background: var(--hex-view-selection);
 }
 
-/* Half a space on each side fills the gaps between selected bytes. */
-.hex-view-bytes .hex-selected {
-    box-shadow: 0.5ch 0 var(--hex-view-selection), -0.5ch 0 var(--hex-view-selection);
+/* A space to the right fills the gap to the next selected byte. */
+.hex-view-bytes .hex-selected:has(+ .hex-selected) {
+    box-shadow: 1ch 0 var(--hex-view-selection);
 }
 
-.hex-view-bytes .hex-cursor-ghost.hex-selected {
-    box-shadow: inset 0 -2px color-mix(in srgb, var(--theme-color) 60%, transparent),
-        0.5ch 0 var(--hex-view-selection), -0.5ch 0 var(--hex-view-selection);
+.hex-view-bytes .hex-cursor-ghost.hex-selected:has(+ .hex-selected) {
+    box-shadow: inset 0 -2px color-mix(in srgb, var(--theme-color) 60%, transparent), 1ch 0 var(--hex-view-selection);
 }
 
 .script-nui-button[data-class="document-editor-save"] {

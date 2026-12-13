@@ -1251,9 +1251,7 @@ namespace Components
             };
             const auto selectionText = [&document]() -> std::string
             {
-                const auto selection = TextDocument::hexSelection(
-                    document.hexAnchor.value(), document.hexCursor.value(), Documents::hexBytesOf(document).size()
-                );
+                const auto selection = Documents::hexSelectionOf(document);
                 if (!selection)
                     return {};
                 return fmt::format(
