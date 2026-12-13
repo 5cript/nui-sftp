@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -538,6 +539,37 @@ auto OperationQueue::makeDeleteProgressCallback(Ids::OperationId operationId)
                 .currentFile = path,
                 .filesDeleted = itemsDeleted,
                 .totalFiles = totalItems,
+            }
+        );
+    };
+}
+
+auto OperationQueue::makeUploadProgressCallback(Ids::OperationId operationId)
+    -> decltype(UploadOperation::UploadOperationOptions::progressCallback)
+{
+    return [weak = weak_from_this(),
+               operationId,
+               name = rpcName("onUploadProgress")](auto min, auto max, auto current, auto bytesPerSecond)
+    {
+        auto self = weak.lock();
+        if (!self)
+            return;
+        deliverProgress(
+            *self,
+            [weak, name, operationId, min, max, current, bytesPerSecond]()
+            {
+                auto self = weak.lock();
+                if (!self)
+                    return;
+                const SharedData::TransferProgress progress{
+                    .operationId = operationId,
+                    .min = min,
+                    .max = max,
+                    .current = current,
+                    .bytesPerSecond = bytesPerSecond,
+                };
+                RpcHelper::callRemoteSafely(*self->hub_, name, progress);
+                tellObserver(self->progressObservers_, progress);
             }
         );
     };
@@ -2334,32 +2366,7 @@ std::expected<void, Operation::Error> OperationQueue::addUploadOperation(
         opts.unsafeFastMode = unsafeFastModeFor(opts.onSent);
         opts.adoptPartialOf = std::move(adoptPartialOf);
         opts.failureToast = failureToast;
-        opts.progressCallback = [weak = weak_from_this(), operationId, name = rpcName("onUploadProgress")](
-                                    auto min, auto max, auto current, auto bytesPerSecond
-                                )
-        {
-            auto self = weak.lock();
-            if (!self)
-                return;
-            deliverProgress(
-                *self,
-                [weak, name, operationId, min, max, current, bytesPerSecond]()
-                {
-                    auto self = weak.lock();
-                    if (!self)
-                        return;
-                    const SharedData::TransferProgress progress{
-                        .operationId = operationId,
-                        .min = min,
-                        .max = max,
-                        .current = current,
-                        .bytesPerSecond = bytesPerSecond,
-                    };
-                    RpcHelper::callRemoteSafely(*self->hub_, name, progress);
-                    tellObserver(self->progressObservers_, progress);
-                }
-            );
-        };
+        opts.progressCallback = makeUploadProgressCallback(operationId);
 
         auto& targetQueue = queueFor(mode);
         targetQueue.emplace_back(operationId, std::make_unique<UploadOperation>(fileSystem, std::move(opts)));
@@ -2446,6 +2453,51 @@ std::expected<void, Operation::Error> OperationQueue::addUploadOperation(
         );
         return std::unexpected(Operation::Error{.type = Operation::ErrorType::OperationNotPossibleOnFileType});
     }
+}
+
+std::expected<void, Operation::Error> OperationQueue::addContentUploadOperation(
+    std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+    Ids::OperationId operationId,
+    UploadSource::Content content,
+    Paths::RemotePath const& remotePath,
+    SharedData::OperationMode mode,
+    std::optional<SharedData::ComparedState> comparedDestination,
+    Log::Toast failureToast,
+    std::function<void(RemoteIo::FileInformation const& written)> onReplacing
+)
+{
+    const WakeOnReturn wakeOnReturn{*this};
+    // Assumed in strand
+    assert(content);
+    auto opts = resolveUploadOptions(
+        sftpOpts_.uploadOptions.value_or(Persistence::UploadOptions{}),
+        sftpOpts_.operationTimeout.value_or(defaultFutureTimeout)
+    );
+    const auto size = content->size();
+    opts.progressCallback = makeUploadProgressCallback(operationId);
+    opts.remotePath = remotePath;
+    opts.bigFileOptimized = takesAsynchronousPath(fileSystem->capabilities(), size);
+    opts.content = std::move(content);
+    opts.mayOverwrite = true;
+    opts.comparedDestination = std::move(comparedDestination);
+    opts.failureToast = failureToast;
+    opts.onReplacing = std::move(onReplacing);
+    queueFor(mode).emplace_back(operationId, std::make_unique<UploadOperation>(fileSystem, std::move(opts)));
+    rememberFailureToast(operationId, failureToast);
+    // No local file to show or to continue from.
+    RpcHelper::callRemoteSafely(
+        *hub_,
+        rpcName("onOperationAdded"),
+        SharedData::OperationAdded{
+            .operationId = operationId,
+            .type = SharedData::OperationType::Upload,
+            .mode = mode,
+            .totalBytes = size,
+            .remotePath = remotePath,
+            .allowOverwrite = true,
+        }
+    );
+    return {};
 }
 
 std::size_t OperationQueue::addBulkUploadOperation(

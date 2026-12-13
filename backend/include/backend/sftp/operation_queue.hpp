@@ -233,6 +233,26 @@ class OperationQueue
     );
 
     /**
+     * @brief Queues the upload of @p content to @p remotePath, which it may replace, see
+     *        UploadOperation::UploadOperationOptions::content. The frontend shows it without a local path and cannot
+     *        continue it; its owner hears of its end through whenCompleted(). A new file gets the mode of the upload
+     *        settings, a replaced one keeps its own.
+     * @param comparedDestination See addUploadOperation.
+     * @param failureToast See addUploadOperation.
+     * @param onReplacing See UploadOperation::UploadOperationOptions::onReplacing.
+     */
+    std::expected<void, Operation::Error> addContentUploadOperation(
+        std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+        Ids::OperationId operationId,
+        UploadSource::Content content,
+        Paths::RemotePath const& remotePath,
+        SharedData::OperationMode mode,
+        std::optional<SharedData::ComparedState> comparedDestination,
+        Log::Toast failureToast,
+        std::function<void(RemoteIo::FileInformation const& written)> onReplacing = {}
+    );
+
+    /**
      * @brief Enqueue an archive-download operation: pack a set of remote files
      *        into a single tar[.gz|.bz2|.zst|.xz] file on the local side.
      *
@@ -536,6 +556,12 @@ class OperationQueue
         -> std::function<void(std::uint64_t, std::uint64_t, std::uint64_t)>;
 
     auto makeBulkProgressCallback(std::string_view eventName, Ids::OperationId operationId) -> BulkProgressCallback;
+
+    /**
+     * @brief Sends the progress of the single upload @p operationId to the frontend and its observer.
+     */
+    auto makeUploadProgressCallback(Ids::OperationId operationId)
+        -> decltype(UploadOperation::UploadOperationOptions::progressCallback);
 
     /**
      * @brief Remembers whether the failure of the queued operation @p operationId is logged with a toast.

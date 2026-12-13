@@ -836,11 +836,11 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         }
         else if (added.type == SharedData::OperationType::Upload)
         {
-            if (!added.localPath || !added.remotePath)
+            // An editor's save has no local file.
+            if (!added.remotePath)
             {
                 Log::error(
-                    "Received OperationAdded for operation id: {} without localPath or remotePath",
-                    added.operationId.value()
+                    "Received OperationAdded for operation id: {} without remotePath", added.operationId.value()
                 );
                 return {};
             }
@@ -849,7 +849,7 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 SharedData::OperationType::Upload,
                 *impl_->confirmDialog,
                 0,
-                *added.localPath,
+                added.localPath.value_or(Paths::LocalPath{}),
                 *added.remotePath,
                 [this](OperationCard<DisplayedTransferOperation> const& operation)
                 {
