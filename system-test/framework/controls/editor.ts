@@ -569,15 +569,53 @@ export class DocumentEditor {
         );
     }
 
-    /** Waits until the focus left the Hex view for another element of the page. */
-    async waitForHexFocusLeft(options: WaitOptions = {}): Promise<void> {
+    /** Waits until the focus left the Hex view for an element after it in the page, or before it. */
+    async waitForHexFocusLeft(direction: "forward" | "back", options: WaitOptions = {}): Promise<void> {
         const view = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexViewId)}`;
+        const side = direction === "forward" ? "Node.DOCUMENT_POSITION_FOLLOWING" : "Node.DOCUMENT_POSITION_PRECEDING";
         await this.owner.page.waitFor<boolean>(
-            `document.activeElement !== null && document.activeElement !== document.body
-                && document.activeElement !== document.querySelector(${JSON.stringify(view)}) ? true : null`,
-            "the focus on another element than the hex view",
+            `(() => { const view = document.querySelector(${JSON.stringify(view)});
+                const active = document.activeElement;
+                return active !== null && active !== document.body && active !== view
+                    && (view.compareDocumentPosition(active) & ${side}) !== 0 ? true : null; })()`,
+            `the focus ${direction === "forward" ? "after" : "before"} the hex view`,
             options,
         );
+    }
+
+    /** Waits until the focus is in the Hex view's find widget. */
+    async waitForHexFindFocused(options: WaitOptions = {}): Promise<void> {
+        const find = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(hexFindId)}`;
+        await this.owner.page.waitFor<boolean>(
+            `document.querySelector(${JSON.stringify(find)})?.contains(document.activeElement) ? true : null`,
+            "the focus in the hex find widget",
+            options,
+        );
+    }
+
+    /** How screen readers find the Hex view: its role, the test ids its description is made of, its live region. */
+    hexAccessibility(): Promise<{role: string | null; describedBy: string[]; live: string | null; atomic: string | null}> {
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        return this.owner.page.evaluate(`(() => {
+            const view = document.querySelector(${JSON.stringify(`${editor} ${byTestId(hexViewId)}`)});
+            const region = document.querySelector(${JSON.stringify(`${editor} ${byTestId("hex-announcement")}`)});
+            return {
+                role: view.getAttribute("role"),
+                describedBy: (view.getAttribute("aria-describedby") ?? "").split(" ")
+                    .map((id) => document.getElementById(id)?.dataset.testId ?? "missing " + id),
+                live: region.getAttribute("aria-live"),
+                atomic: region.getAttribute("aria-atomic"),
+            }; })()`);
+    }
+
+    /** Waits until the Hex view's description tells where the cursor is, read when the view takes the focus. */
+    waitForHexPosition(text: string, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(byTestId("hex-position"), text).waitForCount(1, options);
+    }
+
+    /** Whether the find widget's count speaks to screen readers: "polite", or "off" while the focus is elsewhere. */
+    hexFindCountLive(): Promise<string | null> {
+        return this.element.byTestId("hex-find-count").attribute("aria-live");
     }
 
     /** Waits until the live region of the Hex view tells screen readers this text. */
@@ -593,14 +631,15 @@ export class DocumentEditor {
             globalThis.__hexAnnouncements = [];
             globalThis.__hexAnnouncementObserver?.disconnect();
             // One task's changes arrive together, so each record gives the text it set.
-            globalThis.__hexAnnouncementObserver = new MutationObserver((records) => {
+            globalThis.__noteHexAnnouncements = (records) => {
                 for (const record of records) {
                     if (record.type === "characterData")
                         globalThis.__hexAnnouncements.push(record.target.data);
                     for (const node of record.addedNodes)
                         globalThis.__hexAnnouncements.push(node.textContent);
                 }
-            });
+            };
+            globalThis.__hexAnnouncementObserver = new MutationObserver(globalThis.__noteHexAnnouncements);
             globalThis.__hexAnnouncementObserver.observe(region, {childList: true, characterData: true, subtree: true});
         })()`);
     }
@@ -608,7 +647,11 @@ export class DocumentEditor {
     /** The texts the live region of the Hex view took since recordHexAnnouncements, which stops noting them. */
     hexAnnouncements(): Promise<string[]> {
         return this.owner.page.evaluate<string[]>(`(() => {
-            globalThis.__hexAnnouncementObserver?.disconnect();
+            const observer = globalThis.__hexAnnouncementObserver;
+            if (observer !== undefined) {
+                globalThis.__noteHexAnnouncements(observer.takeRecords());
+                observer.disconnect();
+            }
             return globalThis.__hexAnnouncements ?? [];
         })()`);
     }
