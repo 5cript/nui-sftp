@@ -281,6 +281,15 @@ namespace TextDocument
         return from;
     }
 
+    std::optional<HexPane> hexPaneAfterTab(HexPane pane, bool back)
+    {
+        if (back && pane == HexPane::Ascii)
+            return HexPane::Bytes;
+        if (!back && pane == HexPane::Bytes)
+            return HexPane::Ascii;
+        return std::nullopt;
+    }
+
     std::optional<std::uint64_t> parseOffset(std::string_view text)
     {
         constexpr std::string_view spaces = " \t";

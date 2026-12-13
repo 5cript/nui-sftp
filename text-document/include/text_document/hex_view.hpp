@@ -124,6 +124,13 @@ namespace TextDocument
     );
 
     /**
+     * @brief The pane Tab, or with @p back Shift+Tab, moves the cursor to from @p pane: Tab from the hex column to the
+     *        ASCII one, Shift+Tab back. Nothing where the key leaves the view, Tab in the ASCII column and Shift+Tab in
+     *        the hex one.
+     */
+    std::optional<HexPane> hexPaneAfterTab(HexPane pane, bool back);
+
+    /**
      * @brief The offset typed into Go to offset: hex digits after 0x, else decimal digits, spaces around allowed.
      *        Nothing for anything else. 64 bits wide also where std::size_t is not, so an offset too large for it is
      *        still one, past the end.

@@ -244,4 +244,12 @@ namespace TextDocument::Test
         EXPECT_EQ(parseOffset("0x100000000"), std::uint64_t{0x100000000u});
         EXPECT_FALSE(parseOffset("0x1FFFFFFFFFFFFFFFF"));
     }
+
+    TEST(HexViewTests, TabGoesToTheAsciiColumnShiftTabBackBothLeaveAtTheEnds)
+    {
+        EXPECT_EQ(hexPaneAfterTab(HexPane::Bytes, false), HexPane::Ascii);
+        EXPECT_EQ(hexPaneAfterTab(HexPane::Ascii, true), HexPane::Bytes);
+        EXPECT_FALSE(hexPaneAfterTab(HexPane::Ascii, false));
+        EXPECT_FALSE(hexPaneAfterTab(HexPane::Bytes, true));
+    }
 }
