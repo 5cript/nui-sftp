@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/components/hex_view.hpp>
 #include <frontend/documents/document_store.hpp>
 #include <ids/ids.hpp>
 #include <text_document/detect.hpp>
@@ -34,7 +35,7 @@ namespace Components
     /**
      * @brief The bar under the editor of a document: the mode, the cursor, the line ending (in Raw text the counts
      *        of the endings and the escapes) and the encoding, each with a menu that changes it, and Find. In Hex the
-     *        cursor's offset and byte, the selection's length and the size.
+     *        cursor's offset and byte, the selection's length, the size, Find and Go to offset.
      */
     class DocumentBottomBar
     {
@@ -44,12 +45,14 @@ namespace Components
          *
          * @param onSwitchMode Called with the mode the user chose to show the document in, after its confirm.
          * @param onFocus Gives the focus back to what shows the document, after a menu or a confirm.
+         * @param hexView Shows the document in Hex, Find and Go to offset open its widgets there.
          */
         DocumentBottomBar(
             Documents::DocumentStore* store,
             Ids::DocumentId id,
             std::function<void(TextDocument::DocumentMode)> onSwitchMode,
-            std::function<void()> onFocus
+            std::function<void()> onFocus,
+            HexView* hexView
         );
         ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentBottomBar);
 

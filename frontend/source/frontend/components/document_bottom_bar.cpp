@@ -12,6 +12,7 @@
 #include <script-nui-components/tab_strip.hpp>
 #include <script-nui-components/text_input.hpp>
 #include <ui5-sap-icons/icons/accept.hpp>
+#include <ui5-sap-icons/icons/journey-arrive.hpp>
 #include <ui5-sap-icons/icons/search.hpp>
 
 #include <fmt/format.h>
@@ -325,6 +326,8 @@ namespace Components
         std::function<void(TextDocument::DocumentMode)> onSwitchMode;
         /** @brief Gives the focus back to what shows the document. */
         std::function<void()> onFocus;
+        /** @brief Shows the document in Hex, its find widget and Go to offset are the bar's in Hex. */
+        HexView* hexView;
         /** @brief The Monaco editor that shows the document, undefined until attach. */
         Nui::val editor{Nui::val::undefined()};
         /** @brief Follows the cursor of the editor until detach. */
@@ -374,12 +377,14 @@ namespace Components
             Documents::DocumentStore* store,
             Ids::DocumentId id,
             std::function<void(TextDocument::DocumentMode)> onSwitchMode,
-            std::function<void()> onFocus
+            std::function<void()> onFocus,
+            HexView* hexView
         )
             : store{store}
             , id{std::move(id)}
             , onSwitchMode{std::move(onSwitchMode)}
             , onFocus{std::move(onFocus)}
+            , hexView{hexView}
         {
             auto const* const document = store->find(this->id);
             if (document == nullptr)
@@ -513,16 +518,22 @@ namespace Components
             const auto disabledUnlessSwitchable = [this, &document](DocumentMode mode)
             {
                 return observe(document.mode, document.rawTextFacts, document.lineEnding, document.saveState)
-                    .generate([this, &document, mode]() {
-                        return !modeEnabled(document, mode);
-                    });
+                    .generate(
+                        [this, &document, mode]()
+                        {
+                            return !modeEnabled(document, mode);
+                        }
+                    );
             };
             const auto tooltip = [&document](DocumentMode mode)
             {
                 return observe(document.mode, document.rawTextFacts, document.lineEnding, document.saveState)
-                    .generate([&document, mode]() {
-                        return modeTabTooltip(document, mode);
-                    });
+                    .generate(
+                        [&document, mode]()
+                        {
+                            return modeTabTooltip(document, mode);
+                        }
+                    );
             };
             // clang-format off
             return Snc::tabStrip({
@@ -778,7 +789,8 @@ namespace Components
             };
             popover = std::make_unique<Snc::Popover>(
                 Snc::Popover::Options{.id = fmt::format("{}-{}", item.testId, id.value())},
-                [&]<std::size_t... Indexes>(std::index_sequence<Indexes...>) {
+                [&]<std::size_t... Indexes>(std::index_sequence<Indexes...>)
+                {
                     return menu(item.menuTitle, menuChoice<ValueT>(shown, choices[Indexes], chosen)...);
                 }(std::make_index_sequence<ChoiceCount>{})
             );
@@ -1229,9 +1241,9 @@ namespace Components
 
         /**
          * @brief The items of Hex: the cursor's offset, the byte under it, the selection's length and the size
-         *        of the bytes.
+         *        of the bytes, Find and Go to offset.
          */
-        static Nui::ElementRenderer hexItems(Documents::Document const& document)
+        Nui::ElementRenderer hexItems(Documents::Document const& document)
         {
             using namespace Nui::Elements;
             using namespace Nui::Attributes;
@@ -1291,12 +1303,19 @@ namespace Components
                     return fmt::format(
                         fmt::runtime(language->get("documentEditor", "hexSize")), Documents::hexBytesOf(document).size()
                     );
-                }))
+                })),
+                findButton(hexView->findOpen(), [this]() {
+                    hexView->openFind();
+                }),
+                goToOffsetButton()
             );
             // clang-format on
         }
 
-        Nui::ElementRenderer findButton()
+        /**
+         * @brief Find, its menu is open while @p open, @p onFind opens it.
+         */
+        static Nui::ElementRenderer findButton(Nui::Observed<bool> const& open, std::function<void()> onFind)
         {
             using namespace Nui::Elements;
             using namespace Nui::Attributes;
@@ -1311,14 +1330,34 @@ namespace Components
                 title = language->get("documentEditor", "findTooltip"),
                 "aria-label"_attr = label,
                 "aria-keyshortcuts"_attr = "Control+F",
-                "aria-expanded"_attr = observe(findOpen).generate([](bool open) {
-                    return open ? std::string{"true"} : std::string{"false"};
+                "aria-expanded"_attr = observe(open).generate([](bool shown) {
+                    return shown ? std::string{"true"} : std::string{"false"};
                 }),
-                onClick = [this]() {
-                    if (isSet(editor))
-                        codeEditorUtility().call<void>("find", editor);
+                onClick = [onFind = std::move(onFind)]() {
+                    onFind();
                 },
             }(Ui5Icons::search());
+            // clang-format on
+        }
+
+        Nui::ElementRenderer goToOffsetButton()
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+
+            // clang-format off
+            return button{
+                class_ = "document-editor-bar-item document-editor-bar-item-mid",
+                TEST_ID("document-go-to-offset")
+                type = "button",
+                title = language->get("documentEditor", "goToOffsetTooltip"),
+                "aria-label"_attr = language->get("documentEditor", "goToOffset"),
+                "aria-keyshortcuts"_attr = "Control+G",
+                onClick = [this]() {
+                    hexView->openGoTo();
+                },
+            }(Ui5Icons::journey_arrive());
             // clang-format on
         }
 
@@ -1348,7 +1387,10 @@ namespace Components
                             lineItems(document),
                             menuItem(encodingItem(), document.byteOrderMark, encodingMenu.get()),
                             menuItem(languageItem(), document.language, languageMenu.get()),
-                            findButton()
+                            findButton(findOpen, [this]() {
+                                if (isSet(editor))
+                                    codeEditorUtility().call<void>("find", editor);
+                            })
                         );
                     }
                 )
@@ -1361,9 +1403,11 @@ namespace Components
         Documents::DocumentStore* store,
         Ids::DocumentId id,
         std::function<void(TextDocument::DocumentMode)> onSwitchMode,
-        std::function<void()> onFocus
+        std::function<void()> onFocus,
+        HexView* hexView
     )
-        : impl_{std::make_unique<Implementation>(store, std::move(id), std::move(onSwitchMode), std::move(onFocus))}
+        : impl_{std::make_unique<
+              Implementation>(store, std::move(id), std::move(onSwitchMode), std::move(onFocus), hexView)}
     {}
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(DocumentBottomBar);

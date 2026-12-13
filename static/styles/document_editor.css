@@ -291,6 +291,117 @@
     min-height: 0;
 }
 
+.hex-view-frame {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+.hex-find,
+.hex-go-to {
+    position: absolute;
+    top: 0;
+    /* Leaves the scrollbar free. */
+    right: 18px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px;
+    border: 1px solid var(--border-color-fields);
+    border-top: none;
+    border-radius: 0 0 6px 6px;
+    background: var(--background-color);
+    box-shadow: 0 4px 10px rgb(0 0 0 / 30%);
+    font-size: 12px;
+
+    &[hidden] {
+        display: none;
+    }
+
+    & .script-nui-text-input {
+        width: 11em;
+        font-family: Inconsolata, Hack, JetBrains Mono, Terminus, Fixed, monospace;
+    }
+}
+
+.hex-go-to {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.hex-go-to-refusal {
+    max-width: 14em;
+    color: var(--document-editor-danger-color);
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+.hex-find-modes {
+    display: inline-flex;
+    flex: none;
+    border: 1px solid var(--border-color-fields);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.hex-find-mode {
+    padding: 1px 8px;
+    border: none;
+    background: transparent;
+    color: var(--color-secondary);
+    font: inherit;
+    cursor: pointer;
+
+    &+.hex-find-mode {
+        border-left: 1px solid var(--border-color-fields);
+    }
+
+    &[aria-pressed="true"] {
+        background: color-mix(in srgb, var(--theme-color) 25%, transparent);
+        color: var(--color);
+    }
+}
+
+.hex-find-count {
+    min-width: 6em;
+    color: var(--color-secondary);
+    white-space: nowrap;
+}
+
+.hex-find-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--color-secondary);
+    cursor: pointer;
+
+    &:hover {
+        background: color-mix(in srgb, var(--color) 8%, transparent);
+        color: var(--color);
+    }
+
+    & svg {
+        width: 12px;
+        height: 12px;
+        fill: currentColor;
+    }
+}
+
 .hex-view {
     --hex-view-font-size: 14px;
     --hex-view-row-height: 19px;
@@ -398,6 +509,10 @@
 
 .hex-view .hex-cursor-ghost {
     box-shadow: inset 0 -2px color-mix(in srgb, var(--theme-color) 60%, transparent);
+}
+
+.hex-view .hex-match {
+    background: color-mix(in srgb, var(--document-editor-warning-color) 25%, transparent);
 }
 
 .hex-view .hex-selected {
