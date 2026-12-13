@@ -4,9 +4,12 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <vector>
 
 namespace TextDocument
 {
@@ -111,6 +114,28 @@ namespace TextDocument
         }
 
         /**
+         * @brief Which of the @p count bytes from @p start belong to a match of @p found, also to one that starts
+         *        before them or ends after them.
+         */
+        std::vector<bool>
+        matchedBytes(std::string_view bytes, std::size_t start, std::size_t count, std::string_view found)
+        {
+            std::vector<bool> matched(count, false);
+            if (found.empty())
+                return matched;
+            const auto reach = found.size() - 1u;
+            const auto from = start >= reach ? start - reach : std::size_t{0};
+            const auto area = bytes.substr(from, start + count + reach - from);
+            for (auto match = area.find(found); match != std::string_view::npos; match = area.find(found, match + 1u))
+            {
+                const auto end = std::min(from + match + found.size(), start + count);
+                for (auto offset = std::max(from + match, start); offset < end; ++offset)
+                    matched[offset - start] = true;
+            }
+            return matched;
+        }
+
+        /**
          * @brief Appends the two hex digits of @p byte to @p text.
          */
         void appendHexDigits(std::string& text, unsigned char byte)
@@ -155,6 +180,7 @@ namespace TextDocument
         const auto start = row * width;
         const auto rowBytes = bytes.substr(start, width);
 
+        const auto matched = matchedBytes(bytes, start, rowBytes.size(), marks.found);
         HexRowMarkup markup{};
         for (std::size_t index = 0; index < rowBytes.size(); ++index)
         {
@@ -168,12 +194,15 @@ namespace TextDocument
                 return pane == marks.pane ? "hex-cursor" : "hex-cursor-ghost";
             };
             const std::string_view selectedClass = selected ? "hex-selected" : "";
+            const std::string_view matchClass = matched[index] ? "hex-match" : "";
             if (index != 0u)
                 markup.hex.append(index % groupSize == 0u ? "  " : " ");
             std::string digits{};
             appendHexDigits(digits, byte);
-            appendSpan(markup.hex, {hexKind(byte), cursorIn(HexPane::Bytes), selectedClass}, digits);
-            appendSpan(markup.ascii, {asciiKind(byte), cursorIn(HexPane::Ascii), selectedClass}, asciiText(byte));
+            appendSpan(markup.hex, {hexKind(byte), cursorIn(HexPane::Bytes), matchClass, selectedClass}, digits);
+            appendSpan(
+                markup.ascii, {asciiKind(byte), cursorIn(HexPane::Ascii), matchClass, selectedClass}, asciiText(byte)
+            );
         }
         return markup;
     }
@@ -250,6 +279,26 @@ namespace TextDocument
                 return last;
         }
         return from;
+    }
+
+    std::optional<std::size_t> parseOffset(std::string_view text)
+    {
+        constexpr std::string_view spaces = " \t";
+        const auto first = text.find_first_not_of(spaces);
+        if (first == std::string_view::npos)
+            return std::nullopt;
+        auto digits = text.substr(first, text.find_last_not_of(spaces) + 1u - first);
+        int base = 10;
+        if (digits.starts_with("0x") || digits.starts_with("0X"))
+        {
+            digits.remove_prefix(2u);
+            base = 16;
+        }
+        std::size_t offset = 0u;
+        const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), offset, base);
+        if (digits.empty() || error != std::errc{} || end != digits.data() + digits.size())
+            return std::nullopt;
+        return offset;
     }
 
     std::string describeOffset(std::size_t offset)

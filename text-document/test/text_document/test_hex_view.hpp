@@ -198,4 +198,48 @@ namespace TextDocument::Test
         EXPECT_EQ(formatTextCopy("\xE2\x82"), "\xEF\xBF\xBD\xEF\xBF\xBD");
         EXPECT_EQ(formatTextCopy(std::string{"a\0b", 3u}), std::string("a\0b", 3u));
     }
+
+    TEST(HexViewTests, TheMarkupMarksMatchesAlsoAcrossRows)
+    {
+        const std::string bytes{"xxxxxxxabcxxxabxxxxxxxxxx"};
+        const auto first = formatHexRowMarkup(bytes, 0u, BytesPerRow::Eight, {.cursor = 20u, .found = "abc"});
+        ASSERT_TRUE(first);
+        EXPECT_EQ(
+            first->ascii,
+            "<span>x</span><span>x</span><span>x</span><span>x</span><span>x</span><span>x</span><span>x</span>"
+            "<span class=\"hex-match\">a</span>"
+        );
+        // The match goes on into the next row, "ab" without its c is none.
+        const auto second = formatHexRowMarkup(
+            bytes,
+            1u,
+            BytesPerRow::Eight,
+            {.cursor = 20u, .selection = HexRange{.begin = 9u, .end = 10u}, .found = "abc"}
+        );
+        ASSERT_TRUE(second);
+        EXPECT_EQ(
+            second->hex,
+            "<span class=\"hex-match\">62</span> <span class=\"hex-match hex-selected\">63</span> <span>78</span> "
+            "<span>78</span> <span>78</span> <span>61</span> <span>62</span> <span>78</span>"
+        );
+        const auto unmarked = formatHexRowMarkup(bytes, 1u, BytesPerRow::Eight, {.cursor = 20u});
+        ASSERT_TRUE(unmarked);
+        EXPECT_EQ(unmarked->hex.find("hex-match"), std::string::npos);
+    }
+
+    TEST(HexViewTests, OffsetsAreHexAfter0xElseDecimal)
+    {
+        EXPECT_EQ(parseOffset("26"), 26u);
+        EXPECT_EQ(parseOffset("0x1A"), 26u);
+        EXPECT_EQ(parseOffset(" 0X1a\t"), 26u);
+        EXPECT_EQ(parseOffset("0"), 0u);
+        EXPECT_FALSE(parseOffset(""));
+        EXPECT_FALSE(parseOffset("  "));
+        EXPECT_FALSE(parseOffset("0x"));
+        EXPECT_FALSE(parseOffset("1A"));
+        EXPECT_FALSE(parseOffset("-1"));
+        EXPECT_FALSE(parseOffset("+1"));
+        EXPECT_FALSE(parseOffset("1 2"));
+        EXPECT_FALSE(parseOffset("0x1FFFFFFFFFFFFFFFF"));
+    }
 }
