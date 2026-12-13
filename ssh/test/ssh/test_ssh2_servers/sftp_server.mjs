@@ -158,6 +158,8 @@ class Handle {
 }
 
 let defaultPath = '/home/test';
+/** The umask new files get, none unless a test sets one. */
+let umask = 0;
 // 'conforming', 'relative', 'empty' or 'failure'. Emulates servers answering REALPATH "." incorrectly.
 let realpathDotMode = 'conforming';
 
@@ -426,7 +428,9 @@ const server = new Server({
                             }
 
                             const name = pathUtil.basename(filename);
-                            parent.insert(file(name, '', attrs));
+                            // Like open(2): the umask cuts the mode a new file is created with.
+                            const created = attrs && attrs.mode !== undefined ? { ...attrs, mode: attrs.mode & ~umask } : attrs;
+                            parent.insert(file(name, '', created));
                         }
                         else if (flags & OPEN_MODE.READ) {
                             logMessage('File not found');
@@ -1177,6 +1181,9 @@ cli.on('createFile', (command) => {
         ? Buffer.alloc(Number(command.size), command.fill ?? 'x')
         : (command.content ?? '');
     parent.insert(file(name, content, command.mode === undefined ? undefined : { mode: Number(command.mode) }));
+});
+cli.on('umask', (command) => {
+    umask = Number(command.value);
 });
 cli.on('createDirectory', (command) => {
     const parent = fakeFilesystem.find(pathUtil.posix.dirname(command.path));

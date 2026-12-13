@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <map>
@@ -114,6 +115,10 @@ namespace RemoteIo::Test
              *        MDTM.
              */
             std::uint64_t probeTimeShift{0u};
+            /** @brief A write that would make a file larger fails, as on a full disk. */
+            std::optional<std::size_t> writableBytes{};
+            /** @brief The mode of every file an open creates, whatever it asks for, as over FTP. */
+            std::optional<std::filesystem::perms> createdMode{};
         };
 
         FakeRemoteFileSystem(ProcessingStrand* strand, Options options)
@@ -143,6 +148,81 @@ namespace RemoteIo::Test
             nodes_.insert_or_assign(
                 path.value(), Node{.type = SharedData::FileType::Regular, .content = std::move(content)}
             );
+        }
+
+        /**
+         * @brief Adds a symbolic link at @p path to @p target, with the mode servers tell for a link. The fake follows
+         *        no links.
+         */
+        void addSymlink(Paths::RemotePath const& path, std::string target)
+        {
+            std::scoped_lock lock{mutex_};
+            addParentsOf(path);
+            nodes_.insert_or_assign(
+                path.value(),
+                Node{
+                    .type = SharedData::FileType::Symlink,
+                    .permissions = std::filesystem::perms::all,
+                    .linkTarget = std::move(target),
+                }
+            );
+        }
+
+        /**
+         * @brief Sets the owner and group of the entry at @p path, which Lstat tells.
+         */
+        void setOwner(Paths::RemotePath const& path, std::uint32_t owner, std::uint32_t group)
+        {
+            std::scoped_lock lock{mutex_};
+            if (auto* node = find(path))
+            {
+                node->owner = owner;
+                node->group = group;
+            }
+        }
+
+        /**
+         * @brief The owner and group of the entry at @p path, nothing when there is none.
+         */
+        std::optional<std::pair<std::uint32_t, std::uint32_t>> ownerOf(Paths::RemotePath const& path) const
+        {
+            std::scoped_lock lock{mutex_};
+            const auto node = nodes_.find(path.value());
+            if (node == nodes_.end())
+                return std::nullopt;
+            return std::pair{node->second.owner, node->second.group};
+        }
+
+        /**
+         * @brief Sets the mode of the entry at @p path, which Lstat tells.
+         */
+        void setMode(Paths::RemotePath const& path, std::filesystem::perms mode)
+        {
+            std::scoped_lock lock{mutex_};
+            if (auto* node = find(path))
+                node->permissions = mode;
+        }
+
+        /**
+         * @brief The mode of the entry at @p path itself, nothing when there is none.
+         */
+        std::optional<std::filesystem::perms> modeOf(Paths::RemotePath const& path) const
+        {
+            std::scoped_lock lock{mutex_};
+            const auto node = nodes_.find(path.value());
+            if (node == nodes_.end())
+                return std::nullopt;
+            return node->second.permissions;
+        }
+
+        /**
+         * @brief Whether the entry at @p path is a symbolic link.
+         */
+        bool isSymlink(Paths::RemotePath const& path) const
+        {
+            std::scoped_lock lock{mutex_};
+            const auto node = nodes_.find(path.value());
+            return node != nodes_.end() && node->second.type == SharedData::FileType::Symlink;
         }
 
         /**
@@ -321,6 +401,14 @@ namespace RemoteIo::Test
             SharedData::FileType type{SharedData::FileType::Regular};
             std::string content{};
             std::uint64_t mtime{0};
+            std::filesystem::perms permissions{
+                std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
+                std::filesystem::perms::group_read | std::filesystem::perms::others_read
+            };
+            /** @brief Where a symbolic link points. */
+            std::string linkTarget{};
+            std::uint32_t owner{1000u};
+            std::uint32_t group{1000u};
         };
 
         static RemoteError errorOf(RemoteErrorKind kind, std::string message)
@@ -397,16 +485,37 @@ namespace RemoteIo::Test
             return FileInformation{
                 .name = name ? std::string{name->view()} : std::string{},
                 .type = node->type,
-                .size = node->content.size(),
+                .size = node->type == SharedData::FileType::Symlink ? node->linkTarget.size() : node->content.size(),
+                .uid = node->owner,
+                .gid = node->group,
+                .permissions = node->permissions,
                 .mtime = node->mtime,
             };
         }
         /**
-         * @brief Like Lstat, the fake has no links.
+         * @brief Like Lstat, the fake follows no links.
          */
         OperationResult<Stat> run(Stat const& operation)
         {
             return run(Lstat{.path = operation.path});
+        }
+        OperationResult<SetPermissions> run(SetPermissions const& operation)
+        {
+            auto* node = find(operation.path);
+            if (node == nullptr)
+                return std::unexpected(noSuchFile(operation.path));
+            node->permissions = operation.permissions;
+            return {};
+        }
+        OperationResult<CopyOwner> run(CopyOwner const& operation)
+        {
+            auto const* source = find(operation.source);
+            auto* destination = find(operation.destination);
+            if (source == nullptr || destination == nullptr)
+                return std::unexpected(noSuchFile(source == nullptr ? operation.source : operation.destination));
+            destination->owner = source->owner;
+            destination->group = source->group;
+            return {};
         }
         OperationResult<ProbeEntry> run(ProbeEntry const& operation)
         {
@@ -535,7 +644,12 @@ namespace RemoteIo::Test
                 {
                     if (!parentIsDirectory(operation.path))
                         return std::unexpected(noSuchFile(operation.path));
-                    node = &nodes_.emplace(operation.path.value(), Node{}).first->second;
+                    node = &nodes_
+                                .emplace(
+                                    operation.path.value(),
+                                    Node{.permissions = options_.createdMode.value_or(operation.permissions)}
+                                )
+                                .first->second;
                 }
                 if (contains(operation.mode, OpenMode::Truncate))
                     node->content.clear();
@@ -619,6 +733,8 @@ namespace RemoteIo::Test
         auto* node = fileSystem->find(path_);
         if (node == nullptr)
             return std::unexpected(FakeRemoteFileSystem::noSuchFile(path_));
+        if (const auto writable = fileSystem->options_.writableBytes; writable && position_ + data.size() > *writable)
+            return std::unexpected(RemoteError{.kind = RemoteErrorKind::Failure, .message = "No space left on device"});
         if (node->content.size() < position_ + data.size())
             node->content.resize(position_ + data.size());
         std::ranges::copy(data, node->content.begin() + static_cast<std::ptrdiff_t>(position_));
