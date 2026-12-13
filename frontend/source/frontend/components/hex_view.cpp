@@ -17,6 +17,7 @@
 #include <nui/frontend/val.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -168,10 +169,14 @@ namespace Components
         Nui::val copiedCallback{Nui::val::undefined()};
         /** @brief Tells that the clipboard refused a copy, for every copy. */
         Nui::val copyFailedCallback{Nui::val::undefined()};
-        /** @brief Shows the rows anew and announces the cursor when it goes to the other pane. */
+        /** @brief Announces the cursor when it goes to the other pane. */
         Nui::ListenRemover<Nui::Observed<TextDocument::HexPane>> paneListener{};
-        /** @brief The polite live region that tells screen readers where the cursor is, undefined until shown. */
+        /** @brief The polite live region that tells screen readers where the cursor went, undefined until shown. */
         Nui::val announcer{Nui::val::undefined()};
+        /** @brief Part of the view's description: where the cursor is, read when the view takes the focus. */
+        Nui::val position{Nui::val::undefined()};
+        /** @brief What screen readers last heard of the cursor, by the live region or the view's description. */
+        std::string spoken{};
         /** @brief Announces the cursor once the task that moved it ends, so its steps make one announcement. */
         Nui::val announceCallback{Nui::val::undefined()};
         /** @brief Whether announceCallback is queued. */
@@ -287,7 +292,6 @@ namespace Components
                 pane,
                 [this](TextDocument::HexPane)
                 {
-                    render();
                     queueAnnouncement();
                 }
             );
@@ -651,10 +655,10 @@ namespace Components
         }
 
         /**
-         * @brief What the live region says about the cursor: its offset, its byte, its pane and the selection's
-         *        length.
+         * @brief What screen readers hear about the cursor: its offset, its byte, its pane and the selection's length.
+         *        Nothing for a cursor past the bytes, which the store never leaves.
          */
-        std::string announcement(Documents::Document const& document) const
+        std::optional<std::string> announcement(Documents::Document const& document) const
         {
             const auto bytes = Documents::hexBytesOf(document);
             const auto column = language->get(
@@ -662,7 +666,10 @@ namespace Components
             );
             if (bytes.empty())
                 return fmt::format(fmt::runtime(language->get("documentEditor", "hexAnnounceEmpty")), column);
-            const auto cursor = std::min(document.hexCursor.value(), bytes.size() - 1u);
+            const auto cursor = document.hexCursor.value();
+            assert(cursor < bytes.size());
+            if (cursor >= bytes.size())
+                return std::nullopt;
             const auto offset = TextDocument::describeOffset(cursor);
             const auto byte = TextDocument::describeByte(static_cast<unsigned char>(bytes[cursor]));
             const auto selection = Documents::hexSelectionOf(document);
@@ -692,16 +699,45 @@ namespace Components
         }
 
         /**
-         * @brief Tells screen readers where the cursor is, when that changed since the last time.
+         * @brief Puts where the cursor is into the view's description and gives it, nothing for a cursor past the
+         *        bytes.
+         */
+        std::optional<std::string> describe()
+        {
+            auto const* const document = store->find(id);
+            if (document == nullptr || !isSet(position))
+                return std::nullopt;
+            auto text = announcement(*document);
+            if (text && position["textContent"].as<std::string>() != *text)
+                position.set("textContent", *text);
+            return text;
+        }
+
+        /**
+         * @brief Tells screen readers where the cursor went, while the view has the focus and they did not hear it
+         *        yet. Out of the focus only the description follows, read when the view takes it.
          */
         void announce()
         {
-            auto const* const document = store->find(id);
-            if (document == nullptr || !isSet(announcer))
+            const auto text = describe();
+            if (!text || *text == spoken || !isSet(announcer) ||
+                !Nui::val::global("document")["activeElement"].strictlyEquals(view))
                 return;
-            const auto text = announcement(*document);
-            if (announcer["textContent"].as<std::string>() != text)
-                announcer.set("textContent", text);
+            spoken = *text;
+            announcer.set("textContent", *text);
+        }
+
+        /**
+         * @brief Taking the focus reads the view's description with the cursor, so the live region starts over.
+         *        Emptying it is not read.
+         */
+        void focused()
+        {
+            const auto text = describe();
+            if (!text || !isSet(announcer))
+                return;
+            spoken = *text;
+            announcer.set("textContent", std::string{});
         }
 
         /**
@@ -718,6 +754,7 @@ namespace Components
             event.preventDefault();
             pane = *next;
             Nui::globalEventContext.executeActiveEventsImmediately();
+            render();
             return true;
         }
 
@@ -728,11 +765,12 @@ namespace Components
         {
             const auto bytes = Documents::hexBytesOf(document);
             const auto cursor = document.hexCursor.value();
-            if (bytes.empty())
+            assert(bytes.empty() || cursor < bytes.size());
+            if (cursor >= bytes.size())
                 return;
             const auto selection = Documents::hexSelectionOf(document);
             const auto copied = selection ? bytes.substr(selection->begin, selection->end - selection->begin)
-                                          : bytes.substr(std::min(cursor, bytes.size() - 1u), 1u);
+                                          : bytes.substr(cursor, 1u);
             const auto text = pane.value() == TextDocument::HexPane::Bytes ? TextDocument::formatHexCopy(copied)
                                                                            : TextDocument::formatTextCopy(copied);
             Nui::val::global("navigator")["clipboard"]
@@ -954,6 +992,8 @@ namespace Components
         using namespace Nui::Attributes;
         using Nui::Elements::div;
 
+        const auto positionId = fmt::format("hex-position-{}", impl_->id.value());
+        const auto keysId = fmt::format("hex-keys-{}", impl_->id.value());
         // clang-format off
         return div{
             class_ = "hex-view-frame",
@@ -982,7 +1022,10 @@ namespace Components
             tabIndex = 0,
             "role"_attr = "application",
             "aria-label"_attr = language->get("documentEditor", "hexView"),
-            "aria-description"_attr = language->get("documentEditor", "hexViewKeys"),
+            "aria-describedby"_attr = fmt::format("{} {}", positionId, keysId),
+            "focus"_event = [this]() {
+                impl_->focused();
+            },
             onScroll = [this]() {
                 impl_->render();
                 // The wheel moved other bytes under a held drag.
@@ -1010,14 +1053,25 @@ namespace Components
                 impl_->attach(std::move(element), document);
             }),
         }(), div{
-            class_ = "hex-view-announcement",
+            class_ = "hex-view-hidden",
             TEST_ID("hex-announcement")
             "aria-live"_attr = "polite",
             "aria-atomic"_attr = "true",
             reference.onMaterialize([this](Nui::val element) {
                 impl_->announcer = std::move(element);
             }),
-        }(), impl_->find(document), impl_->goTo());
+        }(), div{
+            class_ = "hex-view-hidden",
+            TEST_ID("hex-position")
+            id = positionId,
+            reference.onMaterialize([this](Nui::val element) {
+                impl_->position = std::move(element);
+            }),
+        }(), div{
+            class_ = "hex-view-hidden",
+            TEST_ID("hex-keys")
+            id = keysId,
+        }(language->get("documentEditor", "hexViewKeys")), impl_->find(document), impl_->goTo());
         // clang-format on
     }
 }

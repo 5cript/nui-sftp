@@ -1,4 +1,5 @@
 #include <frontend/components/hex_find.hpp>
+#include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
 #include <text_document/byte_search.hpp>
 #include <utility/language.hpp>
@@ -68,6 +69,8 @@ namespace Components
         Nui::Observed<std::string> invalidMessage{};
         std::weak_ptr<Nui::Dom::BasicElement> field{};
         std::weak_ptr<Nui::Dom::BasicElement> root{};
+        /** @brief Whether the focus is in the widget, the only time its count speaks to screen readers. */
+        Nui::Observed<bool> focused{false};
         /** @brief The matches of the pattern, counted once per version of the bytes, nothing before. */
         std::optional<Counted> counted{};
 
@@ -104,6 +107,15 @@ namespace Components
                 return;
             const auto pane = asText.value() ? TextDocument::HexPane::Ascii : TextDocument::HexPane::Bytes;
             onMatch({.begin = *match, .end = *match + pattern.value()->size()}, pane);
+        }
+
+        /**
+         * @brief Whether the focus going to @p target stays in the widget.
+         */
+        bool staysInside(Nui::val const& target) const
+        {
+            const auto element = root.lock();
+            return element && MonacoGlue::isSet(target) && element->val().call<bool>("contains", target);
         }
 
         void show()
@@ -319,6 +331,12 @@ namespace Components
                 "role"_attr = "dialog",
                 "aria-label"_attr = language->get("documentEditor", "hexFindLabel"),
                 "hidden"_prop = observe(open).generate([](bool shown) { return !shown; }),
+                "focusin"_event = [this]() {
+                    focused = true;
+                },
+                "focusout"_event = [this](Nui::val event) {
+                    focused = staysInside(event["relatedTarget"]);
+                },
             }(
                 span{
                     class_ = "hex-find-modes",
@@ -358,7 +376,9 @@ namespace Components
                 span{
                     class_ = "hex-find-count",
                     TEST_ID("hex-find-count")
-                    "aria-live"_attr = "polite",
+                    "aria-live"_attr = observe(focused).generate([](bool inside) {
+                        return inside ? "polite" : "off";
+                    }),
                 }(observe(open, query, pattern, document.hexCursor, document.hexAnchor, document.hexBytesChanges).generate(
                     [this, &document]() {
                         return countText(document);
