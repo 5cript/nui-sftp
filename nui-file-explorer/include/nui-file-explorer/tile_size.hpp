@@ -70,6 +70,49 @@ namespace NuiFileExplorer
     }
 
     /**
+     * @brief Pixel sizes of one tile in the tiles view, where the name, size and modification time sit beside the
+     * icon.
+     */
+    struct TilesViewMetrics
+    {
+        unsigned int iconSize;
+        /**
+         * @brief Width of the tile, which is the width of a grid column.
+         */
+        unsigned int tileWidth;
+        /**
+         * @brief Space around the icon and the text, and between them.
+         */
+        unsigned int padding;
+        /**
+         * @brief Font size of the name. Size and modification time are one pixel smaller.
+         */
+        unsigned int fontSize;
+        unsigned int borderRadius;
+    };
+
+    /**
+     * @brief The tiles view metrics of @p size, derived from its icon view metrics: three quarters of the icon, and
+     * room for about seventeen characters of the name beside it. Nothing for a value outside the enum.
+     */
+    constexpr std::optional<TilesViewMetrics> tilesViewMetrics(TileSize size)
+    {
+        return tileMetrics(size).transform(
+            [](TileMetrics const& metrics)
+            {
+                const auto iconSize = metrics.iconSize * 3u / 4u;
+                return TilesViewMetrics{
+                    .iconSize = iconSize,
+                    .tileWidth = iconSize + 17u * metrics.fontSize,
+                    .padding = metrics.verticalPadding / 2u,
+                    .fontSize = metrics.fontSize,
+                    .borderRadius = metrics.borderRadius,
+                };
+            }
+        );
+    }
+
+    /**
      * @brief The next smaller size, nothing at the smallest.
      */
     constexpr std::optional<TileSize> smallerTileSize(TileSize size)
