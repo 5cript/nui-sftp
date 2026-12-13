@@ -273,6 +273,31 @@ namespace RemoteIo
     BOOST_DESCRIBE_STRUCT(SetModificationTime, (), (path, modificationTime))
 
     /**
+     * @brief Sets the permission bits of a path, exactly, without the server's umask. Fails with Unsupported where the
+     *        server has no command for it.
+     */
+    struct SetPermissions
+    {
+        using Result = void;
+        Paths::RemotePath path;
+        std::filesystem::perms permissions;
+    };
+    BOOST_DESCRIBE_STRUCT(SetPermissions, (), (path, permissions))
+
+    /**
+     * @brief Gives @p destination the owner and group of @p source, the group alone where the server refuses the owner
+     *        (a user other than root may not give a file away). Fails where neither can be set, and with Unsupported
+     *        where the server has no command for it or does not tell the owner.
+     */
+    struct CopyOwner
+    {
+        using Result = void;
+        Paths::RemotePath source;
+        Paths::RemotePath destination;
+    };
+    BOOST_DESCRIBE_STRUCT(CopyOwner, (), (source, destination))
+
+    /**
      * @brief The directory the server starts the user in, with a fallback when the server does not tell.
      */
     struct HomeDirectory
@@ -374,6 +399,8 @@ namespace RemoteIo
         OpenFile,
         ReadFile,
         SetModificationTime,
+        SetPermissions,
+        CopyOwner,
         HomeDirectory,
         CanonicalHomeDirectory,
         CanonicalPath,

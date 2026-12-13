@@ -30,4 +30,18 @@ namespace SharedData::Test
         json["mtimePrecision"] = "Hour";
         EXPECT_THROW(json.get<DirectoryEntry>(), std::invalid_argument);
     }
+
+    TEST(DirectoryEntryTests, AModeTheServerDidNotTellShowsAsQuestionMarks)
+    {
+        const DirectoryEntry untold{.type = FileType::Regular, .owner = "tim", .group = "staff"};
+        const DirectoryEntry told{
+            .type = FileType::Regular,
+            .owner = "tim",
+            .group = "staff",
+            .permissions = static_cast<std::filesystem::perms>(0640u),
+        };
+
+        EXPECT_EQ(untold.lsStyleTypePermsUserGroup(), "-????????? tim staff");
+        EXPECT_EQ(told.lsStyleTypePermsUserGroup(), "-rw-r----- tim staff");
+    }
 }

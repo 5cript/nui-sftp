@@ -328,6 +328,43 @@ namespace SecureShell::Test
         EXPECT_EQ(information->mtime, seconds);
     }
 
+    TEST_F(SftpFileSystemTests, SetPermissionsSetsExactlyWhatLstatReports)
+    {
+        using std::filesystem::perms;
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto [owner, sftp] = createSftpSession(serverStartResult->port);
+        const auto mode = perms::owner_read | perms::owner_exec | perms::group_all | perms::others_read;
+
+        const auto set =
+            runInStrand(*sftp, RemoteIo::SetPermissions{.path = remote("/home/test/file1.txt"), .permissions = mode});
+        ASSERT_TRUE(set.has_value()) << set.error().toString();
+
+        const auto information = runLater(*sftp, RemoteIo::Lstat{.path = remote("/home/test/file1.txt")});
+        ASSERT_TRUE(information.has_value()) << information.error().toString();
+        EXPECT_EQ(information->permissions & perms::mask, mode);
+    }
+
+    TEST_F(SftpFileSystemTests, CopyOwnerGivesTheDestinationTheOwnerAndGroupOfTheSource)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto [owner, sftp] = createSftpSession(serverStartResult->port);
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/part.txt"}, {"content", "new"}}));
+        auto chowning = sftp->chown(remote("/home/test/file1.txt"), 1234, 5678);
+        ASSERT_EQ(chowning.wait_for(std::chrono::seconds{5}), std::future_status::ready);
+        ASSERT_TRUE(chowning.get().has_value());
+
+        const auto copied = runInStrand(
+            *sftp,
+            RemoteIo::CopyOwner{.source = remote("/home/test/file1.txt"), .destination = remote("/home/test/part.txt")}
+        );
+
+        ASSERT_TRUE(copied.has_value()) << copied.error().toString();
+        const auto information = runLater(*sftp, RemoteIo::Lstat{.path = remote("/home/test/part.txt")});
+        ASSERT_TRUE(information.has_value()) << information.error().toString();
+        EXPECT_EQ(information->uid, 1234u);
+        EXPECT_EQ(information->gid, 5678u);
+    }
+
     TEST_F(SftpFileSystemTests, SetModificationTimeRefusesTimesSftpCannotCarry)
     {
         CREATE_SERVER_AND_JOINER(Sftp);

@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -240,6 +241,15 @@ namespace FileTransferProtocol
      */
     boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
     setModificationTime(MetadataSession session, std::string path, std::chrono::sys_seconds time);
+
+    /**
+     * @brief Sets the permission bits of @p path with SITE CHMOD.
+     *
+     * @return Unsupported when the server has no such command; NoSuchFile for a path that does not exist; else the
+     *         refusal.
+     */
+    boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
+    setPermissions(MetadataSession session, std::string path, std::filesystem::perms permissions);
 
     /**
      * @brief The directory @p path as the server resolves it, links and dots resolved: CWD into it, then PWD.

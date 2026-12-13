@@ -577,6 +577,47 @@ namespace SecureShell
         return {};
     }
 
+    RemoteIo::OperationResult<RemoteIo::SetPermissions> SftpSession::run(RemoteIo::SetPermissions const& operation)
+    {
+        sftp_attributes_struct attributes{};
+        attributes.flags = SSH_FILEXFER_ATTR_PERMISSIONS;
+        attributes.permissions = static_cast<std::uint32_t>(operation.permissions & std::filesystem::perms::mask);
+        if (awaitServer(sftp_setstat, session_.get(), operation.path.c_str(), &attributes) != SSH_OK)
+            return std::unexpected(lastError());
+        return {};
+    }
+
+    RemoteIo::OperationResult<RemoteIo::CopyOwner> SftpSession::run(RemoteIo::CopyOwner const& operation)
+    {
+        std::unique_ptr<sftp_attributes_struct, decltype(&sftp_attributes_free)> source{
+            awaitServer(sftp_lstat, session_.get(), operation.source.c_str()), sftp_attributes_free
+        };
+        if (source == nullptr)
+            return std::unexpected(lastError());
+        if ((source->flags & SSH_FILEXFER_ATTR_UIDGID) == 0u)
+            return std::unexpected(
+                RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::Unsupported, .message = "No owner told"}
+            );
+        const auto setOwner = [this, &operation](std::uint32_t owner, std::uint32_t group)
+        {
+            sftp_attributes_struct attributes{};
+            attributes.flags = SSH_FILEXFER_ATTR_UIDGID;
+            attributes.uid = owner;
+            attributes.gid = group;
+            return awaitServer(sftp_setstat, session_.get(), operation.destination.c_str(), &attributes) == SSH_OK;
+        };
+        if (setOwner(source->uid, source->gid))
+            return {};
+        // The user's own files may change to a group the user is in.
+        std::unique_ptr<sftp_attributes_struct, decltype(&sftp_attributes_free)> destination{
+            awaitServer(sftp_lstat, session_.get(), operation.destination.c_str()), sftp_attributes_free
+        };
+        if (destination == nullptr || (destination->flags & SSH_FILEXFER_ATTR_UIDGID) == 0u ||
+            !setOwner(destination->uid, source->gid))
+            return std::unexpected(lastError());
+        return {};
+    }
+
     std::expected<void, SftpSession::Error> SftpSession::setModificationTimeInStrand(
         Paths::RemotePath const& path,
         std::chrono::system_clock::time_point modificationTime

@@ -534,6 +534,8 @@ namespace SecureShell
         RemoteIo::OperationResult<RemoteIo::OpenFile> run(RemoteIo::OpenFile const& operation);
         RemoteIo::OperationResult<RemoteIo::ReadFile> run(RemoteIo::ReadFile const& operation);
         RemoteIo::OperationResult<RemoteIo::SetModificationTime> run(RemoteIo::SetModificationTime const& operation);
+        RemoteIo::OperationResult<RemoteIo::SetPermissions> run(RemoteIo::SetPermissions const& operation);
+        RemoteIo::OperationResult<RemoteIo::CopyOwner> run(RemoteIo::CopyOwner const& operation);
         RemoteIo::OperationResult<RemoteIo::HomeDirectory> run(RemoteIo::HomeDirectory const& operation);
         RemoteIo::OperationResult<RemoteIo::CanonicalHomeDirectory>
         run(RemoteIo::CanonicalHomeDirectory const& operation);

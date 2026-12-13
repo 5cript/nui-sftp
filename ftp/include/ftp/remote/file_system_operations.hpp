@@ -117,6 +117,9 @@ namespace FileTransferProtocol
     boost::asio::awaitable<RemoteIo::OperationResult<RemoteIo::SetModificationTime>>
     runOperation(MetadataSession session, RemoteIo::SetModificationTime operation);
 
+    boost::asio::awaitable<RemoteIo::OperationResult<RemoteIo::SetPermissions>>
+    runOperation(MetadataSession session, RemoteIo::SetPermissions operation);
+
     /**
      * @brief A directory as canonicalDirectory() resolves it. Anything else is its parent resolved that way with its
      *        name. A symlink leads on from there, so ".." in its content starts at the resolved parent, and is

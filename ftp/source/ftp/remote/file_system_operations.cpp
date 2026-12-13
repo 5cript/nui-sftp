@@ -393,6 +393,12 @@ namespace FileTransferProtocol
         );
     }
 
+    asio::awaitable<RemoteIo::OperationResult<RemoteIo::SetPermissions>>
+    runOperation(MetadataSession session, RemoteIo::SetPermissions operation)
+    {
+        co_return co_await setPermissions(std::move(session), operation.path.value(), operation.permissions);
+    }
+
     asio::awaitable<RemoteIo::OperationResult<RemoteIo::CanonicalPath>>
     runOperation(MetadataSession session, RemoteIo::CanonicalPath operation)
     {
