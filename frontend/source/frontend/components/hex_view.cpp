@@ -1,3 +1,5 @@
+#include <frontend/components/hex_find.hpp>
+#include <frontend/components/hex_go_to.hpp>
 #include <frontend/components/hex_view.hpp>
 #include <frontend/monaco_glue.hpp>
 #include <frontend/notifications.hpp>
@@ -166,11 +168,42 @@ namespace Components
         Nui::val copyFailedCallback{Nui::val::undefined()};
         /** @brief Keeps the clipboard's late answers from a destroyed view. */
         Utility::LifetimeToken lifetime{};
+        HexFind find;
+        HexGoTo goTo;
 
         Implementation(Documents::DocumentStore* store, Ids::DocumentId id, std::function<void()> onSave)
             : store{store}
             , id{std::move(id)}
             , onSave{std::move(onSave)}
+            , find{
+                  store,
+                  this->id,
+                  [this](TextDocument::HexRange match)
+                  {
+                      showSelected(match);
+                  },
+                  [this]()
+                  {
+                      render();
+                  },
+                  [this]()
+                  {
+                      focus();
+                  }
+              }
+            , goTo{
+                  store,
+                  this->id,
+                  [this](std::size_t offset)
+                  {
+                      moveCursor(offset);
+                      focus();
+                  },
+                  [this]()
+                  {
+                      focus();
+                  }
+              }
         {}
 
         ~Implementation()
@@ -381,6 +414,7 @@ namespace Components
                 .cursor = cursor,
                 .selection = Documents::hexSelectionOf(*document),
                 .pane = pane.value(),
+                .found = find.found(),
             };
             const auto slots = shownRows.size();
             for (auto row = first; row < first + slots; ++row)
@@ -440,6 +474,53 @@ namespace Components
         }
 
         /**
+         * @brief Selects the bytes of @p range and scrolls its end into sight.
+         */
+        void showSelected(TextDocument::HexRange range)
+        {
+            store->selectHexBytes(id, range.begin, range.end - 1u);
+            render();
+            revealCursor();
+            render();
+        }
+
+        void openFind()
+        {
+            goTo.close();
+            find.open();
+        }
+
+        void openGoTo()
+        {
+            find.close();
+            goTo.open();
+        }
+
+        /**
+         * @brief Handles the keys of find and Go to offset: Ctrl+F, F3, Shift+F3, Ctrl+G, and Escape while find is
+         *        open. False for other keys.
+         */
+        bool findKey(Nui::WebApi::KeyboardEvent const& event)
+        {
+            const auto key = event.key();
+            const auto control = event.ctrlKey() || event.metaKey();
+            if (control && (key == "f" || key == "F"))
+                openFind();
+            else if (control && (key == "g" || key == "G"))
+                openGoTo();
+            else if (key == "F3" && event.shiftKey())
+                find.previous();
+            else if (key == "F3")
+                find.next();
+            else if (key == "Escape" && find.isOpen().value())
+                find.close();
+            else
+                return false;
+            event.preventDefault();
+            return true;
+        }
+
+        /**
          * @brief Copies the selection, or the cursor's byte without one, as the cursor's pane shows the bytes.
          */
         void copy(Documents::Document const& document)
@@ -463,7 +544,7 @@ namespace Components
             const auto key = event.key();
             const auto control = event.ctrlKey() || event.metaKey();
             auto const* const document = store->find(id);
-            if (document == nullptr)
+            if (document == nullptr || findKey(event))
                 return;
             if (control && (key == "s" || key == "S"))
             {
@@ -655,6 +736,21 @@ namespace Components
         impl_->focus();
     }
 
+    void HexView::openFind()
+    {
+        impl_->openFind();
+    }
+
+    void HexView::openGoTo()
+    {
+        impl_->openGoTo();
+    }
+
+    Nui::Observed<bool> const& HexView::findOpen() const
+    {
+        return impl_->find.isOpen();
+    }
+
     Nui::ElementRenderer HexView::operator()(Documents::Document const& document)
     {
         using namespace Nui::Elements;
@@ -663,6 +759,11 @@ namespace Components
 
         // clang-format off
         return div{
+            class_ = "hex-view-frame",
+            "hidden"_prop = observe(document.mode).generate([](TextDocument::DocumentMode mode) {
+                return mode != TextDocument::DocumentMode::Hex;
+            }),
+        }(div{
             class_ = observe(impl_->bytesPerRow).generate([](TextDocument::BytesPerRow perRow) {
                 return perRow == TextDocument::BytesPerRow::Sixteen ? "hex-view hex-view-sixteen" : "hex-view";
             }),
@@ -683,9 +784,6 @@ namespace Components
             }))
             tabIndex = 0,
             "aria-label"_attr = language->get("documentEditor", "hexView"),
-            "hidden"_prop = observe(document.mode).generate([](TextDocument::DocumentMode mode) {
-                return mode != TextDocument::DocumentMode::Hex;
-            }),
             onScroll = [this]() {
                 impl_->render();
                 // The wheel moved other bytes under a held drag.
@@ -712,7 +810,7 @@ namespace Components
             reference.onMaterialize([this, &document](Nui::val element) {
                 impl_->attach(std::move(element), document);
             }),
-        }();
+        }(), impl_->find(document), impl_->goTo());
         // clang-format on
     }
 }

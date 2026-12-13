@@ -3,6 +3,7 @@
 #include <frontend/documents/document_store.hpp>
 #include <ids/ids.hpp>
 
+#include <nui/event_system/observed_value.hpp>
 #include <nui/frontend/element_renderer.hpp>
 #include <roar/detail/pimpl_special_functions.hpp>
 
@@ -34,6 +35,21 @@ namespace Components
          * @brief Takes the focus.
          */
         void focus();
+
+        /**
+         * @brief Opens the find widget, as Ctrl+F does.
+         */
+        void openFind();
+
+        /**
+         * @brief Opens the Go to offset field, as Ctrl+G does.
+         */
+        void openGoTo();
+
+        /**
+         * @brief Whether the find widget is open.
+         */
+        Nui::Observed<bool> const& findOpen() const;
 
         Nui::ElementRenderer operator()(Documents::Document const& document);
 

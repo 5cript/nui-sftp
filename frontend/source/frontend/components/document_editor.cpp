@@ -114,10 +114,8 @@ namespace Components
          * @brief The counts of a Raw text document's line endings as the bar shows them, "LF 19, CRLF 4", "?" once the
          *        endings are lost.
          */
-        std::string countsText(
-            std::optional<TextDocument::EndingCounts> const& counts,
-            TextDocument::LineEnding defaultEnding
-        )
+        std::string
+        countsText(std::optional<TextDocument::EndingCounts> const& counts, TextDocument::LineEnding defaultEnding)
         {
             if (!counts)
                 return "?";
@@ -136,10 +134,12 @@ namespace Components
             std::vector<std::string> details{encodingName(document.byteOrderMark.value())};
             if (document.rawText)
             {
-                details.push_back(fmt::format(
-                    fmt::runtime(language->get("documentEditor", "mixedEndings")),
-                    countsText(document.rawTextFacts.value().endingCounts, document.lineEnding.value())
-                ));
+                details.push_back(
+                    fmt::format(
+                        fmt::runtime(language->get("documentEditor", "mixedEndings")),
+                        countsText(document.rawTextFacts.value().endingCounts, document.lineEnding.value())
+                    )
+                );
             }
             else if (auto lineEnding = lineEndingName(document.lineEnding.value()))
             {
@@ -178,14 +178,23 @@ namespace Components
         Nui::val textHost{Nui::val::undefined()};
         /** @brief What Ctrl+S calls, in the text and in Hex. */
         std::function<void()> onSaveKey{};
-        DocumentBottomBar bottomBar;
         HexView hexView;
+        DocumentBottomBar bottomBar;
         Utility::LifetimeToken lifetime{};
 
         Implementation(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id)
             : store{store}
             , confirmDialog{confirmDialog}
             , id{std::move(id)}
+            , hexView{
+                  store,
+                  this->id,
+                  [this]()
+                  {
+                      if (onSaveKey)
+                          onSaveKey();
+                  }
+              }
             , bottomBar{
                   store,
                   this->id,
@@ -196,16 +205,8 @@ namespace Components
                   [this]()
                   {
                       focusShown();
-                  }
-              }
-            , hexView{
-                  store,
-                  this->id,
-                  [this]()
-                  {
-                      if (onSaveKey)
-                          onSaveKey();
-                  }
+                  },
+                  &hexView
               }
         {}
 
