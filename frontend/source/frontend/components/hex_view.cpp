@@ -241,23 +241,27 @@ namespace Components
             copyFailedCallback = Nui::bind(
                 [](Nui::val const& error)
                 {
-                    Notifications::error(fmt::format(
-                        fmt::runtime(language->get("documentEditor", "hexCopyFailed")),
-                        error.call<std::string>("toString")
-                    ));
+                    Notifications::error(
+                        fmt::format(
+                            fmt::runtime(language->get("documentEditor", "hexCopyFailed")),
+                            error.call<std::string>("toString")
+                        )
+                    );
                 },
                 std::placeholders::_1
             );
             // Called once at the start too, with the entries and the observer.
             resizeObserver = Nui::val::global("ResizeObserver")
-                                 .new_(Nui::bind(
-                                     [this](Nui::val const&, Nui::val const&)
-                                     {
-                                         resized();
-                                     },
-                                     std::placeholders::_1,
-                                     std::placeholders::_2
-                                 ));
+                                 .new_(
+                                     Nui::bind(
+                                         [this](Nui::val const&, Nui::val const&)
+                                         {
+                                             resized();
+                                         },
+                                         std::placeholders::_1,
+                                         std::placeholders::_2
+                                     )
+                                 );
             resizeObserver.call<void>("observe", view);
         }
 
@@ -281,8 +285,7 @@ namespace Components
         {
             if (!isSet(view) || !measure())
                 return;
-            const auto fitting =
-                TextDocument::bytesPerRowFor(view["clientWidth"].as<double>() / characterWidth);
+            const auto fitting = TextDocument::bytesPerRowFor(view["clientWidth"].as<double>() / characterWidth);
             if (fitting != bytesPerRow.value())
             {
                 bytesPerRow = fitting;
@@ -363,7 +366,9 @@ namespace Components
             const auto bytes = Documents::hexBytesOf(*document);
             const auto perRow = bytesPerRow.value();
             const auto rowCount = TextDocument::hexRowCount(bytes.size(), perRow);
-            sizer["style"].set("height", fmt::format("{}px", static_cast<double>(rowCount) * rowHeight + 2.0 * padding));
+            sizer["style"].set(
+                "height", fmt::format("{}px", static_cast<double>(rowCount) * rowHeight + 2.0 * padding)
+            );
             const auto scrolled = std::max(view["scrollTop"].as<double>() - padding, 0.0);
             const auto first = static_cast<std::size_t>(scrolled / rowHeight);
             const auto inSight =
