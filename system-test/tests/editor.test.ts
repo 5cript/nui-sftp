@@ -1181,6 +1181,70 @@ new Suite("Editor").define((suite) => {
         await document.barItem("hex-selection").waitForAttribute("hidden", true);
     });
 
+    suite.test(OpenLocalShell, "screen readers hear where the Hex cursor is, Tab moves it to the other column and leaves at the ends", async (fixture) => {
+        const document = await fixture.open("data.bin");
+        await document.waitForHexRows(hexRows(binary, 16));
+        assert.equal(await document.hexView().attribute("role"), "application");
+
+        await document.clickHexByte(0);
+        await document.waitForHexFocused();
+        await document.waitForHexAnnouncement("Offset 0x00000000 (0), byte 0x89 (137), hex column");
+        await document.recordHexAnnouncements();
+        await document.press("ArrowRight");
+        await document.waitForHexAnnouncement("Offset 0x00000001 (1), byte 0x50 (80) 'P', hex column");
+        await document.press("Shift+ArrowRight");
+        await document.waitForHexAnnouncement("Offset 0x00000002 (2), byte 0x4E (78) 'N', hex column, 2 bytes selected");
+        await document.press("Shift+ArrowLeft");
+        await document.waitForHexAnnouncement("Offset 0x00000001 (1), byte 0x50 (80) 'P', hex column, 1 byte selected");
+        await document.press("Shift+ArrowRight");
+
+        // Tab takes the cursor and the selection to the ASCII column, where Ctrl+C copies text.
+        await document.press("Tab");
+        await document.waitForHexPane("ascii");
+        await document.waitForHexAnnouncement("Offset 0x00000002 (2), byte 0x4E (78) 'N', ASCII column, 2 bytes selected");
+        await document.waitForHexFocused();
+        // Each step is one announcement, also where it moves the cursor and the selection's start.
+        assert.deepEqual(await document.hexAnnouncements(), [
+            "Offset 0x00000001 (1), byte 0x50 (80) 'P', hex column",
+            "Offset 0x00000002 (2), byte 0x4E (78) 'N', hex column, 2 bytes selected",
+            "Offset 0x00000001 (1), byte 0x50 (80) 'P', hex column, 1 byte selected",
+            "Offset 0x00000002 (2), byte 0x4E (78) 'N', hex column, 2 bytes selected",
+            "Offset 0x00000002 (2), byte 0x4E (78) 'N', ASCII column, 2 bytes selected",
+        ]);
+        assert.equal(await document.copyFromHex(), "PN");
+
+        // Tab in the ASCII column and Shift+Tab in the hex one leave the view, the keys back return to that column.
+        await document.press("Tab");
+        await document.waitForHexFocusLeft();
+        await document.press("Shift+Tab");
+        await document.waitForHexFocused();
+        await document.waitForHexPane("ascii");
+        await document.press("Shift+Tab");
+        await document.waitForHexPane("bytes");
+        await document.waitForHexFocused();
+        assert.equal(await document.copyFromHex(), "50 4E");
+        await document.press("Shift+Tab");
+        await document.waitForHexFocusLeft();
+        await document.press("Tab");
+        await document.waitForHexFocused();
+        await document.waitForHexPane("bytes");
+
+        // A click in the other column moves the cursor and its column in one announcement.
+        await document.recordHexAnnouncements();
+        await document.clickHexByte(5, "ascii");
+        await document.waitForHexAnnouncement("Offset 0x00000005 (5), byte 0x0A (10) LF, ASCII column");
+        assert.deepEqual(await document.hexAnnouncements(), ["Offset 0x00000005 (5), byte 0x0A (10) LF, ASCII column"]);
+
+        // A file without bytes says so.
+        fixture.write("readme", "");
+        const empty = await fixture.open("readme");
+        await empty.chooseMode("hex");
+        await empty.waitForMode("hex");
+        await empty.waitForHexFocused();
+        await empty.press("Tab");
+        await empty.waitForHexAnnouncement("ASCII column, the file has no bytes");
+    });
+
     suite.test(OpenLocalShell, "find in Hex selects a match, Enter, F3, Shift+Enter and the buttons step through all and wrap", async (fixture) => {
         // Three NULs start at 8, 19 and 26; 16 and 17 are only two.
         const document = await fixture.open("data.bin");
