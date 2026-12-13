@@ -1,8 +1,10 @@
 #include <frontend/components/hex_view.hpp>
 #include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
+#include <log/log.hpp>
 #include <text_document/hex_view.hpp>
 #include <utility/language.hpp>
+#include <utility/lifetime_token.hpp>
 
 #include <fmt/format.h>
 #include <nui/event_system/listen.hpp>
@@ -15,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -65,6 +68,30 @@ namespace Components
                 return control ? HexMove::DocumentEnd : HexMove::RowEnd;
             return std::nullopt;
         }
+
+        /**
+         * @brief The pane of the view @p target is in, nothing outside the panes.
+         */
+        std::optional<TextDocument::HexPane> paneOf(Nui::val const& target)
+        {
+            for (auto const& element : {target, target["parentElement"]})
+            {
+                if (!isSet(element) || !element["dataset"]["pane"].isString())
+                    continue;
+                if (element["dataset"]["pane"].as<std::string>() == "ascii")
+                    return TextDocument::HexPane::Ascii;
+                return TextDocument::HexPane::Bytes;
+            }
+            return std::nullopt;
+        }
+
+        /**
+         * @brief Pixels the view scrolls per frame while a drag is @p distance pixels above or below it.
+         */
+        double autoScrollStep(double distance, double rowHeight)
+        {
+            return std::clamp(distance / 2.0, 2.0, rowHeight * 8.0);
+        }
     }
 
     struct HexView::Implementation
@@ -113,6 +140,23 @@ namespace Components
         Nui::ListenRemover<Nui::Observed<std::size_t>> cursorListener{};
         /** @brief Shows the rows anew when the bytes change. */
         Nui::ListenRemover<Nui::Observed<std::uint64_t>> bytesListener{};
+        /** @brief Shows the rows anew when the selection starts or ends. */
+        Nui::ListenRemover<Nui::Observed<std::optional<std::size_t>>> anchorListener{};
+        /** @brief The pane the cursor is in, which Copy copies from. */
+        Nui::Observed<TextDocument::HexPane> pane{TextDocument::HexPane::Bytes};
+        /** @brief Where the drag of the main button started, nothing while there is none. */
+        std::optional<std::size_t> dragAnchor{};
+        /** @brief Where the pointer last was during a drag, in the viewport. */
+        double pointerX{0.0};
+        double pointerY{0.0};
+        /** @brief Scrolls the view while a drag is above or below it, one step per frame. */
+        Nui::val frameCallback{Nui::val::undefined()};
+        /** @brief The pending frame of frameCallback. */
+        std::optional<int> frame{};
+        /** @brief Counts the copies the clipboard took. */
+        Nui::Observed<std::uint64_t> copies{0u};
+        /** @brief Keeps the clipboard's late answers from a destroyed view. */
+        Utility::LifetimeToken lifetime{};
 
         Implementation(Documents::DocumentStore* store, Ids::DocumentId id, std::function<void()> onSave)
             : store{store}
@@ -124,6 +168,8 @@ namespace Components
         {
             if (isSet(resizeObserver))
                 resizeObserver.call<void>("disconnect");
+            if (frame)
+                Nui::val::global("cancelAnimationFrame")(*frame);
         }
 
         Implementation(Implementation const&) = delete;
@@ -158,6 +204,21 @@ namespace Components
                 {
                     render();
                 }
+            );
+            anchorListener = Nui::smartListen(
+                document.hexAnchor,
+                [this](std::optional<std::size_t> const&)
+                {
+                    render();
+                }
+            );
+            frameCallback = Nui::bind(
+                [this](Nui::val const&)
+                {
+                    frame.reset();
+                    autoScroll();
+                },
+                std::placeholders::_1
             );
             // Called once at the start too.
             resizeObserver = Nui::val::global("ResizeObserver")
@@ -225,10 +286,10 @@ namespace Components
             std::string_view bytes,
             std::size_t row,
             TextDocument::BytesPerRow perRow,
-            std::size_t cursor
+            TextDocument::HexMarks const& marks
         )
         {
-            auto markup = TextDocument::formatHexRowMarkup(bytes, row, perRow, cursor);
+            auto markup = TextDocument::formatHexRowMarkup(bytes, row, perRow, marks);
             if (!markup)
             {
                 if (shown.start)
@@ -263,7 +324,7 @@ namespace Components
         }
 
         /**
-         * @brief Shows the rows in sight: their bytes, the cursor, and the view as high as all rows.
+         * @brief Shows the rows in sight: their bytes, the cursor, the selection, and the view as high as all rows.
          */
         void render()
         {
@@ -280,9 +341,15 @@ namespace Components
                 static_cast<std::size_t>(std::ceil(view["clientHeight"].as<double>() / rowHeight)) + 1u;
             while (shownRows.size() < inSight)
                 shownRows.push_back(makeRow());
+            const auto cursor = document->hexCursor.value();
+            const TextDocument::HexMarks marks{
+                .cursor = cursor,
+                .selection = TextDocument::hexSelection(document->hexAnchor.value(), cursor, bytes.size()),
+                .pane = pane.value(),
+            };
             const auto slots = shownRows.size();
             for (auto row = first; row < first + slots; ++row)
-                showRow(shownRows[row % slots], bytes, row, perRow, document->hexCursor.value());
+                showRow(shownRows[row % slots], bytes, row, perRow, marks);
         }
 
         /**
@@ -322,52 +389,212 @@ namespace Components
             render();
         }
 
+        /**
+         * @brief Puts the cursor at @p offset, or with @p extend moves it there keeping the selection's start, the
+         *        cursor's byte when there was no selection.
+         */
+        void moveCursorTo(Documents::Document const& document, std::size_t offset, bool extend)
+        {
+            if (!extend)
+                return moveCursor(offset);
+            const auto anchor = document.hexAnchor.value().value_or(document.hexCursor.value());
+            store->selectHexBytes(id, anchor, offset);
+            render();
+            revealCursor();
+            render();
+        }
+
+        /**
+         * @brief Copies the selection, or the cursor's byte without one, as the cursor's pane shows the bytes.
+         */
+        void copy(Documents::Document const& document)
+        {
+            const auto bytes = Documents::hexBytesOf(document);
+            const auto cursor = document.hexCursor.value();
+            if (bytes.empty())
+                return;
+            const auto selection = TextDocument::hexSelection(document.hexAnchor.value(), cursor, bytes.size());
+            const auto copied = selection ? bytes.substr(selection->begin, selection->end - selection->begin)
+                                          : bytes.substr(std::min(cursor, bytes.size() - 1u), 1u);
+            const auto text = pane.value() == TextDocument::HexPane::Bytes ? TextDocument::formatHexCopy(copied)
+                                                                           : TextDocument::formatTextCopy(copied);
+            Nui::val::global("navigator")["clipboard"]
+                .call<Nui::val>("writeText", text)
+                .call<void>(
+                    "then",
+                    Nui::bind(
+                        lifetime.guarded(
+                            [this](Nui::val const&)
+                            {
+                                copies = copies.value() + 1u;
+                                Nui::globalEventContext.executeActiveEventsImmediately();
+                            }
+                        ),
+                        std::placeholders::_1
+                    ),
+                    Nui::bind(
+                        [](Nui::val const& error)
+                        {
+                            Log::warn(
+                                "The clipboard refused the copy of hex bytes: {}", error["message"].as<std::string>()
+                            );
+                        },
+                        std::placeholders::_1
+                    )
+                );
+        }
+
         void keyDown(Nui::val const& event)
         {
             const auto key = event["key"].as<std::string>();
             const auto control = event["ctrlKey"].as<bool>() || event["metaKey"].as<bool>();
+            auto const* const document = store->find(id);
+            if (document == nullptr)
+                return;
             if (control && (key == "s" || key == "S"))
             {
                 event.call<void>("preventDefault");
                 return onSave();
             }
+            if (control && (key == "c" || key == "C"))
+            {
+                event.call<void>("preventDefault");
+                return copy(*document);
+            }
+            const auto byteCount = Documents::hexBytesOf(*document).size();
+            if (control && (key == "a" || key == "A"))
+            {
+                event.call<void>("preventDefault");
+                if (byteCount != 0u)
+                    store->selectHexBytes(id, 0u, byteCount - 1u);
+                return;
+            }
             const auto move = moveOf(key, control);
-            auto const* const document = store->find(id);
-            if (!move || document == nullptr)
+            if (!move)
                 return;
             event.call<void>("preventDefault");
-            moveCursor(TextDocument::movedHexCursor(
-                document->hexCursor.value(),
-                Documents::hexBytesOf(*document).size(),
-                bytesPerRow.value(),
-                *move,
-                pageRows()
-            ));
+            moveCursorTo(
+                *document,
+                TextDocument::movedHexCursor(
+                    document->hexCursor.value(), byteCount, bytesPerRow.value(), *move, pageRows()
+                ),
+                event["shiftKey"].as<bool>()
+            );
         }
 
         /**
-         * @brief Puts the cursor on the byte clicked with the main button in either pane.
+         * @brief The byte of @p bytePane nearest to the point (@p x, @p y) of the viewport, a point above or below
+         *        the view taken at its edge. Nothing without bytes.
          */
-        void mouseDown(Nui::val const& event)
+        std::optional<std::size_t> byteAt(double x, double y, TextDocument::HexPane bytePane)
+        {
+            auto const* const document = store->find(id);
+            const auto shown = std::ranges::find_if(
+                shownRows,
+                [](ShownRow const& row)
+                {
+                    return row.start.has_value();
+                }
+            );
+            if (document == nullptr || shown == shownRows.end() || rowHeight <= 0.0 || characterWidth <= 0.0)
+                return std::nullopt;
+            const auto byteCount = Documents::hexBytesOf(*document).size();
+            const auto firstByte =
+                (bytePane == TextDocument::HexPane::Bytes ? shown->hexPane : shown->asciiPane)["firstElementChild"];
+            if (byteCount == 0u || !isSet(firstByte))
+                return std::nullopt;
+            const auto perRow = bytesPerRow.value();
+            const auto left = firstByte.call<Nui::val>("getBoundingClientRect")["left"].as<double>();
+            const auto column = TextDocument::hexColumnAt((x - left) / characterWidth, bytePane, perRow);
+            const auto viewTop = view.call<Nui::val>("getBoundingClientRect")["top"].as<double>();
+            const auto inView = std::clamp(y, viewTop, viewTop + view["clientHeight"].as<double>() - 1.0);
+            const auto layerTop = rowsLayer.call<Nui::val>("getBoundingClientRect")["top"].as<double>();
+            const auto rowCount = TextDocument::hexRowCount(byteCount, perRow);
+            const auto row =
+                std::min(static_cast<std::size_t>(std::max(inView - layerTop, 0.0) / rowHeight), rowCount - 1u);
+            return std::min(row * static_cast<std::size_t>(perRow) + column, byteCount - 1u);
+        }
+
+        /**
+         * @brief With the main button on a byte: puts the cursor there and starts a drag that selects, with Shift
+         *        selects up to it. The pane pressed in becomes the cursor's.
+         */
+        void pointerDown(Nui::val const& event)
         {
             if (event["button"].as<int>() != 0)
                 return;
-            const auto target = event["target"];
-            const auto pane = target["parentElement"];
-            if (!isSet(pane) || !pane["dataset"]["pane"].isString())
+            const auto pressedPane = paneOf(event["target"]);
+            auto const* const document = store->find(id);
+            if (!pressedPane || document == nullptr)
                 return;
-            const auto rowElement = pane["parentElement"];
-            std::size_t column = 0u;
-            for (auto sibling = target["previousElementSibling"]; isSet(sibling);
-                 sibling = sibling["previousElementSibling"])
-            {
-                ++column;
-            }
-            for (auto const& shown : shownRows)
-            {
-                if (shown.start && shown.element.strictlyEquals(rowElement))
-                    return moveCursor(*shown.start + column);
-            }
+            const auto byte = byteAt(event["clientX"].as<double>(), event["clientY"].as<double>(), *pressedPane);
+            if (!byte)
+                return;
+            pane = *pressedPane;
+            Nui::globalEventContext.executeActiveEventsImmediately();
+            const auto extend = event["shiftKey"].as<bool>();
+            dragAnchor = extend ? document->hexAnchor.value().value_or(document->hexCursor.value()) : *byte;
+            moveCursorTo(*document, *byte, extend);
+            view.call<void>("setPointerCapture", event["pointerId"]);
+        }
+
+        /**
+         * @brief Selects from the drag's start to the byte nearest to the pointer, its row wholly in sight.
+         */
+        void extendDrag()
+        {
+            auto const* const document = store->find(id);
+            if (!dragAnchor || document == nullptr)
+                return;
+            const auto byte = byteAt(pointerX, pointerY, pane.value());
+            // A press that has not left its byte is a click.
+            if (!byte || (*byte == *dragAnchor && !document->hexAnchor.value()))
+                return;
+            store->selectHexBytes(id, *dragAnchor, *byte);
+            revealCursor();
+            render();
+        }
+
+        void pointerMove(Nui::val const& event)
+        {
+            if (!dragAnchor)
+                return;
+            pointerX = event["clientX"].as<double>();
+            pointerY = event["clientY"].as<double>();
+            extendDrag();
+            if (!frame)
+                autoScroll();
+        }
+
+        /**
+         * @brief Scrolls one step towards the pointer while a drag is above or below the view, selects on, and asks
+         *        for the next step.
+         */
+        void autoScroll()
+        {
+            if (!dragAnchor || !isSet(view))
+                return;
+            const auto top = view.call<Nui::val>("getBoundingClientRect")["top"].as<double>();
+            const auto bottom = top + view["clientHeight"].as<double>();
+            double step = 0.0;
+            if (pointerY < top)
+                step = -autoScrollStep(top - pointerY, rowHeight);
+            else if (pointerY > bottom)
+                step = autoScrollStep(pointerY - bottom, rowHeight);
+            if (step == 0.0)
+                return;
+            view.set("scrollTop", view["scrollTop"].as<double>() + step);
+            render();
+            extendDrag();
+            frame = Nui::val::global("requestAnimationFrame")(frameCallback).as<int>();
+        }
+
+        void endDrag()
+        {
+            dragAnchor.reset();
+            if (frame)
+                Nui::val::global("cancelAnimationFrame")(*frame);
+            frame.reset();
         }
 
         void focus()
@@ -415,6 +642,18 @@ namespace Components
                 return std::to_string(static_cast<int>(perRow));
             }))
             TEST_ATTRIBUTE("cursor", document.hexCursor)
+            TEST_ATTRIBUTE("selection", observe(document.hexCursor, document.hexAnchor, document.hexBytesChanges).generate([&document]() {
+                const auto selection = TextDocument::hexSelection(
+                    document.hexAnchor.value(), document.hexCursor.value(), Documents::hexBytesOf(document).size()
+                );
+                if (!selection)
+                    return std::string{"none"};
+                return fmt::format("{}-{}", selection->begin, selection->end);
+            }))
+            TEST_ATTRIBUTE("copies", impl_->copies)
+            TEST_ATTRIBUTE("pane", observe(impl_->pane).generate([](TextDocument::HexPane pane) {
+                return pane == TextDocument::HexPane::Bytes ? "bytes" : "ascii";
+            }))
             tabIndex = 0,
             "aria-label"_attr = language->get("documentEditor", "hexView"),
             "hidden"_prop = observe(document.mode).generate([](TextDocument::DocumentMode mode) {
@@ -426,8 +665,17 @@ namespace Components
             onKeyDown = [this](Nui::val event) {
                 impl_->keyDown(event);
             },
-            onMouseDown = [this](Nui::val event) {
-                impl_->mouseDown(event);
+            "pointerdown"_event = [this](Nui::val event) {
+                impl_->pointerDown(event);
+            },
+            "pointermove"_event = [this](Nui::val event) {
+                impl_->pointerMove(event);
+            },
+            "pointerup"_event = [this]() {
+                impl_->endDrag();
+            },
+            "lostpointercapture"_event = [this]() {
+                impl_->endDrag();
             },
             reference.onMaterialize([this, &document](Nui::val element) {
                 impl_->attach(std::move(element), document);

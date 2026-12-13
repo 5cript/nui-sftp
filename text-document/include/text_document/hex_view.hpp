@@ -38,12 +38,55 @@ namespace TextDocument
     };
 
     /**
+     * @brief A column of the hex view: the bytes as hex digits or as ASCII.
+     */
+    enum class HexPane
+    {
+        Bytes,
+        Ascii
+    };
+
+    /**
+     * @brief The bytes from @p begin up to @p end, without the one at @p end.
+     */
+    struct HexRange
+    {
+        std::size_t begin{0};
+        std::size_t end{0};
+    };
+
+    /**
+     * @brief The selection of the hex view: the bytes from @p anchor to @p cursor, both included, kept on
+     *        @p byteCount bytes. Nothing without an anchor or bytes.
+     */
+    std::optional<HexRange> hexSelection(std::optional<std::size_t> anchor, std::size_t cursor, std::size_t byteCount);
+
+    /**
+     * @brief What the hex view marks on its rows.
+     */
+    struct HexMarks
+    {
+        /** @brief The offset of the byte under the cursor. */
+        std::size_t cursor{0};
+        std::optional<HexRange> selection{};
+        /** @brief The pane the cursor is in, the one Copy copies from. */
+        HexPane pane{HexPane::Bytes};
+    };
+
+    /**
      * @brief The markup of row @p row of the hex view of @p bytes, nothing when the bytes have no such row. CR and LF
      *        get the class hex-line-break, bytes from 0x80 hex-high, NUL hex-nul, unprintable ASCII hex-dim in the
-     *        ASCII pane; the byte at @p cursor gets hex-cursor in the hex pane and hex-cursor-ghost in the ASCII one.
+     *        ASCII pane. The cursor's byte gets hex-cursor in the pane of @p marks and hex-cursor-ghost in the other
+     *        one, the selected bytes hex-selected in both.
      */
     std::optional<HexRowMarkup>
-    formatHexRowMarkup(std::string_view bytes, std::size_t row, BytesPerRow bytesPerRow, std::size_t cursor);
+    formatHexRowMarkup(std::string_view bytes, std::size_t row, BytesPerRow bytesPerRow, HexMarks const& marks);
+
+    /**
+     * @brief The column of the byte nearest to a point @p characters right of a row's first byte in @p pane, in
+     *        characters of the view's font, kept on the row.
+     */
+    std::size_t hexColumnAt(double characters, HexPane pane, BytesPerRow bytesPerRow);
 
     /**
      * @brief A step of the hex view's cursor.
@@ -86,4 +129,15 @@ namespace TextDocument
      *        "0x61 (97) 'a'".
      */
     std::string describeByte(unsigned char byte);
+
+    /**
+     * @brief @p bytes as Copy puts them in the clipboard from the hex pane: "89 50 4E 47".
+     */
+    std::string formatHexCopy(std::string_view bytes);
+
+    /**
+     * @brief @p bytes as Copy puts them in the clipboard from the ASCII pane: UTF-8 as the text it encodes, every
+     *        other byte as U+FFFD.
+     */
+    std::string formatTextCopy(std::string_view bytes);
 }

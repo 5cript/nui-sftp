@@ -148,14 +148,27 @@ namespace Documents
         }
 
         /**
-         * @brief Keeps the cursor of Hex on the bytes it shows, after they changed.
+         * @brief The offset of the last byte Hex shows, 0 when it shows none.
+         */
+        std::size_t lastHexOffset(Document const& document)
+        {
+            const auto size = hexBytesOf(document).size();
+            return size == 0u ? 0u : size - 1u;
+        }
+
+        /**
+         * @brief Keeps the cursor and the selection of Hex on the bytes it shows, after they changed.
          */
         void clampHexCursor(Document& document)
         {
-            const auto size = hexBytesOf(document).size();
-            const auto last = size == 0u ? 0u : size - 1u;
+            const auto last = lastHexOffset(document);
             if (document.hexCursor.value() > last)
                 document.hexCursor = last;
+            const auto anchor = document.hexAnchor.value();
+            if (hexBytesOf(document).empty() && anchor)
+                document.hexAnchor = std::nullopt;
+            else if (anchor && *anchor > last)
+                document.hexAnchor = last;
         }
 
         void setSaveState(Document& document, SaveState state)
@@ -588,11 +601,26 @@ namespace Documents
         auto* const document = mutableDocument(id);
         if (document == nullptr)
             return;
-        const auto size = hexBytesOf(*document).size();
-        const auto shown = std::min(offset, size == 0u ? 0u : size - 1u);
-        if (document->hexCursor.value() == shown)
+        const auto shown = std::min(offset, lastHexOffset(*document));
+        if (document->hexCursor.value() == shown && !document->hexAnchor.value())
             return;
+        document->hexAnchor = std::nullopt;
         document->hexCursor = shown;
+        Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
+    void DocumentStore::selectHexBytes(Ids::DocumentId const& id, std::size_t anchor, std::size_t cursor)
+    {
+        auto* const document = mutableDocument(id);
+        if (document == nullptr || hexBytesOf(*document).empty())
+            return;
+        const auto last = lastHexOffset(*document);
+        const auto shownAnchor = std::min(anchor, last);
+        const auto shownCursor = std::min(cursor, last);
+        if (document->hexCursor.value() == shownCursor && document->hexAnchor.value() == shownAnchor)
+            return;
+        document->hexAnchor = shownAnchor;
+        document->hexCursor = shownCursor;
         Nui::globalEventContext.executeActiveEventsImmediately();
     }
 

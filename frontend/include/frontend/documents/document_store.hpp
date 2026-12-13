@@ -134,6 +134,11 @@ namespace Documents
         Nui::Observed<std::uint64_t> hexBytesChanges{0u};
         /** @brief The offset of the byte under the cursor of Hex, kept while the document is open. */
         Nui::Observed<std::size_t> hexCursor{0u};
+        /**
+         * @brief Where the selection of Hex started, nothing without one. It holds the bytes from here to the
+         *        cursor, both included.
+         */
+        Nui::Observed<std::optional<std::size_t>> hexAnchor{};
     };
 
     /**
@@ -231,9 +236,15 @@ namespace Documents
         void switchMode(Ids::DocumentId const& id, TextDocument::DocumentMode mode);
 
         /**
-         * @brief Puts the cursor of Hex on the byte at @p offset, at most on the last one.
+         * @brief Puts the cursor of Hex on the byte at @p offset, at most on the last one, and ends a selection.
          */
         void setHexCursor(Ids::DocumentId const& id, std::size_t offset);
+
+        /**
+         * @brief Selects the bytes from @p anchor to @p cursor in Hex, both included and kept on the bytes, with the
+         *        cursor at @p cursor.
+         */
+        void selectHexBytes(Ids::DocumentId const& id, std::size_t anchor, std::size_t cursor);
 
         /**
          * @brief Makes saves start the file with a byte order mark, or not. Refused for read-only documents.
