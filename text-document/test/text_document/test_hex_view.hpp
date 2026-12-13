@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 
 namespace TextDocument::Test
@@ -21,7 +22,7 @@ namespace TextDocument::Test
     TEST(HexViewTests, TheMarkupKeepsTheTextOfTheRow)
     {
         const std::string bytes{"ab\r\n\0\x80<&>z", 10u};
-        const auto markup = formatHexRowMarkup(bytes, 0u, BytesPerRow::Eight, 99u);
+        const auto markup = formatHexRowMarkup(bytes, 0u, BytesPerRow::Eight, {.cursor = 99u});
         ASSERT_TRUE(markup);
         EXPECT_EQ(
             markup->hex,
@@ -35,27 +36,27 @@ namespace TextDocument::Test
             "<span class=\"hex-line-break\">.</span><span class=\"hex-dim\">.</span>"
             "<span class=\"hex-high\">.</span><span>&lt;</span><span>&amp;</span>"
         );
-        const auto second = formatHexRowMarkup(bytes, 1u, BytesPerRow::Eight, 99u);
+        const auto second = formatHexRowMarkup(bytes, 1u, BytesPerRow::Eight, {.cursor = 99u});
         ASSERT_TRUE(second);
         EXPECT_EQ(second->hex, "<span>3E</span> <span>7A</span>");
         EXPECT_EQ(second->ascii, "<span>&gt;</span><span>z</span>");
-        EXPECT_FALSE(formatHexRowMarkup(bytes, 2u, BytesPerRow::Eight, 99u));
+        EXPECT_FALSE(formatHexRowMarkup(bytes, 2u, BytesPerRow::Eight, {.cursor = 99u}));
     }
 
     TEST(HexViewTests, TheMarkupSeparatesTheGroupsOfEight)
     {
         const std::string bytes(17u, 'A');
-        const auto markup = formatHexRowMarkup(bytes, 0u, BytesPerRow::Sixteen, 99u);
+        const auto markup = formatHexRowMarkup(bytes, 0u, BytesPerRow::Sixteen, {.cursor = 99u});
         ASSERT_TRUE(markup);
         EXPECT_NE(markup->hex.find("<span>41</span>  <span>41</span>"), std::string::npos);
         EXPECT_EQ(markup->hex.find("  "), markup->hex.rfind("  "));
-        EXPECT_FALSE(formatHexRowMarkup("", 0u, BytesPerRow::Sixteen, 0u));
+        EXPECT_FALSE(formatHexRowMarkup("", 0u, BytesPerRow::Sixteen, {.cursor = 0u}));
     }
 
     TEST(HexViewTests, TheMarkupMarksTheCursorInBothPanes)
     {
         const std::string bytes{"ab\nd"};
-        const auto markup = formatHexRowMarkup(bytes, 0u, BytesPerRow::Eight, 2u);
+        const auto markup = formatHexRowMarkup(bytes, 0u, BytesPerRow::Eight, {.cursor = 2u});
         ASSERT_TRUE(markup);
         EXPECT_EQ(
             markup->hex,
@@ -65,7 +66,7 @@ namespace TextDocument::Test
             markup->ascii,
             "<span>a</span><span>b</span><span class=\"hex-line-break hex-cursor-ghost\">.</span><span>d</span>"
         );
-        const auto plain = formatHexRowMarkup(bytes, 0u, BytesPerRow::Eight, 0u);
+        const auto plain = formatHexRowMarkup(bytes, 0u, BytesPerRow::Eight, {.cursor = 0u});
         ASSERT_TRUE(plain);
         EXPECT_TRUE(plain->hex.starts_with("<span class=\"hex-cursor\">61</span>"));
     }
@@ -120,5 +121,79 @@ namespace TextDocument::Test
         EXPECT_EQ(describeByte('a'), "0x61 (97) 'a'");
         EXPECT_EQ(describeByte(' '), "0x20 (32) ' '");
         EXPECT_EQ(describeByte(0x7Fu), "0x7F (127)");
+    }
+
+    TEST(HexViewTests, TheSelectionReachesFromTheAnchorToTheCursor)
+    {
+        EXPECT_FALSE(hexSelection(std::nullopt, 3u, 10u));
+        EXPECT_FALSE(hexSelection(2u, 3u, 0u));
+        const auto forward = hexSelection(2u, 5u, 10u);
+        ASSERT_TRUE(forward);
+        EXPECT_EQ(forward->begin, 2u);
+        EXPECT_EQ(forward->end, 6u);
+        const auto backward = hexSelection(5u, 2u, 10u);
+        ASSERT_TRUE(backward);
+        EXPECT_EQ(backward->begin, 2u);
+        EXPECT_EQ(backward->end, 6u);
+        const auto single = hexSelection(4u, 4u, 10u);
+        ASSERT_TRUE(single);
+        EXPECT_EQ(single->end - single->begin, 1u);
+        const auto past = hexSelection(20u, 8u, 10u);
+        ASSERT_TRUE(past);
+        EXPECT_EQ(past->begin, 8u);
+        EXPECT_EQ(past->end, 10u);
+    }
+
+    TEST(HexViewTests, TheMarkupMarksTheSelectionAndTheCursorsPane)
+    {
+        const std::string bytes{"abcd"};
+        const auto markup = formatHexRowMarkup(
+            bytes,
+            0u,
+            BytesPerRow::Eight,
+            {.cursor = 2u, .selection = HexRange{.begin = 1u, .end = 3u}, .pane = HexPane::Ascii}
+        );
+        ASSERT_TRUE(markup);
+        EXPECT_EQ(
+            markup->hex,
+            "<span>61</span> <span class=\"hex-selected\">62</span> "
+            "<span class=\"hex-cursor-ghost hex-selected\">63</span> <span>64</span>"
+        );
+        EXPECT_EQ(
+            markup->ascii,
+            "<span>a</span><span class=\"hex-selected\">b</span><span class=\"hex-cursor hex-selected\">c</span>"
+            "<span>d</span>"
+        );
+    }
+
+    TEST(HexViewTests, APointGoesToTheNearestByteOfItsPane)
+    {
+        constexpr auto sixteen = BytesPerRow::Sixteen;
+        EXPECT_EQ(hexColumnAt(-4.0, HexPane::Bytes, sixteen), 0u);
+        EXPECT_EQ(hexColumnAt(1.9, HexPane::Bytes, sixteen), 0u);
+        // Byte 1 starts at 3, the space before it is split.
+        EXPECT_EQ(hexColumnAt(2.4, HexPane::Bytes, sixteen), 0u);
+        EXPECT_EQ(hexColumnAt(2.5, HexPane::Bytes, sixteen), 1u);
+        // Byte 8 starts at 25 after the wider gap of the group.
+        EXPECT_EQ(hexColumnAt(23.9, HexPane::Bytes, sixteen), 7u);
+        EXPECT_EQ(hexColumnAt(24.0, HexPane::Bytes, sixteen), 8u);
+        EXPECT_EQ(hexColumnAt(26.0, HexPane::Bytes, sixteen), 8u);
+        EXPECT_EQ(hexColumnAt(200.0, HexPane::Bytes, sixteen), 15u);
+        EXPECT_EQ(hexColumnAt(200.0, HexPane::Bytes, BytesPerRow::Eight), 7u);
+        EXPECT_EQ(hexColumnAt(-1.0, HexPane::Ascii, sixteen), 0u);
+        EXPECT_EQ(hexColumnAt(3.9, HexPane::Ascii, sixteen), 3u);
+        EXPECT_EQ(hexColumnAt(30.0, HexPane::Ascii, BytesPerRow::Eight), 7u);
+    }
+
+    TEST(HexViewTests, CopyGivesHexOrTheTextTheBytesEncode)
+    {
+        EXPECT_EQ(formatHexCopy(""), "");
+        EXPECT_EQ(formatHexCopy(std::string{"\x89PN\0", 4u}), "89 50 4E 00");
+        EXPECT_EQ(formatTextCopy(""), "");
+        EXPECT_EQ(formatTextCopy("caf\xC3\xA9\r\n"), "caf\xC3\xA9\r\n");
+        // A lone 0xE9 and a sequence cut short are not UTF-8, each of their bytes copies as U+FFFD.
+        EXPECT_EQ(formatTextCopy("a\xE9z"), "a\xEF\xBF\xBDz");
+        EXPECT_EQ(formatTextCopy("\xE2\x82"), "\xEF\xBF\xBD\xEF\xBF\xBD");
+        EXPECT_EQ(formatTextCopy(std::string{"a\0b", 3u}), std::string("a\0b", 3u));
     }
 }

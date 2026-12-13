@@ -1228,7 +1228,8 @@ namespace Components
         }
 
         /**
-         * @brief The items of Hex: the cursor's offset, the byte under it and the size of the bytes.
+         * @brief The items of Hex: the cursor's offset, the byte under it, the selection's length and the size
+         *        of the bytes.
          */
         static Nui::ElementRenderer hexItems(Documents::Document const& document)
         {
@@ -1248,6 +1249,17 @@ namespace Components
                     TextDocument::describeByte(static_cast<unsigned char>(bytes[cursor]))
                 );
             };
+            const auto selectionText = [&document]() -> std::string
+            {
+                const auto selection = TextDocument::hexSelection(
+                    document.hexAnchor.value(), document.hexCursor.value(), Documents::hexBytesOf(document).size()
+                );
+                if (!selection)
+                    return {};
+                return fmt::format(
+                    fmt::runtime(language->get("documentEditor", "hexSelection")), selection->end - selection->begin
+                );
+            };
             // clang-format off
             return fragment(
                 span{
@@ -1265,6 +1277,14 @@ namespace Components
                         return byteText().empty();
                     }),
                 }(observe(document.hexCursor, document.hexBytesChanges).generate(byteText)),
+                span{
+                    class_ = "document-editor-bar-item document-editor-bar-item-mid",
+                    TEST_ID("document-hex-selection")
+                    title = language->get("documentEditor", "hexSelectionTooltip"),
+                    "hidden"_prop = observe(document.hexCursor, document.hexAnchor, document.hexBytesChanges).generate([selectionText]() {
+                        return selectionText().empty();
+                    }),
+                }(observe(document.hexCursor, document.hexAnchor, document.hexBytesChanges).generate(selectionText)),
                 span{
                     class_ = "document-editor-bar-item document-editor-bar-item-low",
                     TEST_ID("document-hex-size")

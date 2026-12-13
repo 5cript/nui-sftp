@@ -305,6 +305,7 @@
     white-space: pre;
     outline: none;
     cursor: default;
+    user-select: none;
 }
 
 .hex-view-row {
@@ -390,6 +391,22 @@
 
 .hex-view .hex-cursor-ghost {
     box-shadow: inset 0 -2px color-mix(in srgb, var(--theme-color) 60%, transparent);
+}
+
+.hex-view .hex-selected {
+    --hex-view-selection: color-mix(in srgb, var(--theme-color) 30%, transparent);
+
+    background: var(--hex-view-selection);
+}
+
+/* Half a space on each side fills the gaps between selected bytes. */
+.hex-view-bytes .hex-selected {
+    box-shadow: 0.5ch 0 var(--hex-view-selection), -0.5ch 0 var(--hex-view-selection);
+}
+
+.hex-view-bytes .hex-cursor-ghost.hex-selected {
+    box-shadow: inset 0 -2px color-mix(in srgb, var(--theme-color) 60%, transparent),
+        0.5ch 0 var(--hex-view-selection), -0.5ch 0 var(--hex-view-selection);
 }
 
 .script-nui-button[data-class="document-editor-save"] {

@@ -1,6 +1,9 @@
 #include <text_document/hex_view.hpp>
 
+#include "utf8_sequence.hpp"
+
 #include <algorithm>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 
@@ -56,20 +59,22 @@ namespace TextDocument
         }
 
         /**
-         * @brief Appends a span of @p text with the classes @p kind and @p mark, each left out when empty.
+         * @brief Appends a span of @p text with the classes @p classes, leaving out the empty ones.
          */
-        void appendSpan(std::string& markup, std::string_view kind, std::string_view mark, std::string_view text)
+        void appendSpan(std::string& markup, std::initializer_list<std::string_view> classes, std::string_view text)
         {
             markup.append("<span");
-            if (!kind.empty() || !mark.empty())
+            bool classed = false;
+            for (auto const name : classes)
             {
-                markup.append(" class=\"");
-                markup.append(kind);
-                if (!kind.empty() && !mark.empty())
-                    markup.push_back(' ');
-                markup.append(mark);
-                markup.push_back('"');
+                if (name.empty())
+                    continue;
+                markup.append(classed ? " " : " class=\"");
+                markup.append(name);
+                classed = true;
             }
+            if (classed)
+                markup.push_back('"');
             markup.push_back('>');
             markup.append(text);
             markup.append("</span>");
@@ -95,6 +100,20 @@ namespace TextDocument
         {
             return offset - offset % width;
         }
+
+        /**
+         * @brief Where the hex digits of the byte in column @p column start, in characters from the first byte's.
+         */
+        std::size_t hexColumnStart(std::size_t column)
+        {
+            return column * 3u + column / groupSize;
+        }
+
+        void appendHexDigits(std::string& text, unsigned char byte)
+        {
+            text.push_back(hexDigits[byte >> 4u]);
+            text.push_back(hexDigits[byte & 0xFu]);
+        }
     }
 
     double hexRowWidth(BytesPerRow bytesPerRow)
@@ -113,8 +132,18 @@ namespace TextDocument
         return BytesPerRow::Eight;
     }
 
+    std::optional<HexRange> hexSelection(std::optional<std::size_t> anchor, std::size_t cursor, std::size_t byteCount)
+    {
+        if (!anchor || byteCount == 0u)
+            return std::nullopt;
+        const auto last = byteCount - 1u;
+        const auto from = std::min(*anchor, last);
+        const auto to = std::min(cursor, last);
+        return HexRange{.begin = std::min(from, to), .end = std::max(from, to) + 1u};
+    }
+
     std::optional<HexRowMarkup>
-    formatHexRowMarkup(std::string_view bytes, std::size_t row, BytesPerRow bytesPerRow, std::size_t cursor)
+    formatHexRowMarkup(std::string_view bytes, std::size_t row, BytesPerRow bytesPerRow, HexMarks const& marks)
     {
         if (row >= hexRowCount(bytes.size(), bytesPerRow))
             return std::nullopt;
@@ -126,14 +155,44 @@ namespace TextDocument
         for (std::size_t index = 0; index < rowBytes.size(); ++index)
         {
             const auto byte = static_cast<unsigned char>(rowBytes[index]);
-            const auto atCursor = start + index == cursor;
+            const auto offset = start + index;
+            const auto selected = marks.selection && offset >= marks.selection->begin && offset < marks.selection->end;
+            const auto cursorIn = [&marks, offset](HexPane pane) -> std::string_view
+            {
+                if (offset != marks.cursor)
+                    return {};
+                return pane == marks.pane ? "hex-cursor" : "hex-cursor-ghost";
+            };
+            const std::string_view selectedClass = selected ? "hex-selected" : "";
             if (index != 0u)
                 markup.hex.append(index % groupSize == 0u ? "  " : " ");
-            const std::string digits{hexDigits[byte >> 4u], hexDigits[byte & 0xFu]};
-            appendSpan(markup.hex, hexKind(byte), atCursor ? "hex-cursor" : "", digits);
-            appendSpan(markup.ascii, asciiKind(byte), atCursor ? "hex-cursor-ghost" : "", asciiText(byte));
+            std::string digits{};
+            appendHexDigits(digits, byte);
+            appendSpan(markup.hex, {hexKind(byte), cursorIn(HexPane::Bytes), selectedClass}, digits);
+            appendSpan(markup.ascii, {asciiKind(byte), cursorIn(HexPane::Ascii), selectedClass}, asciiText(byte));
         }
         return markup;
+    }
+
+    std::size_t hexColumnAt(double characters, HexPane pane, BytesPerRow bytesPerRow)
+    {
+        const auto width = static_cast<std::size_t>(bytesPerRow);
+        if (pane == HexPane::Ascii)
+        {
+            if (characters <= 0.0)
+                return 0u;
+            return std::min(static_cast<std::size_t>(characters), width - 1u);
+        }
+        // A point between two bytes goes to the nearer one.
+        std::size_t column = 0u;
+        for (std::size_t index = 1u; index < width; ++index)
+        {
+            const auto previousEnd = static_cast<double>(hexColumnStart(index - 1u) + 2u);
+            const auto start = static_cast<double>(hexColumnStart(index));
+            if (characters >= (previousEnd + start) / 2.0)
+                column = index;
+        }
+        return column;
     }
 
     std::size_t movedHexCursor(
@@ -196,8 +255,8 @@ namespace TextDocument
 
     std::string describeByte(unsigned char byte)
     {
-        auto description = std::string{"0x"} + hexDigits[byte >> 4u] + hexDigits[byte & 0xFu] + " (" +
-            std::to_string(byte) + ")";
+        auto description =
+            std::string{"0x"} + hexDigits[byte >> 4u] + hexDigits[byte & 0xFu] + " (" + std::to_string(byte) + ")";
         if (byte == '\r')
             return description + " CR";
         if (byte == '\n')
@@ -207,5 +266,39 @@ namespace TextDocument
         if (isPrintable(byte))
             return description + " '" + static_cast<char>(byte) + "'";
         return description;
+    }
+
+    std::string formatHexCopy(std::string_view bytes)
+    {
+        std::string text{};
+        text.reserve(bytes.size() * 3u);
+        for (auto const byte : bytes)
+        {
+            if (!text.empty())
+                text.push_back(' ');
+            appendHexDigits(text, static_cast<unsigned char>(byte));
+        }
+        return text;
+    }
+
+    std::string formatTextCopy(std::string_view bytes)
+    {
+        constexpr std::string_view replacement = "\xEF\xBF\xBD";
+        std::string text{};
+        text.reserve(bytes.size());
+        std::size_t index = 0u;
+        while (index < bytes.size())
+        {
+            const auto sequence = sequenceAt(bytes.substr(index));
+            if (sequence.length == 0u)
+            {
+                text.append(replacement);
+                ++index;
+                continue;
+            }
+            text.append(bytes.substr(index, sequence.length));
+            index += sequence.length;
+        }
+        return text;
     }
 }

@@ -34,7 +34,7 @@ namespace Components
     /**
      * @brief The bar under the editor of a document: the mode, the cursor, the line ending (in Raw text the counts
      *        of the endings and the escapes) and the encoding, each with a menu that changes it, and Find. In Hex the
-     *        cursor's offset and byte and the size.
+     *        cursor's offset and byte, the selection's length and the size.
      */
     class DocumentBottomBar
     {
