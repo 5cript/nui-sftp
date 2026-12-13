@@ -10,6 +10,7 @@
 
 #include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/strand.hpp>
+#include <boost/describe/enum.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -28,6 +29,36 @@ namespace FileTracking
      *        editors that delete the file or move it aside before they write the new one.
      */
     inline constexpr std::chrono::milliseconds copyReturnTime{5000};
+
+    /**
+     * @brief What became of a save of a document, see Tracker::saveDocument(). Conflict: the server's file changed
+     *        since it was read or last saved, the save waits for Tracker::answerConflict() and its outcome follows
+     *        then. KeptServers: the user kept the server's version, nothing was saved. Stopped: by a later save of
+     *        the document, by the user cancelling its upload or all uploads, or with the tracker (Stop all, a lost
+     *        connection). A stopped save may still have replaced the file when the stop came too late: after a later
+     *        save that is what the next one expects, after Stop all or a lost connection the server's state is not
+     *        known.
+     */
+    BOOST_DEFINE_ENUM_CLASS(DocumentSaveOutcome, Saved, Conflict, KeptServers, Failed, Stopped)
+
+    /**
+     * @brief What a Tracker tells of a save of a document.
+     */
+    struct DocumentSave
+    {
+        /** @brief The number Tracker::saveDocument() gave it. */
+        std::uint64_t save{0};
+        DocumentSaveOutcome outcome{DocumentSaveOutcome::Failed};
+        /**
+         * @brief Saved: what the server has now, nothing when it could not be asked. KeptServers: what it has, nothing
+         *        when the file is gone.
+         */
+        std::optional<ServerState> serverState{};
+        /** @brief Conflict: as the view shows it. */
+        std::optional<SharedData::WatchConflict> conflict{};
+        /** @brief Failed: why. */
+        std::optional<UploadFailureInfo> failure{};
+    };
 
     /**
      * @brief What the trackers of the sessions work with, both managers on the strand of the sessions.
@@ -144,6 +175,44 @@ namespace FileTracking
         uploadAndWatch(Paths::LocalPath const& item, Paths::RemotePath const& destination);
 
         /**
+         * @brief Hears of every save of a document, on the strand.
+         */
+        using OnDocumentSave = std::function<void(DocumentSave const& save)>;
+
+        /**
+         * @brief Saves of the document @p documentId go to @p remotePath from now on, the view shows it as an entry.
+         *        Refused when @p remotePath overlaps a watch or another document, like a watch is. @p remotePath is the
+         *        file itself, its links resolved the way the server resolves them (RemoteIo::CanonicalPath): a save
+         *        replaces a regular file only, never a link.
+         * @param expected What the server has at @p remotePath now, the first save replaces only that.
+         * @param onSave Hears of every save, see saveDocument().
+         * @return Why it is refused, built with Utility::localizedMessage.
+         */
+        std::expected<void, std::string> registerDocument(
+            Ids::DocumentId const& documentId,
+            Paths::RemotePath const& remotePath,
+            ExpectedDestination expected,
+            OnDocumentSave onSave
+        );
+
+        /**
+         * @brief Replaces the server's file of the document with @p content while the server still has what the last
+         *        save left there (or what registerDocument() was told), else lists a conflict. A save of the document
+         *        still on its way is stopped, this one goes once that ended, expecting what it left. A save waiting
+         *        for that, and a listed conflict, end as Stopped.
+         * @return The number its DocumentSave tells, an error for a document that is not registered.
+         */
+        std::expected<std::uint64_t, std::string>
+        saveDocument(Ids::DocumentId const& documentId, UploadSource::Content content);
+
+        /**
+         * @brief Forgets the document and takes its entry and conflict off the view. Its last save still replaces the
+         *        server's file, whether on its way, waiting for its turn or waiting behind one on its way; nobody hears
+         *        of it, and a conflict it meets is dropped.
+         */
+        void unregisterDocument(Ids::DocumentId const& documentId);
+
+        /**
          * @brief Ends the watch @p watchId: a downloaded copy's instance ends with it, an uploaded original stays. The
          *        view keeps showing it as stopped by the user until removeStopped(), it claims no remote path.
          */
@@ -162,7 +231,8 @@ namespace FileTracking
         /**
          * @brief The user's answer to the conflict @p conflictId, see TrackerView::showConflict(). ReplaceOnServer
          *        checks the path again and uploads it, KeepServers asks again on the next save. Either removes the
-         *        conflict.
+         *        conflict. For a document, ReplaceOnServer saves the same content over whatever the server has, and
+         *        KeepServers ends the save as KeptServers: the next one replaces what the server has now.
          */
         void answerConflict(Ids::ConflictId const& conflictId, SharedData::ConflictResolution resolution);
 

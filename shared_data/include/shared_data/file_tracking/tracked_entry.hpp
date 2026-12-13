@@ -14,7 +14,8 @@
 namespace SharedData
 {
     /**
-     * @brief What the file tracking panel shows of one watch of the session's tracker.
+     * @brief What the file tracking panel shows of one watch of the session's tracker: an uploaded original, a
+     *        downloaded copy or a document open in the editor.
      */
     struct TrackedEntry
     {
@@ -40,10 +41,23 @@ namespace SharedData
         std::optional<Ids::InstanceId> instanceId{};
         /** @brief The size of the server's file a downloaded copy was downloaded from, as it was then. */
         std::uint64_t sizeBytes{0};
+        /** @brief Set for a document open in the editor, which saves to remotePath and has no localPath. */
+        std::optional<Ids::DocumentId> documentId{};
     };
     BOOST_DESCRIBE_STRUCT(
         TrackedEntry,
         (),
-        (watchId, name, remotePath, options, uploading, downloadedCopy, localPath, isDirectory, stop, instanceId, sizeBytes)
+        (watchId,
+            name,
+            remotePath,
+            options,
+            uploading,
+            downloadedCopy,
+            localPath,
+            isDirectory,
+            stop,
+            instanceId,
+            sizeBytes,
+            documentId)
     )
 }

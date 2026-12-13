@@ -103,7 +103,7 @@ namespace Test
             {
                 queued.push_back({
                     .kind = "upload",
-                    .source = request.source.toUtf8(),
+                    .source = sourceTextOf(request),
                     .destination = request.destination.value(),
                     .upload = request,
                     .onEnded = {},
@@ -131,6 +131,11 @@ namespace Test
                 cancels.emplace_back(destination.value(), partial);
             }
 
+            void cancelOperation(Ids::OperationId const& operationId) override
+            {
+                cancelledOperations.push_back(operationId);
+            }
+
             std::expected<void, std::string>
             discardPartialUpload(Paths::RemotePath const& destination, OnEnded onEnded) override
             {
@@ -154,6 +159,16 @@ namespace Test
                     .onEnded = std::move(onEnded),
                 });
                 return {};
+            }
+
+            /**
+             * @brief The local path an upload sends, or the content itself.
+             */
+            static std::string sourceTextOf(FileTracking::UploadRequest const& request)
+            {
+                if (const auto* path = FileTracking::localSourceOf(request))
+                    return path->toUtf8();
+                return *std::get<FileTracking::UploadContent>(request.source).bytes;
             }
 
             std::vector<Queued*> of(std::string const& kind)
@@ -181,6 +196,7 @@ namespace Test
             std::size_t stats{0};
             /** @brief The uploads the tracker stopped, by destination, in order. */
             std::vector<std::pair<std::string, FileTracking::PartialFile>> cancels{};
+            std::vector<Ids::OperationId> cancelledOperations{};
         };
 
         class FakeView : public FileTracking::TrackerView
