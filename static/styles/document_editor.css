@@ -319,6 +319,9 @@
     border-radius: 0 0 6px 6px;
     background: var(--background-color);
     box-shadow: 0 4px 10px rgb(0 0 0 / 30%);
+    box-sizing: border-box;
+    /* Stays within narrow tabs, the field gives way. */
+    max-width: calc(100% - 26px);
     font-size: 12px;
 
     &[hidden] {
@@ -326,7 +329,8 @@
     }
 
     & .script-nui-text-input {
-        width: 11em;
+        flex: 0 1 11em;
+        min-width: 4em;
         font-family: Inconsolata, Hack, JetBrains Mono, Terminus, Fixed, monospace;
     }
 }
@@ -334,6 +338,12 @@
 .hex-go-to {
     flex-direction: column;
     align-items: stretch;
+
+    & .script-nui-text-input {
+        flex: none;
+        width: 11em;
+        max-width: 100%;
+    }
 }
 
 .hex-go-to-refusal {
@@ -372,8 +382,12 @@
 }
 
 .hex-find-count {
-    min-width: 6em;
+    flex: none;
+    /* Fixed, so a longer count does not move the field while typing. */
+    width: 7.5em;
+    overflow: hidden;
     color: var(--color-secondary);
+    text-overflow: ellipsis;
     white-space: nowrap;
 }
 
@@ -390,9 +404,14 @@
     color: var(--color-secondary);
     cursor: pointer;
 
-    &:hover {
+    &:hover:enabled {
         background: color-mix(in srgb, var(--color) 8%, transparent);
         color: var(--color);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: default;
     }
 
     & svg {
@@ -512,7 +531,14 @@
 }
 
 .hex-view .hex-match {
-    background: color-mix(in srgb, var(--document-editor-warning-color) 25%, transparent);
+    --hex-view-match: color-mix(in srgb, var(--document-editor-warning-color) 25%, transparent);
+
+    background: var(--hex-view-match);
+}
+
+/* Like the selection's, before it so the selection's wins. */
+.hex-view-bytes .hex-match:has(+ .hex-match) {
+    box-shadow: 1ch 0 var(--hex-view-match);
 }
 
 .hex-view .hex-selected {

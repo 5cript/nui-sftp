@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/components/hex_widget_events.hpp>
 #include <frontend/documents/document_store.hpp>
 #include <ids/ids.hpp>
 
@@ -15,19 +16,19 @@ namespace Components
 {
     /**
      * @brief The Go to offset field of the Hex view: takes an offset in hex after 0x or in decimal, Enter goes there.
+     *        It closes when the focus leaves it.
      */
     class HexGoTo
     {
       public:
         /**
          * @param onGo Called with the offset to put the cursor at, after the field closed.
-         * @param onClose Called when the field closes by Escape, to give the focus back.
          */
         HexGoTo(
             Documents::DocumentStore* store,
             Ids::DocumentId id,
             std::function<void(std::size_t)> onGo,
-            std::function<void()> onClose
+            HexWidgetEvents events
         );
         ROAR_PIMPL_SPECIAL_FUNCTIONS(HexGoTo);
 
@@ -40,6 +41,16 @@ namespace Components
          * @brief Hides the field.
          */
         void close();
+
+        /**
+         * @brief Whether the field is shown.
+         */
+        Nui::Observed<bool> const& isOpen() const;
+
+        /**
+         * @brief How high the field is with what it tells, in pixels, 0 while it is hidden.
+         */
+        double height() const;
 
         Nui::ElementRenderer operator()();
 

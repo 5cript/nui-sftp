@@ -52,7 +52,7 @@ namespace Components
             Ids::DocumentId id,
             std::function<void(TextDocument::DocumentMode)> onSwitchMode,
             std::function<void()> onFocus,
-            HexView* hexView
+            HexView& hexView
         );
         ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentBottomBar);
 

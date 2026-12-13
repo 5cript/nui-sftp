@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/components/hex_widget_events.hpp>
 #include <frontend/documents/document_store.hpp>
 #include <ids/ids.hpp>
 #include <text_document/hex_view.hpp>
@@ -22,16 +23,14 @@ namespace Components
     {
       public:
         /**
-         * @param onMatch Called with the match to select.
-         * @param onChange Called when what is found changes, to mark the matches anew.
-         * @param onClose Called when the widget closes by Escape or its button, to give the focus back.
+         * @param onMatch Called with the match to select and the pane that shows what was looked for: the hex
+         *        pane for hex bytes, the ASCII pane for text.
          */
         HexFind(
             Documents::DocumentStore* store,
             Ids::DocumentId id,
-            std::function<void(TextDocument::HexRange)> onMatch,
-            std::function<void()> onChange,
-            std::function<void()> onClose
+            std::function<void(TextDocument::HexRange, TextDocument::HexPane)> onMatch,
+            HexWidgetEvents events
         );
         ROAR_PIMPL_SPECIAL_FUNCTIONS(HexFind);
 
@@ -46,14 +45,14 @@ namespace Components
         void close();
 
         /**
-         * @brief Selects the next match after the cursor, from the start after the last one. Opens the widget while
-         *        there is nothing to look for.
+         * @brief Selects the match after the selected one, or the first from the cursor where the selection is no
+         *        match, from the start after the last one. Opens the widget while there is nothing to look for.
          */
         void next();
 
         /**
-         * @brief Selects the match before the cursor, from the end before the first one. Opens the widget while
-         *        there is nothing to look for.
+         * @brief Selects the match before the selected one, or the last before the cursor where the selection is no
+         *        match, from the end before the first one. Opens the widget while there is nothing to look for.
          */
         void previous();
 
@@ -66,6 +65,11 @@ namespace Components
          * @brief Whether the widget is shown.
          */
         Nui::Observed<bool> const& isOpen() const;
+
+        /**
+         * @brief How high the widget is, in pixels, 0 while it is hidden.
+         */
+        double height() const;
 
         Nui::ElementRenderer operator()(Documents::Document const& document);
 
