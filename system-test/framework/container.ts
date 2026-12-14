@@ -1,5 +1,5 @@
 // A docker container that runs for as long as one test needs it, with one of its ports published on the loopback
-// interface.
+// interface or reached at the container's own address.
 import {execFile, spawn, spawnSync} from "node:child_process";
 import {randomUUID} from "node:crypto";
 import {promisify} from "node:util";
@@ -22,8 +22,15 @@ export interface ContainerOptions {
     image: string;
     /** Directory with the Dockerfile the image is built from. */
     imageDirectory: string;
-    /** The port inside the container that gets published on a free port of the loopback interface. */
+    /** The port the server listens on inside the container, published on a free port of the loopback interface. */
     port: number;
+    /**
+     * Reaches the port at the container's own address instead of publishing it, along with every other port of the
+     * container: an FTP server's passive data connections go to ports it picks itself.
+     */
+    ownAddress?: boolean;
+    /** Runs an init process as PID 1, for a server that does not reap the processes it starts. */
+    init?: boolean;
     environment?: Record<string, string>;
 }
 
@@ -76,18 +83,9 @@ function buildImage(image: string, directory: string): Promise<string> {
 
 function runArguments(options: ContainerOptions, name: string): string[] {
     const environment = Object.entries(options.environment ?? {}).flatMap(([name, value]) => ["--env", `${name}=${value}`]);
-    return [
-        "run",
-        "--detach",
-        "--name",
-        name,
-        "--label",
-        containerLabel,
-        "--publish",
-        `${loopbackAddress}::${options.port}`,
-        ...environment,
-        options.image,
-    ];
+    const publish = options.ownAddress ? [] : ["--publish", `${loopbackAddress}::${options.port}`];
+    const init = options.init ? ["--init"] : [];
+    return ["run", "--detach", "--name", name, "--label", containerLabel, ...publish, ...init, ...environment, options.image];
 }
 
 async function hostPortOf(name: string, port: number): Promise<number> {
@@ -98,11 +96,27 @@ async function hostPortOf(name: string, port: number): Promise<number> {
     return Number(match[1]);
 }
 
+async function ownAddressOf(name: string): Promise<string> {
+    const address = await docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name);
+    const first = address.split(" ")[0];
+    if (!first)
+        throw new Error(`docker names no address of the container ${name}`);
+    return first;
+}
+
+/** Where the port of the container is reached from the host. */
+async function addressOf(name: string, options: ContainerOptions): Promise<{host: string; port: number}> {
+    if (options.ownAddress)
+        return {host: await ownAddressOf(name), port: options.port};
+    return {host: loopbackAddress, port: await hostPortOf(name, options.port)};
+}
+
 export class Container {
     /** Names the container for docker, unique on the machine. */
     readonly name: string;
-    readonly host: string = loopbackAddress;
-    /** The port on the loopback interface that leads to the container's port. */
+    /** The loopback interface, or the container's own address. */
+    readonly host: string;
+    /** The port on the host that leads to the container's port. */
     readonly port: number;
 
     /** Builds the image when needed and starts a new container from it. */
@@ -115,7 +129,8 @@ export class Container {
         try {
             await docker(...runArguments(options, name));
             startingContainers.delete(name);
-            return new Container(name, await hostPortOf(name, options.port));
+            const {host, port} = await addressOf(name, options);
+            return new Container(name, host, port);
         } catch (error) {
             await Container.remove(name);
             throw error;
@@ -129,8 +144,9 @@ export class Container {
         startingContainers.delete(name);
     }
 
-    private constructor(name: string, port: number) {
+    private constructor(name: string, host: string, port: number) {
         this.name = name;
+        this.host = host;
         this.port = port;
     }
 

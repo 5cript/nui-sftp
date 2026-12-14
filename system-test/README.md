@@ -116,8 +116,9 @@ The state a test needs is created by its fixture or by the test itself.
 | `createConfiguredHome(change, name?)` | A home with the configuration of a first start plus the changes of the test. |
 | `startApplication(options)` | Starts an application, any number of them, also several on one home. |
 | `startSshServer(options?)` | Starts an OpenSSH server in a docker container of its own. |
+| `startFtpServer({kind})` | Starts an FTP server of the kind in a docker container of its own. |
 | `startRelay(target, options?)` | Starts a relay in front of a server, to hold the server back or take it away. |
-| `applications`, `sshServers`, `relays` | Everything the test started. |
+| `applications`, `sshServers`, `ftpServers`, `relays` | Everything the test started. |
 | `stopEverything()` | Stops what still runs: the applications at the same time, then the relays, then the servers. |
 | `refuseBrokenApplications()` | Throws when an application of the test broke, see below. The suite calls it after the test body. |
 | `finish()` | Stops everything for good and refuses every further start, also of what the test started before. The suite calls it after `teardown()`. |
@@ -227,6 +228,7 @@ await trustHostKeys(home, server);
 | `home.readConfiguration()`, `home.editConfiguration(change)`, `home.writeConfiguration(configuration)` | The configuration file as JSON, to change while no application runs on the home. |
 | `skipOnboarding(configuration)` | No tour of the first start. |
 | `shellSession(options?)` | A local shell, the cheapest session: it needs no server. |
+| `ftpSession(server)` | A session on an FTP server of the test over plain FTP, as its user. It asks for the password at each connect: `answerPasswordPrompt(application, server.password)` between `sessions.beginConnect()` and `session.waitUntilOpen()`. |
 | `sshSession(home, server, address?)` | A session on an SSH server of the test with its key pair. Its SSH directory is `.ssh` of the home, which holds its known hosts. `address` is where it connects to instead of the server itself, a relay for example. |
 | `terminalLayout()` | A saved layout for `configuration.sessionLayouts.ssh`, `.shell` or `.ftp`: the terminal alone. |
 | `trustHostKeys(home, server, address?)` | Writes the host keys of the server into the known hosts of the home. Without it the application asks about the key. Known hosts go by the address, so a session through a relay needs the relay here as well. |
@@ -257,6 +259,33 @@ Containers carry the label `nui-sftp-system-test`. None should be left after a r
 ```bash
 docker ps --all --filter label=nui-sftp-system-test
 ```
+
+Both kinds of server share the files of their user, written and read in the container as that user:
+
+```ts
+await server.writeFile(`${server.homeDirectory}/notes.txt`, "text\n");
+await server.readFile(`${server.homeDirectory}/notes.txt`);   // a Buffer
+await server.changeMode(`${server.homeDirectory}/notes.txt`, "444");
+await server.removeFile(`${server.homeDirectory}/notes.txt`);
+```
+
+## FTP servers
+
+```ts
+const server = await fixture.startFtpServer({kind: "vsftpd"});
+// server.host, server.port, server.user, server.password, server.kind
+```
+
+| Kind | Image | What it offers |
+|---|---|---|
+| `vsftpd` | `containers/vsftpd` | SIZE but no MLST: saves are checked through SIZE and the listing. |
+| `proftpd` | `containers/proftpd` | MLST and SIZE. |
+| `pyftpdlib` | `containers/pyftpdlib` | Neither MLST nor SIZE: the application tells the user at the connect, and saves replace the file without a check. |
+
+Plain FTP only, user `test` with password `test`, a login starts in `/home/test`. The container is reached at its own
+address on the docker bridge, not through a published port: the passive data connections go to ports the server
+picks. That works where the host reaches the bridge, as on Linux. The images are built on first use from
+`alpine:3.24`.
 
 ## Relay
 
@@ -303,20 +332,22 @@ The relay runs in the test process and needs nothing but Node.
 | `framework/devtools_connection.ts` | The DevTools protocol connection below the page. |
 | `framework/home.ts` | The throwaway home directory and its configuration file. |
 | `framework/configuration.ts` | Entries for the configuration: sessions, layouts, onboarding, known hosts. |
+| `framework/container_server.ts` | What every server in a container has: start, stop, the files of its user. |
 | `framework/ssh_server.ts` | The OpenSSH server of a test. |
+| `framework/ftp_server.ts` | The FTP servers of a test. |
 | `framework/relay.ts` | The relay in front of a server. |
-| `framework/container.ts` | A docker container with one published port. |
+| `framework/container.ts` | A docker container with one published port, or reached at its own address. |
 | `framework/process_exit.ts` | Ends applications and containers when the test process ends. |
 | `containers/openssh/` | Dockerfile, `sshd_config` and start script of the SSH server image. |
+| `containers/vsftpd/`, `proftpd/`, `pyftpdlib/` | Dockerfiles and configurations of the FTP server images. |
 | `tests/*.test.ts` | The tests. |
 
 ## Not there yet
 
 - What the panels of a session can do: typing into a terminal, the files of the file grid, the operations of the
   queue, and so on.
-- Keyboard input, screenshots, the dialogs (host key, password, confirmation).
+- Screenshots, the host key dialog.
 - Bringing a panel of a session to the front.
 - Recording and mocking RPC calls.
-- Running a command inside a container, to prepare files on a server.
 - A report.
 - Windows and macOS: the start of the application is written for Linux.
