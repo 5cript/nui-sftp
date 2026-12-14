@@ -49,10 +49,11 @@ namespace Test
             );
         }
 
-        std::uint64_t save(std::string content)
+        std::uint64_t
+        save(std::string content, FileTracking::DocumentSaveCheck check = FileTracking::DocumentSaveCheck::Unchanged)
         {
             const auto saved =
-                tracker_->saveDocument(documentId_, std::make_shared<std::string const>(std::move(content)));
+                tracker_->saveDocument(documentId_, std::make_shared<std::string const>(std::move(content)), check);
             EXPECT_TRUE(saved.has_value());
             EXPECT_TRUE(runUntilIdle());
             return saved.value_or(0u);
@@ -89,6 +90,38 @@ namespace Test
             return nullptr;
         }
 
+        /**
+         * @brief A watch uploads to /srv/deploy.sh and is stopped: its upload holds the path until it ended, while the
+         *        path is free for a document.
+         */
+        FakeRemote::Queued* stoppedWatchUploading()
+        {
+            write(root_ / "local" / "notes.txt", "watched\n");
+            EXPECT_TRUE(
+                tracker_->uploadAndWatch(local(root_ / "local" / "notes.txt"), remote("/srv/deploy.sh")).has_value()
+            );
+            EXPECT_TRUE(runUntilIdle());
+            auto* upload = lastUploadTo("/srv/deploy.sh");
+            tracker_->stop(onlyEntry().watchId);
+            EXPECT_TRUE(runUntilIdle());
+            return upload;
+        }
+
+        /**
+         * @brief Ends the upload on its way as changed on the server, which has @p theirs then.
+         */
+        void conflictWith(std::optional<FileTracking::ServerState> theirs)
+        {
+            if (!theirs)
+                remote_->server.erase("/srv/deploy.sh");
+            endUpload(
+                *sending().front(),
+                {.reason = SharedData::OperationCompletionReason::Failed,
+                    .changedOnServer = true,
+                    .destinationState = theirs}
+            );
+        }
+
         std::vector<std::pair<std::uint64_t, FileTracking::DocumentSaveOutcome>> outcomes() const
         {
             std::vector<std::pair<std::uint64_t, FileTracking::DocumentSaveOutcome>> told;
@@ -99,6 +132,7 @@ namespace Test
     };
 
     using Outcome = FileTracking::DocumentSaveOutcome;
+    using Check = FileTracking::DocumentSaveCheck;
 
     TEST_F(TrackerDocumentTest, ADocumentIsShownAndItsSaveReplacesWhatTheServerHad)
     {
@@ -133,93 +167,58 @@ namespace Test
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, saved);
     }
 
-    TEST_F(TrackerDocumentTest, AFileChangedOnTheServerIsAConflictAndReplacingSendsTheSameContentOverIt)
+    TEST_F(TrackerDocumentTest, AFileChangedOnTheServerIsAConflictTheViewDoesNotListAndAnOverwriteReplacesIt)
     {
         ASSERT_TRUE(registerDocument().has_value());
         save("echo mine\n");
         const FileTracking::ServerState theirs{.mtime = 300u, .size = 20u};
 
-        endUpload(
-            *sending().front(),
-            {.reason = SharedData::OperationCompletionReason::Failed,
-                .changedOnServer = true,
-                .destinationState = theirs}
-        );
-
-        ASSERT_EQ(view_->conflicts.size(), 1u);
-        const auto conflict = view_->conflicts.begin()->second;
-        EXPECT_EQ(conflict.kind, SharedData::ConflictKind::ChangedOnServer);
-        EXPECT_EQ(conflict.watchId, shownDocument()->watchId);
-        EXPECT_EQ(conflict.remotePath, remote("/srv/deploy.sh"));
-        EXPECT_EQ(conflict.serverModifiedAt, 300u);
-        ASSERT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}}));
-        ASSERT_TRUE(saves_.back().conflict.has_value());
-        EXPECT_EQ(saves_.back().conflict->conflictId, conflict.conflictId);
-
-        tracker_->answerConflict(conflict.conflictId, SharedData::ConflictResolution::ReplaceOnServer);
-        ASSERT_TRUE(runUntilIdle());
+        conflictWith(theirs);
 
         EXPECT_TRUE(view_->conflicts.empty());
+        ASSERT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}}));
+        EXPECT_EQ(saves_.back().serverState, theirs);
+        EXPECT_FALSE(shownDocument()->uploading);
+
+        EXPECT_EQ(save("echo mine, edited\n", Check::Overwrite), 2u);
+
         ASSERT_EQ(sending().size(), 1u);
-        EXPECT_EQ(sending().front()->source, "echo mine\n");
+        EXPECT_EQ(sending().front()->source, "echo mine, edited\n");
         EXPECT_FALSE(sending().front()->upload.expectedDestination.has_value());
         const FileTracking::ServerState replaced{.mtime = 400u, .size = 10u};
         endUpload(
             *sending().front(),
             {.reason = SharedData::OperationCompletionReason::Completed, .destinationState = replaced}
         );
-        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}, {1u, Outcome::Saved}}));
-        EXPECT_EQ(saves_.back().serverState, replaced);
+        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}, {2u, Outcome::Saved}}));
+        save("echo again\n");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, replaced);
     }
 
-    TEST_F(TrackerDocumentTest, AFileDeletedOnTheServerIsAConflictAndKeepingTheServersSavesNothing)
+    TEST_F(TrackerDocumentTest, AFileDeletedOnTheServerIsAConflictWithoutAStateAndTheNextSaveAsksAgain)
     {
         ASSERT_TRUE(registerDocument().has_value());
         save("echo mine\n");
-        remote_->server.erase("/srv/deploy.sh");
 
-        endUpload(
-            *sending().front(), {.reason = SharedData::OperationCompletionReason::Failed, .changedOnServer = true}
-        );
+        conflictWith(std::nullopt);
 
-        ASSERT_EQ(view_->conflicts.size(), 1u);
-        const auto conflict = view_->conflicts.begin()->second;
-        EXPECT_EQ(conflict.kind, SharedData::ConflictKind::DeletedOnServer);
-        EXPECT_FALSE(conflict.serverModifiedAt.has_value());
-
-        tracker_->answerConflict(conflict.conflictId, SharedData::ConflictResolution::KeepServers);
-        ASSERT_TRUE(runUntilIdle());
-
-        EXPECT_TRUE(view_->conflicts.empty());
-        EXPECT_TRUE(sending().empty());
-        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}, {1u, Outcome::KeptServers}}));
+        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}}));
         EXPECT_FALSE(saves_.back().serverState.has_value());
-        // The next save expects the file to be gone, as the server has it now.
         save("echo again\n");
         ASSERT_EQ(sending().size(), 1u);
-        ASSERT_TRUE(sending().front()->upload.expectedDestination.has_value());
-        EXPECT_FALSE(sending().front()->upload.expectedDestination->file.has_value());
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, read_);
     }
 
-    TEST_F(TrackerDocumentTest, KeepingTheServersChangedFileMakesTheNextSaveExpectIt)
+    TEST_F(TrackerDocumentTest, WhatTheEditorReadAgainIsWhatTheNextSaveExpects)
     {
         ASSERT_TRUE(registerDocument().has_value());
         save("echo mine\n");
         const FileTracking::ServerState theirs{.mtime = 300u, .size = 20u};
-        endUpload(
-            *sending().front(),
-            {.reason = SharedData::OperationCompletionReason::Failed,
-                .changedOnServer = true,
-                .destinationState = theirs}
-        );
+        conflictWith(theirs);
 
-        tracker_->answerAllConflicts(shownDocument()->watchId, SharedData::ConflictResolution::KeepServers);
-        ASSERT_TRUE(runUntilIdle());
-
-        EXPECT_TRUE(view_->conflicts.empty());
-        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}, {1u, Outcome::KeptServers}}));
-        EXPECT_EQ(saves_.back().serverState, theirs);
+        tracker_->expectDocument(documentId_, FileTracking::ExpectedDestination{.file = theirs});
         save("echo reloaded and changed\n");
+
         ASSERT_EQ(sending().size(), 1u);
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, theirs);
     }
@@ -276,27 +275,6 @@ namespace Test
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, saved);
     }
 
-    TEST_F(TrackerDocumentTest, ASaveWhileAConflictIsListedDropsItAndGoesExpectingWhatWasRead)
-    {
-        ASSERT_TRUE(registerDocument().has_value());
-        save("first\n");
-        endUpload(
-            *sending().front(),
-            {.reason = SharedData::OperationCompletionReason::Failed,
-                .changedOnServer = true,
-                .destinationState = FileTracking::ServerState{.mtime = 300u, .size = 20u}}
-        );
-        ASSERT_EQ(view_->conflicts.size(), 1u);
-
-        save("second\n");
-
-        EXPECT_TRUE(view_->conflicts.empty());
-        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}, {1u, Outcome::Stopped}}));
-        ASSERT_EQ(sending().size(), 1u);
-        EXPECT_EQ(sending().front()->source, "second\n");
-        EXPECT_EQ(sending().front()->upload.expectedDestination->file, read_);
-    }
-
     TEST_F(TrackerDocumentTest, AFailedSaveTellsWhy)
     {
         ASSERT_TRUE(registerDocument().has_value());
@@ -340,16 +318,6 @@ namespace Test
     {
         ASSERT_TRUE(registerDocument().has_value());
         save("first\n");
-        endUpload(
-            *sending().front(),
-            {.reason = SharedData::OperationCompletionReason::Failed,
-                .changedOnServer = true,
-                .destinationState = FileTracking::ServerState{.mtime = 300u, .size = 20u}}
-        );
-        tracker_->answerConflict(
-            view_->conflicts.begin()->second.conflictId, SharedData::ConflictResolution::ReplaceOnServer
-        );
-        ASSERT_TRUE(runUntilIdle());
         ASSERT_EQ(sending().size(), 1u);
         const auto watchId = shownDocument()->watchId;
         saves_.clear();
@@ -367,24 +335,6 @@ namespace Test
         );
     }
 
-    TEST_F(TrackerDocumentTest, AnUnregisteredDocumentTakesItsConflictOffTheView)
-    {
-        ASSERT_TRUE(registerDocument().has_value());
-        save("first\n");
-        endUpload(
-            *sending().front(),
-            {.reason = SharedData::OperationCompletionReason::Failed,
-                .changedOnServer = true,
-                .destinationState = FileTracking::ServerState{.mtime = 300u, .size = 20u}}
-        );
-        ASSERT_EQ(view_->conflicts.size(), 1u);
-
-        tracker_->unregisterDocument(documentId_);
-
-        EXPECT_TRUE(view_->conflicts.empty());
-        EXPECT_EQ(shownDocument(), nullptr);
-    }
-
     TEST_F(TrackerDocumentTest, ALostConnectionStopsEverySaveAndTakesTheDocumentOffTheView)
     {
         ASSERT_TRUE(registerDocument().has_value());
@@ -399,26 +349,7 @@ namespace Test
         EXPECT_FALSE(tracker_->saveDocument(documentId_, std::make_shared<std::string const>("x")).has_value());
     }
 
-    TEST_F(TrackerDocumentTest, ALostConnectionStopsTheSaveThatWaitsInAConflict)
-    {
-        ASSERT_TRUE(registerDocument().has_value());
-        save("mine\n");
-        endUpload(
-            *sending().front(),
-            {.reason = SharedData::OperationCompletionReason::Failed,
-                .changedOnServer = true,
-                .destinationState = FileTracking::ServerState{.mtime = 300u, .size = 20u}}
-        );
-        ASSERT_EQ(view_->conflicts.size(), 1u);
-
-        tracker_->connectionLost();
-        ASSERT_TRUE(runUntilIdle());
-
-        EXPECT_TRUE(view_->conflicts.empty());
-        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}, {1u, Outcome::Stopped}}));
-    }
-
-    TEST_F(TrackerDocumentTest, StopAllStopsEverySaveAndTheUploadOnItsWay)
+    TEST_F(TrackerDocumentTest, ShutDownStopsEverySaveAndTheUploadOnItsWay)
     {
         const auto other = Ids::generateDocumentId();
         remote_->server["/srv/other.sh"] = read_;
@@ -432,35 +363,33 @@ namespace Test
                 .changedOnServer = true,
                 .destinationState = FileTracking::ServerState{.mtime = 300u, .size = 20u}}
         );
-        ASSERT_EQ(view_->conflicts.size(), 1u);
         save("first\n");
         const auto first = sending().front()->upload.operationId;
         save("second\n");
         remote_->cancelledOperations.clear();
 
-        tracker_->stopAll();
+        tracker_->shutDown();
         ASSERT_TRUE(runUntilIdle());
 
-        EXPECT_EQ(saves_.size(), 4u);
-        EXPECT_EQ(std::ranges::count(outcomes() | std::views::values, Outcome::Stopped), 3);
+        EXPECT_EQ(saves_.size(), 3u);
+        EXPECT_EQ(std::ranges::count(outcomes() | std::views::values, Outcome::Stopped), 2);
         ASSERT_TRUE(first.has_value());
         EXPECT_EQ(remote_->cancelledOperations, std::vector{*first});
     }
 
-    TEST_F(TrackerDocumentTest, ADocumentRegisteredAgainHearsOnlyOfItsOwnSaves)
+    TEST_F(TrackerDocumentTest, ADocumentRegisteredAgainAfterItsLastSaveHearsOnlyOfItsOwnSaves)
     {
         ASSERT_TRUE(registerDocument().has_value());
         save("before closing\n");
-        auto* old = sending().front();
         tracker_->unregisterDocument(documentId_);
-        ASSERT_TRUE(registerDocument().has_value());
-
-        save("after opening again\n");
         endUpload(
-            *old,
+            *sending().front(),
             {.reason = SharedData::OperationCompletionReason::Completed,
                 .destinationState = FileTracking::ServerState{.mtime = 200u, .size = 15u}}
         );
+        ASSERT_TRUE(registerDocument().has_value());
+
+        save("after opening again\n");
 
         EXPECT_TRUE(saves_.empty());
         ASSERT_EQ(sending().size(), 1u);
@@ -470,27 +399,16 @@ namespace Test
             *sending().front(), {.reason = SharedData::OperationCompletionReason::Completed, .destinationState = saved}
         );
         EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Saved}}));
-        EXPECT_EQ(saves_.back().serverState, saved);
     }
 
-    TEST_F(TrackerDocumentTest, AReplaceStoppedByAnotherSaveLeavesItToReplace)
+    TEST_F(TrackerDocumentTest, AnOverwriteStoppedByAnotherSaveLeavesItToOverwrite)
     {
         ASSERT_TRUE(registerDocument().has_value());
-        save("mine\n");
-        endUpload(
-            *sending().front(),
-            {.reason = SharedData::OperationCompletionReason::Failed,
-                .changedOnServer = true,
-                .destinationState = FileTracking::ServerState{.mtime = 300u, .size = 20u}}
-        );
-        tracker_->answerConflict(
-            view_->conflicts.begin()->second.conflictId, SharedData::ConflictResolution::ReplaceOnServer
-        );
-        ASSERT_TRUE(runUntilIdle());
-        auto* replacing = sending().front();
+        save("mine\n", Check::Overwrite);
+        auto* overwriting = sending().front();
 
         save("mine, edited\n");
-        endUpload(*replacing, {.reason = SharedData::OperationCompletionReason::Canceled});
+        endUpload(*overwriting, {.reason = SharedData::OperationCompletionReason::Canceled});
 
         ASSERT_EQ(sending().size(), 1u);
         EXPECT_EQ(sending().front()->source, "mine, edited\n");
@@ -556,38 +474,34 @@ namespace Test
 
         // Forgotten: nothing of it is left to stop.
         remote_->cancelledOperations.clear();
-        tracker_->stopAll();
+        tracker_->shutDown();
         ASSERT_TRUE(runUntilIdle());
         EXPECT_TRUE(remote_->cancelledOperations.empty());
     }
 
     TEST_F(TrackerDocumentTest, AnUnregisteredDocumentsSaveWaitingForItsTurnStillGoes)
     {
-        // A watch's upload holds the path, the document's save waits behind it.
-        ASSERT_TRUE(registerDocument().has_value());
-        save("before\n");
-        auto* before = sending().front();
-        tracker_->unregisterDocument(documentId_);
+        auto* watchUpload = stoppedWatchUploading();
+        ASSERT_NE(watchUpload, nullptr);
         ASSERT_TRUE(registerDocument().has_value());
         save("last\n");
-        ASSERT_EQ(sending().size(), 1u);
-        saves_.clear();
+        EXPECT_TRUE(sending().empty());
 
         tracker_->unregisterDocument(documentId_);
+        EXPECT_TRUE(tracker_->isSavingTo(remote("/srv/deploy.sh")));
         endUpload(
-            *before,
+            *watchUpload,
             {.reason = SharedData::OperationCompletionReason::Completed,
-                .destinationState = FileTracking::ServerState{.mtime = 150u, .size = 7u}}
+                .destinationState = FileTracking::ServerState{.mtime = 150u, .size = 8u}}
         );
 
-        // It expects what it read: the save that landed meanwhile is a change it never showed.
+        // It expects what it read: the watch's upload that landed meanwhile is a change it never showed.
         ASSERT_EQ(sending().size(), 1u);
         EXPECT_EQ(sending().front()->source, "last\n");
-        ASSERT_TRUE(sending().front()->upload.expectedDestination.has_value());
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, read_);
         endUpload(*sending().front(), {.reason = SharedData::OperationCompletionReason::Completed});
         EXPECT_TRUE(saves_.empty());
-        EXPECT_TRUE(view_->conflicts.empty());
+        EXPECT_FALSE(tracker_->isSavingTo(remote("/srv/deploy.sh")));
     }
 
     TEST_F(TrackerDocumentTest, AnUnregisteredDocumentsLastSaveMeetingAChangeIsDroppedUnlisted)
@@ -609,35 +523,27 @@ namespace Test
         EXPECT_TRUE(sending().empty());
     }
 
-    TEST_F(TrackerDocumentTest, StopAllStopsTheLastSaveOfAnUnregisteredDocument)
+    TEST_F(TrackerDocumentTest, ShutDownStopsTheLastSaveOfAnUnregisteredDocument)
     {
         ASSERT_TRUE(registerDocument().has_value());
         save("mine\n");
         const auto operationId = sending().front()->upload.operationId;
         tracker_->unregisterDocument(documentId_);
 
-        tracker_->stopAll();
+        tracker_->shutDown();
         ASSERT_TRUE(runUntilIdle());
 
         ASSERT_TRUE(operationId.has_value());
         EXPECT_EQ(remote_->cancelledOperations, std::vector{*operationId});
     }
 
-    TEST_F(TrackerDocumentTest, ReplacingAFileDeletedOnTheServerCreatesItAgain)
+    TEST_F(TrackerDocumentTest, AnOverwriteOfAFileDeletedOnTheServerCreatesItAgain)
     {
         ASSERT_TRUE(registerDocument().has_value());
         save("mine\n");
-        remote_->server.erase("/srv/deploy.sh");
-        endUpload(
-            *sending().front(), {.reason = SharedData::OperationCompletionReason::Failed, .changedOnServer = true}
-        );
-        ASSERT_EQ(view_->conflicts.size(), 1u);
-        EXPECT_EQ(view_->conflicts.begin()->second.kind, SharedData::ConflictKind::DeletedOnServer);
+        conflictWith(std::nullopt);
 
-        tracker_->answerConflict(
-            view_->conflicts.begin()->second.conflictId, SharedData::ConflictResolution::ReplaceOnServer
-        );
-        ASSERT_TRUE(runUntilIdle());
+        save("mine\n", Check::Overwrite);
 
         ASSERT_EQ(sending().size(), 1u);
         EXPECT_FALSE(sending().front()->upload.expectedDestination.has_value());
@@ -646,7 +552,125 @@ namespace Test
             *sending().front(),
             {.reason = SharedData::OperationCompletionReason::Completed, .destinationState = created}
         );
-        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}, {1u, Outcome::Saved}}));
+        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Conflict}, {2u, Outcome::Saved}}));
+    }
+
+    TEST_F(TrackerDocumentTest, ADocumentWithoutAKnownStateSavesWithoutChecks)
+    {
+        ASSERT_TRUE(tracker_
+                ->registerDocument(
+                    documentId_,
+                    remote("/srv/deploy.sh"),
+                    std::nullopt,
+                    [this](FileTracking::DocumentSave const& save)
+                    {
+                        saves_.push_back(save);
+                    }
+                )
+                .has_value());
+        tracker_->expectDocument(documentId_, FileTracking::ExpectedDestination{.file = read_});
+
+        save("first\n");
+        EXPECT_FALSE(sending().front()->upload.expectedDestination.has_value());
+        endUpload(
+            *sending().front(),
+            {.reason = SharedData::OperationCompletionReason::Completed,
+                .destinationState = FileTracking::ServerState{.mtime = 200u, .size = 6u}}
+        );
+        save("second\n");
+        EXPECT_FALSE(sending().front()->upload.expectedDestination.has_value());
+    }
+
+    TEST_F(TrackerDocumentTest, AFileWhoseClosedDocumentIsStillSavingIsRefusedUntilTheSaveEnded)
+    {
+        ASSERT_TRUE(registerDocument().has_value());
+        save("last\n");
+        tracker_->unregisterDocument(documentId_);
+        bool saved = false;
+        tracker_->whenSavedTo(
+            remote("/srv/deploy.sh"),
+            [&saved]()
+            {
+                saved = true;
+            }
+        );
+        ASSERT_TRUE(runUntilIdle());
+
+        EXPECT_TRUE(tracker_->isSavingTo(remote("/srv/deploy.sh")));
+        EXPECT_FALSE(tracker_->isSavingTo(remote("/srv/other.sh")));
+        const auto refused = registerDocument("/srv/deploy.sh", Ids::generateDocumentId());
+        ASSERT_FALSE(refused.has_value());
+        EXPECT_EQ(refused.error(), Utility::localizedMessage("backend.fileTracking.stillSaving", "/srv/deploy.sh"));
+        EXPECT_FALSE(saved);
+
+        endUpload(
+            *sending().front(),
+            {.reason = SharedData::OperationCompletionReason::Completed,
+                .destinationState = FileTracking::ServerState{.mtime = 200u, .size = 5u}}
+        );
+
+        EXPECT_TRUE(saved);
+        EXPECT_FALSE(tracker_->isSavingTo(remote("/srv/deploy.sh")));
+        EXPECT_TRUE(registerDocument("/srv/deploy.sh", Ids::generateDocumentId()).has_value());
+    }
+
+    TEST_F(TrackerDocumentTest, AWaiterForAClosedDocumentsSaveHearsOfShutDown)
+    {
+        ASSERT_TRUE(registerDocument().has_value());
+        save("last\n");
+        tracker_->unregisterDocument(documentId_);
+        bool saved = false;
+        tracker_->whenSavedTo(
+            remote("/srv/deploy.sh"),
+            [&saved]()
+            {
+                saved = true;
+            }
+        );
+
+        tracker_->shutDown();
+        ASSERT_TRUE(runUntilIdle());
+
+        EXPECT_TRUE(saved);
+    }
+
+    TEST_F(TrackerDocumentTest, StopAllLeavesDocumentsTheirSavesAndTheirLastSaves)
+    {
+        const auto closed = Ids::generateDocumentId();
+        remote_->server["/srv/closed.sh"] = read_;
+        ASSERT_TRUE(registerDocument().has_value());
+        ASSERT_TRUE(registerDocument("/srv/closed.sh", closed).has_value());
+        ASSERT_TRUE(tracker_->saveDocument(closed, std::make_shared<std::string const>("last\n")).has_value());
+        tracker_->unregisterDocument(closed);
+        save("first\n");
+        save("second\n");
+        remote_->cancelledOperations.clear();
+        saves_.clear();
+
+        tracker_->stopAll();
+        ASSERT_TRUE(runUntilIdle());
+
+        EXPECT_TRUE(saves_.empty());
+        EXPECT_TRUE(remote_->cancelledOperations.empty());
+        EXPECT_NE(shownDocument(), nullptr);
+        EXPECT_TRUE(tracker_->isSavingTo(remote("/srv/closed.sh")));
+        EXPECT_FALSE(registerDocument("/srv/deploy.sh", Ids::generateDocumentId()).has_value()) << "still claimed";
+    }
+
+    TEST_F(TrackerDocumentTest, ASaveWaitingForItsTurnKeepsItThroughStopAll)
+    {
+        auto* watchUpload = stoppedWatchUploading();
+        ASSERT_NE(watchUpload, nullptr);
+        ASSERT_TRUE(registerDocument().has_value());
+        save("waiting\n");
+        ASSERT_TRUE(sending().empty());
+
+        tracker_->stopAll();
+        ASSERT_TRUE(runUntilIdle());
+        endUpload(*watchUpload, {.reason = SharedData::OperationCompletionReason::Completed});
+
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->source, "waiting\n");
     }
 
     TEST_F(TrackerDocumentTest, WatchesAboveADocumentAndOpenedCopiesOfItAreRefused)
@@ -696,12 +720,10 @@ namespace Test
 
     TEST_F(TrackerDocumentTest, ASaveStillWaitingForItsTurnIsReplacedWithoutStoppingAnyUpload)
     {
-        // The last save of the tab closed before still uploads, the same file opened again waits behind it.
+        auto* watchUpload = stoppedWatchUploading();
+        ASSERT_NE(watchUpload, nullptr);
         ASSERT_TRUE(registerDocument().has_value());
-        save("before closing\n");
-        auto* before = sending().front();
-        tracker_->unregisterDocument(documentId_);
-        ASSERT_TRUE(registerDocument().has_value());
+        remote_->cancelledOperations.clear();
 
         auto first = std::make_shared<std::string const>("first\n");
         const std::weak_ptr<std::string const> firstContent = first;
@@ -710,55 +732,21 @@ namespace Test
         save("second\n");
 
         EXPECT_TRUE(remote_->cancelledOperations.empty());
-        EXPECT_TRUE(remote_->cancels.empty());
         EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Stopped}}));
         // Nothing holds the replaced content until the path frees.
         EXPECT_TRUE(firstContent.expired());
-        ASSERT_EQ(sending().size(), 1u);
-        EXPECT_EQ(sending().front()->source, "before closing\n");
+        EXPECT_TRUE(sending().empty());
 
-        const FileTracking::ServerState landed{.mtime = 150u, .size = 15u};
-        endUpload(*before, {.reason = SharedData::OperationCompletionReason::Completed, .destinationState = landed});
+        const FileTracking::ServerState landed{.mtime = 150u, .size = 8u};
+        endUpload(
+            *watchUpload, {.reason = SharedData::OperationCompletionReason::Completed, .destinationState = landed}
+        );
 
-        // The reopened document read the file before the closed one's save landed: it expects what it read, and the
-        // landed save is a change the user is shown, never one silently replaced.
+        // The watch's upload that landed is a change the user is shown, never one silently replaced.
         ASSERT_EQ(sending().size(), 1u);
         EXPECT_EQ(sending().front()->source, "second\n");
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, read_);
-        EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Stopped}}));
-        endUpload(
-            *sending().front(),
-            {.reason = SharedData::OperationCompletionReason::Failed,
-                .changedOnServer = true,
-                .destinationState = landed}
-        );
+        conflictWith(landed);
         EXPECT_EQ(outcomes(), (decltype(outcomes()){{1u, Outcome::Stopped}, {2u, Outcome::Conflict}}));
-        EXPECT_EQ(view_->conflicts.size(), 1u);
-    }
-
-    TEST_F(TrackerDocumentTest, AnOlderClosedSaveNeverTakesTheStateANewerRegistrationLeft)
-    {
-        ASSERT_TRUE(registerDocument().has_value());
-        save("first\n");
-        auto* first = sending().front();
-        save("closed tab's last\n");
-        tracker_->unregisterDocument(documentId_);
-        ASSERT_TRUE(registerDocument().has_value());
-        save("reopened\n");
-        endUpload(*first, {.reason = SharedData::OperationCompletionReason::Canceled});
-
-        // The reopened document's save had the turn first.
-        ASSERT_EQ(sending().size(), 1u);
-        EXPECT_EQ(sending().front()->source, "reopened\n");
-        endUpload(
-            *sending().front(),
-            {.reason = SharedData::OperationCompletionReason::Completed,
-                .destinationState = FileTracking::ServerState{.mtime = 500u, .size = 9u}}
-        );
-
-        // The closed tab's save still expects what it read: on a real server it meets the newer file and is dropped.
-        ASSERT_EQ(sending().size(), 1u);
-        EXPECT_EQ(sending().front()->source, "closed tab's last\n");
-        EXPECT_EQ(sending().front()->upload.expectedDestination->file, read_);
     }
 }
