@@ -1534,7 +1534,7 @@ documentEditor:
   uncheckedTooltip: "Dieser Server kann nicht mitteilen, ob sich die Datei seit dem Öffnen geändert hat. Speichern ersetzt sie, ohne auf Änderungen von anderer Seite zu prüfen."
   saveFailed: "Speichern fehlgeschlagen: {}"
   saveNotConnected: "die Sitzung ist nicht verbunden"
-  saveStopped: "die Sitzung endete, bevor das Speichern fertig war"
+  saveStopped: "das Speichern wurde abgebrochen, bevor es fertig war"
   saveNotAFile: "der Pfad auf dem Server ist keine Datei mehr"
   saveCannotKeepPermissions: "der Server kann Modus oder Gruppe der Datei nicht beibehalten"
   saveNameTooLong: "der Dateiname ist zu lang für die temporäre Datei, die beim Speichern zuerst geschrieben wird"
