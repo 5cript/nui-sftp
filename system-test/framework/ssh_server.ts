@@ -153,6 +153,26 @@ export class SshServer {
         return stdout;
     }
 
+    /** Writes the file at the absolute path on the server as its user, in place of what it held. */
+    async writeFile(file: string, content: string | Buffer): Promise<void> {
+        await this.runningContainer().run(["sh", "-c", 'cat > "$1"', "sh", file], {user: this.user, input: content});
+    }
+
+    /** The bytes of the file at the absolute path on the server. */
+    readFile(file: string): Promise<Buffer> {
+        return this.runningContainer().run(["cat", file], {user: this.user});
+    }
+
+    /** Sets the mode of the file at the absolute path on the server, like "444". */
+    async changeMode(file: string, mode: string): Promise<void> {
+        await this.runningContainer().run(["chmod", mode, file], {user: this.user});
+    }
+
+    /** The home directory of the user on the server. */
+    get homeDirectory(): string {
+        return `/home/${this.user}`;
+    }
+
     /** The log of the SSH server. */
     async output(): Promise<string> {
         return this.runningContainer().output();

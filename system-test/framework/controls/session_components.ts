@@ -20,6 +20,7 @@ const openInEditorLabel = "Open in Editor";
 /** Lumino renders the label of a dock tab with this class; documents open in front of the file explorer's tab. */
 const dockTabLabelSelector = ".lm-TabBar-tabLabel";
 const fileExplorerTabLabel = "File Explorer";
+const fileTrackingTabLabel = "File Tracking";
 
 export class SessionComponent {
     readonly session: Session;
@@ -53,6 +54,41 @@ export class FileGrid extends SessionComponent {
     /** An item of the local side's listing by its name. */
     localItem(name: string): PageElement {
         return this.element.element(sideSelector).at(0).element(itemSelector, name);
+    }
+
+    /** An item of the remote side's listing by its name. */
+    remoteItem(name: string): PageElement {
+        return this.element.element(sideSelector).at(1).element(itemSelector, name);
+    }
+
+    /** Opens the context menu of a remote item, after bringing the file explorer's tab to the front. */
+    async openRemoteMenu(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
+        const item = this.remoteItem(name);
+        await item.click(options);
+        await item.rightClick(options);
+    }
+
+    /** The labels of the context menu that is open. */
+    menuLabels(): Promise<string[]> {
+        return this.session.owner.page.element(menuItemSelector).texts();
+    }
+
+    /** Clicks the entry of the context menu that is open. */
+    chooseMenuEntry(label: string, options: WaitOptions = {}): Promise<void> {
+        return this.session.owner.page.element(menuItemSelector, label).click(options);
+    }
+
+    /**
+     * Opens a file of the remote side with "Open in Editor", like openInEditor().
+     *
+     * @param directory The directory the remote side lists, the file's path is made from it.
+     * @param caption What the document's tab tooltip says: user@host:/path.
+     */
+    async openRemoteInEditor(directory: string, name: string, caption: string, options: WaitOptions = {}): Promise<DocumentEditor> {
+        await this.openRemoteMenu(name, options);
+        await this.chooseMenuEntry(openInEditorLabel, options);
+        return documentEditor(this.session.owner, `${directory}/${name}`, caption);
     }
 
     /**
@@ -115,7 +151,19 @@ export class OperationQueue extends SessionComponent {
 }
 
 /** The File Tracking panel. */
-export class FileTracking extends SessionComponent {}
+export class FileTracking extends SessionComponent {
+    /** The outliner row of a document open in the editor, by its file name. */
+    documentRow(name: string): PageElement {
+        return this.element.element(`[data-ft-document][data-ft-name=${JSON.stringify(name)}]`);
+    }
+
+    /** Selects the row of a document and clicks an action of its detail: "show-in-editor", "close-document". */
+    async documentAction(name: string, action: "show-in-editor" | "reveal-on-server" | "close-document", options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileTrackingTabLabel).click(options);
+        await this.documentRow(name).click(options);
+        await this.element.element(`[data-ft-detail="watch"][data-ft-document] [data-ft-action="${action}"]`).click(options);
+    }
+}
 
 /** The command history. */
 export class CommandHistory extends SessionComponent {}
