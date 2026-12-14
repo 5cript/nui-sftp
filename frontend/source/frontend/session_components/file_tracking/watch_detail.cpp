@@ -19,12 +19,15 @@ namespace FileTracking
 
         if (!item)
             return Nui::nil();
+        // A document has no options, stops, conflicts or failures listed here: its editor tab tells them.
+        const auto document = item->entry.value().documentId.has_value();
 
         // clang-format off
         return div{
             class_ = "file-tracking-detail",
             "data-ft-detail"_attr = "watch",
             "data-ft-watch-id"_attr = item->watchId.value(),
+            "data-ft-document"_attr = document,
             "data-ft-copy"_attr = Nui::observe(item->downloadedCopy).generate(
                 [item]()
                 {
@@ -39,9 +42,9 @@ namespace FileTracking
             ),
         }(
             watchHeader(store, actions, item),
-            stopReasonStrip(store, actions, item),
+            document ? Nui::nil() : stopReasonStrip(store, actions, item),
             syncProgressBlock(store, actions, item),
-            div{class_ = "file-tracking-detail-tabs-area"}(
+            document ? Nui::nil() : div{class_ = "file-tracking-detail-tabs-area"}(
                 detailTabs(store, actions, item)
             )
         );

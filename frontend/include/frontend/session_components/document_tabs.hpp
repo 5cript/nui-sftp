@@ -70,6 +70,11 @@ class DocumentTabs
     void openRemote(Paths::RemotePath const& path, std::function<void()> openExternally);
 
     /**
+     * @brief Brings the tab of the document @p id to the front.
+     */
+    void show(Ids::DocumentId const& id);
+
+    /**
      * @brief Makes the view of a document for its tab, with the tab's title: {node, title}. Undefined for a document
      *        the session does not own.
      */

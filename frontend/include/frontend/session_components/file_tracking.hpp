@@ -88,6 +88,14 @@ class FileTrackingPanel
     void setRevealOnServer(std::function<void(Paths::RemotePath const& path)> revealOnServer);
 
     /**
+     * @brief What Show in Editor and Close of a document's entry do, see TrackingActions.
+     */
+    void setDocumentActions(
+        std::function<void(Ids::DocumentId const& documentId)> showDocument,
+        std::function<void(Ids::DocumentId const& documentId)> closeDocument
+    );
+
+    /**
      * @brief The user activated the dock tab: jumps to the newest conflict when conflicts arrived since the last
      *        jump. Does not sync.
      */
