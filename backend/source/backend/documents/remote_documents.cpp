@@ -298,9 +298,6 @@ namespace Documents
                     entry.expected = FileTracking::ExpectedDestination{.file = save.serverState};
                 return onSaved({});
             case FileTracking::DocumentSaveOutcome::Conflict:
-                // Without a state the server's file is gone.
-                if (!save.serverState)
-                    return onSaved(saveRefused(DocumentSaveFailure::Vanished));
                 return onSaved(saveRefused(DocumentSaveFailure::Conflict));
             case FileTracking::DocumentSaveOutcome::Failed:
                 return onSaved(std::unexpected(failedSave(save.failure)));

@@ -452,16 +452,16 @@ namespace Test
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, examined());
     }
 
-    TEST_F(RemoteDocumentsTest, AFileDeletedOnTheServerIsVanished)
+    TEST_F(RemoteDocumentsTest, AChangeOnTheServerWithoutItsStateIsAConflict)
     {
         const auto id = openedId();
         startSave(id, "echo mine\n");
 
-        const auto vanished =
+        const auto refused =
             endSave({.reason = SharedData::OperationCompletionReason::Failed, .changedOnServer = true});
 
-        ASSERT_FALSE(vanished.has_value());
-        EXPECT_EQ(vanished.error().failure, SaveFailure::Vanished);
+        ASSERT_FALSE(refused.has_value());
+        EXPECT_EQ(refused.error().failure, SaveFailure::Conflict);
     }
 
     TEST_F(RemoteDocumentsTest, AFailedUploadTellsItsReason)

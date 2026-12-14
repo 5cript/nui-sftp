@@ -137,6 +137,32 @@ namespace Test
         EXPECT_FALSE(remoteExists("deploy.sh.save.filepart"));
     }
 
+    TEST_P(ContentUploadTests, ContentWhoseFileTheServerLostIsWrittenAgainWhenItMayBe)
+    {
+        UploadOperation upload{
+            fileSystem(),
+            {
+                .remotePath = remoteAt("deploy.sh"),
+                .content = std::make_shared<std::string const>("echo mine\n"),
+                .mayOverwrite = true,
+                // The file was there when the content was read, it is gone now.
+                .comparedDestination = SharedData::ComparedState{
+                    .exists = true,
+                    .type = SharedData::FileType::Regular,
+                    .size = 11u,
+                    .mtime = 1u,
+                    .mustStillExist = false,
+                },
+            }
+        };
+
+        const auto result = runToEnd(upload, operationLimit);
+
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_EQ(remoteContentOf("deploy.sh"), "echo mine\n");
+        EXPECT_FALSE(remoteExists("deploy.sh.save.filepart"));
+    }
+
     TEST_P(ContentUploadTests, ANewFileGetsExactlyTheModeItIsGivenWhateverTheServerUmask)
     {
         using std::filesystem::perms;

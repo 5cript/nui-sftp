@@ -1433,11 +1433,14 @@ namespace FileTracking
             const auto operationId = Ids::generateOperationId();
             document->sending->operation = operationId;
             const auto save = document->sending->request.save;
+            auto expected = document->sending->expected;
+            if (expected)
+                expected->recreateWhenGone = true;
             const auto queued = remote->upload(
                 UploadRequest{
                     .source = UploadContent{.bytes = document->sending->request.content},
                     .destination = document->remotePath,
-                    .expectedDestination = document->sending->expected,
+                    .expectedDestination = std::move(expected),
                     .operationId = operationId,
                 },
                 [weak = weak_from_this(), documentId, registration, save, ticket](UploadEnd const& ended)

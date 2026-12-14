@@ -26,7 +26,6 @@ namespace Documents
      */
     struct SaveFailureTexts
     {
-        std::string vanishedOnServer;
         std::string notConnected;
         std::string stopped;
         std::string notAFile;

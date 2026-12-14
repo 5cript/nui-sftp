@@ -72,8 +72,6 @@ namespace Documents
             return failure.message;
         switch (*failure.failure)
         {
-            case SharedData::DocumentSaveFailure::Vanished:
-                return texts.vanishedOnServer;
             case SharedData::DocumentSaveFailure::NotConnected:
                 return texts.notConnected;
             case SharedData::DocumentSaveFailure::Stopped:
@@ -82,6 +80,7 @@ namespace Documents
                 return uploadReason(texts, failure);
             case SharedData::DocumentSaveFailure::UnknownDocument:
             case SharedData::DocumentSaveFailure::ReadOnly:
+            case SharedData::DocumentSaveFailure::Vanished:
             case SharedData::DocumentSaveFailure::Conflict:
                 break;
         }

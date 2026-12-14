@@ -1533,7 +1533,6 @@ documentEditor:
   readOnlyWriteProtected: "Die Datei ist schreibgeschützt."
   uncheckedTooltip: "Dieser Server kann nicht mitteilen, ob sich die Datei seit dem Öffnen geändert hat. Speichern ersetzt sie, ohne auf Änderungen von anderer Seite zu prüfen."
   saveFailed: "Speichern fehlgeschlagen: {}"
-  saveVanishedOnServer: "die Datei existiert auf dem Server nicht mehr"
   saveNotConnected: "die Sitzung ist nicht verbunden"
   saveStopped: "die Sitzung endete, bevor das Speichern fertig war"
   saveNotAFile: "der Pfad auf dem Server ist keine Datei mehr"

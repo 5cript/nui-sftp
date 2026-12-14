@@ -163,6 +163,11 @@ export class SshServer {
         return this.runningContainer().run(["cat", file], {user: this.user});
     }
 
+    /** Deletes the file at the absolute path on the server. */
+    async removeFile(file: string): Promise<void> {
+        await this.runningContainer().run(["rm", file], {user: this.user});
+    }
+
     /** Sets the mode of the file at the absolute path on the server, like "444". */
     async changeMode(file: string, mode: string): Promise<void> {
         await this.runningContainer().run(["chmod", mode, file], {user: this.user});
