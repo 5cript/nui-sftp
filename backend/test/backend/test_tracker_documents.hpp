@@ -301,16 +301,20 @@ namespace Test
         ASSERT_TRUE(tracker_->uploadAndWatch(local(root_ / "local" / "project"), remote("/srv/project")).has_value());
         const auto belowWatch = registerDocument("/srv/project/src/main.cpp");
         ASSERT_FALSE(belowWatch.has_value());
-        EXPECT_EQ(Utility::parseLocalizedMessage(belowWatch.error()).key, "backend.fileTracking.remoteOverlaps");
+        EXPECT_EQ(Utility::parseLocalizedMessage(belowWatch.error()).key, "backend.fileTracking.documentOverlapsWatch");
 
         ASSERT_TRUE(registerDocument().has_value());
         const auto watchOntoDocument =
             tracker_->uploadAndWatch(local(root_ / "local" / "notes.txt"), remote("/srv/deploy.sh"));
         ASSERT_FALSE(watchOntoDocument.has_value());
-        EXPECT_EQ(Utility::parseLocalizedMessage(watchOntoDocument.error()).key, "backend.fileTracking.remoteOverlaps");
+        EXPECT_EQ(
+            Utility::parseLocalizedMessage(watchOntoDocument.error()).key, "backend.fileTracking.remoteOverlapsDocument"
+        );
         const auto secondDocument = registerDocument("/srv/deploy.sh", Ids::generateDocumentId());
         ASSERT_FALSE(secondDocument.has_value());
-        EXPECT_EQ(Utility::parseLocalizedMessage(secondDocument.error()).key, "backend.fileTracking.remoteOverlaps");
+        EXPECT_EQ(
+            Utility::parseLocalizedMessage(secondDocument.error()).key, "backend.fileTracking.documentOverlapsDocument"
+        );
         EXPECT_FALSE(registerDocument("/srv/other.sh").has_value()) << "the same document twice";
     }
 
@@ -681,10 +685,10 @@ namespace Test
         const auto opened = open("/srv/deploy.sh", /*watch=*/true);
 
         ASSERT_FALSE(above.has_value());
-        EXPECT_EQ(Utility::parseLocalizedMessage(above.error()).key, "backend.fileTracking.remoteOverlaps");
+        EXPECT_EQ(Utility::parseLocalizedMessage(above.error()).key, "backend.fileTracking.remoteOverlapsDocument");
         ASSERT_FALSE(opened.has_value());
         ASSERT_TRUE(opened.error().has_value());
-        EXPECT_EQ(Utility::parseLocalizedMessage(*opened.error()).key, "backend.fileTracking.remoteOverlaps");
+        EXPECT_EQ(Utility::parseLocalizedMessage(*opened.error()).key, "backend.fileTracking.remoteOverlapsDocument");
         EXPECT_TRUE(remote_->of("download").empty());
     }
 

@@ -418,7 +418,9 @@ namespace Test
 
         ASSERT_FALSE(opened.has_value());
         EXPECT_EQ(opened.error().failure, OpenFailure::Overlaps);
-        EXPECT_EQ(Utility::parseLocalizedMessage(opened.error().message).key, "backend.fileTracking.remoteOverlaps");
+        EXPECT_EQ(
+            Utility::parseLocalizedMessage(opened.error().message).key, "backend.fileTracking.documentOverlapsWatch"
+        );
     }
 
     TEST_F(RemoteDocumentsTest, StopAllLeavesADocumentAndItsSaveOnItsWay)
