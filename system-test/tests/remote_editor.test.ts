@@ -83,6 +83,17 @@ new Suite("Remote editor").define((suite) => {
         assert.equal(await fixture.read("deploy.sh"), `${script}# saved`);
     });
 
+    suite.test(ConnectedToServer, "a file deleted on the server is written again on save", async (fixture) => {
+        const document = await fixture.open("deploy.sh");
+        await document.typeAtEnd("# kept");
+        await document.waitForDirty(true);
+        await fixture.server.removeFile(fixture.pathOf("deploy.sh"));
+
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(await fixture.read("deploy.sh"), `${script}# kept`);
+    });
+
     suite.test(ConnectedToServer, "a file changed on the server shows the conflict on save, Replace on server uploads the editor's text", async (fixture) => {
         const document = await fixture.conflicting("deploy.sh", "# typed", "changed on the server\n");
         assert.equal(await fixture.read("deploy.sh"), "changed on the server\n");

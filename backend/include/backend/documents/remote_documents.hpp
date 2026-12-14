@@ -87,7 +87,7 @@ namespace Documents
 
         /**
          * @brief Saves @p bytes through the bound session, see FileTracking::Tracker::saveDocument(). A file deleted
-         *        on the server is Vanished, a failed upload WriteFailed with its reason.
+         *        on the server is written again, a failed upload is WriteFailed with its reason.
          */
         void save(Ids::DocumentId const& id, std::string bytes, SaveCheck check, OnSaved onSaved);
 

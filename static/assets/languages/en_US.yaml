@@ -1552,7 +1552,6 @@ documentEditor:
   readOnlyWriteProtected: "The file is write-protected."
   uncheckedTooltip: "This server cannot tell whether the file changed since it was opened. Saving replaces it without checking for changes made elsewhere."
   saveFailed: "Could not save: {}"
-  saveVanishedOnServer: "the file no longer exists on the server"
   saveNotConnected: "the session is not connected"
   saveStopped: "the session ended before the save was through"
   saveNotAFile: "the path on the server is no longer a file"

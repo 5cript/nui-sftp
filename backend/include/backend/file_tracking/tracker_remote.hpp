@@ -26,11 +26,15 @@ namespace FileTracking
     {
         /** @brief The file the server had there, nothing when it had none. */
         std::optional<ServerState> file{};
+        /**
+         * @brief A file the server lost is written again. A document holds all of its file, a watch asks first.
+         */
+        bool recreateWhenGone{false};
     };
 
     /**
      * @brief What an upload must find at its destination to replace it, from what the tracker expects there. A file
-     *        the server lost counts as changed, the tracker asks before it recreates it.
+     *        the server lost counts as changed unless @p expected allows recreating it.
      */
     inline std::optional<SharedData::ComparedState> comparedStateOf(std::optional<ExpectedDestination> const& expected)
     {
@@ -44,7 +48,7 @@ namespace FileTracking
             .size = expected->file->size,
             .mtime = expected->file->mtime,
             .mtimePrecision = expected->file->mtimePrecision,
-            .mustStillExist = true,
+            .mustStillExist = !expected->recreateWhenGone,
         };
     }
 

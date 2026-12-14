@@ -195,7 +195,19 @@ namespace Test
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, replaced);
     }
 
-    TEST_F(TrackerDocumentTest, AFileDeletedOnTheServerIsAConflictWithoutAStateAndTheNextSaveAsksAgain)
+    TEST_F(TrackerDocumentTest, ASaveWritesTheFileAgainWhenTheServerLostIt)
+    {
+        ASSERT_TRUE(registerDocument().has_value());
+        save("echo mine\n");
+
+        ASSERT_EQ(sending().size(), 1u);
+        const auto compared = FileTracking::comparedStateOf(sending().front()->upload.expectedDestination);
+        ASSERT_TRUE(compared.has_value());
+        EXPECT_TRUE(compared->exists);
+        EXPECT_FALSE(compared->mustStillExist);
+    }
+
+    TEST_F(TrackerDocumentTest, AConflictWithoutAStateLeavesTheNextSaveExpectingWhatWasRead)
     {
         ASSERT_TRUE(registerDocument().has_value());
         save("echo mine\n");

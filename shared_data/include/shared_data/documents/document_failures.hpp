@@ -31,9 +31,9 @@ namespace SharedData
     )
 
     /**
-     * @brief Why a save was refused. Vanished and Conflict: the file was deleted or changed since it was opened or
-     *        last saved. NotConnected: the session of a remote document is gone. Stopped: a later save, a cancel or
-     *        the end of the session stopped it.
+     * @brief Why a save was refused. Vanished: a local file was deleted since it was opened or last saved (a remote
+     *        one is written again). Conflict: the file changed since then. NotConnected: the session of a remote
+     *        document is gone. Stopped: Stop all, a lost connection or the end of the session stopped it.
      */
     BOOST_DEFINE_ENUM_CLASS(
         DocumentSaveFailure,

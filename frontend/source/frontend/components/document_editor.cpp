@@ -167,7 +167,6 @@ namespace Components
                 return language->get("documentEditor", key);
             };
             return {
-                .vanishedOnServer = text("saveVanishedOnServer"),
                 .notConnected = text("saveNotConnected"),
                 .stopped = text("saveStopped"),
                 .notAFile = text("saveNotAFile"),

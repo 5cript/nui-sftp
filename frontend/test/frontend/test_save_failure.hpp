@@ -11,7 +11,6 @@ namespace Documents::Test
         inline SaveFailureTexts texts()
         {
             return {
-                .vanishedOnServer = "vanished",
                 .notConnected = "not connected",
                 .stopped = "stopped",
                 .notAFile = "not a file",
@@ -48,7 +47,6 @@ namespace Documents::Test
             return saveFailureReason(texts, SaveFailure{.failure = failure}, true);
         };
 
-        EXPECT_EQ(reasonOf(DocumentSaveFailure::Vanished), "vanished");
         EXPECT_EQ(reasonOf(DocumentSaveFailure::NotConnected), "not connected");
         EXPECT_EQ(reasonOf(DocumentSaveFailure::Stopped), "stopped");
         EXPECT_EQ(reasonOf(DocumentSaveFailure::WriteFailed), "upload failed");
