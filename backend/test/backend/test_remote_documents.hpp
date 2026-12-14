@@ -1,0 +1,613 @@
+#pragma once
+
+#include "test_tracker_documents.hpp"
+
+#include <backend/documents/document_store_rpc.hpp>
+#include <backend/documents/remote_documents.hpp>
+#include <backend/file_tracking/failure_reason.hpp>
+#include <remote_io/async/processing_thread.hpp>
+#include <remote_io/fake_remote_file_system.hpp>
+#include <utility/localized_message.hpp>
+
+#include <nui/base64/base64.hpp>
+#include <nlohmann/json.hpp>
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace Test
+{
+    /**
+     * @brief Remote documents of the editor, read through a fake file system and saved through the tracker.
+     */
+    class RemoteDocumentsTest : public TrackerDocumentTest
+    {
+      protected:
+        using Opened = std::expected<Documents::OpenedRemoteDocument, Documents::OpenError>;
+        using Saved = std::expected<void, Documents::SaveError>;
+        using OpenFailure = SharedData::DocumentOpenFailure;
+        using SaveFailure = SharedData::DocumentSaveFailure;
+
+        static constexpr std::uintmax_t sizeLimit{64u};
+        const std::string content_{"echo hi\n"};
+        Ids::SessionId sessionId_{Ids::makeSessionId("session")};
+        RemoteIo::ProcessingThread processingThread_{};
+        std::unique_ptr<RemoteIo::ProcessingStrand> processingStrand_{processingThread_.createStrand()};
+        std::shared_ptr<RemoteIo::Test::FakeRemoteFileSystem> fileSystem_{};
+        bool connected_{true};
+        std::shared_ptr<Documents::RemoteDocuments> documents_{};
+        std::optional<Saved> saved_{};
+
+        void SetUp() override
+        {
+            TrackerDocumentTest::SetUp();
+            processingThread_.start(std::chrono::milliseconds{1});
+            makeFileSystem({});
+            makeDocuments(std::chrono::seconds{30});
+        }
+
+        void TearDown() override
+        {
+            documents_.reset();
+            processingThread_.stop();
+            TrackerDocumentTest::TearDown();
+        }
+
+        void makeFileSystem(RemoteIo::Test::FakeRemoteFileSystem::Options options, bool resolvesLinks = true)
+        {
+            options.capabilities = {.canonicalPath = resolvesLinks, .probeEntries = true};
+            fileSystem_ = std::make_shared<RemoteIo::Test::FakeRemoteFileSystem>(processingStrand_.get(), options);
+            fileSystem_->addFile(remote("/srv/deploy.sh"), content_);
+        }
+
+        void makeDocuments(std::chrono::milliseconds savingWait)
+        {
+            documents_ = std::make_shared<Documents::RemoteDocuments>(
+                strand_,
+                sizeLimit,
+                [this](Ids::SessionId const& sessionId) -> std::optional<Documents::RemoteSide>
+                {
+                    if (!connected_ || sessionId != sessionId_)
+                        return std::nullopt;
+                    return Documents::RemoteSide{.fileSystem = fileSystem_, .tracker = tracker_.get()};
+                },
+                savingWait
+            );
+        }
+
+        Opened open(std::string const& path = "/srv/deploy.sh")
+        {
+            std::optional<Opened> opened;
+            documents_->open(
+                sessionId_,
+                remote(path),
+                [&opened](Opened result)
+                {
+                    opened = std::move(result);
+                }
+            );
+            EXPECT_TRUE(runUntil(
+                [&opened]()
+                {
+                    return opened.has_value();
+                }
+            ));
+            return opened.value_or(std::unexpected(Documents::OpenError{.message = "not answered"}));
+        }
+
+        Ids::DocumentId openedId(std::string const& path = "/srv/deploy.sh")
+        {
+            const auto opened = open(path);
+            EXPECT_TRUE(opened.has_value()) << (opened ? "" : opened.error().message);
+            return opened ? opened->document.id : Ids::DocumentId{};
+        }
+
+        /**
+         * @brief Starts a save, its answer lands in saved_.
+         */
+        void startSave(
+            Ids::DocumentId const& id,
+            std::string bytes,
+            Documents::SaveCheck check = Documents::SaveCheck::Unchanged
+        )
+        {
+            saved_.reset();
+            documents_->save(
+                id,
+                std::move(bytes),
+                check,
+                [this](Saved result)
+                {
+                    saved_ = std::move(result);
+                }
+            );
+            EXPECT_TRUE(runUntilIdle());
+        }
+
+        /**
+         * @brief Ends the save on its way as @p ended tells and waits for its answer.
+         */
+        Saved endSave(FileTracking::UploadEnd const& ended)
+        {
+            endUpload(*sending().front(), ended);
+            EXPECT_TRUE(runUntil(
+                [this]()
+                {
+                    return saved_.has_value();
+                }
+            ));
+            return saved_.value_or(std::unexpected(Documents::SaveError{.message = "not answered"}));
+        }
+
+        /**
+         * @brief Runs what the processing thread and then the strand have queued, without waiting for timers.
+         */
+        void flush()
+        {
+            fileSystem_->performPromise([]() {}).get();
+            ioc_.restart();
+            ioc_.poll();
+            fileSystem_->performPromise([]() {}).get();
+        }
+
+        FileTracking::ServerState examined(std::string const& path = "/srv/deploy.sh")
+        {
+            return FileTracking::serverStateOf(fileSystem_->later(RemoteIo::Lstat{.path = remote(path)}).get().value());
+        }
+    };
+
+    TEST_F(RemoteDocumentsTest, AFileOpensWithItsBytesAndItsFirstSaveExpectsWhatWasExamined)
+    {
+        const auto opened = open();
+
+        ASSERT_TRUE(opened.has_value());
+        EXPECT_EQ(opened->document.bytes, content_);
+        EXPECT_FALSE(opened->document.readOnly.has_value());
+        EXPECT_EQ(opened->path, remote("/srv/deploy.sh"));
+        EXPECT_FALSE(opened->unchecked);
+        const auto id = opened->document.id;
+        ASSERT_EQ(view_->entries.size(), 1u);
+        EXPECT_EQ(view_->entries.begin()->second.documentId, std::optional{id});
+
+        startSave(id, "echo new\n");
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->source, "echo new\n");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, examined());
+        EXPECT_FALSE(saved_.has_value());
+        const FileTracking::ServerState saved{.mtime = 200u, .size = 9u};
+        EXPECT_TRUE(
+            endSave({.reason = SharedData::OperationCompletionReason::Completed, .destinationState = saved}).has_value()
+        );
+
+        startSave(id, "echo newer\n");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, saved);
+    }
+
+    TEST_F(RemoteDocumentsTest, ALinkOpensTheFileItEndsAt)
+    {
+        fileSystem_->addSymlink(remote("/home/test/deploy"), "/srv/deploy.sh");
+
+        const auto opened = open("/home/test/deploy");
+
+        ASSERT_TRUE(opened.has_value());
+        EXPECT_EQ(opened->path, remote("/srv/deploy.sh"));
+        EXPECT_EQ(opened->document.bytes, content_);
+        startSave(opened->document.id, "echo new\n");
+        EXPECT_EQ(sending().front()->destination, "/srv/deploy.sh");
+    }
+
+    TEST_F(RemoteDocumentsTest, FilesOverTheLimitDirectoriesAndMissingPathsAreRefused)
+    {
+        fileSystem_->addFile(remote("/srv/limit.txt"), std::string(sizeLimit, 'a'));
+        fileSystem_->addFile(remote("/srv/over.txt"), std::string(sizeLimit + 1u, 'a'));
+
+        EXPECT_TRUE(open("/srv/limit.txt").has_value());
+        const auto over = open("/srv/over.txt");
+        ASSERT_FALSE(over.has_value());
+        EXPECT_EQ(over.error().failure, OpenFailure::TooLarge);
+        EXPECT_EQ(over.error().size, sizeLimit + 1u);
+        EXPECT_EQ(open("/srv").error().failure, OpenFailure::NotAFile);
+        EXPECT_EQ(open("/srv/missing.txt").error().failure, OpenFailure::NotFound);
+        EXPECT_EQ(view_->entries.size(), 1u);
+    }
+
+    TEST_F(RemoteDocumentsTest, AWriteProtectedFileOpensReadOnlyAndRefusesSaves)
+    {
+        fileSystem_->setMode(remote("/srv/deploy.sh"), std::filesystem::perms{0444});
+
+        const auto opened = open();
+
+        ASSERT_TRUE(opened.has_value());
+        EXPECT_EQ(opened->document.readOnly, SharedData::DocumentReadOnlyReason::WriteProtected);
+        startSave(opened->document.id, "x");
+        ASSERT_TRUE(saved_.has_value());
+        EXPECT_EQ(saved_->error().failure, SaveFailure::ReadOnly);
+        EXPECT_TRUE(sending().empty());
+    }
+
+    TEST_F(RemoteDocumentsTest, AnotherUsersFileOpensEditableTheServerDecidesTheSave)
+    {
+        // As on a chrooted login, whose home belongs to root: whose file it is tells nothing reliable.
+        fileSystem_->setOwner(remote("/srv/deploy.sh"), 0u, 0u);
+
+        const auto opened = open();
+
+        ASSERT_TRUE(opened.has_value());
+        EXPECT_FALSE(opened->document.readOnly.has_value());
+        startSave(opened->document.id, "x");
+        EXPECT_EQ(sending().size(), 1u);
+    }
+
+    TEST_F(RemoteDocumentsTest, AFileOfATypeTheServerDoesNotTellSavesUnchecked)
+    {
+        fileSystem_->setType(remote("/srv/deploy.sh"), SharedData::FileType::Unknown);
+
+        const auto opened = open();
+
+        ASSERT_TRUE(opened.has_value());
+        EXPECT_TRUE(opened->unchecked);
+        startSave(opened->document.id, "echo new\n");
+        EXPECT_FALSE(sending().front()->upload.expectedDestination.has_value());
+    }
+
+    TEST_F(RemoteDocumentsTest, AConflictIsAnsweredByReloadingOrByOverwriting)
+    {
+        const auto id = openedId();
+        startSave(id, "echo mine\n");
+        const auto conflict = endSave(
+            {.reason = SharedData::OperationCompletionReason::Failed,
+                .changedOnServer = true,
+                .destinationState = FileTracking::ServerState{.mtime = 300u, .size = 20u}}
+        );
+        ASSERT_FALSE(conflict.has_value());
+        EXPECT_EQ(conflict.error().failure, SaveFailure::Conflict);
+
+        fileSystem_->addFile(remote("/srv/deploy.sh"), "echo theirs\n");
+        std::optional<std::expected<Documents::ReloadedDocument, Documents::OpenError>> reloaded;
+        documents_->reload(
+            id,
+            [&reloaded](auto result)
+            {
+                reloaded = std::move(result);
+            }
+        );
+        ASSERT_TRUE(runUntil(
+            [&reloaded]()
+            {
+                return reloaded.has_value();
+            }
+        ));
+        ASSERT_TRUE(reloaded->has_value());
+        EXPECT_EQ((*reloaded)->bytes, "echo theirs\n");
+        // Saves keep expecting what was read before until the editor took the text.
+        startSave(id, "before taking it\n");
+        EXPECT_FALSE(documents_->adoptReload(id, (*reloaded)->revision));
+        const FileTracking::ServerState theirs{.mtime = 400u, .size = 12u};
+        EXPECT_EQ(
+            endSave({.reason = SharedData::OperationCompletionReason::Failed,
+                        .changedOnServer = true,
+                        .destinationState = theirs})
+                .error()
+                .failure,
+            SaveFailure::Conflict
+        );
+
+        reloaded.reset();
+        documents_->reload(
+            id,
+            [&reloaded](auto result)
+            {
+                reloaded = std::move(result);
+            }
+        );
+        ASSERT_TRUE(runUntil(
+            [&reloaded]()
+            {
+                return reloaded.has_value();
+            }
+        ));
+        EXPECT_TRUE(documents_->adoptReload(id, (*reloaded)->revision));
+        startSave(id, "echo theirs, edited\n");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, examined());
+        EXPECT_EQ(
+            endSave({.reason = SharedData::OperationCompletionReason::Failed,
+                        .changedOnServer = true,
+                        .destinationState = theirs})
+                .error()
+                .failure,
+            SaveFailure::Conflict
+        );
+
+        startSave(id, "echo mine\n", Documents::SaveCheck::Overwrite);
+        EXPECT_FALSE(sending().front()->upload.expectedDestination.has_value());
+    }
+
+    TEST_F(RemoteDocumentsTest, AnOpenWaitsForTheLastSaveOfTheClosedDocumentOfItsFile)
+    {
+        const auto id = openedId();
+        startSave(id, "echo last\n");
+        ASSERT_TRUE(documents_->close(id));
+        ASSERT_TRUE(saved_.has_value());
+        EXPECT_EQ(saved_->error().failure, SaveFailure::Stopped);
+
+        std::optional<Opened> opened;
+        documents_->open(
+            sessionId_,
+            remote("/srv/deploy.sh"),
+            [&opened](Opened result)
+            {
+                opened = std::move(result);
+            }
+        );
+        // The link resolved, the open reached the save on its way: it reads nothing until that ended.
+        flush();
+        EXPECT_EQ(fileSystem_->started<RemoteIo::CanonicalPath>(), 2u);
+        EXPECT_FALSE(opened.has_value());
+        EXPECT_EQ(fileSystem_->started<RemoteIo::Lstat>(), 1u) << "the first open's alone";
+        endUpload(*sending().front(), {.reason = SharedData::OperationCompletionReason::Completed});
+
+        ASSERT_TRUE(runUntil(
+            [&opened]()
+            {
+                return opened.has_value();
+            }
+        ));
+        EXPECT_TRUE(opened->has_value());
+    }
+
+    TEST_F(RemoteDocumentsTest, AnOpenWhoseFileStartedSavingWhileItWasReadIsRefused)
+    {
+        const auto id = openedId();
+        startSave(id, "echo last\n");
+        makeFileSystem({}, false);
+        std::optional<Opened> opened;
+
+        // The open finds nothing saving and reads, the other tab of the file closes meanwhile.
+        documents_->open(
+            sessionId_,
+            remote("/srv/deploy.sh"),
+            [&opened](Opened result)
+            {
+                opened = std::move(result);
+            }
+        );
+        documents_->close(id);
+
+        ASSERT_TRUE(runUntil(
+            [&opened]()
+            {
+                return opened.has_value();
+            }
+        ));
+        ASSERT_FALSE(opened->has_value());
+        EXPECT_EQ(opened->error().failure, OpenFailure::StillSaving);
+    }
+
+    TEST_F(RemoteDocumentsTest, AnOpenIsRefusedWhenTheClosedDocumentsSaveDoesNotEndInTime)
+    {
+        makeDocuments(std::chrono::milliseconds{1});
+        const auto id = openedId();
+        startSave(id, "echo last\n");
+        documents_->close(id);
+
+        const auto opened = open();
+
+        ASSERT_FALSE(opened.has_value());
+        EXPECT_EQ(opened.error().failure, OpenFailure::StillSaving);
+        EXPECT_EQ(
+            opened.error().message, Utility::localizedMessage("backend.fileTracking.stillSaving", "/srv/deploy.sh")
+        );
+        EXPECT_FALSE(sending().empty());
+    }
+
+    TEST_F(RemoteDocumentsTest, AFileAWatchUploadsToIsRefused)
+    {
+        ASSERT_TRUE(
+            tracker_->uploadAndWatch(local(root_ / "local" / "notes.txt"), remote("/srv/deploy.sh")).has_value()
+        );
+
+        const auto opened = open();
+
+        ASSERT_FALSE(opened.has_value());
+        EXPECT_EQ(opened.error().failure, OpenFailure::Overlaps);
+        EXPECT_EQ(Utility::parseLocalizedMessage(opened.error().message).key, "backend.fileTracking.remoteOverlaps");
+    }
+
+    TEST_F(RemoteDocumentsTest, StopAllLeavesADocumentAndItsSaveOnItsWay)
+    {
+        const auto id = openedId();
+        startSave(id, "echo saving\n");
+
+        tracker_->stopAll();
+        ASSERT_TRUE(runUntilIdle());
+
+        EXPECT_FALSE(saved_.has_value());
+        EXPECT_TRUE(remote_->cancelledOperations.empty());
+        const FileTracking::ServerState saved{.mtime = 200u, .size = 13u};
+        EXPECT_TRUE(
+            endSave({.reason = SharedData::OperationCompletionReason::Completed, .destinationState = saved}).has_value()
+        );
+        startSave(id, "echo after\n");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, saved);
+    }
+
+    TEST_F(RemoteDocumentsTest, ASaveWithoutTheServersStateLeavesTheNextExpectingTheLastKnown)
+    {
+        const auto id = openedId();
+        startSave(id, "echo first\n");
+
+        EXPECT_TRUE(endSave({.reason = SharedData::OperationCompletionReason::Completed}).has_value());
+
+        startSave(id, "echo second\n");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, examined());
+    }
+
+    TEST_F(RemoteDocumentsTest, AFileDeletedOnTheServerIsVanished)
+    {
+        const auto id = openedId();
+        startSave(id, "echo mine\n");
+
+        const auto vanished =
+            endSave({.reason = SharedData::OperationCompletionReason::Failed, .changedOnServer = true});
+
+        ASSERT_FALSE(vanished.has_value());
+        EXPECT_EQ(vanished.error().failure, SaveFailure::Vanished);
+    }
+
+    TEST_F(RemoteDocumentsTest, AFailedUploadTellsItsReason)
+    {
+        const auto id = openedId();
+        startSave(id, "echo mine\n");
+
+        const auto failed = endSave(
+            {.reason = SharedData::OperationCompletionReason::Failed,
+                .failure = FileTracking::failureInfoOf(
+                    SharedData::OperationError{.type = SharedData::OperationErrorType::NotAFile}
+                )}
+        );
+
+        ASSERT_FALSE(failed.has_value());
+        EXPECT_EQ(failed.error().failure, SaveFailure::WriteFailed);
+        EXPECT_EQ(failed.error().uploadFailure, SharedData::UploadFailureReason::Unknown);
+        EXPECT_EQ(failed.error().operationError, SharedData::OperationErrorType::NotAFile);
+        EXPECT_FALSE(failed.error().message.empty());
+    }
+
+    TEST_F(RemoteDocumentsTest, AFileThatGrewPastTheLimitSinceItsStatTellsItsSize)
+    {
+        fileSystem_->changeOnRead(remote("/srv/deploy.sh"), std::string(100u, 'a'));
+
+        const auto opened = open();
+
+        ASSERT_FALSE(opened.has_value());
+        EXPECT_EQ(opened.error().failure, OpenFailure::TooLarge);
+        EXPECT_EQ(opened.error().size, 100u);
+    }
+
+    TEST_F(RemoteDocumentsTest, AReadTheFileSystemDropsIsNotConnected)
+    {
+        makeFileSystem({}, false);
+        processingThread_.stop();
+
+        const auto opened = open();
+
+        ASSERT_FALSE(opened.has_value());
+        EXPECT_EQ(opened.error().failure, OpenFailure::NotConnected);
+    }
+
+    TEST_F(RemoteDocumentsTest, ResetClosesEveryDocumentAndAnswersItsSaves)
+    {
+        fileSystem_->addFile(remote("/srv/other.sh"), "x");
+        const auto id = openedId();
+        const auto other = openedId("/srv/other.sh");
+        startSave(id, "echo last\n");
+
+        documents_->reset();
+
+        ASSERT_TRUE(saved_.has_value());
+        EXPECT_EQ(saved_->error().failure, SaveFailure::Stopped);
+        EXPECT_FALSE(documents_->contains(id));
+        EXPECT_FALSE(documents_->contains(other));
+        EXPECT_FALSE(tracker_->saveDocument(other, std::make_shared<std::string const>("x")).has_value());
+    }
+
+    TEST_F(RemoteDocumentsTest, ADocumentOfASessionThatEndedHearsItsSaveStoppedAndRefusesSaves)
+    {
+        const auto id = openedId();
+        startSave(id, "echo saving\n");
+
+        // As SessionManager ends a session.
+        tracker_->shutDown();
+        documents_->unbindSession(sessionId_);
+        ASSERT_TRUE(runUntil(
+            [this]()
+            {
+                return saved_.has_value();
+            }
+        ));
+        EXPECT_EQ(saved_->error().failure, SaveFailure::Stopped);
+
+        startSave(id, "echo offline\n");
+        ASSERT_TRUE(saved_.has_value());
+        EXPECT_EQ(saved_->error().failure, SaveFailure::NotConnected);
+    }
+
+    TEST_F(RemoteDocumentsTest, AnOpenWithoutItsSessionIsNotConnected)
+    {
+        connected_ = false;
+
+        const auto opened = open();
+
+        ASSERT_FALSE(opened.has_value());
+        EXPECT_EQ(opened.error().failure, OpenFailure::NotConnected);
+    }
+
+    TEST_F(RemoteDocumentsTest, TheRpcServesRemoteDocumentsAndLeavesOthersToTheLocalStore)
+    {
+        Documents::DocumentStore local{sizeLimit};
+        std::optional<nlohmann::json> answer;
+        const auto keep = [&answer](nlohmann::json reply)
+        {
+            answer = std::move(reply);
+        };
+        const auto answered = [this, &answer]()
+        {
+            EXPECT_TRUE(runUntil(
+                [&answer]()
+                {
+                    return answer.has_value();
+                }
+            ));
+            return answer.value_or(nlohmann::json{});
+        };
+
+        Documents::replyOpenRemote(*documents_, {{"sessionId", sessionId_.value()}, {"path", "relative"}}, keep);
+        EXPECT_TRUE(answered().contains("error"));
+        answer.reset();
+        Documents::replyOpenRemote(*documents_, {{"sessionId", sessionId_.value()}, {"path", "/srv/deploy.sh"}}, keep);
+        const auto opened = answered();
+        ASSERT_TRUE(opened.at("success").get<bool>());
+        EXPECT_EQ(opened.at("path"), "/srv/deploy.sh");
+        EXPECT_FALSE(opened.at("unchecked").get<bool>());
+        const auto id = opened.at("documentId").get<std::string>();
+
+        answer.reset();
+        Documents::replySave(local, *documents_, {{"documentId", id}, {"data", Nui::base64Encode("x")}}, keep);
+        EXPECT_FALSE(answer.has_value());
+        endUpload(
+            *sending().front(),
+            {.reason = SharedData::OperationCompletionReason::Failed,
+                .failure = FileTracking::UploadFailureInfo{
+                    .reason = SharedData::UploadFailureReason::ServerRefused,
+                    .operationError = SharedData::OperationErrorType::CannotSetFilePermissions,
+                }}
+        );
+        const auto failed = answered();
+        EXPECT_EQ(failed.at("failure"), "WriteFailed");
+        EXPECT_EQ(failed.at("uploadFailure"), "ServerRefused");
+        EXPECT_EQ(failed.at("operationError"), "CannotSetFilePermissions");
+
+        // An id the remote store does not know goes to the local one.
+        const auto localFile = root_ / "local" / "notes.txt";
+        const auto localDocument = local.openLocal(Paths::LocalPath::make(localFile).value());
+        ASSERT_TRUE(localDocument.has_value());
+        answer.reset();
+        Documents::replySave(
+            local, *documents_, {{"documentId", localDocument->id.value()}, {"data", Nui::base64Encode("saved")}}, keep
+        );
+        EXPECT_TRUE(answered().at("success").get<bool>());
+        std::ifstream stream{localFile, std::ios::binary};
+        EXPECT_EQ(std::string(std::istreambuf_iterator<char>{stream}, {}), "saved");
+        EXPECT_FALSE(Documents::answerClose(local, *documents_, {{"documentId", "unknown"}}).at("success").get<bool>());
+        EXPECT_TRUE(Documents::answerClose(local, *documents_, {{"documentId", id}}).at("success").get<bool>());
+        EXPECT_FALSE(documents_->contains(Ids::makeDocumentId(id)));
+    }
+}

@@ -194,6 +194,16 @@ namespace RemoteIo::Test
         }
 
         /**
+         * @brief Sets the type of the entry at @p path, which Lstat tells: Unknown as a server without modes.
+         */
+        void setType(Paths::RemotePath const& path, SharedData::FileType type)
+        {
+            std::scoped_lock lock{mutex_};
+            if (auto* node = find(path))
+                node->type = type;
+        }
+
+        /**
          * @brief Sets the mode of the entry at @p path, which Lstat tells.
          */
         void setMode(Paths::RemotePath const& path, std::filesystem::perms mode)
@@ -257,6 +267,15 @@ namespace RemoteIo::Test
         {
             std::scoped_lock lock{mutex_};
             return streams_.size();
+        }
+
+        /**
+         * @brief The next ReadFile of @p path finds @p content, as written by another client since the last look.
+         */
+        void changeOnRead(Paths::RemotePath const& path, std::string content)
+        {
+            std::scoped_lock lock{mutex_};
+            contentOnRead_.insert_or_assign(path.value(), std::move(content));
         }
 
         /**
@@ -664,17 +683,40 @@ namespace RemoteIo::Test
             streams_.push_back(stream);
             return stream;
         }
+        /**
+         * @brief Follows absolute links up to a chain of 8, as a server resolves a path. A relative one fails.
+         */
+        OperationResult<CanonicalPath> run(CanonicalPath const& operation)
+        {
+            auto path = operation.path;
+            for (int hop = 0; hop < 8; ++hop)
+            {
+                auto const* node = find(path);
+                if (node == nullptr)
+                    return std::unexpected(noSuchFile(path));
+                if (node->type != SharedData::FileType::Symlink)
+                    return path;
+                auto target = Paths::RemotePath::make(node->linkTarget);
+                if (!target)
+                    return std::unexpected(errorOf(RemoteErrorKind::Failure, "Only absolute links are followed"));
+                path = *std::move(target);
+            }
+            return std::unexpected(errorOf(RemoteErrorKind::Failure, "Too many links"));
+        }
         OperationResult<ReadTransferLimits> run(ReadTransferLimits const&)
         {
             return TransferLimits{};
         }
         OperationResult<ReadFile> run(ReadFile const& operation)
         {
-            auto const* node = find(operation.path);
+            auto* node = find(operation.path);
             if (node == nullptr)
                 return std::unexpected(noSuchFile(operation.path));
-            if (node->type != SharedData::FileType::Regular)
+            // A type the server does not tell is still read, as over SFTP.
+            if (node->type != SharedData::FileType::Regular && node->type != SharedData::FileType::Unknown)
                 return std::unexpected(errorOf(RemoteErrorKind::Failure, "Not a regular file"));
+            if (auto changed = contentOnRead_.extract(operation.path.value()); !changed.empty())
+                node->content = std::move(changed.mapped());
             return node->content.substr(0, operation.maximumSize);
         }
 
@@ -686,6 +728,8 @@ namespace RemoteIo::Test
         std::vector<std::shared_ptr<FakeRemoteFileStream>> streams_{};
         std::array<std::size_t, RemoteFileSystemOperations::size> started_{};
         std::array<std::vector<FailureRule>, RemoteFileSystemOperations::size> failures_{};
+        /** @brief See changeOnRead(). */
+        std::map<std::string, std::string> contentOnRead_{};
         std::function<bool(OpenFile const&)> takenFor_{};
         std::size_t streamReads_{0};
         std::size_t busyOpens_{0};

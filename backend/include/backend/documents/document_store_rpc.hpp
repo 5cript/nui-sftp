@@ -1,9 +1,12 @@
 #pragma once
 
 #include <backend/documents/document_store.hpp>
+#include <backend/documents/remote_documents.hpp>
 #include <backend/rpc_helper.hpp>
 
 #include <nlohmann/json.hpp>
+
+#include <functional>
 
 namespace Documents
 {
@@ -32,8 +35,43 @@ namespace Documents
     nlohmann::json answerAdoptReload(DocumentStore& store, nlohmann::json const& parameters);
 
     /**
-     * @brief Registers "DocumentStore::open", "::save", "::reload", "::adoptReload", "::close" with {documentId} and
-     *        "::reset" on the strand of @p rpc. Parameters that do not parse are answered with {error}.
+     * @brief Hands an answer back, now or once a remote document's request ended.
      */
-    void registerDocumentStoreRpc(RpcHelper::StrandRpc& rpc, DocumentStore& store);
+    using Reply = std::function<void(nlohmann::json)>;
+
+    /**
+     * @brief "DocumentStore::openRemote" with {sessionId, path}: answered like an open, plus path (the file the saves
+     *        replace) and unchecked (saves replace whatever the server has); a path that does not parse with {error}.
+     */
+    void replyOpenRemote(RemoteDocuments& remote, nlohmann::json const& parameters, Reply reply);
+
+    /**
+     * @brief "DocumentStore::save": a remote document's through @p remote, whose failed upload adds uploadFailure (an
+     *        UploadFailureReason) and operationError (an OperationErrorType) where known, any other like answerSave().
+     */
+    void replySave(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters, Reply reply);
+
+    /**
+     * @brief "DocumentStore::reload": a remote document's through @p remote, any other like answerReload().
+     */
+    void replyReload(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters, Reply reply);
+
+    /**
+     * @brief "DocumentStore::adoptReload": a remote document's through @p remote, any other like the local overload.
+     */
+    nlohmann::json answerAdoptReload(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters);
+
+    /**
+     * @brief "DocumentStore::close" with {documentId}: {success}, false for a document neither store knows.
+     */
+    nlohmann::json answerClose(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters);
+
+    /**
+     * @brief Registers "DocumentStore::open", "::openRemote" with {sessionId, path} (answered like an open, plus path:
+     *        the file the saves replace, and unchecked: saves replace whatever the server has), "::save",
+     *        "::reload", "::adoptReload", "::close" with {documentId} and "::reset" on the strand of @p rpc. A
+     *        document of @p remote is handled there, any other by @p store. Parameters that do not parse are answered
+     *        with {error}.
+     */
+    void registerDocumentStoreRpc(RpcHelper::StrandRpc& rpc, DocumentStore& store, RemoteDocuments& remote);
 }

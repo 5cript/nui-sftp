@@ -8,6 +8,7 @@
 #include <backend/local_operation_queue.hpp>
 #include <backend/sftp/bulk_resume_registry.hpp>
 #include <backend/sftp/kept_transfer_registry.hpp>
+#include <backend/documents/remote_documents.hpp>
 #include <backend/file_tracking/tracker.hpp>
 #include <backend/rpc_helper.hpp>
 #include <persistence/state_holder.hpp>
@@ -96,6 +97,12 @@ class Session
      *        FileTracking::Tracker::connectionLost(). Must be called from the strand, before stop().
      */
     void onConnectionLost();
+
+    /**
+     * @brief What the editor's remote documents of this session use, nothing before the tracker and a file system
+     *        channel are there. On the strand.
+     */
+    std::optional<Documents::RemoteSide> documentSide() const;
 
   private:
     /**

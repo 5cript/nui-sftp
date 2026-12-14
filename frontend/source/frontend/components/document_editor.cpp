@@ -82,6 +82,9 @@ namespace Components
                 case DocumentOpenFailure::ReadFailed:
                     return withMessage(language->get("documentEditor", "reloadReadFailed"));
                 case DocumentOpenFailure::UnknownDocument:
+                case DocumentOpenFailure::NotConnected:
+                case DocumentOpenFailure::StillSaving:
+                case DocumentOpenFailure::Overlaps:
                     break;
             }
             return language->get("documentEditor", "reloadFailed");

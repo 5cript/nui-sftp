@@ -14,12 +14,35 @@ namespace SharedData
     /**
      * @brief Why an open or a reload was refused. UnknownDocument: a reload of a document the store does not know.
      *        NotText: the editor refused a reload whose bytes are not Text mode (until Raw text can take them).
+     *        NotConnected: the session of a remote file is gone. StillSaving: a closed document's save to the file did
+     *        not end in time. Overlaps: the file is watched or open already, or lies within a watch.
      */
-    BOOST_DEFINE_ENUM_CLASS(DocumentOpenFailure, NotFound, NotAFile, TooLarge, ReadFailed, UnknownDocument, NotText)
+    BOOST_DEFINE_ENUM_CLASS(
+        DocumentOpenFailure,
+        NotFound,
+        NotAFile,
+        TooLarge,
+        ReadFailed,
+        UnknownDocument,
+        NotText,
+        NotConnected,
+        StillSaving,
+        Overlaps
+    )
 
     /**
      * @brief Why a save was refused. Vanished and Conflict: the file was deleted or changed since it was opened or
-     *        last saved.
+     *        last saved. NotConnected: the session of a remote document is gone. Stopped: a later save, a cancel or
+     *        the end of the session stopped it.
      */
-    BOOST_DEFINE_ENUM_CLASS(DocumentSaveFailure, UnknownDocument, ReadOnly, Vanished, Conflict, WriteFailed)
+    BOOST_DEFINE_ENUM_CLASS(
+        DocumentSaveFailure,
+        UnknownDocument,
+        ReadOnly,
+        Vanished,
+        Conflict,
+        WriteFailed,
+        NotConnected,
+        Stopped
+    )
 }

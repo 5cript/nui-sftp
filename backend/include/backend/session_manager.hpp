@@ -2,6 +2,7 @@
 
 #include <backend/session.hpp>
 #include <backend/documents/document_store.hpp>
+#include <backend/documents/remote_documents.hpp>
 #include <backend/file_tracking/local_watch_manager.hpp>
 #include <backend/ftp/certificate_trust.hpp>
 #include <backend/ftp/certificate_trust_store.hpp>
@@ -393,6 +394,8 @@ class SessionManager
     std::shared_ptr<KeptTransferRegistry> keptTransferRegistry_{std::make_shared<KeptTransferRegistry>()};
     /** @brief Outlives the sessions, on the strand. */
     Documents::DocumentStore documents_{Documents::editorSizeLimit};
+    /** @brief Outlives the sessions, on the strand. */
+    std::shared_ptr<Documents::RemoteDocuments> remoteDocuments_;
 };
 
 /**
