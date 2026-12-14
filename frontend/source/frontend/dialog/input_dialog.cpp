@@ -1,5 +1,6 @@
 #include <frontend/dialog/input_dialog.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
+#include <frontend/test_injections.hpp>
 #include <utility/language.hpp>
 #include <log/log.hpp>
 
@@ -63,6 +64,8 @@ Nui::ElementRenderer InputDialog::dialogBody()
             Snc::textInput({
                 .value = impl_->inputText,
                 .attributes = {
+                    TEST_ID("input-dialog-input")
+                    TEST_ATTRIBUTE("dialog", impl_->id)
                     id = fmt::format("{}-input", impl_->id),
                     placeHolder = impl_->prompt,
                     type = observe(impl_->isPassword, impl_->showPassword).generate([this](){
