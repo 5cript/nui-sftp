@@ -50,7 +50,9 @@ namespace Documents
             return *local == std::get<Paths::LocalPath>(second);
         auto const& firstRemote = std::get<RemoteOrigin>(first);
         auto const& secondRemote = std::get<RemoteOrigin>(second);
-        return firstRemote.host == secondRemote.host && firstRemote.user == secondRemote.user &&
-            firstRemote.path == secondRemote.path;
+        if (firstRemote.host != secondRemote.host || firstRemote.user != secondRemote.user)
+            return false;
+        return firstRemote.path == secondRemote.path || firstRemote.path == secondRemote.savedTo ||
+            firstRemote.savedTo == secondRemote.path;
     }
 }

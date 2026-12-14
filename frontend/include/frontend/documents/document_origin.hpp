@@ -54,8 +54,8 @@ namespace Documents
     std::string originText(Origin const& origin);
 
     /**
-     * @brief Whether both name the same file as opened: the same local path, or the same path on the same host for
-     *        the same user.
+     * @brief Whether both name the same file: the same local path, or on the same host for the same user the same
+     *        path as opened, or one's path where the other's link ends.
      */
     bool sameFile(Origin const& first, Origin const& second);
 }
