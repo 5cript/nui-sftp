@@ -118,6 +118,8 @@ namespace FileTracking
         SharedData::UploadFailureReason reason{SharedData::UploadFailureReason::Unknown};
         /** @brief The server's or the system's message, untranslated. */
         std::optional<std::string> detail{};
+        /** @brief The error of the upload operation, where one told it (NotAFile, CannotSetFilePermissions, ...). */
+        std::optional<SharedData::OperationErrorType> operationError{};
     };
 
     /**

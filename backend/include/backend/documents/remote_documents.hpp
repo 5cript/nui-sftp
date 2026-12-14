@@ -1,0 +1,183 @@
+#pragma once
+
+#include <backend/documents/document_store.hpp>
+#include <backend/file_tracking/tracker.hpp>
+#include <ids/ids.hpp>
+#include <paths/paths.hpp>
+#include <remote_io/remote_file_system.hpp>
+#include <shared_data/directory_entry.hpp>
+
+#include <boost/asio/any_io_executor.hpp>
+#include <boost/asio/strand.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+
+namespace Documents
+{
+    /**
+     * @brief What a remote document needs of its session: a file system channel and the file tracker.
+     */
+    struct RemoteSide
+    {
+        std::shared_ptr<RemoteIo::IRemoteFileSystem> fileSystem;
+        FileTracking::Tracker* tracker{nullptr};
+    };
+
+    /**
+     * @brief The side of a session, nothing once it is gone. Called on the strand, the side is valid within the call.
+     */
+    using FindRemoteSide = std::function<std::optional<RemoteSide>(Ids::SessionId const&)>;
+
+    /**
+     * @brief A remote file the editor opened, see RemoteDocuments::open().
+     */
+    struct OpenedRemoteDocument
+    {
+        OpenedDocument document;
+        /** @brief The file its saves replace, the opened path's links resolved the way the server resolves them. */
+        Paths::RemotePath path;
+        /** @brief The server cannot tell whether the file changed: every save replaces whatever it has. */
+        bool unchecked{false};
+    };
+
+    /**
+     * @brief Why a remote file opens read-only: write-protected for its owner. Whose file it is decides nothing: the
+     *        server alone knows who the login is (a chroot, root), a save it refuses fails.
+     */
+    std::optional<SharedData::DocumentReadOnlyReason> remoteReadOnlyReasonOf(SharedData::DirectoryEntry const& file);
+
+    /**
+     * @brief The documents of the editor whose files are on a server, by id. A document is bound to the session it
+     *        was opened with, its saves go through that session's file tracker; it stays when the session ends, its
+     *        saves are refused until it is bound again. Lives on the strand of the sessions.
+     */
+    class RemoteDocuments : public std::enable_shared_from_this<RemoteDocuments>
+    {
+      public:
+        using OnOpened = std::function<void(std::expected<OpenedRemoteDocument, OpenError>)>;
+        using OnSaved = std::function<void(std::expected<void, SaveError>)>;
+        using OnReloaded = std::function<void(std::expected<ReloadedDocument, OpenError>)>;
+
+        /**
+         * @param sizeLimit Larger files are refused with TooLarge.
+         * @param savingWait How long an open waits for the last save of a closed document of the file.
+         */
+        RemoteDocuments(
+            boost::asio::strand<boost::asio::any_io_executor> strand,
+            std::uintmax_t sizeLimit,
+            FindRemoteSide findSide,
+            std::chrono::milliseconds savingWait = std::chrono::seconds{2}
+        );
+
+        /**
+         * @brief Reads the file at @p path through the session @p sessionId, its links resolved, and registers it with
+         *        the session's tracker under a new id. Refused like a local open, for a file whose closed document
+         *        still saves to it after the wait (StillSaving), and for a file a watch or another document claims
+         *        (Overlaps). The state examined before the read is what the first save expects.
+         */
+        void open(Ids::SessionId const& sessionId, Paths::RemotePath const& path, OnOpened onOpened);
+
+        /**
+         * @brief Saves @p bytes through the bound session, see FileTracking::Tracker::saveDocument(). A file deleted
+         *        on the server is Vanished, a failed upload WriteFailed with its reason.
+         */
+        void save(Ids::DocumentId const& id, std::string bytes, SaveCheck check, OnSaved onSaved);
+
+        /**
+         * @brief Reads the document's file again, saves keep expecting the old state until adoptReload().
+         */
+        void reload(Ids::DocumentId const& id, OnReloaded onReloaded);
+
+        /**
+         * @brief Makes the file as the reload named @p revision read it what saves expect.
+         *
+         * @return False for an unknown document, or when a later reload or a save came in between.
+         */
+        bool adoptReload(Ids::DocumentId const& id, std::string const& revision);
+
+        /**
+         * @brief Whether @p id is a remote document, which this store answers for.
+         */
+        bool contains(Ids::DocumentId const& id) const;
+
+        /**
+         * @brief Forgets the document, its saves on their way are told Stopped and still go.
+         *
+         * @return False for an unknown document.
+         */
+        bool close(Ids::DocumentId const& id);
+
+        /**
+         * @brief Closes every document, for a frontend that loads anew.
+         */
+        void reset();
+
+        /**
+         * @brief The session @p sessionId ended: its documents refuse saves.
+         */
+        void unbindSession(Ids::SessionId const& sessionId);
+
+        /**
+         * @brief A file as an open or a reload examined and read it.
+         */
+        struct RemoteRead;
+
+      private:
+        struct Opening;
+
+        /** @brief A reload not adopted yet, with the state of the file it read. */
+        struct PendingReload
+        {
+            std::string revision;
+            FileTracking::ExpectedDestination state;
+        };
+
+        struct Entry
+        {
+            std::optional<Ids::SessionId> sessionId;
+            Paths::RemotePath path;
+            /** @brief What the server had after the last save or read, nothing for a document saved unchecked. */
+            std::optional<FileTracking::ExpectedDestination> expected;
+            std::optional<SharedData::DocumentReadOnlyReason> readOnly{};
+            std::optional<PendingReload> pendingReload{};
+            /** @brief The saves on their way, by their number from the tracker. */
+            std::map<std::uint64_t, OnSaved> saves{};
+        };
+
+        /**
+         * @brief Posts @p function with the result of a file system operation to the strand, while this lives.
+         */
+        template <typename ResultT, typename FunctionT>
+        auto onStrand(FunctionT function);
+
+        /**
+         * @brief Reads @p path on the processing thread of the side's file system, then calls @p then with this and
+         *        the outcome on the strand.
+         */
+        template <typename FunctionT>
+        void readRemote(RemoteSide const& side, Paths::RemotePath path, FunctionT then);
+
+        void waitForSaves(std::shared_ptr<Opening> opening);
+        void read(std::shared_ptr<Opening> opening);
+        void finishOpen(std::shared_ptr<Opening> opening, RemoteRead read);
+
+        std::expected<void, std::string>
+        registerWith(Ids::DocumentId const& id, Entry& entry, FileTracking::Tracker& tracker);
+        void onSave(Ids::DocumentId const& id, FileTracking::DocumentSave const& save);
+        std::optional<RemoteSide> sideOf(Entry const& entry) const;
+
+        boost::asio::strand<boost::asio::any_io_executor> strand_;
+        std::uintmax_t sizeLimit_;
+        FindRemoteSide findSide_;
+        std::chrono::milliseconds savingWait_;
+        std::unordered_map<Ids::DocumentId, Entry, Ids::IdHash> entries_{};
+    };
+}

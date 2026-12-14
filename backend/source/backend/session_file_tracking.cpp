@@ -863,6 +863,14 @@ namespace
     }
 }
 
+std::optional<Documents::RemoteSide> Session::documentSide() const
+{
+    auto fileSystem = anySftpChannel();
+    if (!fileSystem || !tracker_)
+        return std::nullopt;
+    return Documents::RemoteSide{.fileSystem = std::move(fileSystem), .tracker = tracker_.get()};
+}
+
 void Session::registerRpcFileTracker()
 {
     const auto name = [this](std::string_view function)

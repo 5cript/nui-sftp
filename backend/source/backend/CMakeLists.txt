@@ -31,6 +31,7 @@ add_library(
         documents/document_store.cpp
         documents/document_store_rpc.cpp
         documents/local_file_facts.cpp
+        documents/remote_documents.cpp
         file_tracking/batching_remote.cpp
         file_tracking/bulk_entry_progress.cpp
         file_tracking/change_filter.cpp

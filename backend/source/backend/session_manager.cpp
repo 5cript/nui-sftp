@@ -158,6 +158,17 @@ SessionManager::SessionManager(
     , stateHolder_{&stateHolder}
     , ftpEngine_{&ftpEngine}
     , localOperationQueue_{std::make_shared<LocalOperationQueue>(executor_, strand_, wnd, hub, localDeletionPrevented_)}
+    , remoteDocuments_{std::make_shared<Documents::RemoteDocuments>(
+          *strand_,
+          Documents::editorSizeLimit,
+          [this](Ids::SessionId const& sessionId) -> std::optional<Documents::RemoteSide>
+          {
+              const auto session = sessions_.find(sessionId);
+              if (session == sessions_.end())
+                  return std::nullopt;
+              return session->second->documentSide();
+          }
+      )}
 {}
 
 void SessionManager::preventLocalDeletion(bool prevent)
@@ -670,6 +681,7 @@ bool SessionManager::eraseSession(Ids::SessionId const& sessionId, bool connecti
         iter->second->onConnectionLost();
     iter->second->stop();
     sessions_.erase(iter);
+    remoteDocuments_->unbindSession(sessionId);
     return true;
 }
 
@@ -706,7 +718,7 @@ void SessionManager::registerRpc()
     registerRpcForgetKeptTransfers();
     registerRpcDiscardKeptTransfers();
     registerRpcStopFileTracking();
-    Documents::registerDocumentStoreRpc(*this, documents_);
+    Documents::registerDocumentStoreRpc(*this, documents_, *remoteDocuments_);
     localOperationQueue_->registerRpc();
 }
 

@@ -3,7 +3,10 @@
 #include <backend/documents/local_file_facts.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
+#include <remote_io/async/unfinished_task_result.hpp>
 #include <shared_data/documents/document_failures.hpp>
+#include <shared_data/file_operations/operation_error_type.hpp>
+#include <shared_data/file_tracking/upload_failure.hpp>
 
 #include <cstdint>
 #include <expected>
@@ -61,6 +64,10 @@ namespace Documents
         SharedData::DocumentSaveFailure failure{SharedData::DocumentSaveFailure::WriteFailed};
         /** @brief The system's message, empty for UnknownDocument, ReadOnly and Conflict. */
         std::string message{};
+        /** @brief WriteFailed of a remote document: why its upload failed. */
+        std::optional<SharedData::UploadFailureReason> uploadFailure{};
+        /** @brief WriteFailed of a remote document: the upload operation's error, where it told one. */
+        std::optional<SharedData::OperationErrorType> operationError{};
     };
 
     /**
@@ -157,5 +164,20 @@ namespace Documents
         std::uintmax_t sizeLimit_;
         LocalFileStat stat_;
         std::unordered_map<Ids::DocumentId, Entry, Ids::IdHash> entries_{};
+    };
+}
+
+namespace RemoteIo
+{
+    /**
+     * @brief A read of a remote document that its file system dropped: the connection is gone.
+     */
+    template <>
+    struct UnfinishedTaskResult<Documents::OpenError>
+    {
+        Documents::OpenError operator()() const
+        {
+            return {.failure = SharedData::DocumentOpenFailure::NotConnected};
+        }
     };
 }
