@@ -29,6 +29,8 @@ export {Home} from "./home.ts";
 export type {Configuration} from "./home.ts";
 export {byAttribute, byTestId, defaultPageTimeoutMilliseconds, Page, PageElement, PageError} from "./page.ts";
 export type {MouseButton, WaitOptions} from "./page.ts";
+export {ContainerServer} from "./container_server.ts";
+export type {ContainerServerOptions} from "./container_server.ts";
 export {Relay} from "./relay.ts";
 export type {RelayOptions, RelayTarget} from "./relay.ts";
 export {SshServer} from "./ssh_server.ts";
