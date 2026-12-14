@@ -6,7 +6,9 @@ from pyftpdlib.servers import FTPServer
 
 user = "test"
 home = "/home/test"
-withoutLookups = {name: help for name, help in FTPHandler.proto_cmds.items() if name not in ("MLST", "MLSD", "SIZE")}
+withoutLookups = {
+    name: description for name, description in FTPHandler.proto_cmds.items() if name not in ("MLST", "MLSD", "SIZE")
+}
 authorizer = DummyAuthorizer()
 authorizer.add_user(user, "test", "/", perm="elradfmwMT")
 

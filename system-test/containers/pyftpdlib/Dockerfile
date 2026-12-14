@@ -1,6 +1,6 @@
 # pyftpdlib for the system tests, plain FTP, as a server that offers neither MLST nor SIZE: nothing tells what a save
-# would replace. It runs as the user it serves, so files of the server belong to that user. User and password are
-# mirrored in framework/ftp_server.ts.
+# would replace. It runs as the user it serves, so files of the server belong to that user. server.py sets user and
+# password, framework/ftp_server.ts mirrors them.
 FROM alpine:3.24
 RUN apk add --no-cache py3-pyftpdlib \
     && adduser -D -s /bin/sh test

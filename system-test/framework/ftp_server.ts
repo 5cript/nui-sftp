@@ -5,7 +5,7 @@ import type {ContainerOptions} from "./container.ts";
 import {ContainerServer} from "./container_server.ts";
 import {containersRoot} from "./paths.ts";
 
-/** As the Dockerfiles create them. */
+/** As the images create them: the Dockerfiles of vsftpd and ProFTPD, server.py of pyftpdlib. */
 const user = "test";
 const password = "test";
 const readyReply = "220";
@@ -39,13 +39,6 @@ export const defaultFtpServerName = "ftp-server";
 
 export class FtpServer extends ContainerServer {
     readonly kind: FtpServerKind;
-
-    /** Creates a server and starts it. */
-    static async start(options: FtpServerOptions): Promise<FtpServer> {
-        const server = new FtpServer(options);
-        await server.start();
-        return server;
-    }
 
     constructor(options: FtpServerOptions) {
         super({
