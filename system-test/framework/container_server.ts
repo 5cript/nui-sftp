@@ -145,8 +145,12 @@ export abstract class ContainerServer {
             return;
         if (!container.running)
             throw new Error(`${this.name} was stopped during its start`);
-        const output = await container.output().catch((error: Error) => error.message);
+        const output = await container.output();
         await this.stop();
-        throw new TimeoutError(`${this.name} did not greet within ${this.startupTimeoutMilliseconds} ms, its output:\n${output}`);
+        const where = `${container.host}:${container.port}`;
+        const reach = container.ownAddress ? " (the container's own address: does the host reach the docker bridge?)" : "";
+        throw new TimeoutError(
+            `${this.name} did not greet at ${where}${reach} within ${this.startupTimeoutMilliseconds} ms, its output:\n${output}`,
+        );
     }
 }
