@@ -104,6 +104,16 @@ async function ownAddressOf(name: string): Promise<string> {
     return first;
 }
 
+/** What the container wrote to stdout and stderr, or why docker could not tell. */
+async function outputOf(name: string): Promise<string> {
+    try {
+        const {stdout, stderr} = await execute(dockerCommand, ["logs", name]);
+        return `${stdout}${stderr}`;
+    } catch (error) {
+        return `docker logs failed: ${(error as Error).message}`;
+    }
+}
+
 /** Where the port of the container is reached from the host. */
 async function addressOf(name: string, options: ContainerOptions): Promise<{host: string; port: number}> {
     if (options.ownAddress)
@@ -118,6 +128,8 @@ export class Container {
     readonly host: string;
     /** The port on the host that leads to the container's port. */
     readonly port: number;
+    /** Whether host is the container's own address, which the host reaches only where it reaches the docker bridge. */
+    readonly ownAddress: boolean;
 
     /** Builds the image when needed and starts a new container from it. */
     static async start(options: ContainerOptions): Promise<Container> {
@@ -126,14 +138,20 @@ export class Container {
         // Before the run: the process may end while docker still starts the container.
         runningContainers.add(name);
         startingContainers.add(name);
+        let created = false;
         try {
             await docker(...runArguments(options, name));
+            created = true;
             startingContainers.delete(name);
             const {host, port} = await addressOf(name, options);
-            return new Container(name, host, port);
+            return new Container(name, host, port, options.ownAddress ?? false);
         } catch (error) {
+            // A container that ended at once tells why in its output, which goes with it.
+            const output = created ? await outputOf(name) : "";
             await Container.remove(name);
-            throw error;
+            if (!created)
+                throw error;
+            throw new Error(`${(error as Error).message}, the container's output:\n${output}`);
         }
     }
 
@@ -144,10 +162,11 @@ export class Container {
         startingContainers.delete(name);
     }
 
-    private constructor(name: string, host: string, port: number) {
+    private constructor(name: string, host: string, port: number, ownAddress: boolean) {
         this.name = name;
         this.host = host;
         this.port = port;
+        this.ownAddress = ownAddress;
     }
 
     get running(): boolean {
@@ -183,9 +202,8 @@ export class Container {
     }
 
     /** What the container wrote to stdout and stderr. */
-    async output(): Promise<string> {
-        const {stdout, stderr} = await execute(dockerCommand, ["logs", this.name]);
-        return `${stdout}${stderr}`;
+    output(): Promise<string> {
+        return outputOf(this.name);
     }
 
     /** Ends the container at once and removes it. */
