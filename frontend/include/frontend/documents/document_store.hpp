@@ -1,7 +1,9 @@
 #pragma once
 
+#include <frontend/documents/document_origin.hpp>
 #include <frontend/documents/monaco_model.hpp>
 #include <frontend/documents/raw_text_model.hpp>
+#include <frontend/documents/save_failure.hpp>
 #include <frontend/test_injections.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
@@ -27,13 +29,6 @@
 
 namespace Documents
 {
-    struct SaveFailure
-    {
-        /** @brief Empty when the request itself failed or the document has no text to save. */
-        std::optional<SharedData::DocumentSaveFailure> failure{};
-        std::string message{};
-    };
-
     enum class SaveState
     {
         Idle,
@@ -71,7 +66,7 @@ namespace Documents
     struct Document
     {
         Ids::DocumentId id;
-        Paths::LocalPath origin;
+        Origin origin;
         /** @brief The tab id of the session slot it was opened from. */
         int owner{0};
         /**
@@ -99,6 +94,11 @@ namespace Documents
         std::string savedBytes{};
         /** @brief Why it is read-only, nothing when it is editable. */
         std::optional<SharedData::DocumentReadOnlyReason> readOnly{};
+        /**
+         * @brief Its saves replace the file without checking for changes made elsewhere: the server cannot tell
+         *        (FTP without MLST and SIZE, a file type it does not tell).
+         */
+        bool unchecked{false};
         Nui::Observed<bool> dirty{false};
         Nui::Observed<SaveState> saveState{SaveState::Idle};
         /**
@@ -168,11 +168,6 @@ namespace Documents
     };
 
     /**
-     * @brief The file name of a document's path for display, the whole path when it has none.
-     */
-    std::string fileNameOf(Paths::LocalPath const& path);
-
-    /**
      * @brief The documents open in the editor, outside the sessions, with the backend's DocumentStore behind them.
      *        Every way out that could lose unsaved text asks openDocuments().
      */
@@ -196,6 +191,16 @@ namespace Documents
          */
         void openLocal(
             Paths::LocalPath const& path,
+            int owner,
+            std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
+        );
+
+        /**
+         * @brief Opens the file at @p origin's path on its session's server for the session slot @p owner, like
+         *        openLocal(). The origin's savedTo is what the backend resolved.
+         */
+        void openRemote(
+            RemoteOrigin origin,
             int owner,
             std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
         );
@@ -333,7 +338,18 @@ namespace Documents
         /**
          * @brief Adds the document of a successful open reply, or why it cannot be added.
          */
-        std::expected<Ids::DocumentId, OpenFailure> add(Nui::val const& reply, Paths::LocalPath const& path, int owner);
+        std::expected<Ids::DocumentId, OpenFailure> add(Nui::val const& reply, Origin origin, int owner);
+
+        /**
+         * @brief Sends the open request @p method with @p parameters, its reply adds the document of @p origin.
+         */
+        void requestOpen(
+            char const* method,
+            Nui::val parameters,
+            Origin origin,
+            int owner,
+            std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
+        );
 
         std::unordered_map<Ids::DocumentId, std::unique_ptr<Document>, Ids::IdHash> documents_{};
         TextDocument::OpenDocuments openDocuments_{};

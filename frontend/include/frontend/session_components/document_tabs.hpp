@@ -1,6 +1,8 @@
 #pragma once
 
+#include <ids/ids.hpp>
 #include <paths/local_path.hpp>
+#include <paths/remote_path.hpp>
 
 #include <nui/frontend/val.hpp>
 #include <roar/detail/pimpl_special_functions.hpp>
@@ -32,6 +34,17 @@ class DocumentTabs
         int owner{-1};
     };
 
+    /**
+     * @brief The server of the session's remote side, which remote documents are opened through and named after.
+     */
+    struct RemoteBinding
+    {
+        Ids::SessionId sessionId;
+        std::string host;
+        /** @brief The login, empty when the session names none. */
+        std::string user{};
+    };
+
     explicit DocumentTabs(Params params);
     ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentTabs);
 
@@ -40,6 +53,21 @@ class DocumentTabs
      *        already. A file too large for the editor is offered to @p openExternally instead.
      */
     void openLocal(Paths::LocalPath const& path, std::function<void()> openExternally);
+
+    /**
+     * @brief Opens remote files through @p binding from now on.
+     */
+    void bindRemote(RemoteBinding binding);
+
+    /**
+     * @brief Whether remote files can be opened: the session's server is known.
+     */
+    bool canOpenRemote() const;
+
+    /**
+     * @brief Opens the file at @p path on the session's server in a tab, like openLocal().
+     */
+    void openRemote(Paths::RemotePath const& path, std::function<void()> openExternally);
 
     /**
      * @brief Makes the view of a document for its tab, with the tab's title: {node, title}. Undefined for a document

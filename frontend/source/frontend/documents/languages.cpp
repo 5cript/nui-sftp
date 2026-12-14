@@ -62,13 +62,12 @@ namespace Documents
         return read;
     }
 
-    std::string languageOf(Paths::LocalPath const& path, std::string_view text)
+    std::string languageOf(Origin const& origin, std::string_view text)
     {
-        const auto fileName = path.filename();
+        const auto fileName = baseNameOf(origin);
         if (!fileName)
             return std::string{plainText};
-        return TextDocument::matchLanguage(languages(), fileName->value(), firstLineOf(text))
-            .value_or(std::string{plainText});
+        return TextDocument::matchLanguage(languages(), *fileName, firstLineOf(text)).value_or(std::string{plainText});
     }
 
     std::string languageNameOf(TextDocument::Language const& known)

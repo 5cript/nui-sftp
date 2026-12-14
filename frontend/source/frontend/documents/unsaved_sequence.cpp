@@ -45,7 +45,7 @@ namespace Documents
                 .headerText = fmt::format(
                     fmt::runtime(language->get("documentEditor", "unsavedHeader")), fileNameOf(document->origin)
                 ),
-                .text = document->origin.toUtf8(),
+                .text = originText(document->origin),
                 .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No | ConfirmDialog::Button::Cancel,
                 .focusButton = ConfirmDialog::Button::Yes,
                 .buttonLabels = std::move(buttonLabels),

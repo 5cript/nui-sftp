@@ -15,6 +15,8 @@
 #include <script-nui-components/message_strip.hpp>
 #include <script-nui-components/spinner.hpp>
 #include <ui5-sap-icons/icons/accept.hpp>
+#include <ui5-sap-icons/icons/alert.hpp>
+#include <ui5-sap-icons/icons/cloud.hpp>
 #include <ui5-sap-icons/icons/locked.hpp>
 #include <ui5-sap-icons/icons/save.hpp>
 #include <ui5-sap-icons/icons/sys-monitor.hpp>
@@ -60,7 +62,7 @@ namespace Components
         /**
          * @brief What a refused reload left: the reason, with the system's message as a second line where it has one.
          */
-        std::string reloadFailureText(Documents::OpenFailure const& failure)
+        std::string reloadFailureText(Documents::OpenFailure const& failure, bool remote)
         {
             using SharedData::DocumentOpenFailure;
             const auto withMessage = [&failure](std::string const& text)
@@ -74,15 +76,16 @@ namespace Components
                 case DocumentOpenFailure::TooLarge:
                     return fmt::format(fmt::runtime(language->get("documentEditor", "reloadTooLarge")), failure.size);
                 case DocumentOpenFailure::NotText:
-                    return language->get("documentEditor", "reloadNotText");
+                    return language->get("documentEditor", remote ? "reloadNotTextOnServer" : "reloadNotText");
                 case DocumentOpenFailure::NotAFile:
                     return language->get("documentEditor", "reloadNotAFile");
                 case DocumentOpenFailure::NotFound:
                     return withMessage(language->get("documentEditor", "reloadNotFound"));
                 case DocumentOpenFailure::ReadFailed:
                     return withMessage(language->get("documentEditor", "reloadReadFailed"));
-                case DocumentOpenFailure::UnknownDocument:
                 case DocumentOpenFailure::NotConnected:
+                    return language->get("documentEditor", "reloadNotConnected");
+                case DocumentOpenFailure::UnknownDocument:
                 case DocumentOpenFailure::StillSaving:
                 case DocumentOpenFailure::Overlaps:
                     break;
@@ -150,10 +153,45 @@ namespace Components
             }
             if (auto languageName = Documents::languageNameOf(document.language.value()))
                 details.push_back(std::move(*languageName));
+            const auto* const sizeText = Documents::isRemote(document.origin) ? "sizeBytesOnServer" : "sizeBytes";
             details.push_back(
-                fmt::format(fmt::runtime(language->get("documentEditor", "sizeBytes")), document.savedBytes.size())
+                fmt::format(fmt::runtime(language->get("documentEditor", sizeText)), document.savedBytes.size())
             );
-            return fmt::format("{}\n{}", document.origin.toUtf8(), fmt::join(details, " · "));
+            return fmt::format("{}\n{}", Documents::originText(document.origin), fmt::join(details, " · "));
+        }
+
+        Documents::SaveFailureTexts saveFailureTexts()
+        {
+            const auto text = [](char const* key)
+            {
+                return language->get("documentEditor", key);
+            };
+            return {
+                .vanishedOnServer = text("saveVanishedOnServer"),
+                .notConnected = text("saveNotConnected"),
+                .stopped = text("saveStopped"),
+                .notAFile = text("saveNotAFile"),
+                .cannotKeepPermissions = text("saveCannotKeepPermissions"),
+                .nameTooLong = text("saveNameTooLong"),
+                .permissionDenied = text("savePermissionDenied"),
+                .noSpace = text("saveNoSpace"),
+                .serverRefused = text("saveServerRefused"),
+                .serverRefusedWith = text("saveServerRefusedWith"),
+                .connectionProblem = text("saveConnectionProblem"),
+                .notQueued = text("saveNotQueued"),
+                .uploadFailed = text("saveUploadFailed"),
+                .uploadFailedWith = text("saveUploadFailedWith"),
+            };
+        }
+
+        /**
+         * @brief The label of the origin mark: the host of a remote document, "Local" for a local one.
+         */
+        std::string originLabel(Documents::Origin const& origin)
+        {
+            if (auto const* remote = std::get_if<Documents::RemoteOrigin>(&origin))
+                return remote->host;
+            return language->get("documentEditor", "local");
         }
 
         /**
@@ -374,6 +412,30 @@ namespace Components
             // clang-format on
         }
 
+        /**
+         * @brief The warning beside Save of a document whose saves cannot check for changes made elsewhere.
+         */
+        Nui::ElementRenderer uncheckedMark()
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+            using Nui::Elements::span;
+
+            const auto tooltip = language->get("documentEditor", "uncheckedTooltip");
+            // clang-format off
+            return span{
+                class_ = "document-editor-unchecked",
+                TEST_ID("document-unchecked")
+                title = tooltip,
+                role = "img",
+                "aria-label"_attr = tooltip,
+            }(
+                Ui5Icons::alert()
+            );
+            // clang-format on
+        }
+
         Nui::ElementRenderer readOnlyMark(SharedData::DocumentReadOnlyReason reason)
         {
             using namespace Nui::Elements;
@@ -402,15 +464,19 @@ namespace Components
             using Nui::Elements::div;
             using Nui::Elements::span;
 
-            auto const& path = document.origin.toUtf8();
+            const auto path = Documents::pathTextOf(document.origin);
             const auto name = Documents::fileNameOf(document.origin);
             const auto directories = path.substr(0, path.size() - name.size());
+            const auto remote = Documents::isRemote(document.origin);
 
             // clang-format off
             return div{class_ = "document-editor-header"}(
-                span{class_ = "document-editor-origin"}(
-                    Ui5Icons::sys_monitor(),
-                    span{class_ = "document-editor-origin-label"}(language->get("documentEditor", "local"))
+                span{
+                    class_ = "document-editor-origin",
+                    TEST_ID("document-origin")
+                }(
+                    remote ? Ui5Icons::cloud() : Ui5Icons::sys_monitor(),
+                    span{class_ = "document-editor-origin-label"}(originLabel(document.origin))
                 ),
                 span{
                     class_ = "document-editor-path",
@@ -433,7 +499,11 @@ namespace Components
                 ),
                 document.readOnly
                     ? readOnlyMark(*document.readOnly)
-                    : span{class_ = "document-editor-save-area"}(saveStateMark(document), saveButton(document, onSave))
+                    : span{class_ = "document-editor-save-area"}(
+                        saveStateMark(document),
+                        document.unchecked ? uncheckedMark() : Nui::nil(),
+                        saveButton(document, onSave)
+                    )
             );
             // clang-format on
         }
@@ -449,7 +519,10 @@ namespace Components
             // clang-format off
             return Snc::messageStrip({
                 .text = fmt::format(
-                    fmt::runtime(language->get("documentEditor", "saveFailed")), document.lastSaveFailure.message
+                    fmt::runtime(language->get("documentEditor", "saveFailed")),
+                    Documents::saveFailureReason(
+                        saveFailureTexts(), document.lastSaveFailure, Documents::isRemote(document.origin)
+                    )
                 ),
                 .styleVariant = Snc::StyleVariant::Danger,
                 .actions = Snc::button({
@@ -463,7 +536,7 @@ namespace Components
                 .attributes = {
                     TEST_ID("document-save-failed")
                     "data-class"_attr = "document-editor-banner",
-                    title = document.origin.toUtf8(),
+                    title = Documents::originText(document.origin),
                 },
             });
             // clang-format on
@@ -478,13 +551,18 @@ namespace Components
             using namespace Nui::Attributes;
             using Nui::Attributes::title;
 
+            const auto remote = Documents::isRemote(document.origin);
+            const auto text = [remote](char const* local, char const* onServer)
+            {
+                return language->get("documentEditor", remote ? onServer : local);
+            };
             // clang-format off
             return Snc::messageStrip({
-                .text = language->get("documentEditor", "saveConflict"),
+                .text = text("saveConflict", "saveConflictRemote"),
                 .styleVariant = Snc::StyleVariant::Warning,
                 .actions = Nui::Elements::span{class_ = "document-editor-banner-actions"}(
                     Snc::button({
-                        .text = language->get("documentEditor", "overwrite"),
+                        .text = text("overwrite", "replaceOnServer"),
                         .attributes = {
                             TEST_ID("document-overwrite")
                             type = "button",
@@ -494,7 +572,7 @@ namespace Components
                         .styleVariant = Snc::StyleVariant::Warning,
                     }),
                     Snc::button({
-                        .text = language->get("documentEditor", "reload"),
+                        .text = text("reload", "keepServers"),
                         .attributes = {
                             TEST_ID("document-reload")
                             type = "button",
@@ -506,7 +584,7 @@ namespace Components
                 .attributes = {
                     TEST_ID("document-save-conflict")
                     "data-class"_attr = "document-editor-banner",
-                    title = language->get("documentEditor", "saveConflictTooltip"),
+                    title = text("saveConflictTooltip", "saveConflictRemoteTooltip"),
                 },
             });
             // clang-format on
@@ -625,7 +703,7 @@ namespace Components
                     fmt::runtime(language->get("documentEditor", "reloadFailedHeader")),
                     Documents::fileNameOf(document.origin)
                 ),
-                .text = reloadFailureText(failure),
+                .text = reloadFailureText(failure, Documents::isRemote(document.origin)),
                 .buttons = ConfirmDialog::Button::Ok,
             });
         }
@@ -670,7 +748,8 @@ namespace Components
             class_ = "document-editor",
             TEST_ID("document-editor")
             TEST_ATTRIBUTE("document-id", impl_->id.value())
-            TEST_ATTRIBUTE("path", document->origin.toUtf8())
+            TEST_ATTRIBUTE("path", Documents::pathTextOf(document->origin))
+            TEST_ATTRIBUTE("origin", Documents::originText(document->origin))
             TEST_ATTRIBUTE("dirty", document->dirty)
             TEST_ATTRIBUTE("mode", observe(document->mode).generate([](TextDocument::DocumentMode mode) {
                 return modeKeyOf(mode);

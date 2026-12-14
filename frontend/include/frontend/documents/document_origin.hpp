@@ -1,0 +1,61 @@
+#pragma once
+
+#include <ids/ids.hpp>
+#include <paths/local_path.hpp>
+#include <paths/remote_path.hpp>
+
+#include <optional>
+#include <string>
+#include <variant>
+
+namespace Documents
+{
+    /**
+     * @brief Where a remote document came from: the server of a session and the path on it.
+     */
+    struct RemoteOrigin
+    {
+        /** @brief The backend session it was opened through. */
+        Ids::SessionId sessionId;
+        std::string host;
+        /** @brief The login, empty when the session names none. */
+        std::string user{};
+        /** @brief The path as opened, a link's own path for a link. */
+        Paths::RemotePath path{};
+        /** @brief The file its saves replace, where a link ends. */
+        Paths::RemotePath savedTo{};
+    };
+
+    /**
+     * @brief Where a document came from: a local file, or a file on a server.
+     */
+    using Origin = std::variant<Paths::LocalPath, RemoteOrigin>;
+
+    bool isRemote(Origin const& origin);
+
+    /**
+     * @brief The last name of the origin's path, nothing for a path without one.
+     */
+    std::optional<std::string> baseNameOf(Origin const& origin);
+
+    /**
+     * @brief The file name of a document's origin for display, the whole path when it has none.
+     */
+    std::string fileNameOf(Origin const& origin);
+
+    /**
+     * @brief The path on the origin's side: the local path, or the path on the server without the host.
+     */
+    std::string pathTextOf(Origin const& origin);
+
+    /**
+     * @brief The origin for dialogs and tooltips: the local path, or user@host:/path (host:/path without a user).
+     */
+    std::string originText(Origin const& origin);
+
+    /**
+     * @brief Whether both name the same file as opened: the same local path, or the same path on the same host for
+     *        the same user.
+     */
+    bool sameFile(Origin const& first, Origin const& second);
+}
