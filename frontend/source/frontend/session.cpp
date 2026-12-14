@@ -69,21 +69,19 @@ namespace
     }
 
     /**
-     * @brief The server remote documents of the session are opened through, nothing for a session without one.
+     * @brief The server remote documents of the session are opened through, as @p user, nothing for a session
+     *        without one.
      */
-    std::optional<DocumentTabs::RemoteBinding>
-    remoteBindingOf(Persistence::SessionOptions const& options, Ids::SessionId const& sessionId)
+    std::optional<DocumentTabs::RemoteBinding> remoteBindingOf(
+        Persistence::SessionOptions const& options,
+        Ids::SessionId const& sessionId,
+        std::string const& user
+    )
     {
         if (auto const* ssh = std::get_if<Persistence::SshSessionOptions>(&options.engine))
-        {
-            return DocumentTabs::RemoteBinding{
-                .sessionId = sessionId,
-                .host = ssh->host,
-                .user = ssh->loginUser().name.value_or(""),
-            };
-        }
+            return DocumentTabs::RemoteBinding{.sessionId = sessionId, .host = ssh->host, .user = user};
         if (auto const* ftp = std::get_if<Persistence::FtpSessionOptions>(&options.engine))
-            return DocumentTabs::RemoteBinding{.sessionId = sessionId, .host = ftp->host, .user = ftpUserName(*ftp)};
+            return DocumentTabs::RemoteBinding{.sessionId = sessionId, .host = ftp->host, .user = user};
         return std::nullopt;
     }
 
@@ -909,7 +907,7 @@ void Session::openSftp(std::string const& username, bool forceOpen)
     if (remoteSideModel())
         impl_->operationQueue.activate(remoteSideModel()->engine(), remoteSession->sessionId());
     impl_->fileTrackingPanel.activate(remoteSession->sessionId());
-    if (auto binding = remoteBindingOf(impl_->engineOptions, remoteSession->sessionId()))
+    if (auto binding = remoteBindingOf(impl_->engineOptions, remoteSession->sessionId(), username))
         impl_->documentTabs.bindRemote(*std::move(binding));
     localSideModel().operationQueue(&impl_->operationQueue);
     localSideModel().setFileTracking(&impl_->fileTrackingPanel);
