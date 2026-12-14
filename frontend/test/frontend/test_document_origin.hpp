@@ -70,4 +70,16 @@ namespace Documents::Test
         EXPECT_FALSE(sameFile(first, local));
         EXPECT_TRUE(sameFile(local, Origin{Paths::LocalPath::make("/srv/deploy.sh").value()}));
     }
+
+    TEST(DocumentOriginTests, ALinkIsTheSameFileAsWhereItEnds)
+    {
+        using DocumentOriginTestDetail::remote;
+        auto link = remote("/home/deploy/site/index.html");
+        link.savedTo = Paths::RemotePath::make("/srv/site/index.html").value();
+
+        EXPECT_TRUE(sameFile(link, remote("/srv/site/index.html")));
+        EXPECT_TRUE(sameFile(remote("/srv/site/index.html"), link));
+        EXPECT_TRUE(sameFile(link, remote("/home/deploy/site/index.html")));
+        EXPECT_FALSE(sameFile(link, remote("/srv/site/other.html")));
+    }
 }
