@@ -146,8 +146,9 @@ namespace FileTracking
                 ScriptNuiComponents::StyleVariant::Regular,
                 [actions, item]()
                 {
-                    if (actions->openLocally)
-                        actions->openLocally(item->entry.value().localPath);
+                    auto const& localPath = item->entry.value().localPath;
+                    if (actions->openLocally && localPath)
+                        actions->openLocally(*localPath);
                 }
             );
 

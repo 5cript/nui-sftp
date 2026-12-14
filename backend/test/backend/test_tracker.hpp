@@ -2322,7 +2322,8 @@ namespace Test
         EXPECT_FALSE(entry.stop->wouldGoTo.has_value());
         EXPECT_FALSE(entry.uploading);
         EXPECT_FALSE(entry.isDirectory);
-        EXPECT_EQ(entry.localPath.native(), notes);
+        ASSERT_TRUE(entry.localPath.has_value());
+        EXPECT_EQ(entry.localPath->native(), notes);
         EXPECT_EQ(entry.remotePath.value(), "/srv/notes.txt");
         const auto last = *lastProgressOf(watchId);
         EXPECT_EQ(countsOf(last), ProgressCounts{.synced = 1u});
@@ -2394,7 +2395,8 @@ namespace Test
         EXPECT_EQ(stop.wouldGoTo, std::optional{remote("/srv/R5/f1.txt")});
         auto const& stoppedEntry = view_->entries.at(secondId.value());
         EXPECT_EQ(stoppedEntry.remotePath.value(), "/srv/R5/g.txt");
-        EXPECT_EQ(stoppedEntry.localPath.native(), second);
+        ASSERT_TRUE(stoppedEntry.localPath.has_value());
+        EXPECT_EQ(stoppedEntry.localPath->native(), second);
         EXPECT_EQ(stoppedEntry.name, "g.txt");
         ASSERT_EQ(view_->ended.size(), 1u);
         EXPECT_EQ(view_->ended.front().reason, SharedData::WatchEndReason::Overlap);

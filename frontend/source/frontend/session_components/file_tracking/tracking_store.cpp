@@ -389,11 +389,19 @@ namespace FileTracking
                 selectNothing();
         }
 
+        /**
+         * @brief The watched local item as the panel shows it, empty for a document.
+         */
+        static std::string localPathTextOf(SharedData::TrackedEntry const& entry)
+        {
+            return entry.localPath ? entry.localPath->toUtf8() : std::string{};
+        }
+
         void showEntryFields(WatchItem& item, SharedData::TrackedEntry const& entry)
         {
             assignIfChanged(item.entry, entry);
             assignIfChanged(item.name, entry.name);
-            assignIfChanged(item.localPath, entry.localPath.toUtf8());
+            assignIfChanged(item.localPath, localPathTextOf(entry));
             assignIfChanged(item.remotePath, entry.remotePath.value());
             assignIfChanged(item.downloadedCopy, entry.downloadedCopy);
             assignIfChanged(item.isDirectory, entry.isDirectory);
@@ -414,7 +422,7 @@ namespace FileTracking
             std::optional<std::string> const& row,
             std::vector<std::string> const& keys,
             std::vector<SharedData::WatchFileProgress> const& files,
-            Paths::LocalPath const& watched,
+            std::optional<Paths::LocalPath> const& watched,
             bool watchedMoved
         )
         {
@@ -438,7 +446,7 @@ namespace FileTracking
         static void showInFlight(
             WatchRecord& watch,
             SharedData::WatchProgress const& progress,
-            Paths::LocalPath const& watched,
+            std::optional<Paths::LocalPath> const& watched,
             bool watchedMoved
         )
         {
@@ -557,7 +565,7 @@ namespace FileTracking
             auto& item = *record.item;
 
             const auto renamed = parts.entry && item.name.value() != entry->name;
-            const auto watchedMoved = parts.entry && item.localPath.value() != entry->localPath.toUtf8();
+            const auto watchedMoved = parts.entry && item.localPath.value() != localPathTextOf(*entry);
             if (parts.entry)
                 showEntryFields(item, *entry);
             if (parts.progress || watchedMoved)

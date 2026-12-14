@@ -263,11 +263,14 @@ namespace FileTracking
         return Utility::formatBytes(static_cast<long long>(limited));
     }
 
-    std::string pathWithin(Paths::LocalPath const& watched, Paths::LocalPath const& path)
+    std::string pathWithin(std::optional<Paths::LocalPath> const& watched, Paths::LocalPath const& path)
     {
-        const auto relative = path.relativeTo(watched);
-        if (relative.has_value() && !relative->empty())
-            return relative->value();
+        if (watched)
+        {
+            const auto relative = path.relativeTo(*watched);
+            if (relative.has_value() && !relative->empty())
+                return relative->value();
+        }
         const auto name = path.filename();
         return name.has_value() ? name->value() : path.toUtf8();
     }

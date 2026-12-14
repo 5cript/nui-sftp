@@ -32,8 +32,11 @@ namespace SharedData
          *        reach the server, the options for those stay off.
          */
         bool downloadedCopy{false};
-        /** @brief The watched local file or directory, for a downloaded copy its file in the instance directory. */
-        Paths::LocalPath localPath{};
+        /**
+         * @brief The watched local file or directory, for a downloaded copy its file in the instance directory.
+         *        Nothing for a document, which has no local file.
+         */
+        std::optional<Paths::LocalPath> localPath{};
         bool isDirectory{false};
         /** @brief Set once the watch stopped, the entry stays until it is removed. */
         std::optional<WatchStop> stop{};

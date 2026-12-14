@@ -357,6 +357,13 @@ namespace FileTracking::Test
         EXPECT_EQ(pathWithin(localPath("/home/user/project"), localPath("/home/user/project")), "project");
     }
 
+    TEST(FileTrackingTextsTests, APathOfADocumentWithNothingWatchedLocallyIsShownByItsName)
+    {
+        using namespace FileTrackingTextsTestDetail;
+
+        EXPECT_EQ(pathWithin(std::nullopt, localPath("/home/user/project/notes.txt")), "notes.txt");
+    }
+
     TEST(FileTrackingTextsTests, APathOutsideTheWatchedItemIsShownByItsName)
     {
         using namespace FileTrackingTextsTestDetail;
