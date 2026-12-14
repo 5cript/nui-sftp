@@ -69,6 +69,25 @@ namespace
     }
 
     /**
+     * @brief The server remote documents of the session are opened through, nothing for a session without one.
+     */
+    std::optional<DocumentTabs::RemoteBinding>
+    remoteBindingOf(Persistence::SessionOptions const& options, Ids::SessionId const& sessionId)
+    {
+        if (auto const* ssh = std::get_if<Persistence::SshSessionOptions>(&options.engine))
+        {
+            return DocumentTabs::RemoteBinding{
+                .sessionId = sessionId,
+                .host = ssh->host,
+                .user = ssh->loginUser().name.value_or(""),
+            };
+        }
+        if (auto const* ftp = std::get_if<Persistence::FtpSessionOptions>(&options.engine))
+            return DocumentTabs::RemoteBinding{.sessionId = sessionId, .host = ftp->host, .user = ftpUserName(*ftp)};
+        return std::nullopt;
+    }
+
+    /**
      * @brief The transfer options of a remote session, nothing for a local one.
      */
     Persistence::SftpOptions const* transferOptionsOf(Persistence::SessionOptions const& options)
@@ -880,12 +899,15 @@ void Session::openSftp(std::string const& username, bool forceOpen)
     if (remoteSideModel())
         impl_->operationQueue.activate(remoteSideModel()->engine(), remoteSession->sessionId());
     impl_->fileTrackingPanel.activate(remoteSession->sessionId());
+    if (auto binding = remoteBindingOf(impl_->engineOptions, remoteSession->sessionId()))
+        impl_->documentTabs.bindRemote(*std::move(binding));
     localSideModel().operationQueue(&impl_->operationQueue);
     localSideModel().setFileTracking(&impl_->fileTrackingPanel);
     if (remoteSideModel())
     {
         remoteSideModel()->operationQueue(&impl_->operationQueue);
         remoteSideModel()->setFileTracking(&impl_->fileTrackingPanel);
+        remoteSideModel()->setDocumentTabs(&impl_->documentTabs);
         if (transferOptions->defaultDirectory)
         {
             remoteFileGridSide()->path(

@@ -13,6 +13,10 @@
 #include <nui/event_system/listen.hpp>
 
 #include <algorithm>
+#include <expected>
+#include <functional>
+#include <optional>
+#include <string>
 #include <unordered_map>
 #include <utility>
 
@@ -21,6 +25,20 @@ namespace
     Nui::val contentPanelManager()
     {
         return Nui::val::global("contentPanelManager");
+    }
+
+    /**
+     * @brief Why an open failed: the system's or the server's message, else the failure in words.
+     */
+    std::string openFailureText(Documents::OpenFailure const& failure)
+    {
+        if (!failure.message.empty())
+            return failure.message;
+        if (failure.failure == SharedData::DocumentOpenFailure::NotConnected)
+            return language->get("documentEditor", "openNotConnected");
+        if (failure.failure == SharedData::DocumentOpenFailure::NotAFile)
+            return language->get("documentEditor", "openNotAFile");
+        return language->get("documentEditor", "openFailed");
     }
 }
 
@@ -36,6 +54,8 @@ struct DocumentTabs::Implementation
     };
 
     Params params;
+    /** @brief The server the session's remote side shows, nothing before it is connected. */
+    std::optional<RemoteBinding> remote{};
     std::unordered_map<std::string, View> views{};
     Utility::LifetimeToken lifetime{};
 
@@ -43,22 +63,55 @@ struct DocumentTabs::Implementation
         : params{std::move(params)}
     {}
 
-    std::optional<Ids::DocumentId> shownDocumentOf(Paths::LocalPath const& path) const
+    std::optional<Ids::DocumentId> shownDocumentOf(Documents::Origin const& origin) const
     {
         for (auto const& id : params.store->openDocuments().documentsOf(params.owner))
         {
             auto const* const document = params.store->find(id);
-            if (document != nullptr && document->origin == path && views.contains(id.value()))
+            if (document != nullptr && Documents::sameFile(document->origin, origin) && views.contains(id.value()))
                 return id;
         }
         return std::nullopt;
+    }
+
+    /**
+     * @brief Brings the tab of the document of @p origin to the front, false when the session shows none.
+     */
+    bool activateShown(Documents::Origin const& origin) const
+    {
+        const auto shown = shownDocumentOf(origin);
+        if (shown)
+            contentPanelManager().call<bool>("activateDocumentTab", params.sessionLayoutId, shown->value());
+        return shown.has_value();
+    }
+
+    /**
+     * @brief What an open hands its answer to: a tab for the document, or the failure shown.
+     */
+    std::function<void(std::expected<Ids::DocumentId, Documents::OpenFailure> const&)>
+    onOpened(Documents::Origin origin, std::function<void()> openExternally)
+    {
+        return lifetime.guarded(
+            [this, origin = std::move(origin), openExternally = std::move(openExternally)](
+                std::expected<Ids::DocumentId, Documents::OpenFailure> const& opened
+            ) mutable
+            {
+                if (!opened)
+                    return showOpenFailure(origin, opened.error(), std::move(openExternally));
+                if (!contentPanelManager().call<bool>("addDocumentTab", params.sessionLayoutId, opened->value()))
+                {
+                    Log::error("The tab of a document could not be added");
+                    params.store->close(*opened);
+                }
+            }
+        );
     }
 
     static Nui::val titleOf(Documents::Document const& document)
     {
         auto title = Nui::val::object();
         title.set("label", Documents::fileNameOf(document.origin));
-        title.set("caption", document.origin.toUtf8());
+        title.set("caption", Documents::originText(document.origin));
         title.set("dirty", document.dirty.value());
         title.set("saving", document.saveState.value() == Documents::SaveState::Saving);
         return title;
@@ -70,7 +123,11 @@ struct DocumentTabs::Implementation
         contentPanelManager().call<bool>("setDocumentTitle", params.sessionLayoutId, document.id.value(), title);
     }
 
-    void showOpenFailure(Paths::LocalPath const& path, Documents::OpenFailure const& failure, std::function<void()> openExternally)
+    void showOpenFailure(
+        Documents::Origin const& origin,
+        Documents::OpenFailure const& failure,
+        std::function<void()> openExternally
+    )
     {
         if (failure.failure == SharedData::DocumentOpenFailure::TooLarge)
         {
@@ -78,7 +135,7 @@ struct DocumentTabs::Implementation
                 .headerText = language->get("documentEditor", "tooLargeHeader"),
                 .text = fmt::format(
                     fmt::runtime(language->get("documentEditor", "tooLargeText")),
-                    Documents::fileNameOf(path),
+                    Documents::fileNameOf(origin),
                     failure.size
                 ),
                 .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
@@ -96,9 +153,9 @@ struct DocumentTabs::Implementation
         params.confirmDialog->open({
             .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
             .headerText = fmt::format(
-                fmt::runtime(language->get("documentEditor", "openFailedHeader")), Documents::fileNameOf(path)
+                fmt::runtime(language->get("documentEditor", "openFailedHeader")), Documents::fileNameOf(origin)
             ),
-            .text = failure.message,
+            .text = openFailureText(failure),
             .buttons = ConfirmDialog::Button::Ok,
         });
     }
@@ -112,29 +169,35 @@ ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(DocumentTabs);
 
 void DocumentTabs::openLocal(Paths::LocalPath const& path, std::function<void()> openExternally)
 {
-    if (const auto shown = impl_->shownDocumentOf(path); shown)
-    {
-        contentPanelManager().call<bool>("activateDocumentTab", impl_->params.sessionLayoutId, shown->value());
+    if (impl_->activateShown(path))
         return;
-    }
-    impl_->params.store->openLocal(
-        path,
-        impl_->params.owner,
-        impl_->lifetime.guarded(
-            [this, path, openExternally = std::move(openExternally)](
-                std::expected<Ids::DocumentId, Documents::OpenFailure> const& opened
-            ) mutable
-            {
-                if (!opened)
-                    return impl_->showOpenFailure(path, opened.error(), std::move(openExternally));
-                if (!contentPanelManager().call<bool>("addDocumentTab", impl_->params.sessionLayoutId, opened->value()))
-                {
-                    Log::error("The tab of a document could not be added");
-                    impl_->params.store->close(*opened);
-                }
-            }
-        )
-    );
+    impl_->params.store->openLocal(path, impl_->params.owner, impl_->onOpened(path, std::move(openExternally)));
+}
+
+void DocumentTabs::bindRemote(RemoteBinding binding)
+{
+    impl_->remote = std::move(binding);
+}
+
+bool DocumentTabs::canOpenRemote() const
+{
+    return impl_->remote.has_value();
+}
+
+void DocumentTabs::openRemote(Paths::RemotePath const& path, std::function<void()> openExternally)
+{
+    if (!impl_->remote)
+        return Log::error("A remote file was to open in the editor before the session's server was known");
+    auto origin = Documents::RemoteOrigin{
+        .sessionId = impl_->remote->sessionId,
+        .host = impl_->remote->host,
+        .user = impl_->remote->user,
+        .path = path,
+    };
+    if (impl_->activateShown(origin))
+        return;
+    auto onOpened = impl_->onOpened(origin, std::move(openExternally));
+    impl_->params.store->openRemote(std::move(origin), impl_->params.owner, std::move(onOpened));
 }
 
 Nui::val DocumentTabs::makeView(std::string const& documentId)

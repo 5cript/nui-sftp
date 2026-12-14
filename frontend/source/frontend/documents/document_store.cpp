@@ -47,6 +47,19 @@ namespace Documents
             return Utility::tryEnumFromString<EnumT>(reply[key].as<std::string>());
         }
 
+        /**
+         * @brief The remote path a reply names under @p key, nothing when it names none or one that does not parse.
+         */
+        std::optional<Paths::RemotePath> remotePathOf(Nui::val const& reply, char const* key)
+        {
+            if (!reply.hasOwnProperty(key) || !reply[key].isString())
+                return std::nullopt;
+            auto path = Paths::RemotePath::make(reply[key].as<std::string>());
+            if (!path)
+                return std::nullopt;
+            return *std::move(path);
+        }
+
         std::optional<std::string> decodedBase64(std::string const& encoded)
         {
             try
@@ -215,29 +228,51 @@ namespace Documents
         std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
     )
     {
-        const auto request = nextOpen_++;
-        pendingOpens_.emplace(request, owner);
         auto parameters = Nui::val::object();
         parameters.set("path", path.toUtf8());
+        requestOpen("DocumentStore::open", std::move(parameters), path, owner, std::move(onOpened));
+    }
+
+    void DocumentStore::openRemote(
+        RemoteOrigin origin,
+        int owner,
+        std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
+    )
+    {
+        auto parameters = Nui::val::object();
+        parameters.set("sessionId", origin.sessionId.value());
+        parameters.set("path", origin.path.value());
+        requestOpen("DocumentStore::openRemote", std::move(parameters), std::move(origin), owner, std::move(onOpened));
+    }
+
+    void DocumentStore::requestOpen(
+        char const* method,
+        Nui::val parameters,
+        Origin origin,
+        int owner,
+        std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
+    )
+    {
+        const auto request = nextOpen_++;
+        pendingOpens_.emplace(request, owner);
         Nui::RpcClient::callWithBackChannel(
-            "DocumentStore::open",
+            method,
             lifetime_.guarded(
-                [this, request, path, owner, onOpened = std::move(onOpened)](Nui::val reply)
+                [this, request, origin = std::move(origin), owner, onOpened = std::move(onOpened)](Nui::val reply)
                 {
                     // Its session slot was closed meanwhile, nobody shows the document.
                     if (pendingOpens_.erase(request) == 0u)
                         return closeAnswered(reply);
                     if (!succeeded(reply))
                         return onOpened(std::unexpected(openFailureOf(reply)));
-                    onOpened(add(reply, path, owner));
+                    onOpened(add(reply, origin, owner));
                 }
             ),
             parameters
         );
     }
 
-    std::expected<Ids::DocumentId, OpenFailure>
-    DocumentStore::add(Nui::val const& reply, Paths::LocalPath const& path, int owner)
+    std::expected<Ids::DocumentId, OpenFailure> DocumentStore::add(Nui::val const& reply, Origin origin, int owner)
     {
         if (!reply.hasOwnProperty("documentId") || !reply["documentId"].isString() || !reply.hasOwnProperty("data") ||
             !reply["data"].isString())
@@ -261,9 +296,25 @@ namespace Documents
             );
         }
 
-        auto document = std::make_unique<Document>(
-            Document{.id = id, .origin = path, .owner = owner, .savedBytes = std::move(*bytes), .readOnly = readOnly}
-        );
+        if (auto* remote = std::get_if<RemoteOrigin>(&origin))
+        {
+            const auto savedTo = remotePathOf(reply, "path");
+            if (!savedTo)
+            {
+                closeInBackend(id);
+                return openFailure("The answer names no file to save to");
+            }
+            remote->savedTo = *savedTo;
+        }
+        const auto unchecked = reply.hasOwnProperty("unchecked") && reply["unchecked"].as<bool>();
+        auto document = std::make_unique<Document>(Document{
+            .id = id,
+            .origin = std::move(origin),
+            .owner = owner,
+            .savedBytes = std::move(*bytes),
+            .readOnly = readOnly,
+            .unchecked = unchecked,
+        });
         document->detection = TextDocument::detect(document->savedBytes);
         createModel(*document);
         openDocuments_.add(id, owner);
@@ -481,6 +532,8 @@ namespace Documents
                         auto failure = SaveFailure{
                             .failure = enumeratorOf<SharedData::DocumentSaveFailure>(reply, "failure"),
                             .message = errorOf(reply),
+                            .uploadFailure = enumeratorOf<SharedData::UploadFailureReason>(reply, "uploadFailure"),
+                            .operationError = enumeratorOf<SharedData::OperationErrorType>(reply, "operationError"),
                         };
                         if (saved != nullptr)
                         {
@@ -765,13 +818,6 @@ namespace Documents
         if (document.readOnly || monacoModelOf(document) == nullptr)
             return document.savedBytes;
         return document.hexBytes;
-    }
-
-    std::string fileNameOf(Paths::LocalPath const& path)
-    {
-        if (const auto name = path.filename(); name)
-            return name->value();
-        return path.toUtf8();
     }
 
     TextDocument::OpenDocuments const& DocumentStore::openDocuments() const

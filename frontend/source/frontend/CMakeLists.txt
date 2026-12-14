@@ -204,10 +204,12 @@ target_sources(
         components/hex_find.cpp
         components/hex_go_to.cpp
         components/hex_view.cpp
+        documents/document_origin.cpp
         documents/document_store.cpp
         documents/languages.cpp
         documents/monaco_model.cpp
         documents/raw_text_model.cpp
+        documents/save_failure.cpp
         documents/unsaved_sequence.cpp
         onboarding/onboarding.cpp
         file_explorer/side_model.cpp

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <paths/local_path.hpp>
+#include <frontend/documents/document_origin.hpp>
 #include <text_document/language_match.hpp>
 
 #include <optional>
@@ -19,9 +19,9 @@ namespace Documents
     std::vector<TextDocument::Language> const& languages();
 
     /**
-     * @brief The language of the file at @p path whose text is @p text, plainText when none matches.
+     * @brief The language of the file of @p origin whose text is @p text, plainText when none matches.
      */
-    std::string languageOf(Paths::LocalPath const& path, std::string_view text);
+    std::string languageOf(Origin const& origin, std::string_view text);
 
     /**
      * @brief The name of @p language to show.

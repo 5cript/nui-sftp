@@ -34,7 +34,8 @@
 }
 
 .document-editor-origin svg,
-.document-editor-read-only svg {
+.document-editor-read-only svg,
+.document-editor-unchecked svg {
     width: 14px;
     height: 14px;
     fill: currentColor;
@@ -84,6 +85,12 @@
 
 .document-editor-read-only {
     color: var(--color-secondary);
+}
+
+.document-editor-unchecked {
+    display: flex;
+    flex: none;
+    color: var(--document-editor-warning-color);
 }
 
 .script-nui-message-strip[data-class="document-editor-banner"] {
