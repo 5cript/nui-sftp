@@ -1,31 +1,64 @@
 import assert from "node:assert/strict";
-import {confirmDialog, Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
-import type {Application, ConfirmDialog, DocumentEditor, FileGrid, FileTracking, SshServer} from "../framework/index.ts";
+import {
+    answerPasswordPrompt,
+    confirmDialog,
+    Fixture,
+    ftpSession,
+    skipOnboarding,
+    sshSession,
+    Suite,
+    trustHostKeys,
+} from "../framework/index.ts";
+import type {
+    Application,
+    ConfirmDialog,
+    ContainerServer,
+    DocumentEditor,
+    FileGrid,
+    FileTracking,
+    FtpServer,
+    FtpServerKind,
+    Home,
+    Session,
+    SessionConfiguration,
+    SshServer,
+} from "../framework/index.ts";
 
 const sessionName = "test server";
 const script = "#!/bin/sh\necho hello\n";
 /** The close confirm's Discard is the dialog's No. */
 const discardAnswer = "no";
 
-/** An application connected to an SSH server of the test, its remote side listing the home with the test files. */
-class ConnectedToServer extends Fixture {
-    server!: SshServer;
+/** An application connected to a server of the test, its remote side listing the home with the test files. */
+abstract class Connected<Server extends ContainerServer> extends Fixture {
+    server!: Server;
     application!: Application;
     fileGrid!: FileGrid;
     fileTracking!: FileTracking;
 
+    protected abstract startServer(): Promise<Server>;
+
+    /** The entry of the session configuration for the server. */
+    protected abstract sessionOf(home: Home): SessionConfiguration;
+
+    /** What else the home needs before the application starts on it. */
+    protected abstract configure(home: Home): Promise<void> | void;
+
+    /** Connects the session and resolves it once it is open. */
+    protected abstract connect(): Promise<Session>;
+
     override async setup(): Promise<void> {
-        this.server = await this.startSshServer();
+        this.server = await this.startServer();
         await this.server.writeFile(this.pathOf("deploy.sh"), script);
         await this.server.writeFile(this.pathOf("locked.txt"), script);
         await this.server.changeMode(this.pathOf("locked.txt"), "444");
         const home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
-            configuration.sessions[sessionName] = sshSession(home, this.server);
+            configuration.sessions[sessionName] = this.sessionOf(home);
         });
-        await trustHostKeys(home, this.server);
+        await this.configure(home);
         this.application = await this.startApplication({home});
-        const session = await this.application.connect();
+        const session = await this.connect();
         const fileGrid = await session.fileGrid();
         const fileTracking = await session.fileTracking();
         assert.ok(fileGrid !== null && fileTracking !== null);
@@ -67,6 +100,56 @@ class ConnectedToServer extends Fixture {
         await document.waitForSaveConflict();
         return document;
     }
+
+    /** Opens the file, types at its end and saves. Resolves once the save went through. */
+    async edited(name: string, typed: string): Promise<DocumentEditor> {
+        const document = await this.open(name);
+        await document.typeAtEnd(typed);
+        await document.waitForDirty(true);
+        await document.pressSave();
+        await document.waitForDirty(false);
+        return document;
+    }
+}
+
+class ConnectedToServer extends Connected<SshServer> {
+    protected override startServer(): Promise<SshServer> {
+        return this.startSshServer();
+    }
+
+    protected override sessionOf(home: Home): SessionConfiguration {
+        return sshSession(home, this.server);
+    }
+
+    protected override configure(home: Home): Promise<void> {
+        return trustHostKeys(home, this.server);
+    }
+
+    protected override connect(): Promise<Session> {
+        return this.application.connect();
+    }
+}
+
+/** Connected to an FTP server of the kind, which asks for the password. */
+function connectedToFtpServer(kind: FtpServerKind) {
+    return class extends Connected<FtpServer> {
+        protected override startServer(): Promise<FtpServer> {
+            return this.startFtpServer({kind});
+        }
+
+        protected override sessionOf(): SessionConfiguration {
+            return ftpSession(this.server);
+        }
+
+        protected override configure(): void {}
+
+        protected override async connect(): Promise<Session> {
+            const session = await this.application.sessions.beginConnect();
+            await answerPasswordPrompt(this.application, this.server.password);
+            await session.waitUntilOpen();
+            return session;
+        }
+    };
 }
 
 new Suite("Remote editor").define((suite) => {
@@ -169,5 +252,34 @@ new Suite("Remote editor").define((suite) => {
         await document.element.waitForCount(0);
         await fixture.fileTracking.documentRow("deploy.sh").waitForCount(0);
         assert.equal(await fixture.read("deploy.sh"), script);
+    });
+});
+
+new Suite("Remote editor over FTP").define((suite) => {
+    for (const kind of ["vsftpd", "proftpd"] as const) {
+        suite.test(connectedToFtpServer(kind), `a file on ${kind} opens in the editor, checked, and saves there`, async (fixture) => {
+            const document = await fixture.edited("deploy.sh", "# saved");
+            assert.deepEqual(await document.element.byTestId("document-origin").texts(), [fixture.server.host]);
+            assert.equal(await document.element.byTestId("document-unchecked").exists(), false);
+            assert.equal(await fixture.read("deploy.sh"), `${script}# saved`);
+        });
+    }
+
+    suite.test(connectedToFtpServer("pyftpdlib"), "a server without MLST and SIZE marks the document unchecked, a save replaces the server's file", async (fixture) => {
+        await fixture.dialog.waitUntilOpen();
+        assert.match(await fixture.dialog.text(), new RegExp(`${fixture.server.host}.*neither MLST nor SIZE`));
+        await fixture.dialog.press("ok");
+
+        const document = await fixture.open("deploy.sh");
+        const mark = document.element.byTestId("document-unchecked");
+        assert.match((await mark.attribute("title")) ?? "", /without checking for changes made elsewhere/);
+
+        await document.typeAtEnd("# saved");
+        await document.waitForDirty(true);
+        await fixture.server.writeFile(fixture.pathOf("deploy.sh"), "changed on the server\n");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(await document.hasSaveConflict(), false);
+        assert.equal(await fixture.read("deploy.sh"), `${script}# saved`);
     });
 });
