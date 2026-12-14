@@ -1553,7 +1553,7 @@ documentEditor:
   uncheckedTooltip: "This server cannot tell whether the file changed since it was opened. Saving replaces it without checking for changes made elsewhere."
   saveFailed: "Could not save: {}"
   saveNotConnected: "the session is not connected"
-  saveStopped: "the session ended before the save was through"
+  saveStopped: "the save was stopped before it was through"
   saveNotAFile: "the path on the server is no longer a file"
   saveCannotKeepPermissions: "the server cannot keep the file's mode or group"
   saveNameTooLong: "the file name is too long for the temporary file a save writes first"

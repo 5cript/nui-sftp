@@ -504,6 +504,9 @@ namespace Documents
             return onSaved(std::unexpected(SaveFailure{.message = "The document has no text to save"}));
         if (document->saveState.value() == SaveState::Reloading)
             return onSaved(std::unexpected(SaveFailure{.message = "The document is being reloaded"}));
+        // A second save would stop the first, whose banner would then tell a failure of a save still on its way.
+        if (document->saveState.value() == SaveState::Saving)
+            return onSaved(std::unexpected(SaveFailure{.message = "The document is being saved"}));
 
         // The version goes with the text: edits made while the save is under way stay unsaved.
         const auto byteOrderMark = document->byteOrderMark.value();
