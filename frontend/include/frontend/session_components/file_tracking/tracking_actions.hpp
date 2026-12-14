@@ -57,6 +57,10 @@ namespace FileTracking
         std::function<void(Paths::LocalPath const& path)> openLocally{};
         /** @brief Reveal on Server: shows @p path in the remote side of the file explorer. */
         std::function<void(Paths::RemotePath const& path)> revealOnServer{};
+        /** @brief Show in Editor on a document: brings its editor tab to the front. */
+        std::function<void(Ids::DocumentId const& documentId)> showDocument{};
+        /** @brief Close on a document: closes it and its editor tab, asking first when it has unsaved changes. */
+        std::function<void(Ids::DocumentId const& documentId)> closeDocument{};
         /** @brief A click or Enter on an outliner row. */
         std::function<void(Selection const& selection)> select{};
         /** @brief Up, Down, Home or End in the outliner. */

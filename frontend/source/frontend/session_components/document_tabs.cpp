@@ -200,6 +200,11 @@ void DocumentTabs::openRemote(Paths::RemotePath const& path, std::function<void(
     impl_->params.store->openRemote(std::move(origin), impl_->params.owner, std::move(onOpened));
 }
 
+void DocumentTabs::show(Ids::DocumentId const& id)
+{
+    contentPanelManager().call<bool>("activateDocumentTab", impl_->params.sessionLayoutId, id.value());
+}
+
 Nui::val DocumentTabs::makeView(std::string const& documentId)
 {
     const auto id = Ids::makeDocumentId(documentId);

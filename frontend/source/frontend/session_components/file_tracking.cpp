@@ -64,6 +64,8 @@ struct FileTrackingPanel::Implementation
     FileTracking::TrackerClient client;
     FileTracking::TrackingActions actions{};
     std::function<void(Paths::RemotePath const& path)> revealOnServer{};
+    std::function<void(Ids::DocumentId const& documentId)> showDocument{};
+    std::function<void(Ids::DocumentId const& documentId)> closeDocument{};
     Utility::LifetimeToken lifetime{};
 
     /**
@@ -302,6 +304,18 @@ struct FileTrackingPanel::Implementation
                 if (revealOnServer)
                     revealOnServer(path);
             },
+            .showDocument =
+                [this](Ids::DocumentId const& documentId)
+            {
+                if (showDocument)
+                    showDocument(documentId);
+            },
+            .closeDocument =
+                [this](Ids::DocumentId const& documentId)
+            {
+                if (closeDocument)
+                    closeDocument(documentId);
+            },
             .select =
                 [this](FileTracking::Selection const& selection)
             {
@@ -448,6 +462,15 @@ void FileTrackingPanel::discard(Ids::InstanceId const& instanceId, Paths::LocalP
 void FileTrackingPanel::setRevealOnServer(std::function<void(Paths::RemotePath const& path)> revealOnServer)
 {
     impl_->revealOnServer = std::move(revealOnServer);
+}
+
+void FileTrackingPanel::setDocumentActions(
+    std::function<void(Ids::DocumentId const& documentId)> showDocument,
+    std::function<void(Ids::DocumentId const& documentId)> closeDocument
+)
+{
+    impl_->showDocument = std::move(showDocument);
+    impl_->closeDocument = std::move(closeDocument);
 }
 
 void FileTrackingPanel::onTabActivated()

@@ -292,6 +292,16 @@ struct Session::Implementation
                 side->navigateAndSelect(parent->value(), name->value());
             }
         );
+        fileTrackingPanel.setDocumentActions(
+            [this](Ids::DocumentId const& documentId)
+            {
+                documentTabs.show(documentId);
+            },
+            [this](Ids::DocumentId const& documentId)
+            {
+                documentTabs.requestClose(documentId.value());
+            }
+        );
     }
 
     /**
