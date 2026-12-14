@@ -223,7 +223,8 @@ void Session::stop()
 
             // Before the queue goes, whose cancellations would otherwise reach the tracker. The copies of the session
             // count as orphaned from now on.
-            self->stopFileTracking();
+            if (self->tracker_)
+                self->tracker_->shutDown();
             self->tracker_.reset();
 
             // Backup any in-flight or queued bulk operations before
