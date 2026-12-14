@@ -6,6 +6,7 @@
 //       configuration.sessions["workstation"] = shellSession();
 //   });
 import fs from "node:fs";
+import type {FtpServer} from "./ftp_server.ts";
 import type {Configuration, Home} from "./home.ts";
 import type {SshServer} from "./ssh_server.ts";
 
@@ -100,6 +101,28 @@ export function sshSession(home: Home, server: SshServer, address: ServerAddress
                 usePasswordAuth: false,
                 usePublicKeyAutoAuth: false,
             },
+        },
+    };
+}
+
+/**
+ * A session on an FTP server of the test over plain FTP, logging in as its user. The application asks for the
+ * password at each connect, answerPasswordPrompt() gives it.
+ */
+export function ftpSession(server: FtpServer): SessionConfiguration {
+    return {
+        ...commonSessionOptions(),
+        type: "ftp",
+        engine: {
+            host: server.host,
+            port: server.port,
+            users: [{name: server.user}],
+            tlsMode: "Plain",
+            remoteFavorites: [],
+            maxReconnectAttempts: 0,
+            maxReconnectBackoffMs: 16000,
+            ftpOptions: {...defaultOptionsReference},
+            sftpOptions: {},
         },
     };
 }
