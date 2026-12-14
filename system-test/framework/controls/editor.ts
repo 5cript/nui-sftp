@@ -30,12 +30,15 @@ const tabLabelSelector = ".lm-TabBar-tabLabel";
 export class DocumentEditor {
     readonly owner: PageOwner;
     readonly path: string;
+    /** What its tab's tooltip says: the path, or user@host:/path for a file on a server. */
+    readonly caption: string;
     /** The root element of the document's view. */
     readonly element: PageElement;
 
-    constructor(owner: PageOwner, path: string) {
+    constructor(owner: PageOwner, path: string, caption: string = path) {
         this.owner = owner;
         this.path = path;
+        this.caption = caption;
         this.element = owner.page.byTestId(documentEditorId, {[pathAttribute]: path});
     }
 
@@ -61,7 +64,7 @@ export class DocumentEditor {
 
     /** The tab of the document in the dock. */
     tab(): PageElement {
-        return this.owner.page.element(`${tabSelector}${byAttribute("title", this.path)}`);
+        return this.owner.page.element(`${tabSelector}${byAttribute("title", this.caption)}`);
     }
 
     /** Brings the document to the front with a click on its tab. */
@@ -82,7 +85,7 @@ export class DocumentEditor {
 
     /** The labels of the tabs in the tab area of the document's tab, in their order. */
     tabAreaLabels(): Promise<string[]> {
-        const tab = `${tabSelector}${byAttribute("title", this.path)}`;
+        const tab = `${tabSelector}${byAttribute("title", this.caption)}`;
         return this.owner.page.evaluate<string[]>(
             `[...document.querySelector(${JSON.stringify(tab)}).closest("${tabBarSelector}")
                 .querySelectorAll("${tabLabelSelector}")].map((label) => label.textContent)`,
@@ -979,7 +982,7 @@ export class DocumentEditor {
 
     /** Starts noting whether the document's tab ever shows that it saves, for tabWasSaving. */
     async recordTabSaving(): Promise<void> {
-        const tab = `${tabSelector}${byAttribute("title", this.path)}`;
+        const tab = `${tabSelector}${byAttribute("title", this.caption)}`;
         await this.owner.page.evaluate(`(() => {
             const tab = document.querySelector(${JSON.stringify(tab)});
             globalThis.__tabWasSaving = false;
@@ -1046,8 +1049,8 @@ export interface HexRow {
 }
 
 /** The document tab of a path, whether it is open or not. */
-export function documentEditor(owner: PageOwner, path: string): DocumentEditor {
-    return new DocumentEditor(owner, path);
+export function documentEditor(owner: PageOwner, path: string, caption: string = path): DocumentEditor {
+    return new DocumentEditor(owner, path, caption);
 }
 
 /** The views of all open documents. */

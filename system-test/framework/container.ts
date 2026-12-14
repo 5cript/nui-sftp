@@ -1,6 +1,6 @@
 // A docker container that runs for as long as one test needs it, with one of its ports published on the loopback
 // interface.
-import {execFile, spawnSync} from "node:child_process";
+import {execFile, spawn, spawnSync} from "node:child_process";
 import {randomUUID} from "node:crypto";
 import {promisify} from "node:util";
 import {atProcessExit} from "./process_exit.ts";
@@ -136,6 +136,34 @@ export class Container {
 
     get running(): boolean {
         return runningContainers.has(this.name);
+    }
+
+    /**
+     * Runs a command in the container and resolves the bytes it printed. Rejects when it fails, with what it wrote to
+     * stderr.
+     *
+     * @param user The user the command runs as, root without one.
+     * @param input What the command reads from stdin.
+     */
+    run(commandLine: string[], {user, input}: {user?: string; input?: string | Buffer} = {}): Promise<Buffer> {
+        const userOption = user === undefined ? [] : ["--user", user];
+        const child = spawn(dockerCommand, ["exec", "--interactive", ...userOption, this.name, ...commandLine], {
+            signal: processEnd.signal,
+        });
+        const stdout: Buffer[] = [];
+        const stderr: Buffer[] = [];
+        child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+        child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+        child.stdin.end(input ?? "");
+        return new Promise((resolve, reject) => {
+            child.once("error", reject);
+            child.once("close", (code) => {
+                if (code === 0)
+                    return resolve(Buffer.concat(stdout));
+                const reason = Buffer.concat(stderr).toString("utf8").trim() || `exit code ${code}`;
+                reject(new Error(`${commandLine.join(" ")} failed in the container: ${reason}`));
+            });
+        });
     }
 
     /** What the container wrote to stdout and stderr. */
