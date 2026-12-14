@@ -371,7 +371,23 @@ namespace FileTracking
             std::optional<Ids::WatchId> watchId{};
             /** @brief The name of its item, nothing for a watch that starts. */
             std::optional<std::string> watchName{};
+            /** @brief A document open in the editor saves there. */
+            bool document{false};
         };
+
+        /**
+         * @brief What refuses a watch or a document (@p forDocument) at a path that overlaps @p overlap.
+         */
+        static char const* overlapMessageKey(RemoteOverlap const& overlap, bool forDocument)
+        {
+            if (forDocument)
+            {
+                return overlap.document ? "backend.fileTracking.documentOverlapsDocument"
+                                        : "backend.fileTracking.documentOverlapsWatch";
+            }
+            return overlap.document ? "backend.fileTracking.remoteOverlapsDocument"
+                                    : "backend.fileTracking.remoteOverlaps";
+        }
 
         /**
          * @brief Whether @p option may be on for a downloaded copy: removing or renaming a temporary copy never touches
@@ -919,19 +935,21 @@ namespace FileTracking
         }
 
         /**
-         * @brief Refuses @p remotePath when it overlaps the remote path of a watch other than @p ignoredWatchId or of
-         *        a claim: it is the same, lies below it or holds it.
+         * @brief Refuses @p remotePath when it overlaps the remote path of a watch other than @p ignoredWatchId, of a
+         *        document or of a claim: it is the same, lies below it or holds it. @p forDocument words it for a
+         *        document that would save there.
          */
         std::expected<void, std::string> refuseRemoteOverlap(
             Paths::RemotePath const& remotePath,
-            std::optional<Ids::WatchId> const& ignoredWatchId = std::nullopt
+            std::optional<Ids::WatchId> const& ignoredWatchId = std::nullopt,
+            bool forDocument = false
         ) const
         {
             const auto overlap = remoteOverlapOf(remotePath, ignoredWatchId);
             if (!overlap)
                 return {};
             return std::unexpected{Utility::localizedMessage(
-                "backend.fileTracking.remoteOverlaps", remotePath.value(), overlap->remotePath.value()
+                overlapMessageKey(*overlap, forDocument), remotePath.value(), overlap->remotePath.value()
             )};
         }
 
@@ -960,6 +978,7 @@ namespace FileTracking
                         .remotePath = document.remotePath,
                         .watchId = document.watchId,
                         .watchName = shownNameOf(document.remotePath),
+                        .document = true,
                     };
             for (auto const& claimed : std::views::values(claims))
                 if (overlaps(claimed))
@@ -1207,7 +1226,7 @@ namespace FileTracking
                 return std::unexpected{
                     Utility::localizedMessage("backend.fileTracking.stillSaving", remotePath.value())
                 };
-            return refuseRemoteOverlap(remotePath)
+            return refuseRemoteOverlap(remotePath, std::nullopt, /*forDocument=*/true)
                 .transform(
                     [&, this]()
                     {
