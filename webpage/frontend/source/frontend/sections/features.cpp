@@ -64,8 +64,17 @@ namespace NuiSftpPage::Sections
                         "Edit remote files with local apps",
                         "Open a remote file in its default application or pick another one. NuiSftp watches "
                         "the local copy and uploads it again every time you save.",
-                        {"Open and watch", "Upload on save"},
+                        {"Open externally and watch", "Upload on save"},
                         screenshotUrl("live_edit.png"),
+                    },
+                    {
+                        "editor",
+                        "Built-in editor",
+                        "Open a local or remote file in a tab of its session. Text shows it with one line ending, "
+                        "Raw text keeps every byte you do not edit, Hex shows the bytes. A remote file saves "
+                        "straight back to the server. Where the server can tell, a change made there in the "
+                        "meantime is shown before anything is replaced.",
+                        {"Text, Raw text, Hex", "Saves to the server", "Change check"},
                     },
                     {
                         "ssh_shells",

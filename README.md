@@ -93,6 +93,9 @@ Compare a local and a remote folder and review the differences before anything i
 Open a remote file in its default application or in one you pick. nui-sftp watches the local copy and uploads it again every time you save. A local file or folder can be uploaded and watched the same way. The File Tracking panel lists every watch with its state, its failed uploads and the conflicts with changes made on the server. For a conflict you choose to replace the server's version or to keep it.
 ![FileTracking](https://s3.g.s4.mega.io/jgemkib4a5fte35rktt5wxrwkw4ejk4ybemkf/nui-sftp-releases/images/Screenshots/live_edit.png)
 
+## Editor
+Open a local or remote file of up to 10 MiB in a tab of its session. Text shows it with one line ending for the whole file, Raw text keeps every byte you do not edit, mixed line endings and bytes that are not UTF-8 included, and Hex shows the bytes. A remote file saves straight back to the server. When the file changed there since you opened it, you choose to replace the server's version or to keep it, on every server that tells when a file changed.
+
 ## FTP Servers
 Connect to FTP servers, unencrypted or over explicit or implicit TLS. Transfers, synchronization, File Tracking and archives work in an FTP session as they do over SFTP, in the same file view. Certificates are checked against the certificate authorities trusted by your system. A certificate they do not vouch for, a self-signed one for example, can be reviewed and trusted manually. An FTP session has no terminals, as the FTP protocol has no shell.
 
@@ -138,6 +141,7 @@ You can download and upload files and folders directly as tar archives, no manua
 - Download & Upload to tar archives streamingly, no manual packing required.
 - Folder Synchronization.
 - File Tracking: Open a remote file or upload a local one, and every change you save is uploaded again.
+- Edit remote files in the app's editor, saved straight to the server.
 - Continue interrupted downloads and uploads.
 - Delete file.
 - Rename file.
