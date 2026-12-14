@@ -10,6 +10,7 @@ import {defaultApplicationName} from "./application_options.ts";
 import type {ApplicationOptions} from "./application_options.ts";
 import {Home} from "./home.ts";
 import type {Configuration} from "./home.ts";
+import type {ContainerServer} from "./container_server.ts";
 import {defaultFtpServerName, FtpServer} from "./ftp_server.ts";
 import type {FtpServerOptions} from "./ftp_server.ts";
 import {fileNameOf} from "./paths.ts";
@@ -123,27 +124,21 @@ export class Fixture<SuiteType extends Suite = Suite> {
      * Starts an OpenSSH server in a docker container of its own and resolves once it greets. What still runs after
      * the teardown is stopped then.
      */
-    async startSshServer(options: Partial<SshServerOptions> = {}): Promise<SshServer> {
-        this.refuseWhenFinished();
-        const name = this.unusedName(options.name ?? `${defaultSshServerName}-${this.startedSshServers.length + 1}`);
-        const directory = options.directory ?? path.join(this.directory, "ssh-servers", fileNameOf(name));
-        const server = new SshServer({...options, name, directory});
-        this.startedSshServers.push(server);
-        await server.start();
-        return server;
+    startSshServer(options: Partial<SshServerOptions> = {}): Promise<SshServer> {
+        const name = options.name ?? `${defaultSshServerName}-${this.startedSshServers.length + 1}`;
+        return this.startContainerServer(this.startedSshServers, name, (name) => {
+            const directory = options.directory ?? path.join(this.directory, "ssh-servers", fileNameOf(name));
+            return new SshServer({...options, name, directory});
+        });
     }
 
     /**
      * Starts an FTP server of the kind in a docker container of its own and resolves once it greets. What still runs
      * after the teardown is stopped then.
      */
-    async startFtpServer(options: FtpServerOptions): Promise<FtpServer> {
-        this.refuseWhenFinished();
-        const name = this.unusedName(options.name ?? `${defaultFtpServerName}-${this.startedFtpServers.length + 1}`);
-        const server = new FtpServer({...options, name});
-        this.startedFtpServers.push(server);
-        await server.start();
-        return server;
+    startFtpServer(options: FtpServerOptions): Promise<FtpServer> {
+        const name = options.name ?? `${defaultFtpServerName}-${this.startedFtpServers.length + 1}`;
+        return this.startContainerServer(this.startedFtpServers, name, (name) => new FtpServer({...options, name}));
     }
 
     /**
@@ -216,6 +211,19 @@ export class Fixture<SuiteType extends Suite = Suite> {
             () => runEveryStepAtOnce(this.startedRelays.map((relay) => () => stop(relay))),
             () => runEveryStepAtOnce([...this.startedSshServers, ...this.startedFtpServers].map((server) => () => stop(server))),
         ]);
+    }
+
+    /** Creates the server under a name no other started thing has, keeps it in the list and starts it. */
+    private async startContainerServer<Server extends ContainerServer>(
+        started: Server[],
+        name: string,
+        create: (name: string) => Server,
+    ): Promise<Server> {
+        this.refuseWhenFinished();
+        const server = create(this.unusedName(name));
+        started.push(server);
+        await server.start();
+        return server;
     }
 
     private refuseWhenFinished(): void {

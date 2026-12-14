@@ -34,6 +34,18 @@ export interface ShellSessionOptions {
     arguments?: string[];
 }
 
+/** The engine options that sessions on a server share, connecting to the address without reconnects. */
+function commonServerEngineOptions(address: ServerAddress): Record<string, any> {
+    return {
+        host: address.host,
+        port: address.port,
+        remoteFavorites: [],
+        maxReconnectAttempts: 0,
+        maxReconnectBackoffMs: 16000,
+        sftpOptions: {},
+    };
+}
+
 function commonSessionOptions(): SessionConfiguration {
     return {
         historyOptions: {...defaultOptionsReference},
@@ -82,17 +94,12 @@ export function sshSession(home: Home, server: SshServer, address: ServerAddress
         ...commonSessionOptions(),
         type: "ssh",
         engine: {
-            host: address.host,
-            port: address.port,
+            ...commonServerEngineOptions(address),
             user: server.user,
             users: [{name: server.user, sshKeyPrivate: server.privateKeyFile, sshKeyPublic: server.publicKeyFile}],
             sshKeyPrivate: server.privateKeyFile,
             sshKeyPublic: server.publicKeyFile,
-            maxReconnectAttempts: 0,
-            maxReconnectBackoffMs: 16000,
             openSftpByDefault: true,
-            remoteFavorites: [],
-            sftpOptions: {},
             sshOptions: {
                 ...defaultOptionsReference,
                 bypassConfig: true,
@@ -114,15 +121,10 @@ export function ftpSession(server: FtpServer): SessionConfiguration {
         ...commonSessionOptions(),
         type: "ftp",
         engine: {
-            host: server.host,
-            port: server.port,
+            ...commonServerEngineOptions(server),
             users: [{name: server.user}],
             tlsMode: "Plain",
-            remoteFavorites: [],
-            maxReconnectAttempts: 0,
-            maxReconnectBackoffMs: 16000,
             ftpOptions: {...defaultOptionsReference},
-            sftpOptions: {},
         },
     };
 }

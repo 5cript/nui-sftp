@@ -44,13 +44,6 @@ export class SshServer extends ContainerServer {
     readonly privateKeyFile: string;
     private readonly loginScript: string | undefined;
 
-    /** Creates a server and starts it. */
-    static async start(options: SshServerOptions): Promise<SshServer> {
-        const server = new SshServer(options);
-        await server.start();
-        return server;
-    }
-
     constructor(options: SshServerOptions) {
         super({
             name: options.name ?? defaultSshServerName,
