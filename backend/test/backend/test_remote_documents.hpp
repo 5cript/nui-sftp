@@ -657,20 +657,47 @@ namespace Test
         EXPECT_EQ(saved_->error().failure, SaveFailure::NotConnected);
     }
 
-    TEST_F(RemoteDocumentsTest, ARebindAwayFromALiveSessionStopsItsSaveAndLeavesIt)
+    TEST_F(RemoteDocumentsTest, ARebindAwayFromALiveSessionWaitsForItsSaveAndThenExpectsWhatTheSaveLeft)
     {
         const auto id = openedId();
         startSave(id, "echo saving\n");
+        auto* const previousRemote = remote_;
         startNextSession();
 
-        ASSERT_TRUE(rebind(id).has_value());
+        const auto whileSaving = rebind(id);
 
+        ASSERT_FALSE(whileSaving.has_value());
+        EXPECT_EQ(whileSaving.error().failure, OpenFailure::StillSaving);
+        EXPECT_FALSE(saved_.has_value());
+        const FileTracking::ServerState saved{.mtime = 200u, .size = 12u};
+        auto* const previousUpload = previousRemote->of("upload").front();
+        endUpload(
+            *previousUpload, {.reason = SharedData::OperationCompletionReason::Completed, .destinationState = saved}
+        );
         ASSERT_TRUE(saved_.has_value());
-        EXPECT_EQ(saved_->error().failure, SaveFailure::Stopped);
+        EXPECT_TRUE(saved_->has_value());
+        ASSERT_TRUE(rebind(id).has_value());
         EXPECT_FALSE(previousTracker_->saveDocument(id, std::make_shared<std::string const>("x")).has_value());
         startSave(id, "echo next\n");
-        EXPECT_EQ(sending().size(), 1u);
-        EXPECT_FALSE(saved_.has_value());
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, saved);
+    }
+
+    TEST_F(RemoteDocumentsTest, ARebindWaitsWhileTheLastSaveOfAClosedDocumentGoesToItsFile)
+    {
+        const auto id = openedId();
+        endSession();
+        startNextSession();
+        const auto other = openedId();
+        startSave(other, "echo other\n");
+        ASSERT_TRUE(documents_->close(other));
+
+        const auto whileSaving = rebind(id);
+
+        ASSERT_FALSE(whileSaving.has_value());
+        EXPECT_EQ(whileSaving.error().failure, OpenFailure::StillSaving);
+        endUpload(*sending().front(), {.reason = SharedData::OperationCompletionReason::Completed});
+        EXPECT_TRUE(rebind(id).has_value());
     }
 
     TEST_F(RemoteDocumentsTest, AnOpenWithoutItsSessionIsNotConnected)
@@ -739,14 +766,15 @@ namespace Test
         EXPECT_TRUE(answered().at("success").get<bool>());
         std::ifstream stream{localFile, std::ios::binary};
         EXPECT_EQ(std::string(std::istreambuf_iterator<char>{stream}, {}), "saved");
+        const auto notRebound = Documents::answerRebind(*documents_, {{"documentId", id}, {"sessionId", "gone"}});
+        EXPECT_FALSE(notRebound.at("success").get<bool>());
+        EXPECT_EQ(notRebound.at("failure"), "NotConnected");
+        // Unbound by the refusal, so this registers it anew.
         EXPECT_TRUE(
             Documents::answerRebind(*documents_, {{"documentId", id}, {"sessionId", sessionId_.value()}})
                 .at("success")
                 .get<bool>()
         );
-        const auto notRebound = Documents::answerRebind(*documents_, {{"documentId", id}, {"sessionId", "gone"}});
-        EXPECT_FALSE(notRebound.at("success").get<bool>());
-        EXPECT_EQ(notRebound.at("failure"), "NotConnected");
         EXPECT_FALSE(Documents::answerClose(local, *documents_, {{"documentId", "unknown"}}).at("success").get<bool>());
         EXPECT_TRUE(Documents::answerClose(local, *documents_, {{"documentId", id}}).at("success").get<bool>());
         EXPECT_FALSE(documents_->contains(Ids::makeDocumentId(id)));

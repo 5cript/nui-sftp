@@ -128,10 +128,11 @@ namespace Documents
         /**
          * @brief Binds the document to the session @p sessionId, a reconnect's: registers it with that session's
          *        tracker with the state it last knew, without reading the file, so a change made on the server
-         *        meanwhile shows as a conflict at the next save. A save on its way through the session it was bound to
-         *        before is told Stopped. Refused for an unknown document (UnknownDocument), without the session
-         *        (NotConnected) and for a file a watch or another document claims there (Overlaps); a refused
-         *        document stays unbound.
+         *        meanwhile shows as a conflict at the next save. Refused for an unknown document (UnknownDocument);
+         *        while a save of it through a live session, or the last save of a closed document to its file there,
+         *        is on its way (StillSaving); without the session (NotConnected); and for a file a watch or another
+         *        document claims there (Overlaps). A document refused while its own save goes stays bound, any other
+         *        refused one is unbound.
          */
         std::expected<void, OpenError> rebind(Ids::DocumentId const& id, Ids::SessionId const& sessionId);
 
