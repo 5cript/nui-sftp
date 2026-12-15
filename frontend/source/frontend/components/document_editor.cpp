@@ -190,7 +190,7 @@ namespace Components
         std::string originLabel(Documents::Origin const& origin)
         {
             if (auto const* remote = std::get_if<Documents::RemoteOrigin>(&origin))
-                return remote->host;
+                return remote->server.host;
             return language->get("documentEditor", "local");
         }
 
@@ -674,8 +674,44 @@ namespace Components
         }
 
         /**
-         * @brief The banner under the header of a remote document whose server is not connected: saves are refused
-         *        until the session is back, with a spinner while it tries to get it back.
+         * @brief The text key and tooltip key of the banner for a document that does not save through its session:
+         *        the reason the backend refused to bind it, else that the server is not connected.
+         */
+        static std::pair<char const*, char const*> notConnectedKeys(Documents::Document const& document)
+        {
+            if (document.connection.value() == Documents::Connection::Reconnecting)
+                return {"reconnecting", "notConnectedTooltip"};
+            if (document.connection.value() != Documents::Connection::Refused)
+                return {"notConnected", "notConnectedTooltip"};
+            if (document.refusal == SharedData::DocumentOpenFailure::Overlaps)
+                return {"heldOnServer", "refusedTooltip"};
+            if (document.refusal == SharedData::DocumentOpenFailure::StillSaving)
+                return {"stillSavingOnServer", "refusedTooltip"};
+            return {"notConnected", "refusedTooltip"};
+        }
+
+        /**
+         * @brief The test attribute of the banner of a document that does not save through its session.
+         */
+        static std::string connectionTestValue(Documents::Connection connection)
+        {
+            switch (connection)
+            {
+                case Documents::Connection::Reconnecting:
+                    return "reconnecting";
+                case Documents::Connection::Refused:
+                    return "refused";
+                case Documents::Connection::Connected:
+                case Documents::Connection::NotConnected:
+                    break;
+            }
+            return "not-connected";
+        }
+
+        /**
+         * @brief The banner under the header of a remote document that does not save through its session: its server
+         *        is not connected, with a spinner while the session tries to get it back, or the backend refused to
+         *        bind it to the session, with why.
          */
         static Nui::ElementRenderer notConnectedBanner(Documents::Document const& document)
         {
@@ -683,22 +719,21 @@ namespace Components
             using Nui::Attributes::title;
 
             auto const* const remote = std::get_if<Documents::RemoteOrigin>(&document.origin);
-            const auto host = remote == nullptr ? std::string{} : remote->host;
+            const auto host = remote == nullptr ? std::string{} : remote->server.host;
             const bool reconnecting = document.connection.value() == Documents::Connection::Reconnecting;
+            const auto [textKey, tooltipKey] = notConnectedKeys(document);
             // clang-format off
             return Snc::messageStrip({
-                .text = fmt::format(
-                    fmt::runtime(language->get("documentEditor", reconnecting ? "reconnecting" : "notConnected")), host
-                ),
+                .text = fmt::format(fmt::runtime(language->get("documentEditor", textKey)), host),
                 .styleVariant = Snc::StyleVariant::Primary,
                 .icon = reconnecting
                     ? Snc::spinner({.size = "12px", .thickness = "2px", .color = std::nullopt})
                     : Ui5Icons::disconnected(),
                 .attributes = {
                     TEST_ID("document-not-connected")
-                    TEST_ATTRIBUTE("connection", std::string{reconnecting ? "reconnecting" : "not-connected"})
+                    TEST_ATTRIBUTE("connection", connectionTestValue(document.connection.value()))
                     "data-class"_attr = "document-editor-banner",
-                    title = language->get("documentEditor", "notConnectedTooltip"),
+                    title = language->get("documentEditor", tooltipKey),
                 },
             });
             // clang-format on

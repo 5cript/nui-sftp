@@ -35,7 +35,8 @@ const tabLabelSelector = ".lm-TabBar-tabLabel";
  * What the banner of a remote document whose server is not connected tells: "reconnecting" while its session tries
  * to get the connection back, "not-connected" when it does not.
  */
-export type ConnectionBanner = "reconnecting" | "not-connected";
+/** Refused: the session is connected, but the backend does not save the document through it yet. */
+export type ConnectionBanner = "reconnecting" | "not-connected" | "refused";
 
 /** One open document, by the path it was opened from. */
 export class DocumentEditor {
@@ -878,6 +879,12 @@ export class DocumentEditor {
     /** Waits until a failed save's banner took the header's place. */
     waitForSaveFailure(options: WaitOptions = {}): Promise<void> {
         return this.element.byTestId(saveFailedId).waitForCount(1, options);
+    }
+
+    /** The text of a failed save's banner, which tells why. */
+    async saveFailureText(options: WaitOptions = {}): Promise<string> {
+        await this.waitForSaveFailure(options);
+        return (await this.element.byTestId(saveFailedId).texts())[0] ?? "";
     }
 
     /** Whether a failed save's banner is shown. */
