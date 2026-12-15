@@ -392,6 +392,7 @@ namespace Documents
         if (const auto side = sideOf(node.mapped()))
             side->tracker->unregisterDocument(id);
         stopSaves(node.mapped());
+        Log::info("DocumentStore: closed {}", id.value());
         return true;
     }
 

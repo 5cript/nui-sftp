@@ -285,6 +285,9 @@ namespace Documents
 
         TextDocument::OpenDocuments const& openDocuments() const;
 
+        /** @brief How many documents the store holds, for tests to see a document leave it. */
+        TEST_ONLY(Nui::Observed<std::size_t> const& documentCount() const;)
+
       private:
         Document* mutableDocument(Ids::DocumentId const& id);
 
@@ -356,6 +359,7 @@ namespace Documents
         /** @brief The session slot of each open request without a reply yet, by request number. */
         std::unordered_map<std::uint64_t, int> pendingOpens_{};
         std::uint64_t nextOpen_{0u};
+        TEST_ONLY(Nui::Observed<std::size_t> documentCount_{0u};)
         Utility::LifetimeToken lifetime_{};
     };
 }

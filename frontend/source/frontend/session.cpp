@@ -123,6 +123,7 @@ struct Session::Implementation
     std::shared_ptr<Nui::Observed<std::string>> tabTitle;
     std::string sessionLayoutId;
     std::function<void(Session const*)> closeSelf;
+    std::function<void(Session const*)> requestClose;
     Nui::Observed<bool> isVisible;
     // "opening" until the engine opened and the layout is there, then "open". A session that fails to open is removed.
     TEST_ONLY(Nui::Observed<std::string> openState{"opening"};)
@@ -199,6 +200,7 @@ struct Session::Implementation
         , tabTitle{std::make_shared<Nui::Observed<std::string>>(this->initialName)}
         , sessionLayoutId{Nui::val::global("generateId")().as<std::string>()}
         , closeSelf{std::move(params.closeSelf)}
+        , requestClose{std::move(params.requestClose)}
         , isVisible{params.visible}
         , tabId{params.tabId}
         , uiOptions{params.uiOptions}
@@ -410,6 +412,18 @@ int Session::tabId() const
     return impl_->tabId;
 }
 
+void Session::showDocument(Ids::DocumentId const& id)
+{
+    impl_->documentTabs.show(id);
+}
+
+void Session::requestClose()
+{
+    if (!impl_->requestClose)
+        return closeSelf();
+    impl_->requestClose(this);
+}
+
 std::string Session::layoutId() const
 {
     return impl_->sessionLayoutId;
@@ -519,10 +533,24 @@ Session::Session(Params params)
         .frontendSessionManager = &impl_->frontendSessionManager,
         .engineOptions = &impl_->engineOptions,
         .sessionLayoutId = impl_->sessionLayoutId,
-        .isInLostConnectionState = [this]() { return impl_->isInLostConnectionState.value(); },
-        .onReconnectRequested = [this]() { reconnect(); },
-        .onCloseSelfRequested = [this]() { closeSelf(); },
-        .onChannelOpened = [this](std::optional<Ids::ChannelId> channelId, std::string const& info) {
+        .isInLostConnectionState =
+            [this]()
+        {
+            return impl_->isInLostConnectionState.value();
+        },
+        .onReconnectRequested =
+            [this]()
+        {
+            reconnect();
+        },
+        .onCloseSelfRequested =
+            [this]()
+        {
+            requestClose();
+        },
+        .onChannelOpened =
+            [this](std::optional<Ids::ChannelId> channelId, std::string const& info)
+        {
             onOpenChannel(channelId, info);
         },
     });
@@ -619,10 +647,24 @@ Session::Session(Params params, std::unique_ptr<ProtoSession> proto)
         .frontendSessionManager = &impl_->frontendSessionManager,
         .engineOptions = &impl_->engineOptions,
         .sessionLayoutId = impl_->sessionLayoutId,
-        .isInLostConnectionState = [this]() { return impl_->isInLostConnectionState.value(); },
-        .onReconnectRequested = [this]() { reconnect(); },
-        .onCloseSelfRequested = [this]() { closeSelf(); },
-        .onChannelOpened = [this](std::optional<Ids::ChannelId> channelId, std::string const& info) {
+        .isInLostConnectionState =
+            [this]()
+        {
+            return impl_->isInLostConnectionState.value();
+        },
+        .onReconnectRequested =
+            [this]()
+        {
+            reconnect();
+        },
+        .onCloseSelfRequested =
+            [this]()
+        {
+            requestClose();
+        },
+        .onChannelOpened =
+            [this](std::optional<Ids::ChannelId> channelId, std::string const& info)
+        {
             onOpenChannel(channelId, info);
         },
     });

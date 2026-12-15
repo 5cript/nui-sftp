@@ -26,13 +26,20 @@ import type {
 
 const sessionName = "test server";
 const script = "#!/bin/sh\necho hello\n";
-/** The close confirm's Discard is the dialog's No. */
+/** The close confirm's Save and Discard are the dialog's Yes and No. */
+const saveAnswer = "yes";
 const discardAnswer = "no";
+
+/** What the confirm asks about a document with unsaved changes. */
+function unsavedQuestion(name: string): string {
+    return `Save Changes to '${name}'?`;
+}
 
 /** An application connected to a server of the test, its remote side listing the home with the test files. */
 abstract class Connected<Server extends ContainerServer> extends Fixture {
     server!: Server;
     application!: Application;
+    session!: Session;
     fileGrid!: FileGrid;
     fileTracking!: FileTracking;
 
@@ -50,6 +57,7 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
     override async setup(): Promise<void> {
         this.server = await this.startServer();
         await this.server.writeFile(this.pathOf("deploy.sh"), script);
+        await this.server.writeFile(this.pathOf("notes.txt"), script);
         await this.server.writeFile(this.pathOf("locked.txt"), script);
         await this.server.changeMode(this.pathOf("locked.txt"), "444");
         const home = await this.createConfiguredHome((configuration, home) => {
@@ -58,9 +66,9 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
         });
         await this.configure(home);
         this.application = await this.startApplication({home});
-        const session = await this.connect();
-        const fileGrid = await session.fileGrid();
-        const fileTracking = await session.fileTracking();
+        this.session = await this.connect();
+        const fileGrid = await this.session.fileGrid();
+        const fileTracking = await this.session.fileTracking();
         assert.ok(fileGrid !== null && fileTracking !== null);
         this.fileGrid = fileGrid;
         this.fileTracking = fileTracking;
@@ -90,11 +98,17 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
         return confirmDialog(this.application);
     }
 
-    /** Opens a file, types into it and changes the file on the server, so the next save meets a conflict. */
-    async conflicting(name: string, typed: string, onServer: string): Promise<DocumentEditor> {
+    /** Opens the file and types at its end, the document is unsaved then. */
+    async typedInto(name: string, typed: string): Promise<DocumentEditor> {
         const document = await this.open(name);
         await document.typeAtEnd(typed);
         await document.waitForDirty(true);
+        return document;
+    }
+
+    /** Opens a file, types into it and changes the file on the server, so the next save meets a conflict. */
+    async conflicting(name: string, typed: string, onServer: string): Promise<DocumentEditor> {
+        const document = await this.typedInto(name, typed);
         await this.server.writeFile(this.pathOf(name), onServer);
         await document.pressSave();
         await document.waitForSaveConflict();
@@ -103,9 +117,7 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
 
     /** Opens the file, types at its end and saves. Resolves once the save went through. */
     async edited(name: string, typed: string): Promise<DocumentEditor> {
-        const document = await this.open(name);
-        await document.typeAtEnd(typed);
-        await document.waitForDirty(true);
+        const document = await this.typedInto(name, typed);
         await document.pressSave();
         await document.waitForDirty(false);
         return document;
@@ -269,5 +281,68 @@ new Suite("Remote editor over FTP").define((suite) => {
         const mark = document.element.byTestId("document-unchecked");
         assert.match((await mark.attribute("title")) ?? "", /without checking for changes made elsewhere/);
         assert.equal(await fixture.read("deploy.sh"), `${script}# saved`);
+    });
+});
+
+new Suite("Documents of a session").define((suite) => {
+    suite.test(ConnectedToSshServer, "closing a session asks about each unsaved document in turn, Save then Discard closes it with the first saved", async (fixture) => {
+        const deploy = await fixture.typedInto("deploy.sh", "# saved on close");
+        const notes = await fixture.typedInto("notes.txt", "# discarded");
+        const ids = [await deploy.documentId(), await notes.documentId()];
+
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        assert.match((await deploy.tab().attribute("class")) ?? "", /lm-mod-current/);
+        await fixture.dialog.press(saveAnswer);
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("notes.txt")));
+        assert.match((await notes.tab().attribute("class")) ?? "", /lm-mod-current/);
+        await fixture.dialog.press(discardAnswer);
+
+        await fixture.session.waitUntilGone();
+        assert.equal(await fixture.read("deploy.sh"), `${script}# saved on close`);
+        assert.equal(await fixture.read("notes.txt"), script);
+        await fixture.application.sessions.waitForDocumentCount(0);
+        for (const id of ids)
+            await fixture.application.waitForOutput(`DocumentStore: closed ${id}`);
+    });
+
+    suite.test(ConnectedToSshServer, "Cancel at the second document keeps the session and both documents, the next close asks again", async (fixture) => {
+        const deploy = await fixture.typedInto("deploy.sh", "# first");
+        const notes = await fixture.typedInto("notes.txt", "# second");
+
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press(discardAnswer);
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("notes.txt")));
+        await fixture.dialog.press("cancel");
+
+        assert.equal(await fixture.session.exists(), true);
+        assert.equal(await deploy.isDirty(), true);
+        assert.equal(await notes.isDirty(), true);
+        await fixture.application.sessions.waitForDocumentCount(2);
+        // The Discard of the stopped close is not kept.
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        await fixture.dialog.press("cancel");
+        assert.equal(await fixture.read("deploy.sh"), script);
+    });
+
+    suite.test(ConnectedToSshServer, "a save that fails stops the close and shows its banner", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# refused");
+        await fixture.server.changeMode(fixture.pathOf("deploy.sh"), "444");
+        await fixture.server.changeMode(fixture.server.homeDirectory, "555");
+
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press(saveAnswer);
+
+        await document.waitForSaveFailure();
+        assert.equal(await fixture.dialog.element.exists(), false);
+        assert.equal(await fixture.session.exists(), true);
+        assert.equal(await document.isDirty(), true);
     });
 });

@@ -74,6 +74,8 @@ class Session
         /* Callbacks into the owning SessionArea */
         /** @brief Called to remove this Session from its owner. */
         std::function<void(Session const*)> closeSelf{};
+        /** @brief The user wants the session closed: the owner asks about its unsaved documents, then removes it. */
+        std::function<void(Session const*)> requestClose{};
         /** @brief Resolves a desired tab title against sibling sessions' titles. */
         std::function<std::string(Session const* ptr, std::string const&)> disambiguateTitle{};
         /** @brief Locked-terminal R / overlay Reconnect: SessionArea builds a fresh Session from the snapshot. */
@@ -153,6 +155,11 @@ class Session
 
     /** @brief True while the remote connection is lost and no reconnect has succeeded yet. */
     bool isInLostConnectionState() const;
+
+    /**
+     * @brief Brings the tab of the document @p id to the front.
+     */
+    void showDocument(Ids::DocumentId const& id);
 
     /** @brief Captures a snapshot and hands off to SessionArea via requestReconnect. */
     void reconnect();
@@ -234,6 +241,10 @@ class Session
 
     void openLocalFilesystem();
     void closeSelf();
+    /**
+     * @brief The user wants the session closed, see Params::requestClose.
+     */
+    void requestClose();
 
     void setupFileGrid();
 
