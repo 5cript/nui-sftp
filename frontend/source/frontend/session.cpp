@@ -534,24 +534,10 @@ Session::Session(Params params)
         .frontendSessionManager = &impl_->frontendSessionManager,
         .engineOptions = &impl_->engineOptions,
         .sessionLayoutId = impl_->sessionLayoutId,
-        .isInLostConnectionState =
-            [this]()
-        {
-            return impl_->isInLostConnectionState.value();
-        },
-        .onReconnectRequested =
-            [this]()
-        {
-            reconnect();
-        },
-        .onCloseSelfRequested =
-            [this]()
-        {
-            requestClose();
-        },
-        .onChannelOpened =
-            [this](std::optional<Ids::ChannelId> channelId, std::string const& info)
-        {
+        .isInLostConnectionState = [this]() { return impl_->isInLostConnectionState.value(); },
+        .onReconnectRequested = [this]() { reconnect(); },
+        .onCloseSelfRequested = [this]() { requestClose(); },
+        .onChannelOpened = [this](std::optional<Ids::ChannelId> channelId, std::string const& info) {
             onOpenChannel(channelId, info);
         },
     });
@@ -648,24 +634,10 @@ Session::Session(Params params, std::unique_ptr<ProtoSession> proto)
         .frontendSessionManager = &impl_->frontendSessionManager,
         .engineOptions = &impl_->engineOptions,
         .sessionLayoutId = impl_->sessionLayoutId,
-        .isInLostConnectionState =
-            [this]()
-        {
-            return impl_->isInLostConnectionState.value();
-        },
-        .onReconnectRequested =
-            [this]()
-        {
-            reconnect();
-        },
-        .onCloseSelfRequested =
-            [this]()
-        {
-            requestClose();
-        },
-        .onChannelOpened =
-            [this](std::optional<Ids::ChannelId> channelId, std::string const& info)
-        {
+        .isInLostConnectionState = [this]() { return impl_->isInLostConnectionState.value(); },
+        .onReconnectRequested = [this]() { reconnect(); },
+        .onCloseSelfRequested = [this]() { requestClose(); },
+        .onChannelOpened = [this](std::optional<Ids::ChannelId> channelId, std::string const& info) {
             onOpenChannel(channelId, info);
         },
     });

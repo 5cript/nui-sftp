@@ -187,17 +187,6 @@ void DocumentTabs::showConnection(Documents::Connection connection)
     impl_->params.store->setConnection(impl_->params.owner, connection);
 }
 
-void DocumentTabs::openMissingTabs()
-{
-    for (auto const& id : impl_->params.store->openDocuments().documentsOf(impl_->params.owner))
-    {
-        if (impl_->views.contains(id.value()))
-            continue;
-        if (!contentPanelManager().call<bool>("addDocumentTab", impl_->params.sessionLayoutId, id.value()))
-            Log::error("The tab of document {} could not be added", id.value());
-    }
-}
-
 bool DocumentTabs::canOpenRemote() const
 {
     return impl_->remote.has_value();
