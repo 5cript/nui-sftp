@@ -15,6 +15,7 @@ add_library(
         dropped_entry.cpp
         opener_risk.cpp
         program_options.cpp
+        app_close.cpp
         ftp/certificate_trust.cpp
         ftp/certificate_trust_prompter.cpp
         ftp/certificate_trust_store.cpp
