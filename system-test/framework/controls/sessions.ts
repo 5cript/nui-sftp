@@ -196,7 +196,18 @@ export class Session {
     /** Clicks the button of the toolbar that ends the session, which asks first about unsaved documents. */
     async requestEnd(options: WaitOptions = {}): Promise<void> {
         await this.select(options);
-        await this.owner.page.byTestId(endSessionButtonId).click(options);
+        await this.endButton.click(options);
+    }
+
+    /** Closes the session with the × of its tab, which asks first about unsaved documents like requestEnd(). */
+    async requestCloseWithTab(options: WaitOptions = {}): Promise<void> {
+        await this.select(options);
+        await this.owner.page.byTestId(sessionTabsId).element(`${tabSelector}.${selectedTabClass} button`).click(options);
+    }
+
+    /** The button of the toolbar that ends the session shown, this one once select() brought it to the front. */
+    get endButton(): PageElement {
+        return this.owner.page.byTestId(endSessionButtonId);
     }
 
     /** Waits until the session is gone. */

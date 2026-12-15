@@ -61,7 +61,8 @@ class SessionArea
     void registerRpc();
     /**
      * @brief The user closes the session at @p tabId: asks about its unsaved documents one at a time, then removes
-     *        it with all its documents. Cancel and a failing save keep the session and every document.
+     *        it with all its documents. Cancel and a failing save keep the session and every document. Does nothing
+     *        while it asks already or the session shuts down.
      */
     void requestClose(int tabId);
     void removeSession(int tabId);

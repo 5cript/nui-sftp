@@ -245,7 +245,9 @@ void SessionArea::removeActiveSession()
 
 void SessionArea::requestClose(int tabId)
 {
-    if (impl_->asking.contains(tabId))
+    const auto index = findSessionIndexByTabId(tabId);
+    // Once the answers are in, the session shuts down with the documents as they were answered.
+    if (impl_->asking.contains(tabId) || (index && impl_->isLeaving(impl_->sessions.value()[*index].get())))
         return;
     auto unsaved = impl_->documentStore->openDocuments().unsavedDocuments(tabId);
     if (unsaved.empty())

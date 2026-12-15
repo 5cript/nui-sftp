@@ -52,6 +52,15 @@ export class ConfirmDialog {
             options,
         );
     }
+
+    /**
+     * Presses a button and clicks `next` in the same task of the page: nothing the answer starts, such as the
+     * shutdown of a session, gets on before the second click.
+     */
+    async pressTogetherWith(button: ConfirmButton, next: PageElement, options: WaitOptions = {}): Promise<void> {
+        await this.button(button).waitForCount(1, options);
+        await this.button(button).clickTogetherWith(next);
+    }
 }
 
 function buttonSelectorOf(button: ConfirmButton): string {
