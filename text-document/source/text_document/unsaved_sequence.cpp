@@ -18,6 +18,12 @@ namespace TextDocument
 
         void askNext(std::shared_ptr<Sequence> const& sequence);
 
+        void stop(Sequence const& sequence)
+        {
+            if (sequence.steps.onStopped)
+                sequence.steps.onStopped();
+        }
+
         void answer(std::shared_ptr<Sequence> const& sequence, UnsavedAnswer given)
         {
             auto const& id = sequence->documents[sequence->next];
@@ -34,11 +40,12 @@ namespace TextDocument
                         [sequence](bool saved)
                         {
                             if (saved)
-                                askNext(sequence);
+                                return askNext(sequence);
+                            stop(*sequence);
                         }
                     );
                 case UnsavedAnswer::Cancel:
-                    return;
+                    return stop(*sequence);
             }
         }
 
