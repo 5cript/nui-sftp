@@ -165,6 +165,10 @@ struct SessionArea::Implementation
      * @brief The session slots whose close asks about unsaved documents now, by tab id.
      */
     std::unordered_set<int> asking{};
+    /**
+     * @brief Whether the app's close asks about unsaved documents now.
+     */
+    bool askingForAppClose{false};
 
     /**
      * @brief Whether @p session shuts down and leaves sessions once that is over.
@@ -247,7 +251,8 @@ void SessionArea::requestClose(int tabId)
 {
     const auto index = findSessionIndexByTabId(tabId);
     // Once the answers are in, the session shuts down with the documents as they were answered.
-    if (impl_->asking.contains(tabId) || (index && impl_->isLeaving(impl_->sessions.value()[*index].get())))
+    if (impl_->askingForAppClose || impl_->asking.contains(tabId) ||
+        (index && impl_->isLeaving(impl_->sessions.value()[*index].get())))
         return;
     auto unsaved = impl_->documentStore->openDocuments().unsavedDocuments(tabId);
     if (unsaved.empty())
@@ -283,6 +288,72 @@ void SessionArea::requestClose(int tabId)
             }
         ),
     });
+}
+
+void SessionArea::requestAppClose(std::function<void()> onAnswered)
+{
+    if (impl_->askingForAppClose || !impl_->asking.empty())
+        return;
+    auto unsaved = unsavedDocumentsBySession();
+    if (unsaved.empty())
+        return onAnswered();
+    impl_->askingForAppClose = true;
+    Documents::askAboutUnsaved({
+        .store = impl_->documentStore,
+        .confirmDialog = impl_->confirmDialog,
+        .documents = std::move(unsaved),
+        .show = impl_->lifetime.guarded(
+            [this](Ids::DocumentId const& id)
+            {
+                showDocument(id);
+            }
+        ),
+        .onAnswered = impl_->lifetime.guarded(
+            [this, onAnswered = std::move(onAnswered)](std::vector<Ids::DocumentId> const&)
+            {
+                impl_->askingForAppClose = false;
+                onAnswered();
+            }
+        ),
+        .onStopped = impl_->lifetime.guarded(
+            [this]()
+            {
+                impl_->askingForAppClose = false;
+            }
+        ),
+    });
+}
+
+std::vector<Ids::DocumentId> SessionArea::unsavedDocumentsBySession() const
+{
+    auto const& openDocuments = impl_->documentStore->openDocuments();
+    std::vector<Ids::DocumentId> unsaved{};
+    for (auto const& session : impl_->sessions.value())
+    {
+        if (impl_->isLeaving(session.get()))
+            continue;
+        const auto ofSession = openDocuments.unsavedDocuments(session->tabId());
+        unsaved.insert(unsaved.end(), ofSession.begin(), ofSession.end());
+    }
+    for (auto const& id : openDocuments.unsavedDocuments())
+    {
+        const auto owner = openDocuments.ownerOf(id);
+        if (!owner || !findSessionIndexByTabId(*owner))
+            unsaved.push_back(id);
+    }
+    return unsaved;
+}
+
+void SessionArea::showDocument(Ids::DocumentId const& id)
+{
+    const auto owner = impl_->documentStore->openDocuments().ownerOf(id);
+    if (!owner)
+        return;
+    const auto index = findSessionIndexByTabId(*owner);
+    if (!index)
+        return;
+    setSelected(*owner);
+    impl_->sessions.value()[*index]->showDocument(id);
 }
 
 SessionArea::SessionArea(
