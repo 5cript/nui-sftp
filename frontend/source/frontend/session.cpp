@@ -20,6 +20,7 @@
 #include <frontend/session_components/session_layout_initializer.hpp>
 #include <frontend/session_components/session_snapshot_manager.hpp>
 #include <frontend/session_components/document_tabs.hpp>
+#include <frontend/documents/document_store.hpp>
 #include <frontend/file_explorer/remote_side_model.hpp>
 #include <frontend/notifications.hpp>
 #include <persistence/state/session_options.hpp>
@@ -943,14 +944,23 @@ void Session::openSftp(std::string const& username, bool forceOpen)
         impl_->checkUploadDestinations(*fileEngine, !isResumed);
     }
 
+    if (auto binding = remoteBindingOf(impl_->engineOptions, remoteSession->sessionId(), username))
+    {
+        // Documents read and save through the file system channel, the backend finds them none before it is open.
+        fileEngine->whenOpen(impl_->lifetime.guarded(
+            [this, binding = *std::move(binding)](bool opened)
+            {
+                if (opened)
+                    impl_->documentTabs.bindRemote(binding);
+            }
+        ));
+    }
     if (remoteSideModel())
         remoteSideModel()->engine(fileEngine);
     localSideModel().engine(std::move(fileEngine));
     if (remoteSideModel())
         impl_->operationQueue.activate(remoteSideModel()->engine(), remoteSession->sessionId());
     impl_->fileTrackingPanel.activate(remoteSession->sessionId());
-    if (auto binding = remoteBindingOf(impl_->engineOptions, remoteSession->sessionId(), username))
-        impl_->documentTabs.bindRemote(*std::move(binding));
     localSideModel().operationQueue(&impl_->operationQueue);
     localSideModel().setFileTracking(&impl_->fileTrackingPanel);
     if (remoteSideModel())
@@ -1141,6 +1151,7 @@ void Session::onConnectionLoss()
         return;
 
     impl_->isInLostConnectionState = true;
+    impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
     Nui::globalEventContext.executeActiveEventsImmediately();
 
     if (!impl_->frontendSessionManager.value())
@@ -1274,12 +1285,14 @@ void Session::startReconnectUi()
 {
     if (impl_->connectionLossOverlay)
         impl_->connectionLossOverlay->startReconnectUi();
+    impl_->documentTabs.showConnection(Documents::Connection::Reconnecting);
 }
 
 void Session::stopReconnectUi()
 {
     if (impl_->connectionLossOverlay)
         impl_->connectionLossOverlay->stopReconnectUi();
+    impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
 }
 
 void Session::setReconnectUiAttempt(int attempt)

@@ -177,6 +177,25 @@ void DocumentTabs::openLocal(Paths::LocalPath const& path, std::function<void()>
 void DocumentTabs::bindRemote(RemoteBinding binding)
 {
     impl_->remote = std::move(binding);
+    impl_->params.store->rebind(
+        impl_->params.owner, impl_->remote->sessionId, impl_->remote->host, impl_->remote->user
+    );
+}
+
+void DocumentTabs::showConnection(Documents::Connection connection)
+{
+    impl_->params.store->setConnection(impl_->params.owner, connection);
+}
+
+void DocumentTabs::openMissingTabs()
+{
+    for (auto const& id : impl_->params.store->openDocuments().documentsOf(impl_->params.owner))
+    {
+        if (impl_->views.contains(id.value()))
+            continue;
+        if (!contentPanelManager().call<bool>("addDocumentTab", impl_->params.sessionLayoutId, id.value()))
+            Log::error("The tab of document {} could not be added", id.value());
+    }
 }
 
 bool DocumentTabs::canOpenRemote() const

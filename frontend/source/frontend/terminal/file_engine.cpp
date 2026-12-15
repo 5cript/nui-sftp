@@ -127,6 +127,16 @@ void FileEngine::lazyOpen(
     ));
 }
 
+void FileEngine::whenOpen(std::function<void(bool opened)> onOpen)
+{
+    lazyOpen(
+        [onOpen = std::move(onOpen)](std::optional<Ids::ChannelId> const& channelId, std::string const&)
+        {
+            onOpen(channelId.has_value());
+        }
+    );
+}
+
 void FileEngine::capabilities(
     std::function<void(std::optional<Capabilities> const&, std::string const& info)> onComplete
 )

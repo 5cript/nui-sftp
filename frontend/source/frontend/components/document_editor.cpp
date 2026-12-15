@@ -17,6 +17,7 @@
 #include <ui5-sap-icons/icons/accept.hpp>
 #include <ui5-sap-icons/icons/alert.hpp>
 #include <ui5-sap-icons/icons/cloud.hpp>
+#include <ui5-sap-icons/icons/disconnected.hpp>
 #include <ui5-sap-icons/icons/locked.hpp>
 #include <ui5-sap-icons/icons/save.hpp>
 #include <ui5-sap-icons/icons/sys-monitor.hpp>
@@ -673,7 +674,39 @@ namespace Components
         }
 
         /**
-         * @brief The banners under the header, which stay while saving goes on: a lone CR before an empty line.
+         * @brief The banner under the header of a remote document whose server is not connected: saves are refused
+         *        until the session is back, with a spinner while it tries to get it back.
+         */
+        static Nui::ElementRenderer notConnectedBanner(Documents::Document const& document)
+        {
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+
+            auto const* const remote = std::get_if<Documents::RemoteOrigin>(&document.origin);
+            const auto host = remote == nullptr ? std::string{} : remote->host;
+            const bool reconnecting = document.connection.value() == Documents::Connection::Reconnecting;
+            // clang-format off
+            return Snc::messageStrip({
+                .text = fmt::format(
+                    fmt::runtime(language->get("documentEditor", reconnecting ? "reconnecting" : "notConnected")), host
+                ),
+                .styleVariant = Snc::StyleVariant::Primary,
+                .icon = reconnecting
+                    ? Snc::spinner({.size = "12px", .thickness = "2px", .color = std::nullopt})
+                    : Ui5Icons::disconnected(),
+                .attributes = {
+                    TEST_ID("document-not-connected")
+                    TEST_ATTRIBUTE("connection", std::string{reconnecting ? "reconnecting" : "not-connected"})
+                    "data-class"_attr = "document-editor-banner",
+                    title = language->get("documentEditor", "notConnectedTooltip"),
+                },
+            });
+            // clang-format on
+        }
+
+        /**
+         * @brief The banners under the header, which stay while saving goes on: a server that is not connected, a
+         *        lone CR before an empty line.
          */
         Nui::ElementRenderer notices(Documents::Document const& document)
         {
@@ -683,13 +716,23 @@ namespace Components
 
             // clang-format off
             return div{class_ = "document-editor-notices"}(
-                observe(document.rawTextFacts),
-                [this, &document]() -> Nui::ElementRenderer {
-                    auto const& ambiguous = document.rawTextFacts.value().ambiguousLines;
-                    if (ambiguous.empty())
-                        return Nui::nil();
-                    return loneCrBanner(document, ambiguous);
-                }
+                div{}(
+                    observe(document.connection),
+                    [&document]() -> Nui::ElementRenderer {
+                        if (document.connection.value() == Documents::Connection::Connected)
+                            return Nui::nil();
+                        return notConnectedBanner(document);
+                    }
+                ),
+                div{}(
+                    observe(document.rawTextFacts),
+                    [this, &document]() -> Nui::ElementRenderer {
+                        auto const& ambiguous = document.rawTextFacts.value().ambiguousLines;
+                        if (ambiguous.empty())
+                            return Nui::nil();
+                        return loneCrBanner(document, ambiguous);
+                    }
+                )
             );
             // clang-format on
         }

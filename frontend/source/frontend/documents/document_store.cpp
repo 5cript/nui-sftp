@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 namespace Documents
 {
@@ -779,6 +780,55 @@ namespace Documents
         );
         for (auto const& id : openDocuments_.documentsOf(owner))
             close(id);
+    }
+
+    void DocumentStore::setConnection(int owner, Connection connection)
+    {
+        for (auto const& id : openDocuments_.documentsOf(owner))
+        {
+            auto* const document = mutableDocument(id);
+            if (document != nullptr && isRemote(document->origin) && document->connection.value() != connection)
+                document->connection = connection;
+        }
+        Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
+    void
+    DocumentStore::rebind(int owner, Ids::SessionId const& sessionId, std::string const& host, std::string const& user)
+    {
+        for (auto const& id : openDocuments_.documentsOf(owner))
+        {
+            auto* const document = mutableDocument(id);
+            auto const* const remote = document == nullptr ? nullptr : std::get_if<RemoteOrigin>(&document->origin);
+            if (remote == nullptr || remote->sessionId == sessionId || remote->host != host || remote->user != user)
+                continue;
+            auto parameters = parametersOf(id);
+            parameters.set("sessionId", sessionId.value());
+            Nui::RpcClient::callWithBackChannel(
+                "DocumentStore::rebind",
+                lifetime_.guarded(
+                    [this, id, sessionId](Nui::val const& reply)
+                    {
+                        auto* const rebound = mutableDocument(id);
+                        auto* const origin = rebound == nullptr ? nullptr : std::get_if<RemoteOrigin>(&rebound->origin);
+                        if (origin == nullptr)
+                            return;
+                        if (succeeded(reply))
+                        {
+                            origin->sessionId = sessionId;
+                            rebound->connection = Connection::Connected;
+                        }
+                        else
+                        {
+                            Log::error("DocumentStore::rebind failed: {}", errorOf(reply));
+                            rebound->connection = Connection::NotConnected;
+                        }
+                        Nui::globalEventContext.executeActiveEventsImmediately();
+                    }
+                ),
+                parameters
+            );
+        }
     }
 
     Document const* DocumentStore::find(Ids::DocumentId const& id) const
