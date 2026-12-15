@@ -82,6 +82,8 @@ struct MainPage::Implementation
     LanguageChangeListener panelTitlesListener{};
     /** @brief Only registered with dev tools, see static/source/automation.js. */
     Nui::RpcClient::AutoUnregister automationConnectUnregister{};
+    /** @brief The backend asks before the window closes, see AppClose. */
+    Nui::RpcClient::AutoUnregister appCloseUnregister{};
 
     Implementation(Persistence::StateHolder* stateHolder, FrontendEvents* events, ThemeController& themeController)
         : stateHolder{stateHolder}
@@ -153,6 +155,27 @@ struct MainPage::Implementation
             }
         );
     }
+
+    /**
+     * @brief Answers the backend's close requests: asks about the unsaved documents, then lets the app end.
+     */
+    void registerAppClose()
+    {
+        appCloseUnregister = Nui::RpcClient::autoRegisterFunction(
+            "AppClose::closeRequested",
+            [this]()
+            {
+                Nui::RpcClient::call("AppClose::asking");
+                sessionArea.requestAppClose(
+                    []()
+                    {
+                        Nui::RpcClient::call("AppClose::close");
+                    }
+                );
+            }
+        );
+        Nui::RpcClient::call("AppClose::attach");
+    }
 };
 
 MainPage::MainPage(Persistence::StateHolder* stateHolder, FrontendEvents* events, ThemeController& themeController)
@@ -166,6 +189,7 @@ void MainPage::onSetupComplete()
     Log::info("Setup is complete.");
     // The watches and documents of a frontend that loaded before this one (a reload) are not shown anywhere any more.
     impl_->documentStore.reset();
+    impl_->registerAppClose();
     Nui::RpcClient::callWithBackChannel(
         "FileTracker::stopAll",
         [](Nui::val response)

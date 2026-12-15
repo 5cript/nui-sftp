@@ -10,6 +10,7 @@
 #include <frontend/dialog/snippet_import_dialog.hpp>
 #include <frontend/dialog/snippet_presets_dialog.hpp>
 #include <persistence/state_holder.hpp>
+#include <ids/ids.hpp>
 
 #include <nui/frontend/element_renderer.hpp>
 #include <roar/detail/pimpl_special_functions.hpp>
@@ -17,6 +18,7 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <vector>
 
 class SessionArea
 {
@@ -65,6 +67,12 @@ class SessionArea
      *        while it asks already or the session shuts down.
      */
     void requestClose(int tabId);
+    /**
+     * @brief The app is about to close: asks about the unsaved documents of every session one at a time, session by
+     *        session, like requestClose(). @p onAnswered runs once every one is answered, at once without any. Cancel
+     *        and a failing save keep the app open. Does nothing while a close asks already.
+     */
+    void requestAppClose(std::function<void()> onAnswered);
     void removeSession(int tabId);
     void setSelected(int tabId);
     /**
@@ -81,6 +89,15 @@ class SessionArea
 
   private:
     std::optional<std::size_t> findSessionIndexByTabId(int tabId) const;
+    /**
+     * @brief The unsaved documents session by session, those of sessions that shut down left out, then those whose
+     *        session is gone.
+     */
+    std::vector<Ids::DocumentId> unsavedDocumentsBySession() const;
+    /**
+     * @brief Brings the session tab of the document @p id and its document tab to the front.
+     */
+    void showDocument(Ids::DocumentId const& id);
     /**
      * @brief The tab to show once the session at @p index is gone: the first tab, else the nearest session after it,
      *        else the nearest before it. Sessions that are being removed themselves are passed over.
