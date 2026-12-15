@@ -68,12 +68,6 @@ class DocumentTabs
     void showConnection(Documents::Connection connection);
 
     /**
-     * @brief Opens a tab for every document of the slot that has none, where a new document's tab goes: those a
-     *        layout restored after a reconnect left out.
-     */
-    void openMissingTabs();
-
-    /**
      * @brief Whether remote files can be opened: the session's server is known.
      */
     bool canOpenRemote() const;

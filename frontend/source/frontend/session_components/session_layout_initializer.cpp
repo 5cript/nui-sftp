@@ -842,7 +842,6 @@ void SessionLayoutInitializer::initialize()
         return;
     }
     Log::info("Panel added to content panel manager successfully");
-    impl_->documentTabs->openMissingTabs();
     // addPanel made every panel of the layout before it returned, the tests rely on that for an open session.
     TEST_ONLY(if (impl_->onLayoutAdded) impl_->onLayoutAdded();)
     TEST_ONLY(Nui::globalEventContext.executeActiveEventsImmediately();)
