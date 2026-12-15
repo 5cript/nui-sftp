@@ -412,6 +412,20 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(await fixture.session.exists(), true);
     });
 
+    suite.test(ConnectedToSshServer, "the tab's × asks too, a close once the answers are in asks nothing more", async (fixture) => {
+        await fixture.typedInto("notes.txt", "# discarded");
+
+        await fixture.session.requestCloseWithTab();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("notes.txt")));
+        await fixture.dialog.pressTogetherWith(discardAnswer, fixture.session.endButton);
+
+        await fixture.session.waitUntilGone();
+        assert.equal(await fixture.dialog.element.exists(), false);
+        assert.equal(await fixture.read("notes.txt"), script);
+        await fixture.application.sessions.waitForDocumentCount(0);
+    });
+
     suite.test(ConnectedThroughRelay, "a document keeps its unsaved text and its place over a reconnect, saves fail without the server and go after", async (fixture) => {
         const document = await fixture.typedInto("deploy.sh", "# through the reconnect");
         const labels = await document.tabAreaLabels();

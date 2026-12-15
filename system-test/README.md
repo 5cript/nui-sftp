@@ -171,7 +171,7 @@ await opening.waitUntilOpen();
 | `application.layouts` | `list()`, `selected()`, `select(name)`: the saved layouts of the type of the selected session configuration, as the toolbar offers them. `defaultLayout` is the name of the one that is always there |
 | `application.connect()` | Connects to the selected session configuration with the toolbar, resolves the `Session` |
 | `application.sessions` | `list()`, `connect()`, `beginConnect()`: like `connect()`, but it resolves the session while it still opens. `waitForDocumentCount(count)`: how many documents the editor holds, in all sessions |
-| `Session` | `id`, `name`, `title()`, `waitForTitle(title)`, `state()`, `waitUntilOpen()`, `exists()`, `isSelected()`, `select()`, `end()`, `requestEnd()`: clicks the end button only, which asks first about unsaved documents, `waitUntilGone()` and the panels below |
+| `Session` | `id`, `name`, `title()`, `waitForTitle(title)`, `state()`, `waitUntilOpen()`, `exists()`, `isSelected()`, `select()`, `end()`, `requestEnd()`: clicks the end button only, which asks first about unsaved documents, `requestCloseWithTab()`: the same with the × of its tab, `endButton`: the toolbar's end button, `waitUntilGone()` and the panels below |
 | `Session`, connection lost | `isConnectionLost()`, `waitForConnectionLoss()`, `reconnect()`: starts the reconnect with the button of the dialog, `cancelReconnect()` |
 | `application.waitForOutput(text)` | Waits until the process wrote the text. Its output carries the log of the backend and the frontend, so this is a point in time that a test cannot see in the page. |
 | `application.breakages` | What broke in the application without anyone asking for it, see above. |

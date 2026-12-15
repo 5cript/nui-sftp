@@ -311,6 +311,20 @@ export class PageElement {
         await this.page.clickAt(point.x, point.y, button);
     }
 
+    /**
+     * Clicks this element and then `next` in one task of the page, with DOM clicks: nothing the first click starts can
+     * get on before the second, which the real mouse would allow. Both have to be in the page.
+     */
+    async clickTogetherWith(next: PageElement): Promise<void> {
+        await this.page.evaluate(`(() => {
+            const elements = [${this.specText()}, ${next.specText()}].map((spec) => __systemTest.resolveAll(spec)[0]);
+            if (elements.some((element) => element === undefined))
+                throw new Error("an element to click is not in the page");
+            for (const element of elements)
+                element.click();
+        })()`);
+    }
+
     /** Moves the real mouse onto the element's center once it is visible, not covered and no longer moving. */
     async hover(options: WaitOptions = {}): Promise<void> {
         const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
