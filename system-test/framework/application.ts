@@ -164,6 +164,29 @@ export class Application {
         await this.start();
     }
 
+    /**
+     * Closes the window through CDP Page.close, which asks about unsaved documents first. Unlike the close button, the
+     * page's beforeunload and pagehide already ran then. Resolves once the request was made; waitForExit() tells whether
+     * the application ended.
+     */
+    requestClose(): Promise<void> {
+        return this.page.requestClose();
+    }
+
+    /**
+     * Runs an action that ends the application and resolves how the process ended. The page can go away before it
+     * answered the action's last command, a closed connection is no failure of the action then.
+     */
+    async exitThrough(action: () => Promise<unknown>): Promise<ExitStatus> {
+        try {
+            await action();
+        } catch (error) {
+            if (!this.page.disconnected)
+                throw error;
+        }
+        return this.waitForExit();
+    }
+
     /** Kills the process group at once. */
     kill(): void {
         if (this.process?.pid === undefined)

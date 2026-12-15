@@ -111,6 +111,11 @@ export class DevToolsConnection {
         socket.onclose = () => this.fail(new Error("the DevTools connection closed, the application has probably exited"));
     }
 
+    /** Whether the connection closed, no command gets through any more. */
+    get closed(): boolean {
+        return this.closedBy !== null;
+    }
+
     /** Sends a command and resolves its result. A command the page refuses rejects with a ProtocolError. */
     send<Result = any>(method: string, parameters: object = {}): Promise<Result> {
         if (this.closedBy !== null)

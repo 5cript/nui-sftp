@@ -174,6 +174,8 @@ await opening.waitUntilOpen();
 | `Session` | `id`, `name`, `title()`, `waitForTitle(title)`, `state()`, `waitUntilOpen()`, `exists()`, `isSelected()`, `select()`, `end()`, `requestEnd()`: clicks the end button only, which asks first about unsaved documents, `requestCloseWithTab()`: the same with the × of its tab, `endButton`: the toolbar's end button, `waitUntilGone()` and the panels below |
 | `Session`, connection lost | `isConnectionLost()`, `waitForConnectionLoss()`, `reconnect()`: starts the reconnect with the button of the dialog, `cancelReconnect()` |
 | `application.waitForOutput(text)` | Waits until the process wrote the text. Its output carries the log of the backend and the frontend, so this is a point in time that a test cannot see in the page. |
+| `application.requestClose()` | Closes the window through CDP `Page.close`, which asks about unsaved documents first. Unlike the close button, the page's `beforeunload` and `pagehide` already ran then. `waitForExit()` resolves the exit code once the application ended. |
+| `application.exitThrough(action)` | Runs an action that ends the application, such as the last answer of the close confirm (`confirmDialog(application).pressWithoutWaiting(button)`), and resolves the exit code. The page may go away before it answered the action. |
 | `application.breakages` | What broke in the application without anyone asking for it, see above. |
 | `application.page` | The page itself, for what the parts do not cover yet: `evaluate()`, `waitFor()`, `byTestId()`, `element()` |
 

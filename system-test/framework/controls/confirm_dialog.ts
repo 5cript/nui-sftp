@@ -53,6 +53,12 @@ export class ConfirmDialog {
         );
     }
 
+    /** Presses a button once the dialog shows it, without waiting for the dialog: for an answer that ends the application. */
+    async pressWithoutWaiting(button: ConfirmButton, options: WaitOptions = {}): Promise<void> {
+        await this.button(button).waitForCount(1, options);
+        await this.button(button).click(options);
+    }
+
     /**
      * Presses a button and clicks `next` in the same task of the page: nothing the answer starts, such as the
      * shutdown of a session, gets on before the second click.
