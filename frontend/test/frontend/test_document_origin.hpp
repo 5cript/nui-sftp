@@ -14,8 +14,8 @@ namespace Documents::Test
         {
             return RemoteOrigin{
                 .sessionId = Ids::makeSessionId("session"),
-                .host = "demo.example.org",
-                .user = std::move(user),
+                .server =
+                    {.protocol = RemoteProtocol::Sftp, .host = "demo.example.org", .port = 22, .user = std::move(user)},
                 .path = Paths::RemotePath::make(path).value(),
             };
         }
@@ -53,20 +53,26 @@ namespace Documents::Test
         EXPECT_EQ(fileNameOf(origin), "/");
     }
 
-    TEST(DocumentOriginTests, TheSameFileIsTheSamePathOnTheSameSideForTheSameLogin)
+    TEST(DocumentOriginTests, TheSameFileIsTheSamePathOnTheSameServerForTheSameLogin)
     {
         using DocumentOriginTestDetail::remote;
         const Origin first = remote("/srv/deploy.sh");
         auto otherSession = remote("/srv/deploy.sh");
         otherSession.sessionId = Ids::makeSessionId("reconnected");
         auto otherHost = remote("/srv/deploy.sh");
-        otherHost.host = "other.example.org";
+        otherHost.server.host = "other.example.org";
+        auto otherPort = remote("/srv/deploy.sh");
+        otherPort.server.port = 2222;
+        auto otherProtocol = remote("/srv/deploy.sh");
+        otherProtocol.server.protocol = RemoteProtocol::Ftp;
         const Origin local = Paths::LocalPath::make("/srv/deploy.sh").value();
 
         EXPECT_TRUE(sameFile(first, otherSession));
         EXPECT_FALSE(sameFile(first, remote("/srv/other.sh")));
         EXPECT_FALSE(sameFile(first, remote("/srv/deploy.sh", "root")));
         EXPECT_FALSE(sameFile(first, otherHost));
+        EXPECT_FALSE(sameFile(first, otherPort));
+        EXPECT_FALSE(sameFile(first, otherProtocol));
         EXPECT_FALSE(sameFile(first, local));
         EXPECT_TRUE(sameFile(local, Origin{Paths::LocalPath::make("/srv/deploy.sh").value()}));
     }
