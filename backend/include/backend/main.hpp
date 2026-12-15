@@ -1,5 +1,6 @@
 #pragma once
 
+#include <backend/app_close.hpp>
 #include <backend/ftp/ftp_engine_context.hpp>
 #include <backend/process/process_store.hpp>
 #include <backend/session_manager.hpp>
@@ -55,6 +56,7 @@ class Main
     void registerInitialWarningGetter();
     void registerVersionGetter();
     void registerDevToolsGetter();
+    void registerAppClose();
     void registerCommandStore();
     void onRpcAlive();
 
@@ -74,6 +76,8 @@ class Main
      *        strands must not outlive these threads.
      */
     std::unique_ptr<FtpEngineContext> ftpEngine_;
+    /** @brief Answers the window's close requests. Outlives the window, which asks it. */
+    AppClose appClose_;
     Nui::Window window_;
     Nui::RpcHub hub_;
     std::unique_ptr<Opener> opener_;
