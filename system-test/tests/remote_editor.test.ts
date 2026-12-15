@@ -433,7 +433,7 @@ new Suite("Documents of a session").define((suite) => {
         await fixture.loseServer();
         await document.waitForConnectionBanner("not-connected");
         await document.saveButton().click();
-        await document.waitForSaveFailure();
+        assert.match(await document.saveFailureText(), /not connected/);
         await fixture.beginReconnect();
         await document.waitForConnectionBanner("reconnecting");
         await fixture.finishReconnect();

@@ -26,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Documents
 {
@@ -69,7 +70,9 @@ namespace Documents
         /** @brief Its session lost the connection and tries to get it back. */
         Reconnecting,
         /** @brief Its session lost the connection and does not try to get it back. */
-        NotConnected
+        NotConnected,
+        /** @brief Its session is connected, but the backend does not save it through it yet, see Document::refusal. */
+        Refused
     };
 
     /**
@@ -113,6 +116,8 @@ namespace Documents
         bool unchecked{false};
         /** @brief Whether its saves reach the server, always Connected for a local document. */
         Nui::Observed<Connection> connection{Connection::Connected};
+        /** @brief Why the backend did not bind it to its session's server, while Refused. */
+        std::optional<SharedData::DocumentOpenFailure> refusal{};
         Nui::Observed<bool> dirty{false};
         Nui::Observed<SaveState> saveState{SaveState::Idle};
         /**
@@ -299,11 +304,12 @@ namespace Documents
         void setConnection(int owner, Connection connection);
 
         /**
-         * @brief The session slot @p owner is connected through the backend session @p sessionId to @p host as
-         *        @p user: its remote documents of that server save through it from now on, expecting what they last
-         *        knew of their files. Documents of another server stay as they are.
+         * @brief The session slot @p owner is connected through the backend session @p sessionId to @p server: its
+         *        remote documents of that server save through it from now on, expecting what they last knew of their
+         *        files. One being saved follows once its save is answered, one the backend refuses tries again with
+         *        its next save. Documents of another server show NotConnected.
          */
-        void rebind(int owner, Ids::SessionId const& sessionId, std::string const& host, std::string const& user);
+        void rebind(int owner, Ids::SessionId const& sessionId, RemoteServer const& server);
 
         /**
          * @return Nothing for an unknown document.
@@ -316,7 +322,27 @@ namespace Documents
         TEST_ONLY(Nui::Observed<std::size_t> const& documentCount() const;)
 
       private:
+        /**
+         * @brief The backend session a session slot is connected through, and the server it reaches.
+         */
+        struct SlotBinding
+        {
+            Ids::SessionId sessionId;
+            RemoteServer server{};
+        };
+
         Document* mutableDocument(Ids::DocumentId const& id);
+
+        /**
+         * @brief Binds a remote document to the session its slot is connected through, unless it is bound to it or
+         *        is being saved or bound.
+         */
+        void rebindDocument(Document& document);
+        /**
+         * @brief Binds a document whose save held its rebind back, once the save is answered.
+         */
+        void rebindAfterSave(Document& document);
+        static void showConnection(Document& document, Connection connection);
 
         /**
          * @brief Follows the text and the byte order mark: dirty when either differs from what was last saved.
@@ -386,6 +412,10 @@ namespace Documents
         /** @brief The session slot of each open request without a reply yet, by request number. */
         std::unordered_map<std::uint64_t, int> pendingOpens_{};
         std::uint64_t nextOpen_{0u};
+        /** @brief The session each session slot is connected through, none while it is not, by slot. */
+        std::unordered_map<int, SlotBinding> bindings_{};
+        /** @brief The documents whose rebind has no reply yet. */
+        std::unordered_set<Ids::DocumentId, Ids::IdHash> rebinding_{};
         TEST_ONLY(Nui::Observed<std::size_t> documentCount_{0u};)
         Utility::LifetimeToken lifetime_{};
     };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/documents/document_origin.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
@@ -41,9 +42,7 @@ class DocumentTabs
     struct RemoteBinding
     {
         Ids::SessionId sessionId;
-        std::string host;
-        /** @brief The login, empty when the session names none. */
-        std::string user{};
+        Documents::RemoteServer server{};
     };
 
     explicit DocumentTabs(Params params);

@@ -177,9 +177,7 @@ void DocumentTabs::openLocal(Paths::LocalPath const& path, std::function<void()>
 void DocumentTabs::bindRemote(RemoteBinding binding)
 {
     impl_->remote = std::move(binding);
-    impl_->params.store->rebind(
-        impl_->params.owner, impl_->remote->sessionId, impl_->remote->host, impl_->remote->user
-    );
+    impl_->params.store->rebind(impl_->params.owner, impl_->remote->sessionId, impl_->remote->server);
 }
 
 void DocumentTabs::showConnection(Documents::Connection connection)
@@ -198,8 +196,7 @@ void DocumentTabs::openRemote(Paths::RemotePath const& path, std::function<void(
         return Log::error("A remote file was to open in the editor before the session's server was known");
     auto origin = Documents::RemoteOrigin{
         .sessionId = impl_->remote->sessionId,
-        .host = impl_->remote->host,
-        .user = impl_->remote->user,
+        .server = impl_->remote->server,
         .path = path,
     };
     if (impl_->activateShown(origin))

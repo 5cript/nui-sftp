@@ -80,9 +80,29 @@ namespace
     )
     {
         if (auto const* ssh = std::get_if<Persistence::SshSessionOptions>(&options.engine))
-            return DocumentTabs::RemoteBinding{.sessionId = sessionId, .host = ssh->host, .user = user};
+        {
+            return DocumentTabs::RemoteBinding{
+                .sessionId = sessionId,
+                .server = {
+                    .protocol = Documents::RemoteProtocol::Sftp,
+                    .host = ssh->host,
+                    .port = ssh->port.value_or(22),
+                    .user = user
+                },
+            };
+        }
         if (auto const* ftp = std::get_if<Persistence::FtpSessionOptions>(&options.engine))
-            return DocumentTabs::RemoteBinding{.sessionId = sessionId, .host = ftp->host, .user = user};
+        {
+            return DocumentTabs::RemoteBinding{
+                .sessionId = sessionId,
+                .server = {
+                    .protocol = Documents::RemoteProtocol::Ftp,
+                    .host = ftp->host,
+                    .port = ftp->effectivePort(),
+                    .user = user
+                },
+            };
+        }
         return std::nullopt;
     }
 

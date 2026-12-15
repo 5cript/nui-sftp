@@ -37,9 +37,10 @@ namespace Documents
         auto const* remote = std::get_if<RemoteOrigin>(&origin);
         if (remote == nullptr)
             return pathTextOf(origin);
-        if (remote->user.empty())
-            return fmt::format("{}:{}", remote->host, remote->path.value());
-        return fmt::format("{}@{}:{}", remote->user, remote->host, remote->path.value());
+        auto const& server = remote->server;
+        if (server.user.empty())
+            return fmt::format("{}:{}", server.host, remote->path.value());
+        return fmt::format("{}@{}:{}", server.user, server.host, remote->path.value());
     }
 
     bool sameFile(Origin const& first, Origin const& second)
@@ -50,7 +51,7 @@ namespace Documents
             return *local == std::get<Paths::LocalPath>(second);
         auto const& firstRemote = std::get<RemoteOrigin>(first);
         auto const& secondRemote = std::get<RemoteOrigin>(second);
-        if (firstRemote.host != secondRemote.host || firstRemote.user != secondRemote.user)
+        if (firstRemote.server != secondRemote.server)
             return false;
         return firstRemote.path == secondRemote.path || firstRemote.path == secondRemote.savedTo ||
             firstRemote.savedTo == secondRemote.path;

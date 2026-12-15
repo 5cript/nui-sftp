@@ -10,6 +10,27 @@
 
 namespace Documents
 {
+    enum class RemoteProtocol
+    {
+        Sftp,
+        Ftp
+    };
+
+    /**
+     * @brief A server and the login a session reaches it with. A remote document saves only through a session to the
+     *        same.
+     */
+    struct RemoteServer
+    {
+        RemoteProtocol protocol{RemoteProtocol::Sftp};
+        std::string host{};
+        int port{0};
+        /** @brief The login, empty when the session names none. */
+        std::string user{};
+
+        bool operator==(RemoteServer const&) const = default;
+    };
+
     /**
      * @brief Where a remote document came from: the server of a session and the path on it.
      */
@@ -17,9 +38,7 @@ namespace Documents
     {
         /** @brief The backend session it was opened through. */
         Ids::SessionId sessionId;
-        std::string host;
-        /** @brief The login, empty when the session names none. */
-        std::string user{};
+        RemoteServer server{};
         /** @brief The path as opened, a link's own path for a link. */
         Paths::RemotePath path{};
         /** @brief The file its saves replace, where a link ends. */
@@ -54,8 +73,8 @@ namespace Documents
     std::string originText(Origin const& origin);
 
     /**
-     * @brief Whether both name the same file: the same local path, or on the same host for the same user the same
-     *        path as opened, or one's path where the other's link ends.
+     * @brief Whether both name the same file: the same local path, or on the same server for the same login the
+     *        same path as opened, or one's path where the other's link ends.
      */
     bool sameFile(Origin const& first, Origin const& second);
 }

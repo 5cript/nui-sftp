@@ -518,6 +518,8 @@ namespace Documents
             showLinesLost(*document);
             return onSaved(std::unexpected(document->lastSaveFailure));
         }
+        // The rebind goes first, RPCs keep their order.
+        rebindDocument(*document);
         setSaveState(*document, SaveState::Saving);
         const auto version = model->version();
         auto parameters = parametersOf(id);
@@ -548,12 +550,16 @@ namespace Documents
                                 failure.failure == SharedData::DocumentSaveFailure::Conflict ? SaveState::Conflict
                                                                                              : SaveState::Failed
                             );
+                            rebindAfterSave(*saved);
                             Nui::globalEventContext.executeActiveEventsImmediately();
                         }
                         return onSaved(std::unexpected(std::move(failure)));
                     }
                     if (saved != nullptr)
+                    {
                         setSaveState(*saved, SaveState::Idle);
+                        rebindAfterSave(*saved);
+                    }
                     // A document closed or given another model meanwhile keeps its own state.
                     if (saved != nullptr && monacoModelOf(*saved) == model)
                     {
@@ -780,55 +786,93 @@ namespace Documents
         );
         for (auto const& id : openDocuments_.documentsOf(owner))
             close(id);
+        bindings_.erase(owner);
     }
 
     void DocumentStore::setConnection(int owner, Connection connection)
     {
+        bindings_.erase(owner);
         for (auto const& id : openDocuments_.documentsOf(owner))
         {
             auto* const document = mutableDocument(id);
-            if (document != nullptr && isRemote(document->origin) && document->connection.value() != connection)
-                document->connection = connection;
+            if (document != nullptr && isRemote(document->origin))
+                showConnection(*document, connection);
         }
         Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
-    void
-    DocumentStore::rebind(int owner, Ids::SessionId const& sessionId, std::string const& host, std::string const& user)
+    void DocumentStore::rebind(int owner, Ids::SessionId const& sessionId, RemoteServer const& server)
     {
+        bindings_.insert_or_assign(owner, SlotBinding{.sessionId = sessionId, .server = server});
         for (auto const& id : openDocuments_.documentsOf(owner))
         {
-            auto* const document = mutableDocument(id);
-            auto const* const remote = document == nullptr ? nullptr : std::get_if<RemoteOrigin>(&document->origin);
-            if (remote == nullptr || remote->sessionId == sessionId || remote->host != host || remote->user != user)
-                continue;
-            auto parameters = parametersOf(id);
-            parameters.set("sessionId", sessionId.value());
-            Nui::RpcClient::callWithBackChannel(
-                "DocumentStore::rebind",
-                lifetime_.guarded(
-                    [this, id, sessionId](Nui::val const& reply)
-                    {
-                        auto* const rebound = mutableDocument(id);
-                        auto* const origin = rebound == nullptr ? nullptr : std::get_if<RemoteOrigin>(&rebound->origin);
-                        if (origin == nullptr)
-                            return;
-                        if (succeeded(reply))
-                        {
-                            origin->sessionId = sessionId;
-                            rebound->connection = Connection::Connected;
-                        }
-                        else
-                        {
-                            Log::error("DocumentStore::rebind failed: {}", errorOf(reply));
-                            rebound->connection = Connection::NotConnected;
-                        }
-                        Nui::globalEventContext.executeActiveEventsImmediately();
-                    }
-                ),
-                parameters
-            );
+            if (auto* const document = mutableDocument(id))
+                rebindDocument(*document);
         }
+        Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
+    void DocumentStore::showConnection(Document& document, Connection connection)
+    {
+        if (connection != Connection::Refused)
+            document.refusal.reset();
+        if (document.connection.value() != connection || connection == Connection::Refused)
+            document.connection = connection;
+    }
+
+    void DocumentStore::rebindAfterSave(Document& document)
+    {
+        // A refused one tries again with the next save, not twice for this one.
+        if (document.connection.value() != Connection::Refused)
+            rebindDocument(document);
+    }
+
+    void DocumentStore::rebindDocument(Document& document)
+    {
+        auto const* const remote = std::get_if<RemoteOrigin>(&document.origin);
+        const auto owner = openDocuments_.ownerOf(document.id);
+        const auto binding = owner ? bindings_.find(*owner) : bindings_.end();
+        if (remote == nullptr || binding == bindings_.end())
+            return;
+        if (remote->server != binding->second.server)
+            return showConnection(document, Connection::NotConnected);
+        if (remote->sessionId == binding->second.sessionId)
+            return showConnection(document, Connection::Connected);
+        // The save's outcome is what the new session has to expect, its answer binds the document.
+        if (document.saveState.value() == SaveState::Saving || rebinding_.contains(document.id))
+            return;
+        rebinding_.insert(document.id);
+        const auto sessionId = binding->second.sessionId;
+        auto parameters = parametersOf(document.id);
+        parameters.set("sessionId", sessionId.value());
+        Nui::RpcClient::callWithBackChannel(
+            "DocumentStore::rebind",
+            lifetime_.guarded(
+                [this, id = document.id, owner = *owner, sessionId](Nui::val const& reply)
+                {
+                    rebinding_.erase(id);
+                    auto* const rebound = mutableDocument(id);
+                    auto* const origin = rebound == nullptr ? nullptr : std::get_if<RemoteOrigin>(&rebound->origin);
+                    const auto current = bindings_.find(owner);
+                    // The slot lost its connection again, or connected anew, meanwhile: the answer is out of date.
+                    if (origin == nullptr || current == bindings_.end() || current->second.sessionId != sessionId)
+                        return;
+                    if (succeeded(reply))
+                    {
+                        origin->sessionId = sessionId;
+                        showConnection(*rebound, Connection::Connected);
+                    }
+                    else
+                    {
+                        Log::error("DocumentStore::rebind failed: {}", errorOf(reply));
+                        rebound->refusal = enumeratorOf<SharedData::DocumentOpenFailure>(reply, "failure");
+                        showConnection(*rebound, Connection::Refused);
+                    }
+                    Nui::globalEventContext.executeActiveEventsImmediately();
+                }
+            ),
+            parameters
+        );
     }
 
     Document const* DocumentStore::find(Ids::DocumentId const& id) const
