@@ -129,8 +129,21 @@ export class Page {
         return this.rendererCrashed;
     }
 
+    /** Whether the connection to the page closed, as it does when the application exits. */
+    get disconnected(): boolean {
+        return this.connection.closed;
+    }
+
     close(): void {
         this.connection.close();
+    }
+
+    /**
+     * Asks the window to close through CDP Page.close, which asks the application first, after the page's beforeunload
+     * and pagehide. Resolves once the request was made, not when the window closed.
+     */
+    async requestClose(): Promise<void> {
+        await this.connection.send("Page.close");
     }
 
     /**
