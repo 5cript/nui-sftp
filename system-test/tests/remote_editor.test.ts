@@ -19,6 +19,7 @@ import type {
     FtpServer,
     FtpServerKind,
     Home,
+    Relay,
     Session,
     SessionConfiguration,
     SshServer,
@@ -83,9 +84,14 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
         return (await this.server.readFile(this.pathOf(name))).toString("utf8");
     }
 
+    /** The host the session connects to, which the documents of the server are named after. */
+    protected get connectedHost(): string {
+        return this.server.host;
+    }
+
     /** What the tab of a document of the server says: user@host:/path. */
     captionOf(name: string): string {
-        return `${this.server.user}@${this.server.host}:${this.pathOf(name)}`;
+        return `${this.server.user}@${this.connectedHost}:${this.pathOf(name)}`;
     }
 
     async open(name: string): Promise<DocumentEditor> {
@@ -139,6 +145,57 @@ class ConnectedToSshServer extends Connected<SshServer> {
 
     protected override connect(): Promise<Session> {
         return this.application.connect();
+    }
+}
+
+/** Connected to the SSH server through a relay, which takes the server away when the test holds and drops it. */
+class ConnectedThroughRelay extends ConnectedToSshServer {
+    relay!: Relay;
+
+    protected override async startServer(): Promise<SshServer> {
+        const server = await this.startSshServer();
+        this.relay = await this.startRelay(server);
+        return server;
+    }
+
+    protected override sessionOf(home: Home): SessionConfiguration {
+        return sshSession(home, this.server, this.relay);
+    }
+
+    protected override configure(home: Home): Promise<void> {
+        return trustHostKeys(home, this.server, this.relay);
+    }
+
+    protected override get connectedHost(): string {
+        return this.relay.host;
+    }
+
+    /** Takes the server away from the session and resolves once the session noticed. */
+    async loseServer(): Promise<void> {
+        this.relay.hold();
+        this.relay.drop();
+        await this.session.waitForConnectionLoss();
+    }
+
+    /** Starts to reconnect the session that lost its server. Its connect waits at the relay until finishReconnect(). */
+    async beginReconnect(): Promise<void> {
+        const connections = this.relay.connectionCount;
+        await this.session.reconnect();
+        await this.relay.waitForConnections(connections + 1);
+    }
+
+    /** Lets the reconnect through and resolves once the session that replaces the lost one is open. */
+    async finishReconnect(): Promise<void> {
+        const lost = this.session;
+        this.relay.release();
+        await lost.waitUntilGone();
+        const [session] = await this.application.sessions.list();
+        assert.ok(session !== undefined, "a session replaces the lost one");
+        await session.waitUntilOpen();
+        this.session = session;
+        const fileGrid = await session.fileGrid();
+        assert.ok(fileGrid !== null);
+        this.fileGrid = fileGrid;
     }
 }
 
@@ -344,5 +401,57 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(await fixture.dialog.element.exists(), false);
         assert.equal(await fixture.session.exists(), true);
         assert.equal(await document.isDirty(), true);
+    });
+
+    suite.test(ConnectedThroughRelay, "a document keeps its unsaved text and its place over a reconnect, saves fail without the server and go after", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# through the reconnect");
+        const labels = await document.tabAreaLabels();
+
+        await fixture.loseServer();
+        await document.waitForConnectionBanner("not-connected");
+        await document.saveButton().click();
+        await document.waitForSaveFailure();
+        await fixture.beginReconnect();
+        await document.waitForConnectionBanner("reconnecting");
+        await fixture.finishReconnect();
+
+        await document.waitForConnectionBanner(null);
+        assert.deepEqual(await document.tabAreaLabels(), labels);
+        assert.equal(await document.isDirty(), true);
+        await document.retrySave();
+        await document.waitForDirty(false);
+        assert.equal(await fixture.read("deploy.sh"), `${script}# through the reconnect`);
+    });
+
+    suite.test(ConnectedThroughRelay, "a document closed while the session reconnects stays closed after the reconnect", async (fixture) => {
+        const closed = await fixture.open("notes.txt");
+        const kept = await fixture.typedInto("deploy.sh", "# kept");
+        await fixture.loseServer();
+        await fixture.beginReconnect();
+
+        // The layout the reconnect restores was taken before, with the closed document's tab.
+        await closed.close();
+        await fixture.finishReconnect();
+
+        await kept.waitUntilOpen();
+        assert.equal(await closed.isOpen(), false);
+        assert.equal(await kept.isDirty(), true);
+        await fixture.application.sessions.waitForDocumentCount(1);
+    });
+
+    suite.test(ConnectedThroughRelay, "a session that gave up reconnecting keeps its documents until it is closed", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# not saved");
+        await fixture.loseServer();
+        await fixture.beginReconnect();
+        await document.waitForConnectionBanner("reconnecting");
+
+        await fixture.session.cancelReconnect();
+
+        await document.waitForConnectionBanner("not-connected");
+        assert.equal(await document.isDirty(), true);
+        await fixture.session.requestEnd();
+        await fixture.dialog.press(discardAnswer);
+        await fixture.session.waitUntilGone();
+        await fixture.application.sessions.waitForDocumentCount(0);
     });
 });

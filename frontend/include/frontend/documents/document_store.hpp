@@ -61,6 +61,18 @@ namespace Documents
     };
 
     /**
+     * @brief Whether the saves of a remote document can reach its server.
+     */
+    enum class Connection
+    {
+        Connected,
+        /** @brief Its session lost the connection and tries to get it back. */
+        Reconnecting,
+        /** @brief Its session lost the connection and does not try to get it back. */
+        NotConnected
+    };
+
+    /**
      * @brief A document open in the editor. Sessions only show it, it belongs to the store.
      */
     struct Document
@@ -99,6 +111,8 @@ namespace Documents
          *        (FTP without MLST and SIZE, a file type it does not tell).
          */
         bool unchecked{false};
+        /** @brief Whether its saves reach the server, always Connected for a local document. */
+        Nui::Observed<Connection> connection{Connection::Connected};
         Nui::Observed<bool> dirty{false};
         Nui::Observed<SaveState> saveState{SaveState::Idle};
         /**
@@ -277,6 +291,19 @@ namespace Documents
          * @brief Closes every document of the session slot @p owner, also those whose open is still under way.
          */
         void closeDocumentsOf(int owner);
+
+        /**
+         * @brief The session slot @p owner lost its connection, or tries to get it back: its remote documents show
+         *        @p connection. The backend refuses their saves until rebind() binds them again.
+         */
+        void setConnection(int owner, Connection connection);
+
+        /**
+         * @brief The session slot @p owner is connected through the backend session @p sessionId to @p host as
+         *        @p user: its remote documents of that server save through it from now on, expecting what they last
+         *        knew of their files. Documents of another server stay as they are.
+         */
+        void rebind(int owner, Ids::SessionId const& sessionId, std::string const& host, std::string const& user);
 
         /**
          * @return Nothing for an unknown document.

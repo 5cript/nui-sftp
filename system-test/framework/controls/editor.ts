@@ -9,6 +9,8 @@ const readOnlyId = "document-read-only";
 const saveConflictId = "document-save-conflict";
 const saveFailedId = "document-save-failed";
 const retryId = "document-save-retry";
+const notConnectedId = "document-not-connected";
+const connectionAttribute = "data-test-connection";
 const overwriteId = "document-overwrite";
 const reloadId = "document-reload";
 const saveStateId = "document-save-state";
@@ -28,6 +30,12 @@ const tabSavingAttribute = "data-saving";
 const tabCloseSelector = ".lm-TabBar-tabCloseIcon";
 const tabBarSelector = ".lm-TabBar";
 const tabLabelSelector = ".lm-TabBar-tabLabel";
+
+/**
+ * What the banner of a remote document whose server is not connected tells: "reconnecting" while its session tries
+ * to get the connection back, "not-connected" when it does not.
+ */
+export type ConnectionBanner = "reconnecting" | "not-connected";
 
 /** One open document, by the path it was opened from. */
 export class DocumentEditor {
@@ -880,6 +888,23 @@ export class DocumentEditor {
     /** Saves again with Retry of a failed save's banner. */
     retrySave(options: WaitOptions = {}): Promise<void> {
         return this.element.byTestId(retryId).click(options);
+    }
+
+    /** What the banner about a server that is not connected tells, null when there is none. */
+    async connectionBanner(): Promise<ConnectionBanner | null> {
+        const banner = this.element.byTestId(notConnectedId);
+        if (!(await banner.exists()))
+            return null;
+        return (await banner.attribute(connectionAttribute)) as ConnectionBanner;
+    }
+
+    /** Waits until the banner about a server that is not connected tells this, or until there is none for null. */
+    waitForConnectionBanner(expected: ConnectionBanner | null, options: WaitOptions = {}): Promise<void> {
+        if (expected === null)
+            return this.element.byTestId(notConnectedId).waitForCount(0, options);
+        return this.element
+            .element(`${byTestId(notConnectedId)}${byAttribute(connectionAttribute, expected)}`)
+            .waitForCount(1, options);
     }
 
     /** Answers a save conflict with Overwrite, which writes the editor's text over the file. */

@@ -46,6 +46,11 @@ class FileEngine
     std::optional<Ids::ChannelId> release();
 
     /**
+     * @brief Calls @p onOpen once the file system channel is open, opening it unless it is, with whether it opened.
+     */
+    void whenOpen(std::function<void(bool opened)> onOpen);
+
+    /**
      * @brief Asks the backend what the server of the session can do.
      *
      * @param onComplete Receives the capabilities, or std::nullopt and the reason on failure.
