@@ -391,9 +391,14 @@ namespace Documents
             return false;
         if (const auto side = sideOf(node.mapped()))
             side->tracker->unregisterDocument(id);
-        for (auto& onSaved : std::views::values(node.mapped().saves))
-            onSaved(saveRefused(DocumentSaveFailure::Stopped));
+        stopSaves(node.mapped());
         return true;
+    }
+
+    void RemoteDocuments::stopSaves(Entry& entry)
+    {
+        for (auto& onSaved : std::views::values(std::exchange(entry.saves, {})))
+            onSaved(saveRefused(DocumentSaveFailure::Stopped));
     }
 
     void RemoteDocuments::reset()
@@ -407,5 +412,27 @@ namespace Documents
         for (auto& entry : std::views::values(entries_))
             if (entry.sessionId == sessionId)
                 entry.sessionId.reset();
+    }
+
+    std::expected<void, OpenError> RemoteDocuments::rebind(Ids::DocumentId const& id, Ids::SessionId const& sessionId)
+    {
+        const auto found = entries_.find(id);
+        if (found == entries_.end())
+            return std::unexpected(OpenError{.failure = DocumentOpenFailure::UnknownDocument});
+        auto& entry = found->second;
+        if (entry.sessionId == sessionId)
+            return {};
+        if (const auto bound = sideOf(entry))
+            bound->tracker->unregisterDocument(id);
+        stopSaves(entry);
+        entry.sessionId.reset();
+        const auto side = findSide_(sessionId);
+        if (!side)
+            return notConnected();
+        if (const auto registered = registerWith(id, entry, *side->tracker); !registered)
+            return std::unexpected(OpenError{.failure = DocumentOpenFailure::Overlaps, .message = registered.error()});
+        entry.sessionId = sessionId;
+        Log::info("DocumentStore: {} is bound to session {}", id.value(), sessionId.value());
+        return {};
     }
 }

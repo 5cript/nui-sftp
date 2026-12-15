@@ -126,6 +126,16 @@ namespace Documents
         void unbindSession(Ids::SessionId const& sessionId);
 
         /**
+         * @brief Binds the document to the session @p sessionId, a reconnect's: registers it with that session's
+         *        tracker with the state it last knew, without reading the file, so a change made on the server
+         *        meanwhile shows as a conflict at the next save. A save on its way through the session it was bound to
+         *        before is told Stopped. Refused for an unknown document (UnknownDocument), without the session
+         *        (NotConnected) and for a file a watch or another document claims there (Overlaps); a refused
+         *        document stays unbound.
+         */
+        std::expected<void, OpenError> rebind(Ids::DocumentId const& id, Ids::SessionId const& sessionId);
+
+        /**
          * @brief A file as an open or a reload examined and read it.
          */
         struct RemoteRead;
@@ -171,6 +181,10 @@ namespace Documents
 
         std::expected<void, std::string>
         registerWith(Ids::DocumentId const& id, Entry& entry, FileTracking::Tracker& tracker);
+        /**
+         * @brief Tells the saves of @p entry on their way Stopped, nobody hears of them otherwise.
+         */
+        static void stopSaves(Entry& entry);
         void onSave(Ids::DocumentId const& id, FileTracking::DocumentSave const& save);
         std::optional<RemoteSide> sideOf(Entry const& entry) const;
 
