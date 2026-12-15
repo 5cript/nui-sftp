@@ -319,6 +319,7 @@ namespace Documents
         createModel(*document);
         openDocuments_.add(id, owner);
         documents_.emplace(id, std::move(document));
+        TEST_ONLY(documentCount_ = documents_.size();)
         return id;
     }
 
@@ -763,6 +764,7 @@ namespace Documents
     {
         openDocuments_.remove(id);
         documents_.erase(id);
+        TEST_ONLY(documentCount_ = documents_.size();)
         closeInBackend(id);
     }
 
@@ -827,4 +829,11 @@ namespace Documents
     {
         return openDocuments_;
     }
+
+#ifdef NUI_SFTP_TEST_INJECTIONS
+    Nui::Observed<std::size_t> const& DocumentStore::documentCount() const
+    {
+        return documentCount_;
+    }
+#endif
 }

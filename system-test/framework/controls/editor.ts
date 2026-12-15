@@ -7,6 +7,8 @@ const textId = "document-text";
 const saveButtonId = "document-save";
 const readOnlyId = "document-read-only";
 const saveConflictId = "document-save-conflict";
+const saveFailedId = "document-save-failed";
+const retryId = "document-save-retry";
 const overwriteId = "document-overwrite";
 const reloadId = "document-reload";
 const saveStateId = "document-save-state";
@@ -17,6 +19,7 @@ const hexGoToId = "hex-go-to";
 const goToOffsetId = "document-go-to-offset";
 const pathAttribute = "path";
 const dirtyAttribute = "data-test-dirty";
+const documentIdAttribute = "data-test-document-id";
 const answeredSavesAttribute = "data-test-answered-saves";
 /** Lumino puts the path of a document tab into its title attribute and the dirty mark into data-dirty. */
 const tabSelector = ".lm-TabBar-tab";
@@ -40,6 +43,11 @@ export class DocumentEditor {
         this.path = path;
         this.caption = caption;
         this.element = owner.page.byTestId(documentEditorId, {[pathAttribute]: path});
+    }
+
+    /** The id the editor gave the document. */
+    async documentId(options: WaitOptions = {}): Promise<string> {
+        return (await this.element.attribute(documentIdAttribute, options)) ?? "";
     }
 
     /** Waits until the view of the document is in the page. */
@@ -857,6 +865,21 @@ export class DocumentEditor {
     /** Whether a save conflict's banner is shown. */
     hasSaveConflict(): Promise<boolean> {
         return this.element.byTestId(saveConflictId).exists();
+    }
+
+    /** Waits until a failed save's banner took the header's place. */
+    waitForSaveFailure(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(saveFailedId).waitForCount(1, options);
+    }
+
+    /** Whether a failed save's banner is shown. */
+    hasSaveFailure(): Promise<boolean> {
+        return this.element.byTestId(saveFailedId).exists();
+    }
+
+    /** Saves again with Retry of a failed save's banner. */
+    retrySave(options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(retryId).click(options);
     }
 
     /** Answers a save conflict with Overwrite, which writes the editor's text over the file. */

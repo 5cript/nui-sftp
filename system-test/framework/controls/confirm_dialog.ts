@@ -28,10 +28,21 @@ export class ConfirmDialog {
         return (await this.element.texts())[0] ?? "";
     }
 
-    /** Presses a button and waits until the dialog is gone. */
+    /**
+     * Presses a button and waits until the dialog is gone, or asks something else: a way out that asks about several
+     * documents asks the next one at once.
+     */
     async press(button: ConfirmButton, options: WaitOptions = {}): Promise<void> {
-        await this.owner.page.element(`${openDialogSelector} [id$="_${button}"]`).click(options);
-        await this.waitUntilClosed(options);
+        const buttonSelector = `${openDialogSelector} [id$="_${button}"]`;
+        // The dialog with the button, not another open one such as the dialog of a lost connection.
+        const asked = `document.querySelector(${JSON.stringify(buttonSelector)})?.closest("dialog")?.textContent`;
+        const before = await this.owner.page.evaluate<string | null>(asked);
+        await this.owner.page.element(buttonSelector).click(options);
+        await this.owner.page.waitFor(
+            `(${asked} ?? null) !== ${JSON.stringify(before)}`,
+            `the dialog to close or ask something else after ${button}`,
+            options,
+        );
     }
 }
 

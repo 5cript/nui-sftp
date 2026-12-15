@@ -2,11 +2,13 @@
 #include <frontend/test_injections.hpp>
 #include <frontend/session.hpp>
 #include <frontend/documents/document_store.hpp>
+#include <frontend/documents/unsaved_sequence.hpp>
 #include <frontend/classes.hpp>
 #include <frontend/state_holder_with_dialog.hpp>
 #include <frontend/proto_session.hpp>
 #include <log/log.hpp>
 #include <events/app_event_context.hpp>
+#include <utility/lifetime_token.hpp>
 
 #include <script-nui-components/tabs.hpp>
 
@@ -20,6 +22,7 @@
 #include <functional>
 #include <list>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <utility/language.hpp>
 
@@ -158,6 +161,10 @@ struct SessionArea::Implementation
      * @brief The sessions that shut down and leave sessions once that is over.
      */
     std::vector<Session const*> leaving{};
+    /**
+     * @brief The session slots whose close asks about unsaved documents now, by tab id.
+     */
+    std::unordered_set<int> asking{};
 
     /**
      * @brief Whether @p session shuts down and leaves sessions once that is over.
@@ -198,6 +205,7 @@ struct SessionArea::Implementation
     /// ProtoSession probe in the background until either the probe succeeds
     /// (swap in) or the user cancels.
     std::unordered_map<int, ReconnectState> reconnectStates;
+    Utility::LifetimeToken lifetime{};
 
     Implementation(
         Persistence::StateHolder* stateHolder,
@@ -232,7 +240,47 @@ struct SessionArea::Implementation
 
 void SessionArea::removeActiveSession()
 {
-    removeSession(impl_->tabs.selectedId());
+    requestClose(impl_->tabs.selectedId());
+}
+
+void SessionArea::requestClose(int tabId)
+{
+    if (impl_->asking.contains(tabId))
+        return;
+    auto unsaved = impl_->documentStore->openDocuments().unsavedDocuments(tabId);
+    if (unsaved.empty())
+        return removeSession(tabId);
+    impl_->asking.insert(tabId);
+    Documents::askAboutUnsaved({
+        .store = impl_->documentStore,
+        .confirmDialog = impl_->confirmDialog,
+        .documents = std::move(unsaved),
+        .show = impl_->lifetime.guarded(
+            [this, tabId](Ids::DocumentId const& id)
+            {
+                const auto index = findSessionIndexByTabId(tabId);
+                if (!index)
+                    return;
+                setSelected(tabId);
+                impl_->sessions.value()[*index]->showDocument(id);
+            }
+        ),
+        .onAnswered = impl_->lifetime.guarded(
+            [this, tabId](std::vector<Ids::DocumentId> const&)
+            {
+                impl_->asking.erase(tabId);
+                // The discarded documents go with the session's.
+                if (findSessionIndexByTabId(tabId))
+                    removeSession(tabId);
+            }
+        ),
+        .onStopped = impl_->lifetime.guarded(
+            [this, tabId]()
+            {
+                impl_->asking.erase(tabId);
+            }
+        ),
+    });
 }
 
 SessionArea::SessionArea(
@@ -265,8 +313,7 @@ SessionArea::SessionArea(
     impl_->tabs.onClose(
         [this](int id)
         {
-            // Confirm Dialog?
-            removeSession(id);
+            requestClose(id);
             return false;
         }
     );
@@ -517,6 +564,10 @@ Session::Params SessionArea::makeSessionParams(
 
     params.closeSelf = [this](Session const* ptr) {
         removeSession(ptr->tabId());
+    };
+    params.requestClose = [this](Session const* ptr)
+    {
+        requestClose(ptr->tabId());
     };
     params.disambiguateTitle = [this](Session const* ptr, std::string const& desiredTitle) -> std::string {
         std::string disambiguatedTitle = desiredTitle;
@@ -1077,6 +1128,7 @@ Nui::ElementRenderer SessionArea::operator()()
         return div{
             TEST_ID("session-area")
             TEST_ATTRIBUTE("sessions-on-their-way", impl_->sessionsOnTheirWay)
+            TEST_ATTRIBUTE("documents", impl_->documentStore->documentCount())
             class_ = "session-area"
         }(
             impl_->tabs({

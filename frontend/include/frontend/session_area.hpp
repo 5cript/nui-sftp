@@ -59,8 +59,16 @@ class SessionArea
         Persistence::InheritableReferences const& inheritables
     );
     void registerRpc();
+    /**
+     * @brief The user closes the session at @p tabId: asks about its unsaved documents one at a time, then removes
+     *        it with all its documents. Cancel and a failing save keep the session and every document.
+     */
+    void requestClose(int tabId);
     void removeSession(int tabId);
     void setSelected(int tabId);
+    /**
+     * @brief The user closes the session shown, like requestClose().
+     */
     void removeActiveSession();
 
     Session* getActiveSession();
