@@ -423,13 +423,19 @@ namespace Documents
         auto& entry = found->second;
         if (entry.sessionId == sessionId)
             return {};
-        if (const auto bound = sideOf(entry))
+        const auto bound = sideOf(entry);
+        // The save's outcome is what the new session has to expect.
+        if (bound && !entry.saves.empty())
+            return stillSaving(entry.path);
+        if (bound)
             bound->tracker->unregisterDocument(id);
         stopSaves(entry);
         entry.sessionId.reset();
         const auto side = findSide_(sessionId);
         if (!side)
             return notConnected();
+        if (side->tracker->isSavingTo(entry.path))
+            return stillSaving(entry.path);
         if (const auto registered = registerWith(id, entry, *side->tracker); !registered)
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::Overlaps, .message = registered.error()});
         entry.sessionId = sessionId;
