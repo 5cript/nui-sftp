@@ -388,19 +388,28 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(await fixture.read("deploy.sh"), script);
     });
 
-    suite.test(ConnectedToSshServer, "a save that fails stops the close and shows its banner", async (fixture) => {
+    suite.test(ConnectedToSshServer, "a save that fails stops the close with its banner, nothing else is asked and the session stays", async (fixture) => {
         const document = await fixture.typedInto("deploy.sh", "# refused");
+        const notes = await fixture.typedInto("notes.txt", "# not asked");
         await fixture.server.changeMode(fixture.pathOf("deploy.sh"), "444");
         await fixture.server.changeMode(fixture.server.homeDirectory, "555");
 
         await fixture.session.requestEnd();
         await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
         await fixture.dialog.press(saveAnswer);
 
+        // The failure is answered where the next question would be asked.
         await document.waitForSaveFailure();
         assert.equal(await fixture.dialog.element.exists(), false);
-        assert.equal(await fixture.session.exists(), true);
         assert.equal(await document.isDirty(), true);
+        assert.equal(await notes.isDirty(), true);
+        // A session on its way out would not ask again.
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        await fixture.dialog.press("cancel");
+        assert.equal(await fixture.session.exists(), true);
     });
 
     suite.test(ConnectedThroughRelay, "a document keeps its unsaved text and its place over a reconnect, saves fail without the server and go after", async (fixture) => {
@@ -450,6 +459,8 @@ new Suite("Documents of a session").define((suite) => {
         await document.waitForConnectionBanner("not-connected");
         assert.equal(await document.isDirty(), true);
         await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
         await fixture.dialog.press(discardAnswer);
         await fixture.session.waitUntilGone();
         await fixture.application.sessions.waitForDocumentCount(0);

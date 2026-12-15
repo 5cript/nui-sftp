@@ -1,7 +1,10 @@
 // The application's confirm dialog: one at a time, its footer buttons named by the ids the dialog gives them.
 import type {PageElement, PageOwner, WaitOptions} from "../page.ts";
 
-const openDialogSelector = "dialog[open]";
+/** The dialog counts its questions: the next one can have the same text. */
+const questionAttribute = "data-test-question";
+/** Not another open dialog, such as the one of a lost connection. */
+const openDialogSelector = `dialog[open]:has([${questionAttribute}])`;
 
 /** The buttons a confirm can show. Some confirms relabel them: the unsaved confirm's Save and Discard are Yes and No. */
 export type ConfirmButton = "ok" | "yes" | "no" | "cancel";
@@ -28,22 +31,31 @@ export class ConfirmDialog {
         return (await this.element.texts())[0] ?? "";
     }
 
+    /** A button of the open dialog. */
+    button(button: ConfirmButton): PageElement {
+        return this.owner.page.element(buttonSelectorOf(button));
+    }
+
     /**
-     * Presses a button and waits until the dialog is gone, or asks something else: a way out that asks about several
-     * documents asks the next one at once.
+     * Presses a button once the dialog shows it and waits until the dialog is gone, or asks the next question: a way
+     * out that asks about several documents asks the next one at once, about the same document again too.
      */
     async press(button: ConfirmButton, options: WaitOptions = {}): Promise<void> {
-        const buttonSelector = `${openDialogSelector} [id$="_${button}"]`;
-        // The dialog with the button, not another open one such as the dialog of a lost connection.
-        const asked = `document.querySelector(${JSON.stringify(buttonSelector)})?.closest("dialog")?.textContent`;
+        await this.button(button).waitForCount(1, options);
+        const asked = `(document.querySelector(${JSON.stringify(`${openDialogSelector} [${questionAttribute}]`)})
+            ?.getAttribute("${questionAttribute}") ?? null)`;
         const before = await this.owner.page.evaluate<string | null>(asked);
-        await this.owner.page.element(buttonSelector).click(options);
+        await this.button(button).click(options);
         await this.owner.page.waitFor(
-            `(${asked} ?? null) !== ${JSON.stringify(before)}`,
+            `${asked} !== ${JSON.stringify(before)}`,
             `the dialog to close or ask something else after ${button}`,
             options,
         );
     }
+}
+
+function buttonSelectorOf(button: ConfirmButton): string {
+    return `${openDialogSelector} [id$="_${button}"]`;
 }
 
 /** The confirm dialog of the page, open or not. */
