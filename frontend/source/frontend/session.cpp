@@ -923,7 +923,8 @@ void Session::openSftp(std::string const& username, bool forceOpen)
             [this, binding = *std::move(binding)](bool opened)
             {
                 if (opened)
-                    impl_->documentTabs.bindRemote(binding);
+                    return impl_->documentTabs.bindRemote(binding);
+                impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
             }
         ));
     }
