@@ -85,6 +85,7 @@ namespace Documents
                     );
                 },
                 .onAnswered = std::move(shared->onAnswered),
+                .onStopped = std::move(shared->onStopped),
             }
         );
     }

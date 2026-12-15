@@ -34,6 +34,9 @@ namespace Documents
          *        like show.
          */
         std::function<void(std::vector<Ids::DocumentId> discarded)> onAnswered{};
+        /** @brief The way out stopped at a Cancel or at a failed save, it does not go ahead. Optional, guard it like
+         * show. */
+        std::function<void()> onStopped{};
     };
 
     /**

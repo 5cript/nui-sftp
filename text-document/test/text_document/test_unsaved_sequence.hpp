@@ -51,6 +51,11 @@ namespace Test
                             names.push_back(id.value());
                         answered_ = std::move(names);
                     },
+                    .onStopped =
+                        [this]()
+                    {
+                        ++stopped_;
+                    },
                 }
             );
         }
@@ -81,6 +86,7 @@ namespace Test
         std::function<void(UnsavedAnswer)> pendingAnswer_{};
         std::function<void(bool)> pendingSave_{};
         std::optional<std::vector<std::string>> answered_{};
+        int stopped_{0};
     };
 
     TEST_F(UnsavedSequenceTests, AsksInOrderAndSkipsDocumentsWithoutUnsavedChanges)
@@ -93,6 +99,7 @@ namespace Test
         EXPECT_EQ(asked_, (std::vector<std::string>{"first", "third"}));
         ASSERT_TRUE(answered_.has_value());
         EXPECT_EQ(*answered_, (std::vector<std::string>{"first", "third"}));
+        EXPECT_EQ(stopped_, 0);
     }
 
     TEST_F(UnsavedSequenceTests, NothingToAskGoesAheadAtOnce)
@@ -145,6 +152,7 @@ namespace Test
         EXPECT_EQ(asked_, (std::vector<std::string>{"first"}));
         EXPECT_FALSE(answered_.has_value());
         EXPECT_FALSE(pendingAnswer_);
+        EXPECT_EQ(stopped_, 1);
     }
 
     TEST_F(UnsavedSequenceTests, CancelStopsWithoutDiscardingAnything)
@@ -156,5 +164,6 @@ namespace Test
         EXPECT_EQ(asked_, (std::vector<std::string>{"first", "second"}));
         EXPECT_FALSE(answered_.has_value()) << "the discarded first document stays open";
         EXPECT_FALSE(pendingAnswer_);
+        EXPECT_EQ(stopped_, 1);
     }
 }

@@ -27,6 +27,8 @@ namespace TextDocument
         std::function<void(Ids::DocumentId const&, std::function<void(bool saved)>)> save{};
         /** @brief Every document is answered: the way out goes ahead and closes @p discarded. */
         std::function<void(std::vector<Ids::DocumentId> discarded)> onAnswered{};
+        /** @brief The sequence stopped at a Cancel or a failed save, the way out does not go ahead. Optional. */
+        std::function<void()> onStopped{};
     };
 
     /**
@@ -34,7 +36,7 @@ namespace TextDocument
      *        plan). Documents without unsaved changes by their turn are skipped. Save saves and waits; a document
      *        still unsaved afterwards, typed into while it was saved, is asked about again. A failed save or Cancel
      *        stops the sequence: answers given before keep their effect, saved stays saved, nothing is discarded,
-     *        onAnswered is not called.
+     *        onStopped is called instead of onAnswered.
      */
     void askAboutUnsaved(std::vector<Ids::DocumentId> documents, UnsavedSequenceSteps steps);
 }
