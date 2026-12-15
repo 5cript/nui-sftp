@@ -1,5 +1,6 @@
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
+#include <frontend/test_injections.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
 #include <persistence/state_holder.hpp>
@@ -39,6 +40,8 @@ struct ConfirmDialog::Implementation
     std::string currentNeverShowAgainId;
     /** @brief The onClose of the dialog on screen, empty once it ran. */
     std::function<void(std::optional<Button>)> pendingOnClose;
+    /** @brief Counts the questions asked, for tests to tell a question from the next one with the same text. */
+    TEST_ONLY(Nui::Observed<std::size_t> question{0u};)
 
     Implementation(std::string id, Persistence::StateHolder& stateHolder)
         : id{std::move(id)}
@@ -103,6 +106,7 @@ void ConfirmDialog::open(OpenOptions const& options)
     if (totalRows > shownRows)
         impl_->table.addRow({fmt::format(fmt::runtime(language->get("confirmDialog", "andMore")), totalRows - shownRows)});
     impl_->text = options.text;
+    TEST_ONLY(impl_->question = impl_->question.value() + 1u;)
     impl_->dialog->setButtonLabels(options.buttonLabels.value_or(localizedButtonLabels()));
     impl_->pendingOnClose = options.onClose;
     impl_->dialog->open(
@@ -130,6 +134,7 @@ Nui::ElementRenderer ConfirmDialog::dialogBody()
 
     // clang-format off
     return section{
+        TEST_ATTRIBUTE("question", impl_->question)
         class_ = "confirm-dialog",
     }(
         textarea{
