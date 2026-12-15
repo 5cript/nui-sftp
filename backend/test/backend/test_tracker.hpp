@@ -348,6 +348,14 @@ namespace Test
             write(root_ / "local" / "project" / "src" / "main.cpp", "int main() {}");
             instances_ = std::make_unique<FileTracking::TempDirInstanceManager>(strand_, root_ / "downloads");
             localWatches_ = std::make_unique<FileTracking::LocalWatchManager>(strand_, root_ / "downloads");
+            makeTracker();
+        }
+
+        /**
+         * @brief Makes tracker_ anew with its own fake remote and view, as a new session would.
+         */
+        void makeTracker()
+        {
             auto remote = std::make_unique<FakeRemote>();
             auto view = std::make_unique<FakeView>();
             remote_ = remote.get();

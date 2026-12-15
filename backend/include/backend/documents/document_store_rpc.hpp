@@ -67,9 +67,16 @@ namespace Documents
     nlohmann::json answerClose(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters);
 
     /**
+     * @brief "DocumentStore::rebind" with {documentId, sessionId}: {success}, or {success: false, failure (a
+     *        DocumentOpenFailure), error}, see RemoteDocuments::rebind().
+     */
+    nlohmann::json answerRebind(RemoteDocuments& remote, nlohmann::json const& parameters);
+
+    /**
      * @brief Registers "DocumentStore::open", "::openRemote" with {sessionId, path} (answered like an open, plus path:
      *        the file the saves replace, and unchecked: saves replace whatever the server has), "::save",
-     *        "::reload", "::adoptReload", "::close" with {documentId} and "::reset" on the strand of @p rpc. A
+     *        "::reload", "::adoptReload", "::close" with {documentId}, "::rebind" with {documentId, sessionId} and
+     *        "::reset" on the strand of @p rpc. A
      *        document of @p remote is handled there, any other by @p store. Parameters that do not parse are answered
      *        with {error}.
      */

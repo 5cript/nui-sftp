@@ -43,6 +43,9 @@ namespace Test
         std::unique_ptr<RemoteIo::ProcessingStrand> processingStrand_{processingThread_.createStrand()};
         std::shared_ptr<RemoteIo::Test::FakeRemoteFileSystem> fileSystem_{};
         bool connected_{true};
+        /** @brief The session before startNextSession() with its tracker, while it lives on. */
+        Ids::SessionId previousSessionId_{Ids::makeSessionId("previous")};
+        std::unique_ptr<FileTracking::Tracker> previousTracker_{};
         std::shared_ptr<Documents::RemoteDocuments> documents_{};
         std::optional<Saved> saved_{};
 
@@ -57,6 +60,7 @@ namespace Test
         void TearDown() override
         {
             documents_.reset();
+            previousTracker_.reset();
             processingThread_.stop();
             TrackerDocumentTest::TearDown();
         }
@@ -75,9 +79,11 @@ namespace Test
                 sizeLimit,
                 [this](Ids::SessionId const& sessionId) -> std::optional<Documents::RemoteSide>
                 {
-                    if (!connected_ || sessionId != sessionId_)
-                        return std::nullopt;
-                    return Documents::RemoteSide{.fileSystem = fileSystem_, .tracker = tracker_.get()};
+                    if (connected_ && sessionId == sessionId_)
+                        return Documents::RemoteSide{.fileSystem = fileSystem_, .tracker = tracker_.get()};
+                    if (previousTracker_ && sessionId == previousSessionId_)
+                        return Documents::RemoteSide{.fileSystem = fileSystem_, .tracker = previousTracker_.get()};
+                    return std::nullopt;
                 },
                 savingWait
             );
@@ -156,6 +162,35 @@ namespace Test
             ioc_.restart();
             ioc_.poll();
             fileSystem_->performPromise([]() {}).get();
+        }
+
+        /**
+         * @brief Ends the session as SessionManager does when its connection is lost.
+         */
+        void endSession()
+        {
+            tracker_->shutDown();
+            documents_->unbindSession(sessionId_);
+            EXPECT_TRUE(runUntilIdle());
+        }
+
+        /**
+         * @brief Starts the session of a reconnect, with a tracker of its own. The session before lives on as the
+         *        previous one, unless it was ended.
+         */
+        void startNextSession()
+        {
+            previousSessionId_ = sessionId_;
+            previousTracker_ = std::move(tracker_);
+            makeTracker();
+            sessionId_ = Ids::makeSessionId(sessionId_.value() + "-next");
+        }
+
+        std::expected<void, Documents::OpenError> rebind(Ids::DocumentId const& id)
+        {
+            auto rebound = documents_->rebind(id, sessionId_);
+            EXPECT_TRUE(runUntilIdle());
+            return rebound;
         }
 
         FileTracking::ServerState examined(std::string const& path = "/srv/deploy.sh")
@@ -542,6 +577,102 @@ namespace Test
         EXPECT_EQ(saved_->error().failure, SaveFailure::NotConnected);
     }
 
+    TEST_F(RemoteDocumentsTest, AReboundDocumentSavesThroughTheNewSessionExpectingWhatItLastKnew)
+    {
+        const auto id = openedId();
+        startSave(id, "echo saved\n");
+        const FileTracking::ServerState saved{.mtime = 200u, .size = 11u};
+        ASSERT_TRUE(
+            endSave({.reason = SharedData::OperationCompletionReason::Completed, .destinationState = saved}).has_value()
+        );
+        endSession();
+        startNextSession();
+        // Changed on the server meanwhile: the rebind reads nothing, the next save finds out.
+        fileSystem_->addFile(remote("/srv/deploy.sh"), "echo theirs\n");
+
+        ASSERT_TRUE(rebind(id).has_value());
+
+        startSave(id, "echo after\n");
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, saved);
+        const auto conflict =
+            endSave({.reason = SharedData::OperationCompletionReason::Failed, .changedOnServer = true});
+        ASSERT_FALSE(conflict.has_value());
+        EXPECT_EQ(conflict.error().failure, SaveFailure::Conflict);
+    }
+
+    TEST_F(RemoteDocumentsTest, AnUncheckedDocumentStaysUncheckedWhenRebound)
+    {
+        fileSystem_->setType(remote("/srv/deploy.sh"), SharedData::FileType::Unknown);
+        const auto opened = open();
+        ASSERT_TRUE(opened.has_value());
+        ASSERT_TRUE(opened->unchecked);
+        endSession();
+        startNextSession();
+
+        ASSERT_TRUE(rebind(opened->document.id).has_value());
+
+        startSave(opened->document.id, "echo after\n");
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_FALSE(sending().front()->upload.expectedDestination.has_value());
+    }
+
+    TEST_F(RemoteDocumentsTest, ARebindIsRefusedForAnUnknownDocumentAndWithoutTheSessionTheDocumentStaysUnbound)
+    {
+        const auto id = openedId();
+        endSession();
+        startNextSession();
+        connected_ = false;
+
+        const auto unknown = documents_->rebind(Ids::generateDocumentId(), sessionId_);
+        const auto withoutSession = rebind(id);
+
+        ASSERT_FALSE(unknown.has_value());
+        EXPECT_EQ(unknown.error().failure, OpenFailure::UnknownDocument);
+        ASSERT_FALSE(withoutSession.has_value());
+        EXPECT_EQ(withoutSession.error().failure, OpenFailure::NotConnected);
+        startSave(id, "echo offline\n");
+        ASSERT_TRUE(saved_.has_value());
+        EXPECT_EQ(saved_->error().failure, SaveFailure::NotConnected);
+    }
+
+    TEST_F(RemoteDocumentsTest, ARebindToASessionWhereAWatchClaimsTheFileIsRefused)
+    {
+        const auto id = openedId();
+        endSession();
+        startNextSession();
+        remote_->server["/srv/deploy.sh"] = read_;
+        ASSERT_TRUE(
+            tracker_->uploadAndWatch(local(root_ / "local" / "notes.txt"), remote("/srv/deploy.sh")).has_value()
+        );
+        ASSERT_TRUE(runUntilIdle());
+
+        const auto rebound = rebind(id);
+
+        ASSERT_FALSE(rebound.has_value());
+        EXPECT_EQ(rebound.error().failure, OpenFailure::Overlaps);
+        EXPECT_FALSE(rebound.error().message.empty());
+        startSave(id, "echo refused\n");
+        ASSERT_TRUE(saved_.has_value());
+        EXPECT_EQ(saved_->error().failure, SaveFailure::NotConnected);
+    }
+
+    TEST_F(RemoteDocumentsTest, ARebindAwayFromALiveSessionStopsItsSaveAndLeavesIt)
+    {
+        const auto id = openedId();
+        startSave(id, "echo saving\n");
+        startNextSession();
+
+        ASSERT_TRUE(rebind(id).has_value());
+
+        ASSERT_TRUE(saved_.has_value());
+        EXPECT_EQ(saved_->error().failure, SaveFailure::Stopped);
+        EXPECT_FALSE(previousTracker_->saveDocument(id, std::make_shared<std::string const>("x")).has_value());
+        startSave(id, "echo next\n");
+        EXPECT_EQ(sending().size(), 1u);
+        EXPECT_FALSE(saved_.has_value());
+    }
+
     TEST_F(RemoteDocumentsTest, AnOpenWithoutItsSessionIsNotConnected)
     {
         connected_ = false;
@@ -608,6 +739,14 @@ namespace Test
         EXPECT_TRUE(answered().at("success").get<bool>());
         std::ifstream stream{localFile, std::ios::binary};
         EXPECT_EQ(std::string(std::istreambuf_iterator<char>{stream}, {}), "saved");
+        EXPECT_TRUE(
+            Documents::answerRebind(*documents_, {{"documentId", id}, {"sessionId", sessionId_.value()}})
+                .at("success")
+                .get<bool>()
+        );
+        const auto notRebound = Documents::answerRebind(*documents_, {{"documentId", id}, {"sessionId", "gone"}});
+        EXPECT_FALSE(notRebound.at("success").get<bool>());
+        EXPECT_EQ(notRebound.at("failure"), "NotConnected");
         EXPECT_FALSE(Documents::answerClose(local, *documents_, {{"documentId", "unknown"}}).at("success").get<bool>());
         EXPECT_TRUE(Documents::answerClose(local, *documents_, {{"documentId", id}}).at("success").get<bool>());
         EXPECT_FALSE(documents_->contains(Ids::makeDocumentId(id)));

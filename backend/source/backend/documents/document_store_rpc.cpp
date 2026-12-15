@@ -174,6 +174,17 @@ namespace Documents
         return {{"success", remote.close(id) || store.close(id)}};
     }
 
+    nlohmann::json answerRebind(RemoteDocuments& remote, nlohmann::json const& parameters)
+    {
+        const auto rebound = remote.rebind(
+            parameters.at("documentId").get<Ids::DocumentId>(),
+            Ids::makeSessionId(parameters.at("sessionId").get<std::string>())
+        );
+        if (!rebound)
+            return failed(rebound.error().failure, rebound.error().message);
+        return {{"success", true}};
+    }
+
     void registerDocumentStoreRpc(RpcHelper::StrandRpc& rpc, DocumentStore& store, RemoteDocuments& remote)
     {
         rpc.on("DocumentStore::open")
@@ -216,6 +227,13 @@ namespace Documents
                 [&store, &remote](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
                 {
                     reply(answerClose(store, remote, parameters));
+                }
+            );
+        rpc.on("DocumentStore::rebind")
+            .perform(
+                [&remote](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                {
+                    reply(answerRebind(remote, parameters));
                 }
             );
         rpc.on("DocumentStore::reset")
