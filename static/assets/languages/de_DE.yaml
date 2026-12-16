@@ -1682,8 +1682,8 @@ sessionArea:
   cannotAddSession: "Die Sitzung kann nicht hinzugefügt werden."
   cannotReconnectSession: "Die Sitzung kann nicht neu verbunden werden."
   operationsAtCloseClosedSession: "Eine geschlossene Sitzung"
-  operationsAtCloseCount: "{} anstehend oder laufend"
   operationsAtCloseHeader: "Laufende Vorgänge stoppen?"
+  operationsAtCloseLine: "{}: {} anstehend oder laufend"
   operationsAtCloseLocal: "Lokale Vorgänge"
   operationsAtCloseText: "Diese Vorgänge stehen noch an oder laufen. Beenden stoppt sie, Abbrechen lässt die App offen."
 sessionOptions:

@@ -447,9 +447,9 @@ std::string SessionArea::sessionTitle(Ids::SessionId const& sessionId) const
 
 void SessionArea::showOperationsQuestion(Nui::val const& answer)
 {
-    const auto countText = [](int operations)
+    const auto line = [](std::string const& where, int operations)
     {
-        return fmt::format(fmt::runtime(language->get("sessionArea", "operationsAtCloseCount")), operations);
+        return fmt::format(fmt::runtime(language->get("sessionArea", "operationsAtCloseLine")), where, operations);
     };
     std::vector<ConfirmDialog::OpenOptions::ListElement> running{};
     const auto sessions = answer["sessions"];
@@ -458,16 +458,14 @@ void SessionArea::showOperationsQuestion(Nui::val const& answer)
     {
         const auto entry = sessions[index];
         running.push_back({
-            .text = sessionTitle(Ids::makeSessionId(entry["sessionId"].as<std::string>())),
-            .additionalText = countText(entry["operations"].as<int>()),
+            .text = line(
+                sessionTitle(Ids::makeSessionId(entry["sessionId"].as<std::string>())), entry["operations"].as<int>()
+            ),
         });
     }
     if (const auto local = answer["local"].as<int>(); local > 0)
     {
-        running.push_back({
-            .text = language->get("sessionArea", "operationsAtCloseLocal"),
-            .additionalText = countText(local),
-        });
+        running.push_back({.text = line(language->get("sessionArea", "operationsAtCloseLocal"), local)});
     }
     if (running.empty())
     {
