@@ -121,6 +121,10 @@ class Session
     std::string name() const;
     std::string layoutId() const;
     std::weak_ptr<Nui::Observed<std::string>> tabTitle() const;
+    /**
+     * @brief The id of its connection in the backend, nothing before it is connected.
+     */
+    std::optional<Ids::SessionId> remoteSessionId() const;
     void visible(bool value);
     bool visible() const;
 

@@ -11,6 +11,8 @@
 #include <log/log.hpp>
 #include <events/app_event_context.hpp>
 #include <utility/lifetime_token.hpp>
+#include <utility/enum_string_convert.hpp>
+#include <shared_data/file_operations/partial_files_on_cancel.hpp>
 
 #include <script-nui-components/tabs.hpp>
 
@@ -155,6 +157,8 @@ namespace
         bool asking{false};
         /** @brief Whether Quit Without Waiting asks, its list follows the saves. */
         bool quitQuestion{false};
+        /** @brief Whether the operations still queued or running were aborted, or there were none. */
+        bool operationsAnswered{false};
         std::function<void()> onAnswered{};
     };
 }
@@ -393,6 +397,8 @@ void SessionArea::continueAppClose()
     );
     if (!unsaved.empty())
         return askForAppClose(std::move(unsaved));
+    if (!state.operationsAnswered)
+        return askAboutOperations();
     if (busy.empty())
         return endAppClose();
     showSaveProgress(busy);
@@ -409,6 +415,112 @@ void SessionArea::endAppClose()
     auto onAnswered = std::move(impl_->appClose->onAnswered);
     stopAppClose();
     onAnswered();
+}
+
+void SessionArea::askAboutOperations()
+{
+    impl_->appClose->asking = true;
+    Nui::RpcClient::callWithBackChannel(
+        "SessionManager::operationsAtClose",
+        impl_->lifetime.guarded(
+            [this, run = impl_->appCloseRun](Nui::val answer)
+            {
+                if (impl_->appClose && impl_->appCloseRun == run)
+                    showOperationsQuestion(answer);
+            }
+        )
+    );
+}
+
+std::string SessionArea::sessionTitle(Ids::SessionId const& sessionId) const
+{
+    for (auto const& session : impl_->sessions.value())
+    {
+        if (session->remoteSessionId() != sessionId)
+            continue;
+        if (const auto title = session->tabTitle().lock())
+            return title->value();
+        return session->name();
+    }
+    return language->get("sessionArea", "operationsAtCloseClosedSession");
+}
+
+void SessionArea::showOperationsQuestion(Nui::val const& answer)
+{
+    const auto countText = [](int operations)
+    {
+        return fmt::format(fmt::runtime(language->get("sessionArea", "operationsAtCloseCount")), operations);
+    };
+    std::vector<ConfirmDialog::OpenOptions::ListElement> running{};
+    const auto sessions = answer["sessions"];
+    const auto sessionCount = sessions["length"].as<int>();
+    for (int index = 0; index < sessionCount; ++index)
+    {
+        const auto entry = sessions[index];
+        running.push_back({
+            .text = sessionTitle(Ids::makeSessionId(entry["sessionId"].as<std::string>())),
+            .additionalText = countText(entry["operations"].as<int>()),
+        });
+    }
+    if (const auto local = answer["local"].as<int>(); local > 0)
+    {
+        running.push_back({
+            .text = language->get("sessionArea", "operationsAtCloseLocal"),
+            .additionalText = countText(local),
+        });
+    }
+    if (running.empty())
+    {
+        impl_->appClose->asking = false;
+        impl_->appClose->operationsAnswered = true;
+        return continueAppClose();
+    }
+    Log::info("The app's close asks about the operations of {} queues", running.size());
+    auto buttonLabels = localizedButtonLabels();
+    buttonLabels.yes = language->get("sessionArea", "abortAll");
+    buttonLabels.no = language->get("sessionArea", "abortAllKeepingPartialFiles");
+    impl_->confirmDialog->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
+        .headerText = language->get("sessionArea", "operationsAtCloseHeader"),
+        .text = language->get("sessionArea", "operationsAtCloseText"),
+        .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No | ConfirmDialog::Button::Cancel,
+        .focusButton = ConfirmDialog::Button::Cancel,
+        .buttonLabels = std::move(buttonLabels),
+        .listItems = std::move(running),
+        .onClose = impl_->lifetime.guarded(
+            [this, run = impl_->appCloseRun](std::optional<ConfirmDialog::Button> button)
+            {
+                if (!impl_->appClose || impl_->appCloseRun != run)
+                    return;
+                if (button == ConfirmDialog::Button::Yes)
+                    return abortOperations(false);
+                if (button == ConfirmDialog::Button::No)
+                    return abortOperations(true);
+                stopAppClose();
+            }
+        ),
+    });
+}
+
+void SessionArea::abortOperations(bool keepPartialFiles)
+{
+    const auto partialFiles =
+        keepPartialFiles ? SharedData::PartialFilesOnCancel::Kept : SharedData::PartialFilesOnCancel::Deleted;
+    // The question stays answered while the backend aborts, at most a few seconds.
+    Nui::RpcClient::callWithBackChannel(
+        "SessionManager::abortOperationsAtClose",
+        impl_->lifetime.guarded(
+            [this, run = impl_->appCloseRun](Nui::val)
+            {
+                if (!impl_->appClose || impl_->appCloseRun != run)
+                    return;
+                impl_->appClose->asking = false;
+                impl_->appClose->operationsAnswered = true;
+                continueAppClose();
+            }
+        ),
+        Utility::enumToString(partialFiles)
+    );
 }
 
 void SessionArea::askForAppClose(std::vector<Ids::DocumentId> unsaved)

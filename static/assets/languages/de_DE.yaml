@@ -1676,9 +1676,16 @@ documentEditor:
   goToOffsetEmpty: "Die Datei hat keine Bytes"
   goToOffsetPastEnd: "Hinter dem Ende, das letzte Byte liegt bei {}"
 sessionArea:
+  abortAll: "Alle stoppen"
+  abortAllKeepingPartialFiles: "Alle stoppen und Teildateien behalten"
   cannotAddDirectConnectSession: "Die Direktverbindung kann nicht hinzugefügt werden."
   cannotAddSession: "Die Sitzung kann nicht hinzugefügt werden."
   cannotReconnectSession: "Die Sitzung kann nicht neu verbunden werden."
+  operationsAtCloseClosedSession: "Eine geschlossene Sitzung"
+  operationsAtCloseCount: "{} anstehend oder laufend"
+  operationsAtCloseHeader: "Laufende Vorgänge stoppen?"
+  operationsAtCloseLocal: "Lokale Vorgänge"
+  operationsAtCloseText: "Diese Vorgänge stehen noch an oder laufen. Beenden stoppt sie, Abbrechen lässt die App offen."
 sessionOptions:
   cannotLoadLayoutNames: "Die Layoutnamen können nicht geladen werden."
 terminalPanel:
