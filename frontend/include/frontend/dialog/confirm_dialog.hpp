@@ -72,6 +72,11 @@ class ConfirmDialog
      */
     void close();
 
+    /**
+     * @brief Draws the user's eye to the question on screen with a pulse.
+     */
+    void drawAttention();
+
   private:
     Nui::ElementRenderer dialogBody();
 

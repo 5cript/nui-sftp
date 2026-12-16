@@ -30,15 +30,18 @@ namespace
     struct Row
     {
         SaveProgressDialog::Save save;
+        /** @brief The bytes its upload sent, what the bar shows. */
         std::shared_ptr<Nui::Observed<std::int64_t>> sent = std::make_shared<Nui::Observed<std::int64_t>>(0);
+        /** @brief The bytes it uploads in all, 0 before its first progress. */
         std::shared_ptr<Nui::Observed<std::int64_t>> total = std::make_shared<Nui::Observed<std::int64_t>>(0);
+        /** @brief The line below the bar: saving, how far, saved. */
         Nui::Observed<std::string> status{};
         Nui::Observed<bool> done{false};
     };
 
-    long long asSize(std::uint64_t bytes)
+    std::int64_t asSize(std::uint64_t bytes)
     {
-        return static_cast<long long>(std::min<std::uint64_t>(bytes, std::numeric_limits<long long>::max()));
+        return static_cast<std::int64_t>(std::min<std::uint64_t>(bytes, std::numeric_limits<std::int64_t>::max()));
     }
 }
 
@@ -49,6 +52,7 @@ struct SaveProgressDialog::Implementation
     Nui::Observed<std::vector<std::shared_ptr<Row>>> rows{};
     /** @brief Empty once the dialog closed or close() ran. */
     std::function<void(Answer)> onAnswer{};
+    /** @brief Whether the dialog is on screen. */
     bool shown{false};
     /** @brief Alternates between "a" and "b", each change starts the pulse anew. */
     Nui::Observed<std::string> attentionPulse{};
@@ -79,7 +83,7 @@ SaveProgressDialog::SaveProgressDialog(std::string id)
         section{
             TEST_ID("save-progress")
             TEST_ATTRIBUTE("attention", impl_->attentionPulse)
-            class_ = "save-progress-dialog",
+            class_ = "save-progress-dialog dialog-attention",
             "data-attention-pulse"_attr = impl_->attentionPulse,
         }(
             div{class_ = "save-progress-dialog-text"}(language->getObserved("documentEditor", "saveProgressText")),
@@ -120,7 +124,7 @@ void SaveProgressDialog::open(std::vector<Save> saves, std::function<void(Answer
     {
         auto row = std::make_shared<Row>();
         row->save = std::move(save);
-        row->status = language->get("documentEditor", "saveProgressWaiting");
+        row->status = language->get("documentEditor", "saveProgressSaving");
         rows.push_back(std::move(row));
     }
     impl_->rows = std::move(rows);

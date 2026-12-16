@@ -249,6 +249,9 @@ void DocumentTabs::requestClose(std::string const& documentId)
     const auto id = Ids::makeDocumentId(documentId);
     const auto close = [this, documentId, id]()
     {
+        // An earlier request that waited for the same save closed it already.
+        if (impl_->params.store->find(id) == nullptr)
+            return;
         contentPanelManager().call<bool>("closeDocumentTab", impl_->params.sessionLayoutId, documentId);
         impl_->params.store->close(id);
     };
