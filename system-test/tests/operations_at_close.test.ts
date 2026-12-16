@@ -30,14 +30,21 @@ class ConnectedWithLimits extends Fixture {
     session!: Session;
     fileGrid!: FileGrid;
 
+    /** The transfer options of the session, as the settings store them. */
+    protected sftpOptions(): Record<string, unknown> {
+        return {};
+    }
+
     override async setup(): Promise<void> {
         this.server = await this.startSshServer();
         await this.server.writeFile(this.remotePathOf(bigName), Buffer.alloc(bigSize, "b"));
         await this.server.writeFile(this.remotePathOf(documentName), documentText);
         this.home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
+            const session = sshSession(home, this.server);
             configuration.sessions[sessionName] = {
-                ...sshSession(home, this.server),
+                ...session,
+                engine: {...session.engine, sftpOptions: this.sftpOptions()},
                 queueOptions: {
                     startInPausedState: false,
                     transferLimitEnabled: true,
@@ -105,6 +112,26 @@ class ConnectedWithLimits extends Fixture {
     }
 }
 
+/**
+ * Like ConnectedWithLimits, a download that fails keeps its partial file: the shutdown leaves it, only the abort's
+ * cancel deletes it.
+ */
+class ConnectedKeepingPartialFiles extends ConnectedWithLimits {
+    protected override sftpOptions(): Record<string, unknown> {
+        return {downloadOptions: {doCleanup: false}};
+    }
+}
+
+/** Waits until the file holds more than @p bytes. */
+async function waitForGrowth(file: string, bytes: number): Promise<void> {
+    const deadline = Date.now() + partialWaitMilliseconds;
+    while (partialSize(file) <= bytes) {
+        if (Date.now() > deadline)
+            throw new Error(`${file} did not grow past ${bytes} bytes within ${partialWaitMilliseconds} ms`);
+        await sleep(partialPollMilliseconds);
+    }
+}
+
 /** The size of the file, 0 while there is none. */
 function partialSize(file: string): number {
     return fs.existsSync(file) ? fs.statSync(file).size : 0;
@@ -119,12 +146,12 @@ new Suite("Operations at close").define((suite) => {
 
         await fixture.dialog.press("cancel");
         await fixture.dialog.waitUntilClosed();
+        await waitForGrowth(fixture.partial, partialSize(fixture.partial));
         await fixture.requestCloseAndWaitForOperations();
-        assert.ok(fs.existsSync(fixture.partial));
         assert.equal(fs.existsSync(fixture.localPathOf(bigName)), false);
     });
 
-    suite.test(ConnectedWithLimits, "Abort All ends the app, the download's partial file goes", async (fixture) => {
+    suite.test(ConnectedKeepingPartialFiles, "Abort All ends the app, the download's partial file goes", async (fixture) => {
         await fixture.downloading();
         await fixture.requestCloseAndWaitForOperations();
 
@@ -167,8 +194,27 @@ new Suite("Operations at close").define((suite) => {
 
         await fixture.dialog.press(abortAll);
         await fixture.saveProgress.waitUntilOpen();
+        // Still running: the abort deleted the partial file, not the shutdown.
+        await fixture.saveProgress.waitUntilAbortDone();
+        assert.equal(fs.existsSync(fixture.partial), false);
         assert.equal(await fixture.application.waitForExit(), 0);
         assert.equal((await fixture.server.readFile(fixture.remotePathOf(documentName))).toString("utf8"), `${documentText}# saved at close`);
         assert.equal(fs.existsSync(fixture.partial), false);
+    });
+
+    suite.test(ConnectedWithLimits, "a close request while the operations question is open draws the eye to it", async (fixture) => {
+        await fixture.downloading();
+        await fixture.requestCloseAndWaitForOperations();
+        const question = await fixture.dialog.question();
+        const before = await fixture.dialog.attention();
+
+        await fixture.application.requestClose();
+        await fixture.application.waitForOutput("The window asks to close (request 2)");
+        await fixture.application.page.waitFor(
+            `document.querySelector('dialog[open] [data-test-question]')?.getAttribute("data-test-attention") !== ${JSON.stringify(before)}`,
+            "the question to draw the eye",
+        );
+        assert.equal(await fixture.dialog.question(), question);
+        assert.ok((await fixture.dialog.text()).includes(operationsQuestion));
     });
 });

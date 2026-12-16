@@ -50,6 +50,16 @@ export class SaveProgressDialog {
         );
     }
 
+    /** Waits until it no longer says that the running operations are being aborted. */
+    async waitUntilAbortDone(options: WaitOptions = {}): Promise<void> {
+        const dialog = `${openDialogSelector} ${byTestId("save-progress")}`;
+        await this.owner.page.waitFor(
+            `!(document.querySelector(${JSON.stringify(dialog)})?.hasAttribute("data-test-aborting") ?? false)`,
+            "the operations to be aborted",
+            options,
+        );
+    }
+
     /** How often it drew the eye to itself, as the value that changes each time: null before the first. */
     async attention(): Promise<string | null> {
         return this.owner.page.element(`${openDialogSelector} ${byTestId("save-progress")}`).attribute("data-test-attention");
