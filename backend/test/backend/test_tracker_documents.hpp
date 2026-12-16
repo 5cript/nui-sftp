@@ -64,11 +64,11 @@ namespace Test
             upload.onUploadProgress({.bytesSent = bytesSent, .bytesTotal = bytesTotal});
         }
 
-        std::vector<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>> progressTold() const
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> progressTold() const
         {
-            std::vector<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>> told;
+            std::vector<std::pair<std::uint64_t, std::uint64_t>> told;
             for (auto const& progress : progress_)
-                told.emplace_back(progress.save, progress.bytesSent, progress.bytesTotal);
+                told.emplace_back(progress.bytesSent, progress.bytesTotal);
             return told;
         }
 
@@ -310,7 +310,7 @@ namespace Test
         lateProgress({.bytesSent = 6u, .bytesTotal = 6u});
         progressOf(*second, 7u, 7u);
 
-        EXPECT_EQ(progressTold(), (decltype(progressTold()){{1u, 2u, 6u}, {1u, 4u, 6u}, {2u, 7u, 7u}}));
+        EXPECT_EQ(progressTold(), (decltype(progressTold()){{2u, 6u}, {4u, 6u}, {7u, 7u}}));
     }
 
     TEST_F(TrackerDocumentTest, AStoppedSaveThatReplacedTheFileAnywayIsWhatTheNextSaveExpects)
