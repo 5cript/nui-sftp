@@ -56,6 +56,14 @@ export class FileGrid extends SessionComponent {
         return this.element.element(sideSelector).at(0).element(itemSelector, name);
     }
 
+    /** Opens the context menu of a local item, after bringing the file explorer's tab to the front. */
+    async openLocalMenu(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
+        const item = this.localItem(name);
+        await item.click(options);
+        await item.rightClick(options);
+    }
+
     /** An item of the remote side's listing by its name. */
     remoteItem(name: string): PageElement {
         return this.element.element(sideSelector).at(1).element(itemSelector, name);
