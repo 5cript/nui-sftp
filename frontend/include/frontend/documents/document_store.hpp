@@ -14,6 +14,7 @@
 #include <utility/lifetime_token.hpp>
 
 #include <nui/event_system/observed_value.hpp>
+#include <nui/frontend/rpc_client.hpp>
 #include <nui/frontend/val.hpp>
 
 #include <chrono>
@@ -76,6 +77,15 @@ namespace Documents
     };
 
     /**
+     * @brief How far the upload of a remote document's save is.
+     */
+    struct SaveProgress
+    {
+        std::uint64_t bytesSent{0u};
+        std::uint64_t bytesTotal{0u};
+    };
+
+    /**
      * @brief A document open in the editor. Sessions only show it, it belongs to the store.
      */
     struct Document
@@ -125,6 +135,8 @@ namespace Documents
          *        for a banner and keep it while a save goes from Idle to Saving and back.
          */
         Nui::Observed<SaveProblem> saveProblem{SaveProblem::None};
+        /** @brief How far the upload of the save under way is, nothing before its first progress and after it. */
+        Nui::Observed<std::optional<SaveProgress>> saveProgress{};
         /** @brief Why the last save failed, while saveState is Failed, Conflict or Reloading. */
         SaveFailure lastSaveFailure{};
         /** @brief A save succeeded a moment ago, at savedAt. */
@@ -193,7 +205,7 @@ namespace Documents
     class DocumentStore
     {
       public:
-        DocumentStore() = default;
+        DocumentStore();
         ~DocumentStore() = default;
         DocumentStore(DocumentStore const&) = delete;
         DocumentStore& operator=(DocumentStore const&) = delete;
@@ -232,6 +244,12 @@ namespace Documents
             std::function<void(std::expected<void, SaveFailure>)> onSaved,
             SaveCheck check = SaveCheck::Unchanged
         );
+
+        /**
+         * @brief Calls @p onSaveChanged with the document whose save progressed or was answered, until followSaves({}).
+         *        One follower at a time, a later one replaces the earlier.
+         */
+        void followSaves(std::function<void(Ids::DocumentId const&)> onSaveChanged);
 
         /**
          * @brief Answers a save conflict by replacing the text with the file's, which the next save checks against,
@@ -417,6 +435,10 @@ namespace Documents
         /** @brief The documents whose rebind has no reply yet. */
         std::unordered_set<Ids::DocumentId, Ids::IdHash> rebinding_{};
         TEST_ONLY(Nui::Observed<std::size_t> documentCount_{0u};)
+        /** @brief See followSaves(). */
+        std::function<void(Ids::DocumentId const&)> saveFollower_{};
+        /** @brief Takes the backend's progress of saves, see Document::saveProgress. */
+        Nui::RpcClient::AutoUnregister saveProgressUnregister_{};
         Utility::LifetimeToken lifetime_{};
     };
 }
