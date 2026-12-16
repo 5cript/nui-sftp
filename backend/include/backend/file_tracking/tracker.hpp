@@ -74,7 +74,9 @@ namespace FileTracking
     {
         /** @brief The number Tracker::saveDocument() gave it. */
         std::uint64_t save{0};
+        /** @brief The bytes of the content that went to the server so far. */
         std::uint64_t bytesSent{0};
+        /** @brief The bytes of the content in all. */
         std::uint64_t bytesTotal{0};
     };
 

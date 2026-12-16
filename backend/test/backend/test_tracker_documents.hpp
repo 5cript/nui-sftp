@@ -303,8 +303,11 @@ namespace Test
 
         // Stopped, the first is the one on its way until its upload ended.
         progressOf(*first, 4u, 6u);
+        auto lateProgress = first->onUploadProgress;
         endUpload(*first, {.reason = SharedData::OperationCompletionReason::Canceled});
         auto* second = sending().front();
+        // A progress of the first that comes after its end is not the second's.
+        lateProgress({.bytesSent = 6u, .bytesTotal = 6u});
         progressOf(*second, 7u, 7u);
 
         EXPECT_EQ(progressTold(), (decltype(progressTold()){{1u, 2u, 6u}, {1u, 4u, 6u}, {2u, 7u, 7u}}));
