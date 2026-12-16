@@ -77,6 +77,14 @@ struct DisplayedOperation
         }
     }
 
+    /**
+     * @brief The backend queued it at the front, behind the others there that queued first: a document's save.
+     */
+    bool queuedFirst() const
+    {
+        return added_ && added_->queuedFirst;
+    }
+
     std::optional<ResumableOp> resumableDescriptor() const
     {
         return card_->resumableDescriptor();

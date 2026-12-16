@@ -153,6 +153,11 @@ class ObservedRandomAccessMap
         return observedValues_;
     }
 
+    Nui::Observed<std::deque<std::shared_ptr<ValueT>>> const& observedValues() const
+    {
+        return observedValues_;
+    }
+
     ValueT* at(KeyT const& key)
     {
         auto it = keyToPointerMap_.find(key);
