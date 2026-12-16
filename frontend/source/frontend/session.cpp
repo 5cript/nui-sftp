@@ -1318,6 +1318,15 @@ std::weak_ptr<Nui::Observed<std::string>> Session::tabTitle() const
     return impl_->tabTitle;
 }
 
+std::optional<Ids::SessionId> Session::remoteSessionId() const
+{
+    auto* const manager = impl_->frontendSessionManager.value().get();
+    auto* const remoteSession = manager ? manager->engine().remoteSession() : nullptr;
+    if (remoteSession == nullptr)
+        return std::nullopt;
+    return remoteSession->sessionId();
+}
+
 bool Session::visible() const
 {
     return impl_->isVisible.value();

@@ -15,6 +15,7 @@
 #include <ids/ids.hpp>
 
 #include <nui/frontend/element_renderer.hpp>
+#include <nui/frontend/val.hpp>
 #include <roar/detail/pimpl_special_functions.hpp>
 
 #include <cstddef>
@@ -118,9 +119,29 @@ class SessionArea
     std::vector<Ids::DocumentId> busyDocuments() const;
     /**
      * @brief The next step of the app's close: asks about unsaved documents not answered and not being saved or
-     *        reloaded, waits for the saves and reloads under way, else ends it.
+     *        reloaded, then once about the operations still queued or running, waits for the saves and reloads under
+     *        way, else ends it.
      */
     void continueAppClose();
+    /**
+     * @brief Asks the backend which operations are queued or running, the document saves left out, and asks
+     *        whether the app's close aborts them. Goes on with the close at once without any.
+     */
+    void askAboutOperations();
+    /**
+     * @brief Asks whether the app's close aborts the operations of @p answer, the backend's
+     *        "SessionManager::operationsAtClose" reply.
+     */
+    void showOperationsQuestion(Nui::val const& answer);
+    /**
+     * @brief Aborts the operations of every queue for the app's close, then goes on with it.
+     * @param keepPartialFiles The transfers keep their partial files.
+     */
+    void abortOperations(bool keepPartialFiles);
+    /**
+     * @brief The tab title of the session connected as @p sessionId, a stand-in for one that is gone.
+     */
+    std::string sessionTitle(Ids::SessionId const& sessionId) const;
     /**
      * @brief Ends the app's close with its onAnswered: the app ends.
      */
