@@ -1701,8 +1701,8 @@ sessionArea:
   cannotAddSession: "Cannot add session."
   cannotReconnectSession: "Cannot reconnect session."
   operationsAtCloseClosedSession: "A closed session"
-  operationsAtCloseCount: "{} queued or running"
   operationsAtCloseHeader: "Abort Running Operations?"
+  operationsAtCloseLine: "{}: {} queued or running"
   operationsAtCloseLocal: "Local operations"
   operationsAtCloseText: "These operations are still queued or running. Quitting aborts them, Cancel keeps the app open."
 sessionOptions:
