@@ -12,6 +12,8 @@
 #include <events/app_event_context.hpp>
 #include <utility/lifetime_token.hpp>
 #include <utility/enum_string_convert.hpp>
+#include <shared_data/error_or_success.hpp>
+#include <shared_data/file_operations/operations_at_close.hpp>
 #include <shared_data/file_operations/partial_files_on_cancel.hpp>
 
 #include <script-nui-components/tabs.hpp>
@@ -159,8 +161,18 @@ namespace
         bool quitQuestion{false};
         /** @brief Whether the operations still queued or running were aborted, or there were none. */
         bool operationsAnswered{false};
+        /** @brief Whether a question of its own is on the confirm dialog: about a document, or the operations. */
+        bool questionShown{false};
         std::function<void()> onAnswered{};
     };
+
+    /**
+     * @brief Whether the confirm dialog shows a question of the app's close @p state, Quit Without Waiting included.
+     */
+    bool questionOnScreen(AppCloseState const& state)
+    {
+        return state.questionShown || state.quitQuestion;
+    }
 }
 
 struct SessionArea::Implementation
@@ -325,7 +337,8 @@ void SessionArea::requestClose(int tabId)
 void SessionArea::requestAppClose(std::function<void()> onAnswered)
 {
     // A question on screen, the close's own or a session close's, is answered first.
-    if (impl_->confirmDialog->isOpen() && (impl_->appClose || !impl_->questioning.empty()))
+    const auto closeQuestion = impl_->appClose && questionOnScreen(*impl_->appClose);
+    if (impl_->confirmDialog->isOpen() && (closeQuestion || !impl_->questioning.empty()))
         return impl_->confirmDialog->drawAttention();
     if (impl_->appClose)
         return impl_->saveProgressDialog.drawAttention();
@@ -423,7 +436,7 @@ void SessionArea::askAboutOperations()
     Nui::RpcClient::callWithBackChannel(
         "SessionManager::operationsAtClose",
         impl_->lifetime.guarded(
-            [this, run = impl_->appCloseRun](Nui::val answer)
+            [this, run = impl_->appCloseRun](SharedData::ErrorOrSuccess<SharedData::OperationsAtClose> const& answer)
             {
                 if (impl_->appClose && impl_->appCloseRun == run)
                     showOperationsQuestion(answer);
@@ -445,28 +458,20 @@ std::string SessionArea::sessionTitle(Ids::SessionId const& sessionId) const
     return language->get("sessionArea", "operationsAtCloseClosedSession");
 }
 
-void SessionArea::showOperationsQuestion(Nui::val const& answer)
+void SessionArea::showOperationsQuestion(SharedData::ErrorOrSuccess<SharedData::OperationsAtClose> const& answer)
 {
-    const auto line = [](std::string const& where, int operations)
+    // The backend always counts, an error here is a coding bug: the close goes on as before 7.5.
+    if (!answer)
+        Log::error("The operations at close could not be counted: {}", answer.error.value_or(""));
+    const auto line = [](std::string const& where, std::uint32_t operations)
     {
         return fmt::format(fmt::runtime(language->get("sessionArea", "operationsAtCloseLine")), where, operations);
     };
     std::vector<ConfirmDialog::OpenOptions::ListElement> running{};
-    const auto sessions = answer["sessions"];
-    const auto sessionCount = sessions["length"].as<int>();
-    for (int index = 0; index < sessionCount; ++index)
-    {
-        const auto entry = sessions[index];
-        running.push_back({
-            .text = line(
-                sessionTitle(Ids::makeSessionId(entry["sessionId"].as<std::string>())), entry["operations"].as<int>()
-            ),
-        });
-    }
-    if (const auto local = answer["local"].as<int>(); local > 0)
-    {
-        running.push_back({.text = line(language->get("sessionArea", "operationsAtCloseLocal"), local)});
-    }
+    for (auto const& session : answer.sessions)
+        running.push_back({.text = line(sessionTitle(session.sessionId), session.operations)});
+    if (answer.local > 0u)
+        running.push_back({.text = line(language->get("sessionArea", "operationsAtCloseLocal"), answer.local)});
     if (running.empty())
     {
         impl_->appClose->asking = false;
@@ -490,6 +495,7 @@ void SessionArea::showOperationsQuestion(Nui::val const& answer)
             {
                 if (!impl_->appClose || impl_->appCloseRun != run)
                     return;
+                impl_->appClose->questionShown = false;
                 if (button == ConfirmDialog::Button::Yes)
                     return abortOperations(false);
                 if (button == ConfirmDialog::Button::No)
@@ -498,13 +504,16 @@ void SessionArea::showOperationsQuestion(Nui::val const& answer)
             }
         ),
     });
+    // After open(): the question it replaces says it is answered first.
+    impl_->appClose->questionShown = true;
 }
 
 void SessionArea::abortOperations(bool keepPartialFiles)
 {
     const auto partialFiles =
         keepPartialFiles ? SharedData::PartialFilesOnCancel::Kept : SharedData::PartialFilesOnCancel::Deleted;
-    // The question stays answered while the backend aborts, at most a few seconds.
+    // The backend aborts for at most a few seconds, the save progress shows it with its ways out meanwhile.
+    showSaveProgress(busyDocuments(), true);
     Nui::RpcClient::callWithBackChannel(
         "SessionManager::abortOperationsAtClose",
         impl_->lifetime.guarded(
@@ -512,6 +521,7 @@ void SessionArea::abortOperations(bool keepPartialFiles)
             {
                 if (!impl_->appClose || impl_->appCloseRun != run)
                     return;
+                impl_->saveProgressDialog.abortingDone();
                 impl_->appClose->asking = false;
                 impl_->appClose->operationsAnswered = true;
                 continueAppClose();
@@ -532,6 +542,12 @@ void SessionArea::askForAppClose(std::vector<Ids::DocumentId> unsaved)
             [this, run = impl_->appCloseRun]()
         {
             return impl_->appClose && impl_->appCloseRun == run;
+        },
+        .onQuestion =
+            [this, run = impl_->appCloseRun](bool shown)
+        {
+            if (impl_->appClose && impl_->appCloseRun == run)
+                impl_->appClose->questionShown = shown;
         },
         .onAnswered =
             [this, run = impl_->appCloseRun](std::vector<Ids::DocumentId> const& discarded)
@@ -578,7 +594,7 @@ void SessionArea::followAppCloseSave(Ids::DocumentId const& id)
         continueAppClose();
 }
 
-void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& busy)
+void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& busy, bool abortingOperations)
 {
     if (impl_->saveProgressDialog.isOpen())
         return;
@@ -597,6 +613,7 @@ void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& busy)
     }
     impl_->saveProgressDialog.open(
         std::move(saves),
+        abortingOperations,
         impl_->lifetime.guarded(
             [this, run = impl_->appCloseRun](SaveProgressDialog::Answer answer)
             {
@@ -659,8 +676,9 @@ void SessionArea::askQuitWithoutWaiting()
 void SessionArea::stopAppClose()
 {
     const auto stopped = std::exchange(impl_->appClose, std::nullopt);
-    // Its question on screen goes too: one about a document, or Quit Without Waiting over the dialog.
-    if (stopped && (stopped->asking || impl_->saveProgressDialog.isOpen()))
+    // Its question on screen goes too: one about a document or the operations, or Quit Without Waiting over the
+    // dialog. Another confirm opened meanwhile stays.
+    if (stopped && questionOnScreen(*stopped))
         impl_->confirmDialog->close();
     impl_->documentStore->followSaves({});
     impl_->saveProgressDialog.close();

@@ -13,9 +13,10 @@
 #include <frontend/dialog/snippet_presets_dialog.hpp>
 #include <persistence/state_holder.hpp>
 #include <ids/ids.hpp>
+#include <shared_data/error_or_success.hpp>
+#include <shared_data/file_operations/operations_at_close.hpp>
 
 #include <nui/frontend/element_renderer.hpp>
-#include <nui/frontend/val.hpp>
 #include <roar/detail/pimpl_special_functions.hpp>
 
 #include <cstddef>
@@ -132,9 +133,10 @@ class SessionArea
      * @brief Asks whether the app's close aborts the operations of @p answer, the backend's
      *        "SessionManager::operationsAtClose" reply.
      */
-    void showOperationsQuestion(Nui::val const& answer);
+    void showOperationsQuestion(SharedData::ErrorOrSuccess<SharedData::OperationsAtClose> const& answer);
     /**
-     * @brief Aborts the operations of every queue for the app's close, then goes on with it.
+     * @brief Aborts the operations of every queue for the app's close, showing it in the save progress dialog, then
+     *        goes on with it.
      * @param keepPartialFiles The transfers keep their partial files.
      */
     void abortOperations(bool keepPartialFiles);
@@ -157,8 +159,10 @@ class SessionArea
     void followAppCloseSave(Ids::DocumentId const& id);
     /**
      * @brief Shows the save progress dialog for @p busy, the documents being saved or reloaded, unless it is open.
+     * @param abortingOperations It also says that the operations are being aborted, see
+     *        SaveProgressDialog::abortingDone().
      */
-    void showSaveProgress(std::vector<Ids::DocumentId> const& busy);
+    void showSaveProgress(std::vector<Ids::DocumentId> const& busy, bool abortingOperations = false);
     /**
      * @brief Asks whether the app quits without waiting for the saves under way, naming their documents.
      */

@@ -12,7 +12,8 @@
 #include <vector>
 
 /**
- * @brief Lists the saves the app's close waits for, each with how far its upload is.
+ * @brief Lists the saves the app's close waits for, each with how far its upload is, and says when it waits for the
+ *        running operations to be aborted.
  */
 class SaveProgressDialog
 {
@@ -48,8 +49,14 @@ class SaveProgressDialog
     /**
      * @brief Shows @p saves, each saving or reloading until its first progress. @p onAnswer runs on the user's
      *        answer, not after close() or another open(). Quit Without Waiting leaves the dialog open, for a question.
+     * @param abortingOperations It also says that the running operations are being aborted, until abortingDone().
      */
-    void open(std::vector<Save> saves, std::function<void(Answer)> onAnswer);
+    void open(std::vector<Save> saves, bool abortingOperations, std::function<void(Answer)> onAnswer);
+
+    /**
+     * @brief The operations are aborted, the dialog no longer says they are being aborted.
+     */
+    void abortingDone();
 
     /**
      * @brief Shows that the upload of the save of @p id sent @p bytesSent of @p bytesTotal.

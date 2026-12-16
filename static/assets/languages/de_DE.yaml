@@ -1610,6 +1610,8 @@ documentEditor:
   reloadFailed: "Die Datei konnte nicht neu geladen werden. Ihre Fassung bleibt im Editor."
   unsavedHeader: "Änderungen an '{}' speichern?"
   discard: "Verwerfen"
+  abortProgressHeader: "Vor dem Beenden stoppen"
+  abortingOperations: "Die laufenden Vorgänge werden gestoppt, höchstens einige Sekunden lang."
   saveProgressHeader: "Speichern vor dem Beenden"
   saveProgressText: "Die App wird beendet, sobald diese Dokumente gespeichert sind."
   saveProgressSaving: "Wird gespeichert"
