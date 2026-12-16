@@ -1418,17 +1418,8 @@ bool OperationQueue::finishBatch(std::shared_ptr<Batch> const& batch)
 {
     if (batch_ != batch)
         return false;
-    batch_.reset();
-
-    // In front of what was queued meanwhile, in the order they left.
-    auto& queue = batch->priority ? priorityOperations_ : operations_;
     const auto count = batch->operations.size();
-    queue.insert(
-        queue.begin(),
-        std::make_move_iterator(batch->operations.begin()),
-        std::make_move_iterator(batch->operations.end())
-    );
-    batch->operations.clear();
+    auto& queue = putBatchBack(*batch);
 
     std::vector<WorkResult> results;
     if (!batch->ran)
@@ -1568,6 +1559,33 @@ bool OperationQueue::drainBatch()
     const auto batch = batch_;
     batch->waitUntilReturned();
     return finishBatch(batch);
+}
+
+void OperationQueue::takeBackBatch()
+{
+    if (!batch_)
+        return;
+    const auto batch = batch_;
+    batch->waitUntilReturned();
+    if (batch_ != batch)
+        return;
+    putBatchBack(*batch);
+    for (auto& request : std::exchange(afterBatch_, {}))
+        request();
+}
+
+OperationQueue::QueuedOperations& OperationQueue::putBatchBack(Batch& batch)
+{
+    batch_.reset();
+    // In front of what was queued meanwhile, in the order they left.
+    auto& queue = batch.priority ? priorityOperations_ : operations_;
+    queue.insert(
+        queue.begin(),
+        std::make_move_iterator(batch.operations.begin()),
+        std::make_move_iterator(batch.operations.end())
+    );
+    batch.operations.clear();
+    return queue;
 }
 
 void OperationQueue::cancelSiblingScan(Ids::OperationId const& id)

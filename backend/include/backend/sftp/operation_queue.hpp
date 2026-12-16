@@ -189,6 +189,12 @@ class OperationQueue
     bool drainBatch();
 
     /**
+     * @brief Like drainBatch(), but leaves out what the operations of the batch did: for a teardown that cut the
+     *        connection off, whose failures are its own doing. On the strand.
+     */
+    void takeBackBatch();
+
+    /**
      * @brief Sets what is called, from any thread, once the queue has work after work returned false: an operation
      *        was added, cancelled, moved, paused or resumed, or a transfer progressed or ended.
      */
@@ -613,6 +619,12 @@ class OperationQueue
      * @return Whether the queue wants to be worked again right away, which also wakes it.
      */
     bool finishBatch(std::shared_ptr<Batch> const& batch);
+
+    /**
+     * @brief Puts the operations of @p batch, the batch out, back at the head of their queue.
+     * @return That queue.
+     */
+    QueuedOperations& putBatchBack(Batch& batch);
 
     /**
      * @brief Applies @p results of the operations at the head of @p queue: one that completed or failed leaves the
