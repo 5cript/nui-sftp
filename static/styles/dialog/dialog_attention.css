@@ -1,0 +1,33 @@
+/* The pulse of a dialog that a close request points the user to, see drawAttention(). */
+
+.dialog-attention {
+    --dialog-attention-color: var(--script-nui-components-toast-warning, #e0a02e);
+
+    border-radius: 4px;
+}
+
+.dialog-attention[data-attention-pulse="a"] {
+    animation: dialog-attention-a 0.83s ease-in-out 2;
+}
+
+.dialog-attention[data-attention-pulse="b"] {
+    animation: dialog-attention-b 0.83s ease-in-out 2;
+}
+
+@keyframes dialog-attention-a {
+    40% {
+        box-shadow: 0 0 0 2px var(--dialog-attention-color);
+    }
+}
+
+@keyframes dialog-attention-b {
+    40% {
+        box-shadow: 0 0 0 2px var(--dialog-attention-color);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dialog-attention[data-attention-pulse] {
+        animation: none;
+    }
+}

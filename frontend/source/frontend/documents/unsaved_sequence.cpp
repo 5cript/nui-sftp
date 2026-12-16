@@ -30,20 +30,64 @@ namespace Documents
         }
 
         void
-        ask(UnsavedSequenceParams const& params, Ids::DocumentId const& id, std::function<void(UnsavedAnswer)> answer)
+        ask(std::shared_ptr<UnsavedSequenceParams> const& shared,
+            Ids::DocumentId const& id,
+            std::function<void(UnsavedAnswer)> answer);
+
+        /**
+         * @brief Shows the document @p id, whose save or reload is under way, and waits for its end: a failed one stops
+         *        the sequence with its banner, one that left changes is asked about, else the document is answered.
+         */
+        void waitForIdle(
+            std::shared_ptr<UnsavedSequenceParams> const& shared,
+            Ids::DocumentId const& id,
+            std::function<void(UnsavedAnswer)> answer
+        )
         {
-            if (params.stillAsking && !params.stillAsking())
+            if (shared->show)
+                shared->show(id);
+            shared->store->whenIdle(
+                id,
+                [shared, id, answer = std::move(answer)]() mutable
+                {
+                    auto const* const document = shared->store->find(id);
+                    if (document == nullptr || !shared->store->openDocuments().isUnsaved(id))
+                        return answer(UnsavedAnswer::Discard);
+                    const auto state = document->saveState.value();
+                    if (state == SaveState::Failed || state == SaveState::Conflict)
+                    {
+                        if (shared->show)
+                            shared->show(id);
+                        return answer(UnsavedAnswer::Cancel);
+                    }
+                    ask(shared, id, std::move(answer));
+                }
+            );
+        }
+
+        void
+        ask(std::shared_ptr<UnsavedSequenceParams> const& shared,
+            Ids::DocumentId const& id,
+            std::function<void(UnsavedAnswer)> answer)
+        {
+            if (shared->stillAsking && !shared->stillAsking())
                 return answer(UnsavedAnswer::Cancel);
-            auto const* const document = params.store->find(id);
+            auto const* const document = shared->store->find(id);
             // Only known documents have unsaved changes; one closed meanwhile has nothing left to lose.
             if (document == nullptr)
                 return answer(UnsavedAnswer::Discard);
-            if (params.show)
-                params.show(id);
+            // Its save would be refused, its end tells what is left to ask.
+            const auto state = document->saveState.value();
+            if (state == SaveState::Saving || state == SaveState::Reloading)
+                return waitForIdle(shared, id, std::move(answer));
+            if (shared->show)
+                shared->show(id);
             auto buttonLabels = localizedButtonLabels();
             buttonLabels.yes = language->get("documentEditor", "save");
             buttonLabels.no = language->get("documentEditor", "discard");
-            params.confirmDialog->open({
+            if (shared->onQuestion)
+                shared->onQuestion(true);
+            shared->confirmDialog->open({
                 .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
                 .headerText = fmt::format(
                     fmt::runtime(language->get("documentEditor", "unsavedHeader")), fileNameOf(document->origin)
@@ -52,8 +96,10 @@ namespace Documents
                 .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No | ConfirmDialog::Button::Cancel,
                 .focusButton = ConfirmDialog::Button::Yes,
                 .buttonLabels = std::move(buttonLabels),
-                .onClose = [answer = std::move(answer)](std::optional<ConfirmDialog::Button> button)
+                .onClose = [shared, answer = std::move(answer)](std::optional<ConfirmDialog::Button> button)
                 {
+                    if (shared->onQuestion)
+                        shared->onQuestion(false);
                     answer(answerOf(button));
                 },
             });
@@ -79,7 +125,7 @@ namespace Documents
                 .ask =
                     [shared](Ids::DocumentId const& id, std::function<void(UnsavedAnswer)> answer)
                 {
-                    ask(*shared, id, std::move(answer));
+                    ask(shared, id, std::move(answer));
                 },
                 .save =
                     [shared](Ids::DocumentId const& id, std::function<void(bool)> done)

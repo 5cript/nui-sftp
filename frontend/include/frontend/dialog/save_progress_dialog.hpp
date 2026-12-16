@@ -44,7 +44,7 @@ class SaveProgressDialog
     };
 
     /**
-     * @brief Shows @p saves, each waiting for its first progress. @p onAnswer runs when the user answers, not after
+     * @brief Shows @p saves, each saving until its first progress. @p onAnswer runs when the user answers, not after
      *        close() or another open(). Quit Without Waiting leaves the dialog open, for a question on top of it.
      */
     void open(std::vector<Save> saves, std::function<void(Answer)> onAnswer);
@@ -64,6 +64,9 @@ class SaveProgressDialog
      */
     void close();
 
+    /**
+     * @brief Whether the dialog is on screen.
+     */
     bool isOpen() const;
 
     /**

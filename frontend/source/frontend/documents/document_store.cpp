@@ -227,9 +227,7 @@ namespace Documents
                       .bytesTotal = static_cast<std::uint64_t>(progress["bytesTotal"].as<double>()),
                   };
                   Nui::globalEventContext.executeActiveEventsImmediately();
-                  // A copy, the follower may stop following.
-                  if (auto follower = saveFollower_)
-                      follower(document->id);
+                  tellSaveFollower(document->id);
               }
           )}
     {}
@@ -237,6 +235,36 @@ namespace Documents
     void DocumentStore::followSaves(std::function<void(Ids::DocumentId const&)> onSaveChanged)
     {
         saveFollower_ = std::move(onSaveChanged);
+    }
+
+    void DocumentStore::tellSaveFollower(Ids::DocumentId const& id)
+    {
+        // A copy, the follower may stop following.
+        if (auto follower = saveFollower_)
+            follower(id);
+    }
+
+    void DocumentStore::whenIdle(Ids::DocumentId const& id, std::function<void()> onIdle)
+    {
+        auto const* const document = find(id);
+        if (document == nullptr || !busy(*document))
+            return onIdle();
+        idleWaiters_[id].push_back(std::move(onIdle));
+    }
+
+    void DocumentStore::tellIdle(Ids::DocumentId const& id)
+    {
+        auto const* const document = find(id);
+        if (document != nullptr && busy(*document))
+            return;
+        const auto waiting = idleWaiters_.find(id);
+        if (waiting == idleWaiters_.end())
+            return;
+        // Waiters may wait anew.
+        auto waiters = std::move(waiting->second);
+        idleWaiters_.erase(waiting);
+        for (auto& waiter : waiters)
+            waiter();
     }
 
     void DocumentStore::reset()
@@ -582,9 +610,8 @@ namespace Documents
                             Nui::globalEventContext.executeActiveEventsImmediately();
                         }
                         onSaved(std::unexpected(std::move(failure)));
-                        if (auto follower = saveFollower_)
-                            follower(id);
-                        return;
+                        tellSaveFollower(id);
+                        return tellIdle(id);
                     }
                     if (saved != nullptr)
                     {
@@ -602,8 +629,8 @@ namespace Documents
                     }
                     Nui::globalEventContext.executeActiveEventsImmediately();
                     onSaved({});
-                    if (auto follower = saveFollower_)
-                        follower(id);
+                    tellSaveFollower(id);
+                    tellIdle(id);
                 }
             ),
             parameters
@@ -637,6 +664,7 @@ namespace Documents
                     setSaveState(*reloaded, taken ? SaveState::Idle : SaveState::Conflict);
                     Nui::globalEventContext.executeActiveEventsImmediately();
                     onReloaded(std::move(taken));
+                    tellIdle(id);
                 }
             ),
             parametersOf(id)
@@ -806,6 +834,7 @@ namespace Documents
         documents_.erase(id);
         TEST_ONLY(documentCount_ = documents_.size();)
         closeInBackend(id);
+        tellIdle(id);
     }
 
     void DocumentStore::closeDocumentsOf(int owner)

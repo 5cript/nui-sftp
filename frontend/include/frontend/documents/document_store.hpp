@@ -28,6 +28,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace Documents
 {
@@ -252,6 +253,12 @@ namespace Documents
         void followSaves(std::function<void(Ids::DocumentId const&)> onSaveChanged);
 
         /**
+         * @brief Calls @p onIdle once no save or reload of the document is under way: at once when none is, else when
+         *        it is answered or the document closes.
+         */
+        void whenIdle(Ids::DocumentId const& id, std::function<void()> onIdle);
+
+        /**
          * @brief Answers a save conflict by replacing the text with the file's, which the next save checks against,
          *        and drops the edits and their undo history. Refused without a conflict. A document in Text whose file
          *        is no longer Text is refused with NotText; Raw text takes any file. A refused reload keeps the text
@@ -435,8 +442,20 @@ namespace Documents
         /** @brief The documents whose rebind has no reply yet. */
         std::unordered_set<Ids::DocumentId, Ids::IdHash> rebinding_{};
         TEST_ONLY(Nui::Observed<std::size_t> documentCount_{0u};)
+        /**
+         * @brief Calls the follower of saves, see followSaves(), with @p id.
+         */
+        void tellSaveFollower(Ids::DocumentId const& id);
+
+        /**
+         * @brief Calls the waiters of the document, see whenIdle(), unless a save or a reload of it is under way.
+         */
+        void tellIdle(Ids::DocumentId const& id);
+
         /** @brief See followSaves(). */
         std::function<void(Ids::DocumentId const&)> saveFollower_{};
+        /** @brief See whenIdle(), by document. */
+        std::unordered_map<Ids::DocumentId, std::vector<std::function<void()>>, Ids::IdHash> idleWaiters_{};
         /** @brief Takes the backend's progress of saves, see Document::saveProgress. */
         Nui::RpcClient::AutoUnregister saveProgressUnregister_{};
         Utility::LifetimeToken lifetime_{};

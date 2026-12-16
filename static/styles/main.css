@@ -28,6 +28,7 @@
 @import "./dialog/multi_input_dialog.css";
 @import "./dialog/confirm_dialog.css";
 @import "./dialog/save_progress_dialog.css";
+@import "./dialog/dialog_attention.css";
 @import "./dialog/certificate_trust_prompter.css";
 @import "./dialog/host_key_prompter.css";
 @import "./dialog/input_dialog.css";

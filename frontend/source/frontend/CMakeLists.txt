@@ -320,6 +320,7 @@ nui_prepare_emscripten_target(
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/host_key_prompter.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/confirm_dialog.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/save_progress_dialog.css"
+        "${CMAKE_SOURCE_DIR}/static/styles/dialog/dialog_attention.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/input_dialog.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/archive_transfer_dialog.css"
         "${CMAKE_SOURCE_DIR}/static/styles/operation_queue.css"

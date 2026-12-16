@@ -6,6 +6,7 @@
 #include <frontend/dialog/input_dialog.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/dialog/save_progress_dialog.hpp>
+#include <frontend/documents/unsaved_sequence.hpp>
 #include <frontend/dialog/file_property_dialog.hpp>
 #include <frontend/dialog/archive_transfer_dialog.hpp>
 #include <frontend/dialog/snippet_import_dialog.hpp>
@@ -73,9 +74,9 @@ class SessionArea
      *        session, like requestClose(), without waiting for the saves Save starts. Then the save progress dialog
      *        waits for every save under way, and the documents edited meanwhile are asked about again. @p onAnswered
      *        runs once every document is answered and no save is under way, at once without any. Cancel, a failing
-     *        save and Back to the App keep the app open; Quit Without Waiting runs @p onAnswered. While the close
-     *        waits for saves, another request draws the eye to the dialog. A session close whose question is on screen
-     *        keeps the request from asking; one that waits for its save is taken over and keeps its session.
+     *        save and Back to the App keep the app open; Quit Without Waiting runs @p onAnswered. Another request
+     *        draws the eye to the question or the dialog on screen. A session close whose question is on screen keeps
+     *        the request from asking; one that waits for its save is taken over and keeps its session.
      */
     void requestAppClose(std::function<void()> onAnswered);
     void removeSession(int tabId);
@@ -100,7 +101,11 @@ class SessionArea
      */
     std::vector<Ids::DocumentId> unsavedDocumentsBySession() const;
     /**
-     * @brief The documents whose save is under way, session by session.
+     * @brief Whether the save of the document @p id is under way.
+     */
+    bool isSaving(Ids::DocumentId const& id) const;
+    /**
+     * @brief The documents whose save is under way, in the order they were opened.
      */
     std::vector<Ids::DocumentId> savingDocuments() const;
     /**
@@ -129,19 +134,11 @@ class SessionArea
      */
     void stopAppClose();
     /**
-     * @brief Asks about @p documents one at a time, bringing each one's session and tab to the front. The callbacks
-     *        do nothing once the session area is gone.
-     *
-     * @param waitForSaves Whether Save waits for the save before the next question.
-     * @param stillAsking Asked before each question, false stops the sequence. Optional.
+     * @brief Asks about the documents of @p params one at a time with the store and the confirm dialog, bringing each
+     *        one's session and tab to the front. onAnswered and onStopped must be set; they and onQuestion do nothing
+     *        once the session area is gone, stillAsking guards itself.
      */
-    void askAboutUnsaved(
-        std::vector<Ids::DocumentId> documents,
-        std::function<void(std::vector<Ids::DocumentId> const& discarded)> onAnswered,
-        std::function<void()> onStopped,
-        bool waitForSaves = true,
-        std::function<bool()> stillAsking = {}
-    );
+    void askAboutUnsaved(Documents::UnsavedSequenceParams params);
     /**
      * @brief Brings the session tab of the document @p id and its document tab to the front.
      */

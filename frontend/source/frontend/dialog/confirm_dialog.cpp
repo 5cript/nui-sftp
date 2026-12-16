@@ -40,6 +40,8 @@ struct ConfirmDialog::Implementation
     std::string currentNeverShowAgainId;
     /** @brief The onClose of the dialog on screen, empty once it ran. */
     std::function<void(std::optional<Button>)> pendingOnClose;
+    /** @brief Alternates between "a" and "b", each change starts the pulse of drawAttention() anew. */
+    Nui::Observed<std::string> attentionPulse{};
     /** @brief Counts the questions asked, for tests to tell a question from the next one with the same text. */
     TEST_ONLY(Nui::Observed<std::size_t> question{0u};)
 
@@ -131,6 +133,14 @@ bool ConfirmDialog::isOpen() const
     return static_cast<bool>(impl_->pendingOnClose);
 }
 
+void ConfirmDialog::drawAttention()
+{
+    if (!isOpen())
+        return;
+    impl_->attentionPulse = impl_->attentionPulse.value() == "a" ? "b" : "a";
+    Nui::globalEventContext.executeActiveEventsImmediately();
+}
+
 void ConfirmDialog::close()
 {
     auto onClose = std::exchange(impl_->pendingOnClose, {});
@@ -149,7 +159,9 @@ Nui::ElementRenderer ConfirmDialog::dialogBody()
     // clang-format off
     return section{
         TEST_ATTRIBUTE("question", impl_->question)
-        class_ = "confirm-dialog",
+        TEST_ATTRIBUTE("attention", impl_->attentionPulse)
+        class_ = "confirm-dialog dialog-attention",
+        "data-attention-pulse"_attr = impl_->attentionPulse,
     }(
         textarea{
             class_ = "confirm-dialog-text",

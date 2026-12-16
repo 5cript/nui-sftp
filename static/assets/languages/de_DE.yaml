@@ -1612,7 +1612,7 @@ documentEditor:
   discard: "Verwerfen"
   saveProgressHeader: "Speichern vor dem Beenden"
   saveProgressText: "Die App wird beendet, sobald diese Dokumente gespeichert sind."
-  saveProgressWaiting: "Wartet auf den Beginn des Speicherns"
+  saveProgressSaving: "Wird gespeichert"
   saveProgressBytes: "{} von {} gesendet"
   quitWithoutWaiting: "Beenden ohne zu warten"
   backToTheApp: "Zurück zur App"

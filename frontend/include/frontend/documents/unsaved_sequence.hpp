@@ -35,6 +35,11 @@ namespace Documents
          */
         std::function<bool()> stillAsking{};
         /**
+         * @brief Told true when a question about a document opens, false once it is answered. Optional, guard it like
+         *        show.
+         */
+        std::function<void(bool shown)> onQuestion{};
+        /**
          * @brief Brings the tab of a document to the front before it is asked about. Called after saves too, so guard
          *        it when its owner can go meanwhile.
          */
@@ -54,7 +59,9 @@ namespace Documents
 
     /**
      * @brief Asks about the unsaved documents of a way out, one at a time: Save (saves, waits unless waitForSaves is
-     *        false), Discard or Cancel (TextDocument::askAboutUnsaved, with the confirm dialog and the store).
+     *        false), Discard or Cancel (TextDocument::askAboutUnsaved, with the confirm dialog and the store). A
+     *        document whose save or reload is under way by its turn is shown and not asked about until that ended: a
+     *        failure stops the way out with its banner, changes left are asked about, else it counts as answered.
      */
     void askAboutUnsaved(UnsavedSequenceParams params);
 }
