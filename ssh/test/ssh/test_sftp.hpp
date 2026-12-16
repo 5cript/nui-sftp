@@ -1172,6 +1172,63 @@ namespace SecureShell::Test
         EXPECT_EQ(losses.load(), 1);
     }
 
+    TEST_F(SftpTests, CuttingTheConnectionOffEndsAnUploadTheServerLeftUnansweredAndReportsNoLoss)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        ASSERT_TRUE(serverStartResult->command("stallWritesAfter", {{"bytes", 16384}}));
+        std::atomic_int losses{0};
+        // Far beyond what the test waits: an end before it is the cut's doing.
+        auto [session, sftp] = createTimingOutSftpSession(serverStartResult->port, 60s, losses);
+        auto opened = sftp->openFile(
+            remote("/home/test/uploaded.bin"),
+            SftpSession::OpenType::Write | SftpSession::OpenType::Create | SftpSession::OpenType::Truncate,
+            std::filesystem::perms{0644u}
+        );
+        ASSERT_EQ(opened.wait_for(replyTimeout), std::future_status::ready);
+        auto file = opened.get().value().lock();
+        ASSERT_TRUE(file);
+
+        constexpr IFileStream::SignedSizeType fileSize = 1024 * 1024;
+        std::array<char, 1024> buffer{};
+        auto transfer = observeTransfer(
+            *file,
+            [&]()
+            {
+                return file->writeAsyncInStrand(
+                    fileSize,
+                    buffer.data(),
+                    static_cast<IFileStream::SignedSizeType>(buffer.size()),
+                    [&buffer](IFileStream::SignedSizeType bytes)
+                    {
+                        const auto length = std::min(bytes, static_cast<IFileStream::SignedSizeType>(buffer.size()));
+                        std::fill_n(buffer.begin(), length, 'x');
+                        return length;
+                    }
+                );
+            }
+        );
+        ASSERT_TRUE(transfer.context);
+        const auto unanswered = serverStartResult->query(
+            "waitForUnansweredWrite", {{"timeoutMs", std::chrono::milliseconds{replyTimeout}.count()}}
+        );
+        ASSERT_GT(unanswered.value_or(0), 0) << "the server answered every write";
+        ASSERT_NE(transfer.ended.wait_for(0s), std::future_status::ready) << "the upload ended before the cut";
+
+        session->cutOff();
+        ASSERT_EQ(transfer.ended.wait_for(replyTimeout), std::future_status::ready) << "the upload outlived the cut";
+        EXPECT_EQ(transfer.context->outcome(), AsyncTransferContext::Outcome::Failed);
+        const auto error = transfer.context->error();
+        ASSERT_TRUE(error.has_value());
+        EXPECT_EQ(error->kind, RemoteIo::RemoteErrorKind::ConnectionLost) << error->toString();
+
+        const auto closeStart = std::chrono::steady_clock::now();
+        file.reset();
+        sftp.reset();
+        session.reset();
+        EXPECT_LT(std::chrono::steady_clock::now() - closeStart, replyTimeout);
+        EXPECT_EQ(losses.load(), 0);
+    }
+
     TEST_F(SftpTests, ASftpChannelTheServerEndsReportsTheConnectionLost)
     {
         CREATE_SERVER_AND_JOINER(Sftp);

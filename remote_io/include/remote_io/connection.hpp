@@ -30,6 +30,13 @@ namespace RemoteIo
         virtual void start() = 0;
 
         /**
+         * @brief Cuts the connection off before its destruction: whatever waits for the server ends with an error at
+         *        once and later calls fail, so closing the files and channels that follow waits for nothing. No loss is
+         *        reported from then on. Callable from any thread and more than once.
+         */
+        virtual void cutOff() = 0;
+
+        /**
          * @brief Opens a file system on the connection, which owns it. Callable from any thread.
          */
         virtual std::future<std::expected<std::weak_ptr<IRemoteFileSystem>, RemoteError>> createFileSystem() = 0;

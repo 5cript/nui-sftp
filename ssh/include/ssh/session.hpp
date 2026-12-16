@@ -1,6 +1,7 @@
 #pragma once
 
 #include <remote_io/async/processing_thread.hpp>
+#include <remote_io/async/socket_cutter.hpp>
 #include <remote_io/connection.hpp>
 #include <remote_io/remote_error.hpp>
 #include <persistence/state/session_options.hpp>
@@ -48,6 +49,11 @@ namespace SecureShell
          *
          */
         void start() override;
+
+        /**
+         * @brief Shuts the socket of the connection down, see SocketCutter.
+         */
+        void cutOff() override;
 
         /**
          * @brief Sets how long every libssh call waits for the server, before start.
@@ -129,6 +135,8 @@ namespace SecureShell
         std::atomic_bool connectionLossReported_{false};
         std::chrono::microseconds callTimeout_{std::chrono::microseconds::max()};
         RemoteIo::ProcessingThread processingThread_;
+        /** @brief Of the socket of session_, from start() on. */
+        RemoteIo::SocketCutter socketCutter_{};
         std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter_{RemoteIo::TransferRateLimiter::create()};
         /** @brief A transfer that waits for its turn looks again when the limits change. */
         RemoteIo::TransferRateLimiter::ChangeListener rateLimiterListener_;

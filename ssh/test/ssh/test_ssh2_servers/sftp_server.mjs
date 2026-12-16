@@ -211,6 +211,15 @@ const changeOpenSftpSessions = (change) => {
     for (const watcher of openSftpSessionsWatchers)
         watcher();
 };
+// WRITEs left unanswered by stallWritesAfter.
+let unansweredWrites = 0;
+// Called after every WRITE left unanswered.
+const unansweredWritesWatchers = new Set();
+const leaveWriteUnanswered = () => {
+    ++unansweredWrites;
+    for (const watcher of unansweredWritesWatchers)
+        watcher();
+};
 // The flags of the last OPEN as they came over the wire, null before the first.
 let lastOpenFlags = null;
 
@@ -473,7 +482,7 @@ const server = new Server({
                     // Before the offset check, which would answer the writes behind an unanswered one.
                     if (faults.stallWritesAfter !== null && faults.bytesWritten >= faults.stallWritesAfter) {
                         logMessage('Fault: leaving WRITE unanswered');
-                        return;
+                        return leaveWriteUnanswered();
                     }
 
                     // Fake the write operation
@@ -1124,6 +1133,21 @@ cli.on('waitForOpenSftpSessions', (command) => new Promise((resolve) => {
     };
     const timer = setTimeout(finish, command.timeoutMs ?? 5000);
     openSftpSessionsWatchers.add(check);
+    check();
+}));
+// Answers once a WRITE is left unanswered, or with the number left unanswered after timeoutMs.
+cli.on('waitForUnansweredWrite', (command) => new Promise((resolve) => {
+    const finish = () => {
+        unansweredWritesWatchers.delete(check);
+        clearTimeout(timer);
+        resolve(unansweredWrites);
+    };
+    const check = () => {
+        if (unansweredWrites > 0)
+            finish();
+    };
+    const timer = setTimeout(finish, command.timeoutMs ?? 5000);
+    unansweredWritesWatchers.add(check);
     check();
 }));
 cli.on('lastOpenFlags', () => ({ flags: lastOpenFlags }));

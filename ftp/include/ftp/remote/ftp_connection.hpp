@@ -133,7 +133,7 @@ namespace FileTransferProtocol
         /**
          * @brief Ends the operations running now and refuses later ones, see Engine::cutOff().
          */
-        void cutOff();
+        void cutOff() override;
 
         /**
          * @brief A file system on the session, ready at once. NoConnection before the login succeeded,

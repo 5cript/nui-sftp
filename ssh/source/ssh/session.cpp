@@ -73,6 +73,11 @@ namespace SecureShell
 
     void Session::start()
     {
+        // Before the processing thread runs, which may close the socket.
+        if (auto cutter = RemoteIo::SocketCutter::duplicate(ssh_get_fd(session_.getCSession())); cutter)
+            socketCutter_ = std::move(cutter).value();
+        else
+            Log::error("The connection cannot be cut off, closing it may wait for the server: {}", cutter.error());
         // Without its thread the session runs nothing more, which the owner learns as a lost connection.
         processingThread_.onFailure(
             [this](std::string const&)
@@ -152,6 +157,13 @@ namespace SecureShell
             return result;
         callTimeout_ = timeout;
         return SSH_OK;
+    }
+
+    void Session::cutOff()
+    {
+        // The loss that follows is the owner's doing.
+        connectionLossReported_ = true;
+        socketCutter_.cut();
     }
 
     void Session::reportConnectionLoss()
