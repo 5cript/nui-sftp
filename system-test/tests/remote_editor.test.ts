@@ -199,6 +199,21 @@ class ConnectedThroughRelay extends ConnectedToSshServer {
     }
 }
 
+/** A file that the upload limit of ConnectedToLimitedSshServer takes seconds to save. */
+const largeText = Array.from({length: 24000}, (_, index) => `line ${index}\n`).join("");
+
+/** Connected to the SSH server with an upload limit, its home has a large file whose save takes seconds. */
+class ConnectedToLimitedSshServer extends ConnectedToSshServer {
+    protected override sessionOf(home: Home): SessionConfiguration {
+        return {...sshSession(home, this.server), queueOptions: {transferLimitEnabled: true, uploadLimitKibibytesPerSecond: 48}};
+    }
+
+    protected override async configure(home: Home): Promise<void> {
+        await super.configure(home);
+        await this.server.writeFile(this.pathOf("large.txt"), largeText);
+    }
+}
+
 /** Connected to an FTP server of the kind, which asks for the password. */
 function connectedToFtpServer(kind: FtpServerKind) {
     return class extends Connected<FtpServer> {
@@ -426,6 +441,49 @@ new Suite("Documents of a session").define((suite) => {
         await fixture.application.sessions.waitForDocumentCount(0);
     });
 
+    suite.test(ConnectedToLimitedSshServer, "the window's close saves on the server, a document typed into during the save is asked about before the app ends", async (fixture) => {
+        const large = await fixture.typedInto("large.txt", "# saved on close");
+        const notes = await fixture.open("notes.txt");
+
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("large.txt")));
+        await fixture.dialog.press(saveAnswer);
+        // The question brought large.txt to the front.
+        await notes.show();
+        await notes.typeAtEnd("# typed during the save");
+        await notes.waitForDirty(true);
+        assert.equal(await large.isDirty(), true, "the save is still on its way");
+
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("notes.txt")));
+        assert.equal(await fixture.application.exitThrough(() => fixture.dialog.pressWithoutWaiting(discardAnswer)), 0);
+        assert.equal(await fixture.read("large.txt"), `${largeText}# saved on close`);
+        assert.equal(await fixture.read("notes.txt"), script);
+    });
+
+    suite.test(ConnectedToSshServer, "a save that fails stops the window's close with its banner, the app keeps running", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# refused");
+        const notes = await fixture.typedInto("notes.txt", "# not asked");
+        await fixture.server.changeMode(fixture.pathOf("deploy.sh"), "444");
+        await fixture.server.changeMode(fixture.server.homeDirectory, "555");
+
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        await fixture.dialog.press(saveAnswer);
+
+        await document.waitForSaveFailure();
+        assert.equal(await fixture.dialog.element.exists(), false);
+        assert.equal(fixture.application.running, true);
+        assert.equal(await document.isDirty(), true);
+        assert.equal(await notes.isDirty(), true);
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        await fixture.dialog.press("cancel");
+    });
+
     suite.test(ConnectedThroughRelay, "a document keeps its unsaved text and its place over a reconnect, saves fail without the server and go after", async (fixture) => {
         const document = await fixture.typedInto("deploy.sh", "# through the reconnect");
         const labels = await document.tabAreaLabels();
@@ -478,5 +536,23 @@ new Suite("Documents of a session").define((suite) => {
         await fixture.dialog.press(discardAnswer);
         await fixture.session.waitUntilGone();
         await fixture.application.sessions.waitForDocumentCount(0);
+    });
+    suite.test(ConnectedThroughRelay, "without the server the window's close refuses Save with the banner, Discard ends the app", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# not saved");
+        await fixture.loseServer();
+        await document.waitForConnectionBanner("not-connected");
+
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        await fixture.dialog.press(saveAnswer);
+        assert.match(await document.saveFailureText(), /not connected/);
+        assert.equal(fixture.application.running, true);
+
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        assert.equal(await fixture.application.exitThrough(() => fixture.dialog.pressWithoutWaiting(discardAnswer)), 0);
+        assert.equal(await fixture.read("deploy.sh"), script);
     });
 });

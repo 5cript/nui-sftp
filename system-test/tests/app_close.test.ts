@@ -10,6 +10,11 @@ const script = "#!/bin/sh\necho hello\n";
 const saveAnswer = "yes";
 const discardAnswer = "no";
 
+/** What the application logs when the window asks to close, counted from 1. */
+function closeRequestLine(request: number): string {
+    return `The window asks to close (request ${request})`;
+}
+
 /** What the confirm asks about a document with unsaved changes. */
 function unsavedQuestion(name: string): string {
     return `Save Changes to '${name}'?`;
@@ -130,10 +135,12 @@ new Suite("App close").define((suite) => {
         const document = await fixture.typedInto(fixture.first, "deploy.sh", "# kept");
 
         await fixture.requestCloseAndWaitForQuestion("deploy.sh");
+        const asked = await fixture.dialog.question();
         await fixture.application.requestClose();
-        await fixture.dialog.press("cancel");
+        await fixture.application.waitForOutput(closeRequestLine(2));
 
-        await fixture.dialog.element.waitForCount(0);
+        assert.equal(await fixture.dialog.question(), asked);
+        await fixture.dialog.press("cancel");
         assert.equal(fixture.application.running, true);
         assert.equal(await document.isDirty(), true);
     });
@@ -143,12 +150,28 @@ new Suite("App close").define((suite) => {
 
         await fixture.first.requestEnd();
         await fixture.waitForQuestion("deploy.sh");
+        const asked = await fixture.dialog.question();
         await fixture.application.requestClose();
-        await fixture.dialog.press("cancel");
+        await fixture.application.waitForOutput(closeRequestLine(1));
 
-        await fixture.dialog.element.waitForCount(0);
+        assert.equal(await fixture.dialog.question(), asked);
+        await fixture.dialog.press("cancel");
         assert.equal(fixture.application.running, true);
         assert.equal(await fixture.first.exists(), true);
         assert.equal(await document.isDirty(), true);
+        // Only a close of its own asks.
+        await fixture.requestCloseAndWaitForQuestion("deploy.sh");
+        await fixture.dialog.press("cancel");
+    });
+
+    suite.test(TwoLocalShells, "the window's close asks nothing about the documents of a session that closes", async (fixture) => {
+        await fixture.typedInto(fixture.first, "deploy.sh", "# discarded");
+
+        await fixture.first.requestEnd();
+        await fixture.waitForQuestion("deploy.sh");
+        await fixture.dialog.press(discardAnswer);
+
+        assert.equal(await fixture.application.exitThrough(() => fixture.application.requestClose()), 0);
+        assert.equal(fixture.read("deploy.sh"), script);
     });
 });
