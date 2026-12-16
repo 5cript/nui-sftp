@@ -46,6 +46,11 @@ namespace TextDocument
         std::vector<Ids::DocumentId> unsavedDocuments(int owner) const;
 
         /**
+         * @brief Every document, in the order they were opened.
+         */
+        std::vector<Ids::DocumentId> documents() const;
+
+        /**
          * @brief The documents of @p owner, in the order they were opened.
          */
         std::vector<Ids::DocumentId> documentsOf(int owner) const;

@@ -47,6 +47,7 @@ namespace Test
 
         EXPECT_EQ(documents_.documentsOf(1), (std::vector{first_, third_}));
         EXPECT_EQ(documents_.documentsOf(2), (std::vector{second_}));
+        EXPECT_EQ(documents_.documents(), (std::vector{first_, second_, third_}));
         EXPECT_EQ(documents_.ownerOf(second_), 2);
         EXPECT_FALSE(documents_.ownerOf(unknown_).has_value());
     }

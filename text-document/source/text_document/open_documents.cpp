@@ -78,6 +78,16 @@ namespace TextDocument
         );
     }
 
+    std::vector<Ids::DocumentId> OpenDocuments::documents() const
+    {
+        return idsWhere(
+            [](Entry const&)
+            {
+                return true;
+            }
+        );
+    }
+
     std::vector<Ids::DocumentId> OpenDocuments::documentsOf(int owner) const
     {
         return idsWhere(
