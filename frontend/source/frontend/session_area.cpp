@@ -258,69 +258,80 @@ void SessionArea::requestClose(int tabId)
     if (unsaved.empty())
         return removeSession(tabId);
     impl_->asking.insert(tabId);
-    Documents::askAboutUnsaved({
-        .store = impl_->documentStore,
-        .confirmDialog = impl_->confirmDialog,
-        .documents = std::move(unsaved),
-        .show = impl_->lifetime.guarded(
-            [this, tabId](Ids::DocumentId const& id)
-            {
-                const auto index = findSessionIndexByTabId(tabId);
-                if (!index)
-                    return;
-                setSelected(tabId);
-                impl_->sessions.value()[*index]->showDocument(id);
-            }
-        ),
-        .onAnswered = impl_->lifetime.guarded(
-            [this, tabId](std::vector<Ids::DocumentId> const&)
-            {
-                impl_->asking.erase(tabId);
-                // The discarded documents go with the session's.
-                if (findSessionIndexByTabId(tabId))
-                    removeSession(tabId);
-            }
-        ),
-        .onStopped = impl_->lifetime.guarded(
-            [this, tabId]()
-            {
-                impl_->asking.erase(tabId);
-            }
-        ),
-    });
+    askAboutUnsaved(
+        std::move(unsaved),
+        [this, tabId](std::vector<Ids::DocumentId> const&)
+        {
+            impl_->asking.erase(tabId);
+            // The discarded documents go with the session's.
+            if (findSessionIndexByTabId(tabId))
+                removeSession(tabId);
+        },
+        [this, tabId]()
+        {
+            impl_->asking.erase(tabId);
+        }
+    );
 }
 
 void SessionArea::requestAppClose(std::function<void()> onAnswered)
 {
     if (impl_->askingForAppClose || !impl_->asking.empty())
         return;
+    askForAppClose({}, std::move(onAnswered));
+}
+
+void SessionArea::askForAppClose(std::vector<Ids::DocumentId> discarded, std::function<void()> onAnswered)
+{
     auto unsaved = unsavedDocumentsBySession();
+    std::erase_if(
+        unsaved,
+        [&discarded](Ids::DocumentId const& id)
+        {
+            return std::ranges::find(discarded, id) != discarded.end();
+        }
+    );
     if (unsaved.empty())
+    {
+        impl_->askingForAppClose = false;
         return onAnswered();
+    }
     impl_->askingForAppClose = true;
+    askAboutUnsaved(
+        std::move(unsaved),
+        [this, discarded = std::move(discarded), onAnswered = std::move(onAnswered)](
+            std::vector<Ids::DocumentId> const& alsoDiscarded
+        ) mutable
+        {
+            // Documents edited while a save waited, or opened meanwhile, are asked about before the app ends.
+            discarded.insert(discarded.end(), alsoDiscarded.begin(), alsoDiscarded.end());
+            askForAppClose(std::move(discarded), std::move(onAnswered));
+        },
+        [this]()
+        {
+            impl_->askingForAppClose = false;
+        }
+    );
+}
+
+void SessionArea::askAboutUnsaved(
+    std::vector<Ids::DocumentId> documents,
+    std::function<void(std::vector<Ids::DocumentId> const& discarded)> onAnswered,
+    std::function<void()> onStopped
+)
+{
     Documents::askAboutUnsaved({
         .store = impl_->documentStore,
         .confirmDialog = impl_->confirmDialog,
-        .documents = std::move(unsaved),
+        .documents = std::move(documents),
         .show = impl_->lifetime.guarded(
             [this](Ids::DocumentId const& id)
             {
                 showDocument(id);
             }
         ),
-        .onAnswered = impl_->lifetime.guarded(
-            [this, onAnswered = std::move(onAnswered)](std::vector<Ids::DocumentId> const&)
-            {
-                impl_->askingForAppClose = false;
-                onAnswered();
-            }
-        ),
-        .onStopped = impl_->lifetime.guarded(
-            [this]()
-            {
-                impl_->askingForAppClose = false;
-            }
-        ),
+        .onAnswered = impl_->lifetime.guarded(std::move(onAnswered)),
+        .onStopped = impl_->lifetime.guarded(std::move(onStopped)),
     });
 }
 
@@ -335,6 +346,7 @@ std::vector<Ids::DocumentId> SessionArea::unsavedDocumentsBySession() const
         const auto ofSession = openDocuments.unsavedDocuments(session->tabId());
         unsaved.insert(unsaved.end(), ofSession.begin(), ofSession.end());
     }
+    // None today, a session's documents close with it. Asked anyway, so no text is lost without a question.
     for (auto const& id : openDocuments.unsavedDocuments())
     {
         const auto owner = openDocuments.ownerOf(id);
