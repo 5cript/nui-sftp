@@ -12,6 +12,7 @@
 #include <optional>
 #include <ranges>
 #include <string>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -26,6 +27,7 @@ namespace Test
         const FileTracking::ServerState read_{.mtime = 100u, .size = 9u};
         Ids::DocumentId documentId_{Ids::generateDocumentId()};
         std::vector<FileTracking::DocumentSave> saves_{};
+        std::vector<FileTracking::DocumentSaveProgress> progress_{};
 
         void SetUp() override
         {
@@ -45,8 +47,29 @@ namespace Test
                 [this](FileTracking::DocumentSave const& save)
                 {
                     saves_.push_back(save);
+                },
+                [this](FileTracking::DocumentSaveProgress const& progress)
+                {
+                    progress_.push_back(progress);
                 }
             );
+        }
+
+        /**
+         * @brief The upload @p upload tells it sent @p bytesSent of @p bytesTotal.
+         */
+        void progressOf(FakeRemote::Queued const& upload, std::uint64_t bytesSent, std::uint64_t bytesTotal)
+        {
+            ASSERT_TRUE(upload.onUploadProgress);
+            upload.onUploadProgress({.bytesSent = bytesSent, .bytesTotal = bytesTotal});
+        }
+
+        std::vector<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>> progressTold() const
+        {
+            std::vector<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>> told;
+            for (auto const& progress : progress_)
+                told.emplace_back(progress.save, progress.bytesSent, progress.bytesTotal);
+            return told;
         }
 
         std::uint64_t
@@ -268,6 +291,23 @@ namespace Test
             outcomes(), (decltype(outcomes()){{2u, Outcome::Stopped}, {1u, Outcome::Stopped}, {3u, Outcome::Saved}})
         );
         EXPECT_FALSE(shownDocument()->uploading);
+    }
+
+    TEST_F(TrackerDocumentTest, TheDocumentHearsHowFarTheUploadOfTheSaveOnItsWayIs)
+    {
+        ASSERT_TRUE(registerDocument().has_value());
+        save("first\n");
+        auto* first = sending().front();
+        progressOf(*first, 2u, 6u);
+        EXPECT_EQ(save("second\n"), 2u);
+
+        // Stopped, the first is the one on its way until its upload ended.
+        progressOf(*first, 4u, 6u);
+        endUpload(*first, {.reason = SharedData::OperationCompletionReason::Canceled});
+        auto* second = sending().front();
+        progressOf(*second, 7u, 7u);
+
+        EXPECT_EQ(progressTold(), (decltype(progressTold()){{1u, 2u, 6u}, {1u, 4u, 6u}, {2u, 7u, 7u}}));
     }
 
     TEST_F(TrackerDocumentTest, AStoppedSaveThatReplacedTheFileAnywayIsWhatTheNextSaveExpects)

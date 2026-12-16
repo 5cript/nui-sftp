@@ -119,11 +119,13 @@ namespace Documents
         boost::asio::strand<boost::asio::any_io_executor> strand,
         std::uintmax_t sizeLimit,
         FindRemoteSide findSide,
+        OnSaveProgress onSaveProgress,
         std::chrono::milliseconds savingWait
     )
         : strand_{std::move(strand)}
         , sizeLimit_{sizeLimit}
         , findSide_{std::move(findSide)}
+        , onSaveProgress_{std::move(onSaveProgress)}
         , savingWait_{savingWait}
     {}
 
@@ -277,6 +279,11 @@ namespace Documents
             {
                 if (const auto self = weak.lock())
                     self->onSave(id, save);
+            },
+            [weak = weak_from_this(), id](FileTracking::DocumentSaveProgress const& progress)
+            {
+                if (const auto self = weak.lock(); self && self->onSaveProgress_)
+                    self->onSaveProgress_(id, progress);
             }
         );
     }

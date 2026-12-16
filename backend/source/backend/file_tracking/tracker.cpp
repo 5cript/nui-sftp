@@ -202,6 +202,7 @@ namespace FileTracking
              */
             std::optional<ExpectedDestination> expected;
             Tracker::OnDocumentSave onSave;
+            Tracker::OnDocumentSaveProgress onProgress{};
             std::uint64_t nextSave{1};
             std::optional<SendingSave> sending{};
             /** @brief The save that goes once the one on its way ended, see Tracker::saveDocument(). */
@@ -1217,7 +1218,8 @@ namespace FileTracking
             Ids::DocumentId const& documentId,
             Paths::RemotePath const& remotePath,
             std::optional<ExpectedDestination> expected,
-            OnDocumentSave onSave
+            OnDocumentSave onSave,
+            OnDocumentSaveProgress onProgress
         )
         {
             if (documents.contains(documentId))
@@ -1238,6 +1240,7 @@ namespace FileTracking
                                 .remotePath = remotePath,
                                 .expected = std::move(expected),
                                 .onSave = std::move(onSave),
+                                .onProgress = std::move(onProgress),
                             }
                         );
                     }
@@ -1448,7 +1451,11 @@ namespace FileTracking
                     if (const auto self = weak.lock())
                         self->onDocumentUploaded(documentId, registration, save, ticket, ended);
                 },
-                {}
+                [weak = weak_from_this(), documentId, registration, save](UploadProgress const& progress)
+                {
+                    if (const auto self = weak.lock())
+                        self->onDocumentUploading(documentId, registration, save, progress);
+                }
             );
             if (queued)
                 return;
@@ -1464,6 +1471,25 @@ namespace FileTracking
                         .reason = SharedData::UploadFailureReason::NotQueued, .detail = queued.error()
                     },
                 }
+            );
+        }
+
+        /**
+         * @brief Tells the document how far the upload of its save @p save is, while that is the one on its way.
+         */
+        void onDocumentUploading(
+            Ids::DocumentId const& documentId,
+            Ids::WatchId const& registration,
+            std::uint64_t save,
+            UploadProgress const& progress
+        )
+        {
+            auto const* const document = documentOf(documentId, registration);
+            if (!document || document->closed || !document->onProgress || !document->sending ||
+                document->sending->request.save != save)
+                return;
+            document->onProgress(
+                {.save = save, .bytesSent = progress.bytesSent, .bytesTotal = progress.bytesTotal}
             );
         }
 
@@ -3412,10 +3438,13 @@ namespace FileTracking
         Ids::DocumentId const& documentId,
         Paths::RemotePath const& remotePath,
         std::optional<ExpectedDestination> expected,
-        OnDocumentSave onSave
+        OnDocumentSave onSave,
+        OnDocumentSaveProgress onProgress
     )
     {
-        return impl_->registerDocument(documentId, remotePath, std::move(expected), std::move(onSave));
+        return impl_->registerDocument(
+            documentId, remotePath, std::move(expected), std::move(onSave), std::move(onProgress)
+        );
     }
 
     std::expected<std::uint64_t, std::string>

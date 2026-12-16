@@ -167,6 +167,14 @@ SessionManager::SessionManager(
               if (session == sessions_.end())
                   return std::nullopt;
               return session->second->documentSide();
+          },
+          [&hub](Ids::DocumentId const& id, FileTracking::DocumentSaveProgress const& progress)
+          {
+              RpcHelper::callRemoteSafely(
+                  hub,
+                  "DocumentStore::onSaveProgress",
+                  {{"documentId", id.value()}, {"bytesSent", progress.bytesSent}, {"bytesTotal", progress.bytesTotal}}
+              );
           }
       )}
 {}
