@@ -97,6 +97,23 @@ struct OperationQueue::Implementation
     ObservedRandomAccessMap<Ids::OperationId, DisplayedOperation, std::map> priorityOperations;
     ObservedRandomAccessMap<Ids::OperationId, DisplayedOperation, std::map> operations;
 
+    /**
+     * @brief Where a priority card that queued first goes: in front of the first live card that did not, like the
+     *        backend's queue.
+     */
+    std::size_t firstQueuedPlace() const
+    {
+        auto const& cards = priorityOperations.observedValues().value();
+        const auto place = std::ranges::find_if(
+            cards,
+            [](auto const& card)
+            {
+                return !card->queuedFirst() && !card->isCompletedState();
+            }
+        );
+        return static_cast<std::size_t>(place - cards.begin());
+    }
+
     // History tier: live-queue elements evicted after the live page overflows.
     // Shared ownership lets the same card also appear in `failed` without
     // risking dangling raw pointers when one container drops it.
@@ -1166,9 +1183,14 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
     try
     {
         if (added.mode == SharedData::OperationMode::PriorityQueued)
+        {
+            const auto place = impl_->firstQueuedPlace();
             impl_->priorityOperations.insert(
                 added.operationId, DisplayedOperation{added.operationId, added.type, std::move(card), added}
             );
+            if (added.queuedFirst)
+                impl_->priorityOperations.move(added.operationId, place);
+        }
         else
         {
             impl_->operations.insert(
