@@ -24,6 +24,17 @@ namespace Documents
          */
         std::vector<Ids::DocumentId> documents{};
         /**
+         * @brief Whether Save waits for the save before the next question. Without, it goes on once the save started,
+         *        a save refused at once stops it, and documents being saved are not asked about: the way out waits for
+         *        the saves itself.
+         */
+        bool waitForSaves{true};
+        /**
+         * @brief Asked before each question: false stops the sequence there as a Cancel would, without asking.
+         *        Optional, guard it like show.
+         */
+        std::function<bool()> stillAsking{};
+        /**
          * @brief Brings the tab of a document to the front before it is asked about. Called after saves too, so guard
          *        it when its owner can go meanwhile.
          */
@@ -42,8 +53,8 @@ namespace Documents
     };
 
     /**
-     * @brief Asks about the unsaved documents of a way out, one at a time: Save (saves and waits), Discard or Cancel
-     *        (TextDocument::askAboutUnsaved, with the confirm dialog and the store).
+     * @brief Asks about the unsaved documents of a way out, one at a time: Save (saves, waits unless waitForSaves is
+     *        false), Discard or Cancel (TextDocument::askAboutUnsaved, with the confirm dialog and the store).
      */
     void askAboutUnsaved(UnsavedSequenceParams params);
 }

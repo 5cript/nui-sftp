@@ -5,6 +5,7 @@
 #include <frontend/toolbar.hpp>
 #include <frontend/dialog/input_dialog.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
+#include <frontend/dialog/save_progress_dialog.hpp>
 #include <frontend/dialog/file_property_dialog.hpp>
 #include <frontend/dialog/archive_transfer_dialog.hpp>
 #include <frontend/dialog/snippet_import_dialog.hpp>
@@ -69,8 +70,12 @@ class SessionArea
     void requestClose(int tabId);
     /**
      * @brief The app is about to close: asks about the unsaved documents of every session one at a time, session by
-     *        session, like requestClose(). @p onAnswered runs once every one is answered, at once without any. Cancel
-     *        and a failing save keep the app open. Does nothing while a close asks already.
+     *        session, like requestClose(), without waiting for the saves Save starts. Then the save progress dialog
+     *        waits for every save under way, and the documents edited meanwhile are asked about again. @p onAnswered
+     *        runs once every document is answered and no save is under way, at once without any. Cancel, a failing
+     *        save and Back to the App keep the app open; Quit Without Waiting runs @p onAnswered. While the close
+     *        waits for saves, another request draws the eye to the dialog. A session close whose question is on screen
+     *        keeps the request from asking; one that waits for its save is taken over and keeps its session.
      */
     void requestAppClose(std::function<void()> onAnswered);
     void removeSession(int tabId);
@@ -95,18 +100,47 @@ class SessionArea
      */
     std::vector<Ids::DocumentId> unsavedDocumentsBySession() const;
     /**
-     * @brief Asks about the unsaved documents of every session but @p discarded, again until none is left, then calls
-     *        @p onAnswered.
+     * @brief The documents whose save is under way, session by session.
      */
-    void askForAppClose(std::vector<Ids::DocumentId> discarded, std::function<void()> onAnswered);
+    std::vector<Ids::DocumentId> savingDocuments() const;
+    /**
+     * @brief The next step of the app's close: asks about unsaved documents not answered and not being saved, waits
+     *        for the saves under way, else ends it with its onAnswered.
+     */
+    void continueAppClose();
+    /**
+     * @brief Asks about @p unsaved for the app's close, then goes on with it.
+     */
+    void askForAppClose(std::vector<Ids::DocumentId> unsaved);
+    /**
+     * @brief The app's close hears that the save of @p id progressed or was answered. A failed one stops the close.
+     */
+    void followAppCloseSave(Ids::DocumentId const& id);
+    /**
+     * @brief Shows the save progress dialog for @p saving, unless it is open.
+     */
+    void showSaveProgress(std::vector<Ids::DocumentId> const& saving);
+    /**
+     * @brief Asks whether the app quits without waiting for the saves under way, naming their documents.
+     */
+    void askQuitWithoutWaiting();
+    /**
+     * @brief Ends the app's close without closing the app: the saves go on.
+     */
+    void stopAppClose();
     /**
      * @brief Asks about @p documents one at a time, bringing each one's session and tab to the front. The callbacks
      *        do nothing once the session area is gone.
+     *
+     * @param waitForSaves Whether Save waits for the save before the next question.
+     * @param stillAsking Asked before each question, false stops the sequence. Optional.
      */
     void askAboutUnsaved(
         std::vector<Ids::DocumentId> documents,
         std::function<void(std::vector<Ids::DocumentId> const& discarded)> onAnswered,
-        std::function<void()> onStopped
+        std::function<void()> onStopped,
+        bool waitForSaves = true,
+        std::function<bool()> stillAsking = {}
     );
     /**
      * @brief Brings the session tab of the document @p id and its document tab to the front.

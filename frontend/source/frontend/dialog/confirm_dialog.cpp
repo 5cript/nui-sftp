@@ -126,6 +126,20 @@ void ConfirmDialog::open(OpenOptions const& options)
     );
 }
 
+bool ConfirmDialog::isOpen() const
+{
+    return static_cast<bool>(impl_->pendingOnClose);
+}
+
+void ConfirmDialog::close()
+{
+    auto onClose = std::exchange(impl_->pendingOnClose, {});
+    if (!onClose)
+        return;
+    impl_->dialog->close();
+    onClose(std::nullopt);
+}
+
 Nui::ElementRenderer ConfirmDialog::dialogBody()
 {
     using namespace Nui::Elements;
