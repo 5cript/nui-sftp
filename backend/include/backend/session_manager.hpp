@@ -321,6 +321,20 @@ class SessionManager
     void registerRpcDiscardKeptTransfers();
 
     /**
+     * @brief Handles "SessionManager::operationsAtClose": replies with {sessions: [{sessionId, operations}], local},
+     *        how many operations each session's queue holds but the document saves, sessions without any left out,
+     *        and how many the local operation queue holds. For the question of the app's close.
+     */
+    void registerRpcOperationsAtClose();
+
+    /**
+     * @brief Handles "SessionManager::abortOperationsAtClose" (partial files on cancel): cancels the operations of
+     *        every queue but the document saves and replies with {allCancelled} once each session's queue reported
+     *        its cancels done, at most after CancelsAtClose::limit.
+     */
+    void registerRpcAbortOperationsAtClose();
+
+    /**
      * @brief Handles "FileTracking::countOrphaned" with {count} and "FileTracking::forceCleanup" with {removed}: the
      *        instance directories no live process holds, which the latter removes.
      */

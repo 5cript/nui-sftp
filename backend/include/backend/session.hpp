@@ -14,8 +14,10 @@
 #include <persistence/state_holder.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <exception>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -103,6 +105,18 @@ class Session
      *        channel are there. On the strand.
      */
     std::optional<Documents::RemoteSide> documentSide() const;
+
+    /**
+     * @brief How many operations its queue holds, the document saves left out, see
+     *        OperationQueue::operationsButSaves. On the strand.
+     */
+    std::size_t operationsButSaves() const;
+
+    /**
+     * @brief Cancels the operations of its queue but the document saves, see OperationQueue::cancelAllButSaves.
+     *        @p onCancelled runs at once without a queue. On the strand.
+     */
+    void cancelAllButSaves(SharedData::PartialFilesOnCancel partialFiles, std::function<void()> onCancelled);
 
   private:
     /**

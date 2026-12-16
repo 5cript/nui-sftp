@@ -332,6 +332,20 @@ std::shared_ptr<RemoteIo::IRemoteFileSystem> Session::anySftpChannel() const
     return nullptr;
 }
 
+std::size_t Session::operationsButSaves() const
+{
+    if (!operationQueue_)
+        return 0u;
+    return operationQueue_->operationsButSaves();
+}
+
+void Session::cancelAllButSaves(SharedData::PartialFilesOnCancel partialFiles, std::function<void()> onCancelled)
+{
+    if (!operationQueue_)
+        return onCancelled();
+    operationQueue_->cancelAllButSaves(partialFiles, std::move(onCancelled));
+}
+
 void Session::doOperationQueueWork()
 {
     operationQueueWorkScheduled_ = false;
