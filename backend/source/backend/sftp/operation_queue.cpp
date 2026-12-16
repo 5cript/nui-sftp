@@ -1751,7 +1751,7 @@ void OperationQueue::enqueue(
 )
 {
     auto& queue = queueFor(mode);
-    if (!operation->queuesFirst())
+    if (mode != SharedData::OperationMode::PriorityQueued || !operation->queuesFirst())
     {
         queue.emplace_back(std::move(operationId), std::move(operation));
         return;
@@ -2533,7 +2533,7 @@ std::expected<void, Operation::Error> OperationQueue::addContentUploadOperation(
             .totalBytes = size,
             .remotePath = remotePath,
             .allowOverwrite = true,
-            .queuedFirst = true,
+            .queuedFirst = mode == SharedData::OperationMode::PriorityQueued,
         }
     );
     return {};

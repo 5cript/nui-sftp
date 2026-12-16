@@ -662,8 +662,9 @@ class OperationQueue
         -> std::deque<std::pair<Ids::OperationId, std::unique_ptr<Operation>>>&;
 
     /**
-     * @brief Queues @p operation to the queue of @p mode, at the front behind those there that queue first when it
-     *        does too (Operation::queuesFirst). Moved ahead again after a batch out returns, see finishBatch.
+     * @brief Queues @p operation to the queue of @p mode. In the priority queue an operation that queues first
+     *        (Operation::queuesFirst) goes to the front, behind the others that do. Moved ahead again after a batch
+     *        out returns, see finishBatch. The regular queue is reorderable and keeps the order operations came in.
      */
     void enqueue(SharedData::OperationMode mode, Ids::OperationId operationId, std::unique_ptr<Operation> operation);
 
