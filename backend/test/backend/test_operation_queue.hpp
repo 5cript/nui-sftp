@@ -291,6 +291,38 @@ namespace Test
         }
 
         /**
+         * @brief Queues the priority download of the remote /home/test/@p name to the local directory.
+         */
+        template <typename FileSystemT>
+        auto addPriorityDownload(FileSystemT const& sftp, Ids::OperationId const& operationId, std::string const& name)
+        {
+            return runOnStrand([&]() {
+                return queue_->addDownloadOperation(
+                    sftp,
+                    operationId,
+                    toLocal(localDirectory_.path() / name),
+                    remote("/home/test/" + name),
+                    false,
+                    false,
+                    false,
+                    false,
+                    SharedData::OperationMode::PriorityQueued
+                );
+            });
+        }
+
+        /**
+         * @brief The ids of the completions so far, in the order they came.
+         */
+        std::vector<Ids::OperationId> completionOrder()
+        {
+            std::vector<Ids::OperationId> order{};
+            for (auto const& completed : completions())
+                order.push_back(completed.operationId);
+            return order;
+        }
+
+        /**
          * @brief Queues the download of the remote big.bin, see addBigDownload, and works it until it waits for its
          *        transfer, nothing else drives it then.
          */
@@ -1089,6 +1121,70 @@ namespace Test
             sftp->later(RemoteIo::ReadFile{.path = remote("/home/test/content.txt"), .maximumSize = 1u << 20u});
         ASSERT_EQ(reading.wait_for(5s), std::future_status::ready);
         EXPECT_EQ(reading.get(), content);
+    }
+
+    TEST_F(OperationQueueTests, ContentUploadsGoAheadOfPriorityWorkQueuedBeforeThemInTheirOwnOrder)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        for (auto const* path : {"/home/test/first.bin", "/home/test/second.bin"})
+            ASSERT_TRUE(serverStartResult->command("createFile", {{"path", path}, {"size", 64 * 1024}}));
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        queue->limitParallelism(1u);
+        const auto firstDownload = Ids::generateOperationId();
+        const auto secondDownload = Ids::generateOperationId();
+        const auto firstSave = Ids::generateOperationId();
+        const auto secondSave = Ids::generateOperationId();
+        const auto ended = std::make_shared<std::optional<SharedData::OperationCompleted>>();
+
+        ASSERT_TRUE(addPriorityDownload(sftp, firstDownload, "first.bin").has_value());
+        ASSERT_TRUE(addPriorityDownload(sftp, secondDownload, "second.bin").has_value());
+        ASSERT_TRUE(addContentUpload(
+            sftp, firstSave, "first", "/home/test/first.txt", SharedData::OperationMode::PriorityQueued, ended
+        )
+                .has_value());
+        ASSERT_TRUE(addContentUpload(
+            sftp, secondSave, "second", "/home/test/second.txt", SharedData::OperationMode::PriorityQueued, ended
+        )
+                .has_value());
+        workUntilCompletions(4u);
+
+        EXPECT_EQ(completionOrder(), (std::vector{firstSave, secondSave, firstDownload, secondDownload}));
+    }
+
+    TEST_F(OperationQueueTests, AContentUploadQueuedWhileABatchIsOutGoesAheadOfTheBatchOnceItReturns)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(
+            serverStartResult->command("createFile", {{"path", "/home/test/big.bin"}, {"size", 8 * 1024 * 1024}})
+        );
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        queue->limitParallelism(1u);
+        const auto download = Ids::generateOperationId();
+        const auto save = Ids::generateOperationId();
+
+        ASSERT_TRUE(addPriorityDownload(sftp, download, "big.bin").has_value());
+        // The strand is held, so the batch the work hands out returns only after the save is queued.
+        ASSERT_TRUE(runOnStrand(
+            [&]()
+            {
+                queue->work();
+                return queue->addContentUploadOperation(
+                    sftp,
+                    save,
+                    std::make_shared<std::string const>("saved"),
+                    remote("/home/test/saved.txt"),
+                    SharedData::OperationMode::PriorityQueued,
+                    std::nullopt,
+                    Log::Toast::Skip
+                );
+            }
+        )
+                        .has_value());
+        workUntilCompletions(2u);
+
+        EXPECT_EQ(completionOrder(), (std::vector{save, download}));
     }
 
     TEST_F(OperationQueueTests, AContentUploadToANewFileGetsTheModeOfTheUploadSettings)

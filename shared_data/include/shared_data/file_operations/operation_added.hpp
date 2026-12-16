@@ -32,6 +32,8 @@ namespace SharedData
         std::optional<Paths::LocalPath> localDestination{};
         /** @brief A transfer whose cancel can keep the partial files to continue later, no archive. */
         bool canKeepPartialFiles{false};
+        /** @brief At the front of its queue, behind the others there that queued first: a document's save. */
+        bool queuedFirst{false};
     };
     BOOST_DESCRIBE_STRUCT(
         OperationAdded,
@@ -48,6 +50,7 @@ namespace SharedData
          scanPhase,
          allowOverwrite,
          localDestination,
-         canKeepPartialFiles)
+         canKeepPartialFiles,
+         queuedFirst)
     )
 }
