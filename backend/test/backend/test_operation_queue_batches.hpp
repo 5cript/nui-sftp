@@ -405,6 +405,49 @@ namespace Test
         EXPECT_EQ(fake_->openStreams(), 0u) << "the download ended with its batch";
     }
 
+    TEST_F(OperationQueueBatchTests, ABatchTakenBackLeavesOutTheFailureOfItsOperationWhichStaysQueued)
+    {
+        const auto held = std::make_shared<HeldOpen>();
+        heldOpens_.push_back(held);
+        fake_->failWhen<RemoteIo::OpenFile>(
+            [held, first = std::make_shared<std::atomic_bool>(true)](RemoteIo::OpenFile const&)
+            {
+                if (!first->exchange(false))
+                    return false;
+                held->entering.set_value();
+                held->released.wait(false);
+                return true;
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::Failure, .message = "cut off"}
+        );
+        auto queue = makeQueue();
+        setPaused(false);
+        const auto operationId = addDownload(*queue, "file.txt");
+
+        postToStrand(
+            [&queue]()
+            {
+                queue->work();
+            }
+        );
+        ASSERT_EQ(held->hasEntered.wait_for(waitLimit), std::future_status::ready);
+        auto takenBack = postToStrand(
+            [&queue]()
+            {
+                queue->takeBackBatch();
+            }
+        );
+        held->release();
+        ASSERT_EQ(takenBack.wait_for(waitLimit), std::future_status::ready);
+        EXPECT_TRUE(completions().empty()) << "the failure of the batch reached the owner";
+
+        // Still queued: worked again, it reports what it kept.
+        workUntilCompletions(1);
+        ASSERT_EQ(completions().size(), 1u);
+        EXPECT_EQ(completions().front().operationId, operationId);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Failed);
+    }
+
     TEST_F(OperationQueueBatchTests, OperationsThatEndInOneBatchCompleteOnePerCycle)
     {
         auto queue = makeQueue();

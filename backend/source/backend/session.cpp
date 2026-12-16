@@ -223,8 +223,9 @@ void Session::stop()
             if (self->connection_)
                 self->connection_->cutOff();
 
-            // Every operation back in its queue, so the teardown below reaches all of them.
-            self->operationQueue_->drainBatch();
+            // Every operation back in its queue, so the teardown below reaches all of them. What they did since is the
+            // cut's doing and goes nowhere.
+            self->operationQueue_->takeBackBatch();
 
             // Before the queue goes, whose cancellations would otherwise reach the tracker. The copies of the session
             // count as orphaned from now on.
