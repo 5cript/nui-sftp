@@ -4,6 +4,7 @@
 #include "test_directory_entry.hpp"
 #include "test_operation_added.hpp"
 #include "test_operation_error.hpp"
+#include "test_operations_at_close.hpp"
 #include "test_tracked_entry.hpp"
 #include "test_diff.hpp"
 #include "test_diff_tree_store.hpp"

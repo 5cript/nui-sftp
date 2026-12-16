@@ -22,7 +22,7 @@ std::shared_ptr<CancelsAtClose> CancelsAtClose::start(
         return waiting;
     }
     waiting->timer_.expires_after(waitLimit);
-    // Holds the wait until its end, the queues that report may go first.
+    // Holds the wait until it runs out, the queues that report may go first.
     waiting->timer_.async_wait(
         [waiting](boost::system::error_code const& error)
         {
@@ -35,17 +35,25 @@ std::shared_ptr<CancelsAtClose> CancelsAtClose::start(
 
 void CancelsAtClose::reported()
 {
-    if (left_ == 0u)
-        return;
-    --left_;
-    if (left_ == 0u)
-        end(true);
+    {
+        const std::scoped_lock lock{mutex_};
+        if (left_ == 0u)
+            return;
+        --left_;
+        if (left_ != 0u)
+            return;
+    }
+    end(true);
 }
 
 void CancelsAtClose::end(bool allReported)
 {
-    if (!onEnd_)
-        return;
-    timer_.cancel();
-    std::exchange(onEnd_, {})(allReported);
+    OnEnd onEnd{};
+    {
+        const std::scoped_lock lock{mutex_};
+        onEnd = std::exchange(onEnd_, {});
+    }
+    // The timer runs out on its own afterwards and finds nothing to end.
+    if (onEnd)
+        onEnd(allReported);
 }
