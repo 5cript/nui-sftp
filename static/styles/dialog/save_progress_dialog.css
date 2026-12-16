@@ -32,3 +32,11 @@
     color: var(--muted);
     overflow-wrap: anywhere;
 }
+
+.save-progress-dialog-text:empty {
+    display: none;
+}
+
+.save-progress-dialog-aborting {
+    font-style: italic;
+}

@@ -56,6 +56,10 @@ struct SaveProgressDialog::Implementation
     bool shown{false};
     /** @brief Alternates between "a" and "b", each change starts the pulse anew. */
     Nui::Observed<std::string> attentionPulse{};
+    /** @brief Above the list, empty without saves. */
+    Nui::Observed<std::string> text{};
+    /** @brief Whether it says that the running operations are being aborted. */
+    Nui::Observed<bool> aborting{false};
 
     explicit Implementation(std::string id)
         : id{std::move(id)}
@@ -83,10 +87,21 @@ SaveProgressDialog::SaveProgressDialog(std::string id)
         section{
             TEST_ID("save-progress")
             TEST_ATTRIBUTE("attention", impl_->attentionPulse)
+            TEST_ATTRIBUTE("aborting", impl_->aborting)
             class_ = "save-progress-dialog dialog-attention",
             "data-attention-pulse"_attr = impl_->attentionPulse,
         }(
-            div{class_ = "save-progress-dialog-text"}(language->getObserved("documentEditor", "saveProgressText")),
+            div{class_ = "save-progress-dialog-text"}(impl_->text),
+            fragment(
+                observe(impl_->aborting).generate([implementation = impl_.get()]() -> Nui::ElementRenderer {
+                    if (!implementation->aborting.value())
+                        return Nui::nil();
+                    return div{
+                        TEST_ID("aborting-operations")
+                        class_ = "save-progress-dialog-aborting",
+                    }(language->get("documentEditor", "abortingOperations"));
+                })
+            ),
             div{class_ = "save-progress-dialog-list"}(
                 Nui::range(impl_->rows),
                 [](long long, auto const& row) -> Nui::ElementRenderer {
@@ -117,8 +132,10 @@ SaveProgressDialog::SaveProgressDialog(std::string id)
 
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(SaveProgressDialog);
 
-void SaveProgressDialog::open(std::vector<Save> saves, std::function<void(Answer)> onAnswer)
+void SaveProgressDialog::open(std::vector<Save> saves, bool abortingOperations, std::function<void(Answer)> onAnswer)
 {
+    impl_->text = saves.empty() ? std::string{} : language->get("documentEditor", "saveProgressText");
+    impl_->aborting = abortingOperations;
     std::vector<std::shared_ptr<Row>> rows;
     for (auto& save : saves)
     {
@@ -136,7 +153,8 @@ void SaveProgressDialog::open(std::vector<Save> saves, std::function<void(Answer
     labels.cancel = language->get("documentEditor", "backToTheApp");
     impl_->dialog->setButtonLabels(labels);
     impl_->dialog->open({
-        .headerText = language->get("documentEditor", "saveProgressHeader"),
+        .headerText =
+            language->get("documentEditor", impl_->rows.value().empty() ? "abortProgressHeader" : "saveProgressHeader"),
         .buttons = Button::Yes | Button::Cancel,
         .initialFocus = Button::Cancel,
         .onClose =
@@ -189,6 +207,12 @@ void SaveProgressDialog::setDone(Ids::DocumentId const& id)
     *row->sent = row->total->value();
     row->status = language->get("documentEditor", row->save.reloading ? "saveProgressReloaded" : "saved");
     row->done = true;
+    Nui::globalEventContext.executeActiveEventsImmediately();
+}
+
+void SaveProgressDialog::abortingDone()
+{
+    impl_->aborting = false;
     Nui::globalEventContext.executeActiveEventsImmediately();
 }
 

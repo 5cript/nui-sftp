@@ -1595,6 +1595,8 @@ documentEditor:
   reloadFailed: "The file could not be reloaded. Your version stays in the editor."
   unsavedHeader: "Save Changes to '{}'?"
   discard: "Discard"
+  abortProgressHeader: "Aborting Before Quitting"
+  abortingOperations: "Aborting the running operations, for at most a few seconds."
   saveProgressHeader: "Saving Before Quitting"
   saveProgressText: "The app quits once these documents are saved."
   saveProgressSaving: "Saving"
