@@ -1685,6 +1685,7 @@ sessionArea:
   cannotAddDirectConnectSession: "Cannot add direct connect session."
   cannotAddSession: "Cannot add session."
   cannotReconnectSession: "Cannot reconnect session."
+  closingTab: "{} (closing)"
   operationsAtCloseClosedSession: "A closed session"
   operationsAtCloseHeader: "Abort Running Operations?"
   operationsAtCloseLine: "{}: {} queued or running"
