@@ -33,6 +33,7 @@
 #include <shared_data/sync/sync_execution.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <deque>
 #include <expected>
 #include <filesystem>
@@ -87,6 +88,17 @@ class OperationQueue
      *        they are back, what is queued after this stays.
      */
     void cancelAll(PartialFilesOnCancel partialFiles = PartialFilesOnCancel::Deleted);
+
+    /**
+     * @brief Cancels every operation but the document saves, as cancelAll() does, for the app's close. @p onCancelled
+     *        runs on the strand once all of them completed, those in the batch out once it returned.
+     */
+    void cancelAllButSaves(PartialFilesOnCancel partialFiles, std::function<void()> onCancelled);
+
+    /**
+     * @brief How many operations are queued or out in a batch, the document saves left out. On the strand.
+     */
+    std::size_t operationsButSaves() const;
 
     /**
      * @brief Drops every queued operation without completing any, for a session that goes: a reconnect may adopt
@@ -637,6 +649,16 @@ class OperationQueue
      * @brief The ids of the operations in the batch out, none while none is.
      */
     std::vector<Ids::OperationId> batchOperationIds() const;
+
+    /**
+     * @brief Cancels every operation @p cancels picks as cancelAll() does. @p onCancelled runs on the strand once
+     *        they all completed, those in the batch out once it returned.
+     */
+    void cancelEvery(
+        PartialFilesOnCancel partialFiles,
+        std::function<bool(Operation const&)> cancels,
+        std::function<void()> onCancelled
+    );
 
     /**
      * @brief Cancels the queued operation @p id as cancel() does, its sync scan fails. On the strand.

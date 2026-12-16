@@ -21,6 +21,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 extern std::filesystem::path temporaryRoot;
@@ -323,6 +324,47 @@ namespace Test
         EXPECT_EQ(finished.front().operationId, remove);
         EXPECT_EQ(finished.front().reason, SharedData::OperationCompletionReason::Canceled);
         EXPECT_TRUE(std::filesystem::exists(tree / "b.txt"));
+    }
+
+    TEST_F(LocalOperationQueueTests, ACancelAllCountsAndEndsEveryOperationHeldOrNot)
+    {
+        const auto heldTree = makeTree("held");
+        const auto freeTree = makeTree("free");
+        const auto held = Ids::generateOperationId();
+        const auto free = Ids::generateOperationId();
+        LocalOperationQueue::DeleteRequest heldDelete{
+            .operationId = held,
+            .targets = {local(heldTree)},
+            .recursive = true,
+            .owner = owner_,
+            .held = true,
+        };
+        LocalOperationQueue::DeleteRequest freeDelete{
+            .operationId = free,
+            .targets = {local(freeTree)},
+            .recursive = true,
+        };
+        const auto counted = runOnStrand(
+            [&]()
+            {
+                EXPECT_TRUE(queue_->addDelete(std::move(heldDelete)).has_value());
+                // Not worked yet: its first step is posted behind this.
+                EXPECT_TRUE(queue_->addDelete(std::move(freeDelete)).has_value());
+                const auto before = queue_->operationCount();
+                queue_->cancelAll();
+                return std::pair{before, queue_->operationCount()};
+            }
+        );
+
+        EXPECT_EQ(counted, (std::pair<std::size_t, std::size_t>{2u, 0u}));
+        const auto finished = completionsAfterSettling();
+        ASSERT_EQ(finished.size(), 2u);
+        EXPECT_EQ(finished[0].operationId, held);
+        EXPECT_EQ(finished[1].operationId, free);
+        for (auto const& completed : finished)
+            EXPECT_EQ(completed.reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_TRUE(std::filesystem::exists(heldTree / "b.txt"));
+        EXPECT_TRUE(std::filesystem::exists(freeTree / "b.txt"));
     }
 
     TEST_F(LocalOperationQueueTests, ADeleteOfARootOrTheHomeDirectoryIsRefused)
