@@ -110,6 +110,16 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
         return saveProgressDialog(this.application);
     }
 
+    /** Waits until the upload of a save of @p name wrote its temporary file next to it. */
+    async waitForTemporaryOf(name: string): Promise<void> {
+        const deadline = Date.now() + 10_000;
+        while (!(await this.server.fileNames(this.server.homeDirectory)).some((file) => file.startsWith(`${name}.`))) {
+            if (Date.now() > deadline)
+                throw new Error(`no temporary file of ${name} on the server`);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+    }
+
     /** Closes the window and answers Save for @p name, the only document asked about: the save progress shows then. */
     async savedOnClose(name: string): Promise<void> {
         await this.application.requestClose();
@@ -228,6 +238,16 @@ class ConnectedToLimitedSshServer extends ConnectedToSshServer {
         await this.server.writeFile(this.pathOf("large.txt"), largeText);
     }
 }
+
+/** Like ConnectedToLimitedSshServer, slower: a save of the large file takes about 15 s, room for the steps of a test. */
+class ConnectedToSlowSshServer extends ConnectedToLimitedSshServer {
+    protected override sessionOf(home: Home): SessionConfiguration {
+        return {...sshSession(home, this.server), queueOptions: {transferLimitEnabled: true, uploadLimitKibibytesPerSecond: 16}};
+    }
+}
+
+/** Long enough for a save of the large file on the slow server. */
+const slowSave = {timeoutMilliseconds: 40_000};
 
 /** Connected to an FTP server of the kind, which asks for the password. */
 function connectedToFtpServer(kind: FtpServerKind) {
@@ -486,7 +506,7 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(await fixture.read("large.txt"), `${largeText}# saved before the close`);
     });
 
-    suite.test(ConnectedToLimitedSshServer, "Back to the App keeps the app and the save, a document edited meanwhile is asked about at the next close", async (fixture) => {
+    suite.test(ConnectedToSlowSshServer, "Back to the App keeps the app and the save, a document edited meanwhile is asked about once it is saved", async (fixture) => {
         const large = await fixture.typedInto("large.txt", "# first");
         await fixture.savedOnClose("large.txt");
 
@@ -495,14 +515,29 @@ new Suite("Documents of a session").define((suite) => {
         await large.typeAtEnd("# typed during the save");
         await fixture.application.requestClose();
 
-        // The progress shows first while the save is still under way, the question follows once it is done.
-        await fixture.dialog.waitUntilOpen({timeoutMilliseconds: 30_000});
+        // Still being saved: not asked about, its save is waited for first.
+        await fixture.saveProgress.waitUntilOpen();
+        assert.deepEqual((await fixture.saveProgress.documents()).map((saving) => saving.name), ["large.txt"]);
+        assert.equal(await fixture.dialog.element.exists(), false);
+        await fixture.dialog.waitUntilOpen(slowSave);
         assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("large.txt")));
+        assert.equal(await fixture.read("large.txt"), `${largeText}# first`, "asked once the save was done");
         assert.equal(await fixture.application.exitThrough(() => fixture.dialog.pressWithoutWaiting(discardAnswer)), 0);
         assert.equal(await fixture.read("large.txt"), `${largeText}# first`);
     });
 
-    suite.test(ConnectedToLimitedSshServer, "Quit Without Waiting names the documents first, Cancel waits on, Quit ends the app before the save", async (fixture) => {
+    suite.test(ConnectedToSlowSshServer, "Escape on the save progress is Back to the App", async (fixture) => {
+        await fixture.typedInto("large.txt", "# saved");
+        await fixture.savedOnClose("large.txt");
+
+        await fixture.application.page.press("Escape");
+
+        await fixture.saveProgress.waitUntilClosed();
+        assert.equal(fixture.application.running, true);
+        assert.equal(await fixture.dialog.element.exists(), false);
+    });
+
+    suite.test(ConnectedToSlowSshServer, "Quit Without Waiting names the documents first, Cancel waits on, Quit ends the app before the save", async (fixture) => {
         await fixture.typedInto("large.txt", "# not saved");
         await fixture.savedOnClose("large.txt");
 
@@ -518,7 +553,35 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(await fixture.read("large.txt"), largeText);
     });
 
-    suite.test(ConnectedToLimitedSshServer, "a close request while the save progress shows draws the eye to it and asks nothing", async (fixture) => {
+    suite.test(ConnectedToLimitedSshServer, "the last save ending while Quit Without Waiting asks takes the question away and ends the app", async (fixture) => {
+        await fixture.typedInto("large.txt", "# saved after all");
+        await fixture.savedOnClose("large.txt");
+        await fixture.saveProgress.quitWithoutWaiting();
+        await fixture.dialog.waitUntilOpen();
+
+        assert.equal(await fixture.application.waitForExit(), 0);
+        assert.equal(await fixture.read("large.txt"), `${largeText}# saved after all`);
+    });
+
+    suite.test(ConnectedToSlowSshServer, "two saves: the one done is marked, the dialog waits for the other", async (fixture) => {
+        await fixture.typedInto("large.txt", "# large");
+        await fixture.typedInto("deploy.sh", "# small");
+        await fixture.application.requestClose();
+        await fixture.dialog.press(saveAnswer);
+        await fixture.dialog.press(saveAnswer);
+        await fixture.saveProgress.waitUntilOpen();
+
+        await fixture.application.page.waitFor(
+            `document.querySelector('[data-test-id="saving-document"][data-test-name="deploy.sh"]')?.hasAttribute("data-test-done") === true`,
+            "the small save to be marked done",
+        );
+        const documents = await fixture.saveProgress.documents();
+        assert.deepEqual(documents.map((saving) => [saving.name, saving.done]), [["large.txt", false], ["deploy.sh", true]]);
+        assert.equal(await fixture.read("deploy.sh"), `${script}# small`);
+        await fixture.saveProgress.backToTheApp();
+    });
+
+    suite.test(ConnectedToSlowSshServer, "a close request while the save progress shows draws the eye to it and asks nothing", async (fixture) => {
         await fixture.typedInto("large.txt", "# saved");
         await fixture.savedOnClose("large.txt");
         const before = await fixture.saveProgress.attention();
@@ -534,6 +597,24 @@ new Suite("Documents of a session").define((suite) => {
         await fixture.saveProgress.backToTheApp();
     });
 
+    suite.test(ConnectedToSshServer, "a close request while the window's close asks draws the eye to the question", async (fixture) => {
+        await fixture.typedInto("deploy.sh", "# asked");
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        const question = await fixture.dialog.question();
+        const before = await fixture.dialog.attention();
+
+        await fixture.application.requestClose();
+        await fixture.application.waitForOutput("The window asks to close (request 2)");
+
+        await fixture.application.page.waitFor(
+            `document.querySelector('dialog[open] [data-test-question]')?.getAttribute("data-test-attention") !== ${JSON.stringify(before)}`,
+            "the question to draw the eye",
+        );
+        assert.equal(await fixture.dialog.question(), question);
+        await fixture.dialog.press("cancel");
+    });
+
     suite.test(ConnectedToLimitedSshServer, "a save that fails while the progress shows closes it and stops the close with its banner", async (fixture) => {
         const large = await fixture.typedInto("large.txt", "# refused");
         await fixture.savedOnClose("large.txt");
@@ -542,10 +623,30 @@ new Suite("Documents of a session").define((suite) => {
         // The temporary file is open already, its rename into place is refused.
         await fixture.server.changeMode(fixture.server.homeDirectory, "555");
 
-        await large.waitForSaveFailure({timeoutMilliseconds: 30_000});
+        await large.waitForSaveFailure(slowSave);
         await fixture.saveProgress.waitUntilClosed();
+        assert.equal(await fixture.dialog.element.exists(), false, "the close stops, nothing is asked again");
+        await large.waitUntilShown();
         assert.equal(fixture.application.running, true);
         assert.equal(await large.isDirty(), true);
+    });
+
+    suite.test(ConnectedToSlowSshServer, "an earlier save failing while the window's close asks takes the question away and stops the close", async (fixture) => {
+        const notes = await fixture.typedInto("notes.txt", "# asked");
+        const large = await fixture.typedInto("large.txt", "# refused");
+        await large.pressSave();
+        await fixture.waitForTemporaryOf("large.txt");
+
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("notes.txt")));
+        await fixture.server.changeMode(fixture.server.homeDirectory, "555");
+
+        await large.waitForSaveFailure(slowSave);
+        await fixture.dialog.waitUntilClosed();
+        await large.waitUntilShown();
+        assert.equal(fixture.application.running, true);
+        assert.equal(await notes.isDirty(), true);
     });
 
     suite.test(ConnectedToLimitedSshServer, "a session close waiting for its save is taken over by the window's close, which asks about the rest", async (fixture) => {
@@ -564,6 +665,55 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(await fixture.application.waitForExit(), 0);
         assert.equal(await fixture.read("large.txt"), `${largeText}# saved by the session close`);
         assert.equal(await fixture.read("notes.txt"), script);
+    });
+
+    suite.test(ConnectedToSlowSshServer, "a session close the window's close took over asks nothing more and keeps its session once that is cancelled", async (fixture) => {
+        const large = await fixture.typedInto("large.txt", "# saved by the session close");
+        const notes = await fixture.typedInto("notes.txt", "# kept");
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press(saveAnswer);
+
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("notes.txt")));
+        await fixture.dialog.press("cancel");
+        await large.waitForDirty(false, slowSave);
+
+        // The session close's sequence went on within the save's answer: it asked nothing and kept the session.
+        assert.equal(await fixture.dialog.element.exists(), false);
+        assert.equal(await fixture.session.exists(), true);
+        assert.equal(await notes.isDirty(), true);
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("notes.txt")));
+        await fixture.dialog.press("cancel");
+    });
+
+    suite.test(ConnectedToSlowSshServer, "a session close waits for a save under way instead of asking, then asks about an edit made meanwhile", async (fixture) => {
+        const large = await fixture.typedInto("large.txt", "# first");
+        await large.pressSave();
+        await fixture.session.requestEnd();
+        assert.equal(await fixture.dialog.element.exists(), false);
+        await large.typeAtEnd("# typed during the save");
+
+        await fixture.dialog.waitUntilOpen(slowSave);
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("large.txt")));
+        assert.equal(await fixture.read("large.txt"), `${largeText}# first`, "asked once the save was done");
+        await fixture.dialog.press(discardAnswer);
+        await fixture.session.waitUntilGone();
+        assert.equal(await fixture.read("large.txt"), `${largeText}# first`);
+    });
+
+    suite.test(ConnectedToLimitedSshServer, "the tab's x of a document being saved closes it once the save is done, asking nothing", async (fixture) => {
+        const large = await fixture.typedInto("large.txt", "# saved");
+        await large.pressSave();
+
+        await large.requestClose();
+        assert.equal(await fixture.dialog.element.exists(), false);
+        await large.element.waitForCount(0, slowSave);
+        assert.equal(await fixture.dialog.element.exists(), false);
+        assert.equal(await fixture.read("large.txt"), `${largeText}# saved`);
     });
 
     suite.test(ConnectedToSshServer, "a save that fails stops the window's close with its banner, the app keeps running", async (fixture) => {

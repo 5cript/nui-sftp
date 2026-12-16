@@ -39,6 +39,13 @@ export class ConfirmDialog {
         return this.owner.page.evaluate<string | null>(questionExpression);
     }
 
+    /** Changes each time a close request draws the eye to the open dialog: null before the first. */
+    async attention(): Promise<string | null> {
+        return this.owner.page.evaluate<string | null>(`(document.querySelector(${JSON.stringify(
+            `${openDialogSelector} [${questionAttribute}]`,
+        )})?.getAttribute("data-test-attention") ?? null)`);
+    }
+
     /** A button of the open dialog. */
     button(button: ConfirmButton): PageElement {
         return this.owner.page.element(buttonSelectorOf(button));

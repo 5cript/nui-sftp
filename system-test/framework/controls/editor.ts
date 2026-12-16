@@ -84,6 +84,11 @@ export class DocumentEditor {
         return this.owner.page.element(`${tabSelector}${byAttribute("title", this.caption)}`);
     }
 
+    /** Waits until the tab of the document is the one shown in its tab area. */
+    waitUntilShown(options: WaitOptions = {}): Promise<void> {
+        return this.tab().waitForClass("lm-mod-current", options);
+    }
+
     /** Brings the document to the front with a click on its tab. */
     show(options: WaitOptions = {}): Promise<void> {
         return this.tab().click(options);
