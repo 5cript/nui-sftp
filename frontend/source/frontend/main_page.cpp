@@ -84,6 +84,8 @@ struct MainPage::Implementation
     Nui::RpcClient::AutoUnregister automationConnectUnregister{};
     /** @brief The backend asks before the window closes, see AppClose. */
     Nui::RpcClient::AutoUnregister appCloseUnregister{};
+    /** @brief The close requests the backend sent, counted in the log. */
+    unsigned closeRequests{0u};
 
     Implementation(Persistence::StateHolder* stateHolder, FrontendEvents* events, ThemeController& themeController)
         : stateHolder{stateHolder}
@@ -165,6 +167,7 @@ struct MainPage::Implementation
             "AppClose::closeRequested",
             [this]()
             {
+                Log::info("The window asks to close (request {})", ++closeRequests);
                 Nui::RpcClient::call("AppClose::asking");
                 sessionArea.requestAppClose(
                     []()
