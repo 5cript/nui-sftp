@@ -17,6 +17,7 @@ add_library(
         program_options.cpp
         app_close.cpp
         cancels_at_close.cpp
+        connection_cuts.cpp
         ftp/certificate_trust.cpp
         ftp/certificate_trust_prompter.cpp
         ftp/certificate_trust_store.cpp

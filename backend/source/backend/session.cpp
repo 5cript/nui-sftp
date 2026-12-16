@@ -19,6 +19,7 @@
 
 #include <nui/utility/scope_exit.hpp>
 
+#include <cassert>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -88,6 +89,7 @@ Session::Session(
     BulkResumeRegistry* bulkResumeRegistry,
     std::shared_ptr<KeptTransferRegistry> keptTransferRegistry,
     std::shared_ptr<LocalOperationQueue> localOperationQueue,
+    std::shared_ptr<ConnectionCuts> connectionCuts,
     FileTracking::TrackerServices fileTracking
 )
     : RpcHelper::StrandRpc{executor, std::move(strand), wnd, hub}
@@ -109,15 +111,22 @@ Session::Session(
           sftpOptions.uploadOptions ? sftpOptions.uploadOptions->tempFileSuffix : std::nullopt
       )}
     , localOperationQueue_{std::move(localOperationQueue)}
+    , connectionCuts_{std::move(connectionCuts)}
     , fileTrackingServices_{std::move(fileTracking)}
     , downloadTempFileSuffix_{Persistence::effectiveTempFileSuffix(
           sftpOptions.downloadOptions ? sftpOptions.downloadOptions->tempFileSuffix : std::nullopt
       )}
-{}
+{
+    assert(connectionCuts_ && "a session is made with the connection cuts of its manager");
+    if (connection_)
+        connectionCuts_->add(*connection_);
+}
 
 Session::~Session()
 {
     stop();
+    if (connection_)
+        connectionCuts_->forget(*connection_);
 }
 
 void Session::start()
@@ -271,6 +280,7 @@ void Session::stop()
             {
                 Log::info("Closing the connection of session '{}'", self->id_.value());
                 self->terminalHost_ = nullptr;
+                self->connectionCuts_->forget(*self->connection_);
                 self->connection_.reset();
             }
         }

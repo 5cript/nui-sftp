@@ -9,6 +9,7 @@
 #include <backend/ftp/ftp_engine_context.hpp>
 #include <backend/file_tracking/temp_dir_instance_manager.hpp>
 #include <backend/local_operation_queue.hpp>
+#include <backend/connection_cuts.hpp>
 #include <backend/password/password_provider.hpp>
 #include <backend/password/password_request.hpp>
 #include <backend/sftp/bulk_resume_registry.hpp>
@@ -376,6 +377,8 @@ class SessionManager
     std::shared_ptr<std::atomic_bool> localDeletionPrevented_{std::make_shared<std::atomic_bool>(true)};
     /** @brief Shared with every session, outlives them all, so a local delete never ends with its session. */
     std::shared_ptr<LocalOperationQueue> localOperationQueue_;
+    /** @brief The connections of the sessions, which shutdown() cuts off before it waits for the strand. */
+    std::shared_ptr<ConnectionCuts> connectionCuts_{std::make_shared<ConnectionCuts>()};
 
     std::map<int, PasswordProvider*> passwordProviders_{};
     /** @brief On the strand. */

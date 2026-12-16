@@ -254,6 +254,10 @@ void SessionManager::shutdown()
         return;
     }
 
+    // Work on the strand may wait for a server that does not answer, an aborted transfer's cancel for one: cut off,
+    // what waits fails at once and the strand gets to the teardown.
+    connectionCuts_->cutAll();
+
     std::promise<void> strandDrained;
     within_strand_do_no_recurse(
         [this, &strandDrained]()
@@ -643,6 +647,7 @@ void SessionManager::addSession(
                     &bulkResumeRegistry_,
                     keptTransferRegistry_,
                     localOperationQueue_,
+                    connectionCuts_,
                     FileTracking::TrackerServices{
                         .instances = temporaryInstances_.get(),
                         .localWatches = localWatches_.get(),
