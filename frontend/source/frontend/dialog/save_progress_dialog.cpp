@@ -25,7 +25,7 @@ using Button = Snc::Dialog::Button;
 namespace
 {
     /**
-     * @brief A save the dialog lists, with what it shows of it.
+     * @brief A save or reload the dialog lists, with what it shows of it.
      */
     struct Row
     {
@@ -34,7 +34,7 @@ namespace
         std::shared_ptr<Nui::Observed<std::int64_t>> sent = std::make_shared<Nui::Observed<std::int64_t>>(0);
         /** @brief The bytes it uploads in all, 0 before its first progress. */
         std::shared_ptr<Nui::Observed<std::int64_t>> total = std::make_shared<Nui::Observed<std::int64_t>>(0);
-        /** @brief The line below the bar: saving, how far, saved. */
+        /** @brief The line below the bar: saving, how far, saved; or reloading, reloaded. */
         Nui::Observed<std::string> status{};
         Nui::Observed<bool> done{false};
     };
@@ -124,7 +124,8 @@ void SaveProgressDialog::open(std::vector<Save> saves, std::function<void(Answer
     {
         auto row = std::make_shared<Row>();
         row->save = std::move(save);
-        row->status = language->get("documentEditor", "saveProgressSaving");
+        row->status =
+            language->get("documentEditor", row->save.reloading ? "saveProgressReloading" : "saveProgressSaving");
         rows.push_back(std::move(row));
     }
     impl_->rows = std::move(rows);
@@ -186,7 +187,7 @@ void SaveProgressDialog::setDone(Ids::DocumentId const& id)
     if (row->total->value() == 0)
         *row->total = 1;
     *row->sent = row->total->value();
-    row->status = language->get("documentEditor", "saved");
+    row->status = language->get("documentEditor", row->save.reloading ? "saveProgressReloaded" : "saved");
     row->done = true;
     Nui::globalEventContext.executeActiveEventsImmediately();
 }

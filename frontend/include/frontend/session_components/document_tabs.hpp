@@ -34,6 +34,11 @@ class DocumentTabs
         std::string sessionLayoutId{};
         /** @brief The tab id of the session slot, the owner of the documents it opens. */
         int owner{-1};
+        /**
+         * @brief Whether a tab close may ask about its document now: false while the window's close runs, which asks
+         *        about every document itself. Unset allows it.
+         */
+        std::function<bool()> mayAsk{};
     };
 
     /**

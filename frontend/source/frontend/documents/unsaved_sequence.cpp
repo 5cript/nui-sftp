@@ -19,6 +19,11 @@ namespace Documents
     {
         using TextDocument::UnsavedAnswer;
 
+        bool isBusy(SaveState state)
+        {
+            return state == SaveState::Saving || state == SaveState::Reloading;
+        }
+
         UnsavedAnswer answerOf(std::optional<ConfirmDialog::Button> button)
         {
             if (button == ConfirmDialog::Button::Yes)
@@ -50,6 +55,9 @@ namespace Documents
                 id,
                 [shared, id, answer = std::move(answer)]() mutable
                 {
+                    // A way out that ended meanwhile neither shows nor asks.
+                    if (shared->stillAsking && !shared->stillAsking())
+                        return answer(UnsavedAnswer::Cancel);
                     auto const* const document = shared->store->find(id);
                     if (document == nullptr || !shared->store->openDocuments().isUnsaved(id))
                         return answer(UnsavedAnswer::Discard);
@@ -78,7 +86,7 @@ namespace Documents
                 return answer(UnsavedAnswer::Discard);
             // Its save would be refused, its end tells what is left to ask.
             const auto state = document->saveState.value();
-            if (state == SaveState::Saving || state == SaveState::Reloading)
+            if (isBusy(state))
                 return waitForIdle(shared, id, std::move(answer));
             if (shared->show)
                 shared->show(id);
@@ -117,10 +125,9 @@ namespace Documents
                 {
                     if (!shared->store->openDocuments().isUnsaved(id))
                         return false;
-                    // The way out waits for a save under way itself, the document is not asked about again.
+                    // The way out waits for a save or reload under way itself, the document is not asked about.
                     auto const* const document = shared->store->find(id);
-                    return shared->waitForSaves || document == nullptr ||
-                        document->saveState.value() != SaveState::Saving;
+                    return shared->waitForSaves || document == nullptr || !isBusy(document->saveState.value());
                 },
                 .ask =
                     [shared](Ids::DocumentId const& id, std::function<void(UnsavedAnswer)> answer)

@@ -186,10 +186,6 @@ struct SessionArea::Implementation
      */
     std::unordered_set<int> questioning{};
     /**
-     * @brief The session closes the app's close took over: they ask nothing more and keep their session.
-     */
-    std::unordered_set<int> abandoned{};
-    /**
      * @brief The app's close under way, nothing without one.
      */
     std::optional<AppCloseState> appClose{};
@@ -289,10 +285,11 @@ void SessionArea::requestClose(int tabId)
     impl_->asking.insert(tabId);
     askAboutUnsaved({
         .documents = std::move(unsaved),
+        // A window's close takes over while it runs: a save ending meanwhile asks nothing, after it the close goes on.
         .stillAsking =
-            [alive = impl_->lifetime.watch(), this, tabId]()
+            [this]()
         {
-            return !alive.expired() && !impl_->abandoned.contains(tabId);
+            return !impl_->appClose.has_value();
         },
         .onQuestion =
             [this, tabId](bool shown)
@@ -306,7 +303,8 @@ void SessionArea::requestClose(int tabId)
             [this, tabId](std::vector<Ids::DocumentId> const&)
         {
             impl_->asking.erase(tabId);
-            if (impl_->abandoned.erase(tabId) > 0u)
+            // The window's close under way decides, the session stays unless the app ends.
+            if (impl_->appClose)
                 return;
             // The discarded documents go with the session's.
             if (findSessionIndexByTabId(tabId))
@@ -316,7 +314,6 @@ void SessionArea::requestClose(int tabId)
             [this, tabId]()
         {
             impl_->asking.erase(tabId);
-            impl_->abandoned.erase(tabId);
         },
     });
 }
@@ -328,8 +325,7 @@ void SessionArea::requestAppClose(std::function<void()> onAnswered)
         return impl_->confirmDialog->drawAttention();
     if (impl_->appClose)
         return impl_->saveProgressDialog.drawAttention();
-    // Session closes waiting for their saves are taken over.
-    impl_->abandoned.insert(impl_->asking.begin(), impl_->asking.end());
+    // Session and tab closes waiting for their saves ask nothing while it runs.
     ++impl_->appCloseRun;
     impl_->appClose = AppCloseState{.onAnswered = std::move(onAnswered)};
     impl_->documentStore->followSaves(impl_->lifetime.guarded(
@@ -347,6 +343,14 @@ bool SessionArea::isSaving(Ids::DocumentId const& id) const
     return document != nullptr && document->saveState.value() == Documents::SaveState::Saving;
 }
 
+bool SessionArea::isBusy(Ids::DocumentId const& id) const
+{
+    auto const* const document = impl_->documentStore->find(id);
+    return document != nullptr &&
+        (document->saveState.value() == Documents::SaveState::Saving ||
+            document->saveState.value() == Documents::SaveState::Reloading);
+}
+
 std::vector<Ids::DocumentId> SessionArea::savingDocuments() const
 {
     auto saving = impl_->documentStore->openDocuments().documents();
@@ -360,31 +364,49 @@ std::vector<Ids::DocumentId> SessionArea::savingDocuments() const
     return saving;
 }
 
+std::vector<Ids::DocumentId> SessionArea::busyDocuments() const
+{
+    auto busy = impl_->documentStore->openDocuments().documents();
+    std::erase_if(
+        busy,
+        [this](Ids::DocumentId const& id)
+        {
+            return !isBusy(id);
+        }
+    );
+    return busy;
+}
+
 void SessionArea::continueAppClose()
 {
     auto& state = *impl_->appClose;
-    const auto saving = savingDocuments();
+    const auto busy = busyDocuments();
     // Documents edited while their save was under way, or opened meanwhile, are asked about before the app ends.
-    // Those being saved are left out by their state, as the sequence skips them.
+    // Those being saved or reloaded are left out by their state, as the sequence skips them.
     auto unsaved = unsavedDocumentsBySession();
     std::erase_if(
         unsaved,
         [this, &state](Ids::DocumentId const& id)
         {
-            return std::ranges::contains(state.discarded, id) || isSaving(id);
+            return std::ranges::contains(state.discarded, id) || isBusy(id);
         }
     );
     if (!unsaved.empty())
         return askForAppClose(std::move(unsaved));
-    if (!saving.empty())
-    {
-        showSaveProgress(saving);
-        // The changes lost follow the saves.
-        if (state.quitQuestion)
-            askQuitWithoutWaiting();
+    if (busy.empty())
+        return endAppClose();
+    showSaveProgress(busy);
+    if (!state.quitQuestion)
         return;
-    }
-    auto onAnswered = std::move(state.onAnswered);
+    // The changes lost follow the saves, a reload loses none.
+    if (savingDocuments().empty())
+        return endAppClose();
+    askQuitWithoutWaiting();
+}
+
+void SessionArea::endAppClose()
+{
+    auto onAnswered = std::move(impl_->appClose->onAnswered);
     stopAppClose();
     onAnswered();
 }
@@ -396,6 +418,11 @@ void SessionArea::askForAppClose(std::vector<Ids::DocumentId> unsaved)
     askAboutUnsaved({
         .documents = std::move(unsaved),
         .waitForSaves = false,
+        .stillAsking =
+            [this, run = impl_->appCloseRun]()
+        {
+            return impl_->appClose && impl_->appCloseRun == run;
+        },
         .onAnswered =
             [this, run = impl_->appCloseRun](std::vector<Ids::DocumentId> const& discarded)
         {
@@ -420,12 +447,14 @@ void SessionArea::followAppCloseSave(Ids::DocumentId const& id)
     if (!impl_->appClose)
         return;
     auto const* const document = impl_->documentStore->find(id);
-    if (document != nullptr && document->saveState.value() == Documents::SaveState::Saving)
+    if (isSaving(id))
     {
         if (const auto progress = document->saveProgress.value())
             impl_->saveProgressDialog.setProgress(id, progress->bytesSent, progress->bytesTotal);
         return;
     }
+    if (isBusy(id))
+        return;
     const auto saveState = document == nullptr ? Documents::SaveState::Idle : document->saveState.value();
     // A save that fails stops the close at once, with its banner.
     if (saveState == Documents::SaveState::Failed || saveState == Documents::SaveState::Conflict)
@@ -439,12 +468,12 @@ void SessionArea::followAppCloseSave(Ids::DocumentId const& id)
         continueAppClose();
 }
 
-void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& saving)
+void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& busy)
 {
     if (impl_->saveProgressDialog.isOpen())
         return;
     std::vector<SaveProgressDialog::Save> saves{};
-    for (auto const& id : saving)
+    for (auto const& id : busy)
     {
         if (auto const* const document = impl_->documentStore->find(id))
         {
@@ -452,6 +481,7 @@ void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& saving)
                 .id = id,
                 .name = Documents::fileNameOf(document->origin),
                 .origin = Documents::originText(document->origin),
+                .reloading = document->saveState.value() == Documents::SaveState::Reloading,
             });
         }
     }
@@ -464,11 +494,14 @@ void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& saving)
                     return;
                 if (answer == SaveProgressDialog::Answer::BackToTheApp)
                     return stopAppClose();
+                // Only reloads left: quitting loses no changes, nothing to ask.
+                if (savingDocuments().empty())
+                    return endAppClose();
                 askQuitWithoutWaiting();
             }
         )
     );
-    for (auto const& id : saving)
+    for (auto const& id : busy)
     {
         auto const* const document = impl_->documentStore->find(id);
         if (document == nullptr)
@@ -505,9 +538,7 @@ void SessionArea::askQuitWithoutWaiting()
                 // Cancel leaves the save progress dialog waiting.
                 if (button != ConfirmDialog::Button::Yes)
                     return;
-                auto onAnswered = std::move(impl_->appClose->onAnswered);
-                stopAppClose();
-                onAnswered();
+                endAppClose();
             }
         ),
     });
@@ -535,6 +566,13 @@ void SessionArea::askAboutUnsaved(Documents::UnsavedSequenceParams params)
             showDocument(id);
         }
     );
+    if (params.stillAsking)
+    {
+        params.stillAsking = [alive = impl_->lifetime.watch(), stillAsking = std::move(params.stillAsking)]()
+        {
+            return !alive.expired() && stillAsking();
+        };
+    }
     params.onAnswered = impl_->lifetime.guarded(std::move(params.onAnswered));
     params.onStopped = impl_->lifetime.guarded(std::move(params.onStopped));
     if (params.onQuestion)
@@ -860,6 +898,10 @@ Session::Params SessionArea::makeSessionParams(
     params.requestClose = [this](Session const* ptr)
     {
         requestClose(ptr->tabId());
+    };
+    params.mayAsk = [this]()
+    {
+        return !impl_->appClose.has_value();
     };
     params.disambiguateTitle = [this](Session const* ptr, std::string const& desiredTitle) -> std::string {
         std::string disambiguatedTitle = desiredTitle;

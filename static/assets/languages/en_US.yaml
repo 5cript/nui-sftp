@@ -1615,6 +1615,8 @@ documentEditor:
   saveProgressHeader: "Saving Before Quitting"
   saveProgressText: "The app quits once these documents are saved."
   saveProgressSaving: "Saving"
+  saveProgressReloading: "Reloading"
+  saveProgressReloaded: "Reloaded"
   saveProgressBytes: "{} of {} sent"
   quitWithoutWaiting: "Quit Without Waiting"
   backToTheApp: "Back to the App"
