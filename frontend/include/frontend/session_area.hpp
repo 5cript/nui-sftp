@@ -95,6 +95,20 @@ class SessionArea
      */
     std::vector<Ids::DocumentId> unsavedDocumentsBySession() const;
     /**
+     * @brief Asks about the unsaved documents of every session but @p discarded, again until none is left, then calls
+     *        @p onAnswered.
+     */
+    void askForAppClose(std::vector<Ids::DocumentId> discarded, std::function<void()> onAnswered);
+    /**
+     * @brief Asks about @p documents one at a time, bringing each one's session and tab to the front. The callbacks
+     *        do nothing once the session area is gone.
+     */
+    void askAboutUnsaved(
+        std::vector<Ids::DocumentId> documents,
+        std::function<void(std::vector<Ids::DocumentId> const& discarded)> onAnswered,
+        std::function<void()> onStopped
+    );
+    /**
      * @brief Brings the session tab of the document @p id and its document tab to the front.
      */
     void showDocument(Ids::DocumentId const& id);
