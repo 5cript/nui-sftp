@@ -1,0 +1,62 @@
+.save-progress-dialog {
+    --save-progress-attention-color: var(--script-nui-components-toast-warning, #e0a02e);
+
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 420px;
+    max-width: 640px;
+    padding: 4px;
+    border-radius: 4px;
+}
+
+.save-progress-dialog-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.save-progress-dialog-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.save-progress-dialog-name {
+    font-weight: bold;
+}
+
+.save-progress-dialog-origin,
+.save-progress-dialog-status {
+    font-size: 0.9em;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.save-progress-dialog[data-attention-pulse="a"] {
+    animation: save-progress-attention-a 0.83s ease-in-out 2;
+}
+
+.save-progress-dialog[data-attention-pulse="b"] {
+    animation: save-progress-attention-b 0.83s ease-in-out 2;
+}
+
+@keyframes save-progress-attention-a {
+    40% {
+        box-shadow: 0 0 0 2px var(--save-progress-attention-color);
+    }
+}
+
+@keyframes save-progress-attention-b {
+    40% {
+        box-shadow: 0 0 0 2px var(--save-progress-attention-color);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .save-progress-dialog[data-attention-pulse] {
+        animation: none;
+    }
+}

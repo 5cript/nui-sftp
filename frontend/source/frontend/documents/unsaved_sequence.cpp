@@ -8,6 +8,7 @@
 #include <fmt/format.h>
 
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -31,6 +32,8 @@ namespace Documents
         void
         ask(UnsavedSequenceParams const& params, Ids::DocumentId const& id, std::function<void(UnsavedAnswer)> answer)
         {
+            if (params.stillAsking && !params.stillAsking())
+                return answer(UnsavedAnswer::Cancel);
             auto const* const document = params.store->find(id);
             // Only known documents have unsaved changes; one closed meanwhile has nothing left to lose.
             if (document == nullptr)
@@ -66,7 +69,12 @@ namespace Documents
                 .isUnsaved =
                     [shared](Ids::DocumentId const& id)
                 {
-                    return shared->store->openDocuments().isUnsaved(id);
+                    if (!shared->store->openDocuments().isUnsaved(id))
+                        return false;
+                    // The way out waits for a save under way itself, the document is not asked about again.
+                    auto const* const document = shared->store->find(id);
+                    return shared->waitForSaves || document == nullptr ||
+                        document->saveState.value() != SaveState::Saving;
                 },
                 .ask =
                     [shared](Ids::DocumentId const& id, std::function<void(UnsavedAnswer)> answer)
@@ -76,13 +84,18 @@ namespace Documents
                 .save =
                     [shared](Ids::DocumentId const& id, std::function<void(bool)> done)
                 {
+                    // Answered once: by the save, or once it started when the sequence does not wait for it.
+                    auto answer = std::make_shared<std::function<void(bool)>>(std::move(done));
                     shared->store->save(
                         id,
-                        [done = std::move(done)](std::expected<void, SaveFailure> const& saved)
+                        [answer](std::expected<void, SaveFailure> const& saved)
                         {
-                            done(saved.has_value());
+                            if (auto done = std::exchange(*answer, {}))
+                                done(saved.has_value());
                         }
                     );
+                    if (!shared->waitForSaves && *answer)
+                        std::exchange(*answer, {})(true);
                 },
                 .onAnswered = std::move(shared->onAnswered),
                 .onStopped = std::move(shared->onStopped),

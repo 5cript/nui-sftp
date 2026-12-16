@@ -118,6 +118,7 @@ target_sources(
         dialog/host_key_prompter.cpp
         dialog/password_prompter.cpp
         dialog/confirm_dialog.cpp
+        dialog/save_progress_dialog.cpp
         dialog/new_session_dialog.cpp
         dialog/file_property_dialog.cpp
         dialog/direct_connect_dialog.cpp
@@ -318,6 +319,7 @@ nui_prepare_emscripten_target(
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/certificate_trust_prompter.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/host_key_prompter.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/confirm_dialog.css"
+        "${CMAKE_SOURCE_DIR}/static/styles/dialog/save_progress_dialog.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/input_dialog.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/archive_transfer_dialog.css"
         "${CMAKE_SOURCE_DIR}/static/styles/operation_queue.css"
