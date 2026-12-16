@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
-import type {Application, FileGrid, Relay, Session, SshServer} from "../framework/index.ts";
+import {confirmDialog, Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
+import type {Application, ExitStatus, FileGrid, Relay, Session, SshServer} from "../framework/index.ts";
 
 const sessionName = "test server";
 const uploadName = "upload.bin";
@@ -19,6 +19,25 @@ const serverTimeoutSeconds = 60;
 const closeLimitMilliseconds = 5_000;
 /** Within the time a test gets, so a close that waits ends in the assertion. */
 const closeWaitMilliseconds = 30_000;
+/** The window's close waits at most 5 s for the abort, then the process ends; far below serverTimeoutSeconds. */
+const exitLimitMilliseconds = 20_000;
+/** The close's question about operations: Abort All and Keep Partial Files. */
+const abortAllKeepingPartialFiles = "no";
+/** What the backend logs when the abort reached the upload's cancel. */
+const uploadCanceled = /UploadOperation: Upload of '.*' canceled\./;
+
+/** How the application ended, or null when it still ran after the limit. */
+async function exitWithin(application: Application, limitMilliseconds: number): Promise<{status: ExitStatus} | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), limitMilliseconds);
+    });
+    try {
+        return await Promise.race([application.waitForExit().then((status) => ({status})), limit]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
 
 /** An application with an open session on an SSH server behind a relay, the home holds a file to upload. */
 class ConnectedBehindRelay extends Fixture {
@@ -69,5 +88,21 @@ new Suite("Session close").define((suite) => {
         await fixture.session.end({timeoutMilliseconds: closeWaitMilliseconds}).catch(() => {});
         const took = Date.now() - start;
         assert.ok(took < closeLimitMilliseconds, `the session took ${took} ms to end`);
+    });
+
+    suite.test(ConnectedBehindRelay, "the window's close that aborts an upload waiting for a silent server ends the process", async (fixture) => {
+        await fixture.uploadUntilTheServerStopsAnswering();
+        await fixture.application.requestClose();
+        const dialog = confirmDialog(fixture.application);
+        await dialog.waitUntilOpen();
+        assert.ok((await dialog.text()).includes("Abort Running Operations?"));
+
+        const start = Date.now();
+        await dialog.pressWithoutWaiting(abortAllKeepingPartialFiles);
+        const exited = await exitWithin(fixture.application, exitLimitMilliseconds);
+        const took = Date.now() - start;
+        assert.notEqual(exited, null, `the process was still running ${took} ms after Abort All`);
+        assert.equal(exited!.status, 0);
+        assert.match(fixture.application.output(), uploadCanceled, "the abort never reached the upload");
     });
 });
