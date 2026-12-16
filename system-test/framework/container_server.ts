@@ -113,12 +113,6 @@ export abstract class ContainerServer {
         await this.runningContainer().run(["rm", file], {user: this.user});
     }
 
-    /** The names in the directory at the absolute path on the server, hidden ones too. */
-    async fileNames(directory: string): Promise<string[]> {
-        const listed = (await this.runningContainer().run(["ls", "-A", directory], {user: this.user})).toString("utf8");
-        return listed.split("\n").filter((name) => name !== "");
-    }
-
     /** Sets the mode of the file at the absolute path on the server, like "444". */
     async changeMode(file: string, mode: string): Promise<void> {
         await this.runningContainer().run(["chmod", mode, file], {user: this.user});
