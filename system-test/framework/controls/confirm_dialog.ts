@@ -5,6 +5,9 @@ import type {PageElement, PageOwner, WaitOptions} from "../page.ts";
 const questionAttribute = "data-test-question";
 /** Not another open dialog, such as the one of a lost connection. */
 const openDialogSelector = `dialog[open]:has([${questionAttribute}])`;
+/** The question of the open dialog in the page, null without one. */
+const questionExpression = `(document.querySelector(${JSON.stringify(`${openDialogSelector} [${questionAttribute}]`)})
+    ?.getAttribute("${questionAttribute}") ?? null)`;
 
 /** The buttons a confirm can show. Some confirms relabel them: the unsaved confirm's Save and Discard are Yes and No. */
 export type ConfirmButton = "ok" | "yes" | "no" | "cancel";
@@ -31,6 +34,11 @@ export class ConfirmDialog {
         return (await this.element.texts())[0] ?? "";
     }
 
+    /** Which question the open dialog asks, null without one: another question has another value, also with the same text. */
+    async question(): Promise<string | null> {
+        return this.owner.page.evaluate<string | null>(questionExpression);
+    }
+
     /** A button of the open dialog. */
     button(button: ConfirmButton): PageElement {
         return this.owner.page.element(buttonSelectorOf(button));
@@ -42,12 +50,10 @@ export class ConfirmDialog {
      */
     async press(button: ConfirmButton, options: WaitOptions = {}): Promise<void> {
         await this.button(button).waitForCount(1, options);
-        const asked = `(document.querySelector(${JSON.stringify(`${openDialogSelector} [${questionAttribute}]`)})
-            ?.getAttribute("${questionAttribute}") ?? null)`;
-        const before = await this.owner.page.evaluate<string | null>(asked);
+        const before = await this.question();
         await this.button(button).click(options);
         await this.owner.page.waitFor(
-            `${asked} !== ${JSON.stringify(before)}`,
+            `${questionExpression} !== ${JSON.stringify(before)}`,
             `the dialog to close or ask something else after ${button}`,
             options,
         );
