@@ -99,7 +99,7 @@ struct OperationQueue::Implementation
 
     /**
      * @brief Where a priority card that queued first goes: in front of the first live card that did not, like the
-     *        backend's queue.
+     *        backend's queue. Local operations run in a queue of their own and are not overtaken.
      */
     std::size_t firstQueuedPlace() const
     {
@@ -108,7 +108,8 @@ struct OperationQueue::Implementation
             cards,
             [](auto const& card)
             {
-                return !card->queuedFirst() && !card->isCompletedState();
+                return !card->queuedFirst() && !card->isCompletedState() &&
+                    !SharedData::isLocalOperation(card->type());
             }
         );
         return static_cast<std::size_t>(place - cards.begin());
@@ -1184,12 +1185,11 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
     {
         if (added.mode == SharedData::OperationMode::PriorityQueued)
         {
-            const auto place = impl_->firstQueuedPlace();
-            impl_->priorityOperations.insert(
-                added.operationId, DisplayedOperation{added.operationId, added.type, std::move(card), added}
-            );
+            auto displayed = DisplayedOperation{added.operationId, added.type, std::move(card), added};
             if (added.queuedFirst)
-                impl_->priorityOperations.move(added.operationId, place);
+                impl_->priorityOperations.insert(added.operationId, std::move(displayed), impl_->firstQueuedPlace());
+            else
+                impl_->priorityOperations.insert(added.operationId, std::move(displayed));
         }
         else
         {

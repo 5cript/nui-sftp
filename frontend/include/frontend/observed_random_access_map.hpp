@@ -23,6 +23,21 @@ class ObservedRandomAccessMap
         keyToPointerMap_[key] = observedValues_.value().back().get();
     }
 
+    /**
+     * @brief Inserts @p value under @p key at @p index, clamped to the end, in one change of the observed deque.
+     */
+    void insert(KeyT const& key, ValueT&& value, std::size_t index)
+    {
+        if (keyToPointerMap_.find(key) != keyToPointerMap_.end())
+            throw std::invalid_argument("Key already exists in ObservedRandomAccessMap");
+
+        index = std::min(index, observedValues_.value().size());
+        auto entry = std::make_shared<ValueT>(std::move(value));
+        keyToPointerMap_[key] = entry.get();
+        observedValues_.insert(observedValues_.begin() + static_cast<std::ptrdiff_t>(index), std::move(entry));
+        Log::info("Inserting key '{}' at index '{}'", key.value(), index);
+    }
+
     void pop_back()
     {
         if (observedValues_.value().empty())
@@ -148,11 +163,17 @@ class ObservedRandomAccessMap
         );
     }
 
+    /**
+     * @brief The values in their order, for rendering them as a range.
+     */
     Nui::Observed<std::deque<std::shared_ptr<ValueT>>>& observedValues()
     {
         return observedValues_;
     }
 
+    /**
+     * @brief The values in their order, read only.
+     */
     Nui::Observed<std::deque<std::shared_ptr<ValueT>>> const& observedValues() const
     {
         return observedValues_;
