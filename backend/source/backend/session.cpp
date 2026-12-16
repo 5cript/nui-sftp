@@ -218,6 +218,11 @@ void Session::stop()
 
             Log::info("Stopping session '{}'", self->id_.value());
 
+            // Before anything below waits for a processing thread, which may be stuck on a server that does not
+            // answer, and every session shares this strand.
+            if (self->connection_)
+                self->connection_->cutOff();
+
             // Every operation back in its queue, so the teardown below reaches all of them.
             self->operationQueue_->drainBatch();
 
