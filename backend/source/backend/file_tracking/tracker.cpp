@@ -1488,9 +1488,7 @@ namespace FileTracking
             if (!document || document->closed || !document->onProgress || !document->sending ||
                 document->sending->request.save != save)
                 return;
-            document->onProgress(
-                {.save = save, .bytesSent = progress.bytesSent, .bytesTotal = progress.bytesTotal}
-            );
+            document->onProgress({.bytesSent = progress.bytesSent, .bytesTotal = progress.bytesTotal});
         }
 
         /**
