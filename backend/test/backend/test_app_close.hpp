@@ -89,4 +89,30 @@ namespace Test
         EXPECT_FALSE(appClose.closeRequested(start + AppClose::unansweredLimit));
         EXPECT_EQ(asked, 2);
     }
+
+    TEST_F(AppCloseTests, TheFrontendsCloseEndsTheAppWithoutARequest)
+    {
+        appClose.attach();
+        appClose.close();
+        EXPECT_EQ(terminated, 1);
+        EXPECT_EQ(asked, 0);
+    }
+
+    TEST_F(AppCloseTests, AskingBeforeAttachingLeavesTheWindowClosingWithoutAsking)
+    {
+        appClose.asking();
+        EXPECT_TRUE(appClose.closeRequested(start));
+        EXPECT_EQ(asked, 0);
+    }
+
+    TEST_F(AppCloseTests, AfterTheLimitEveryRequestClosesUntilTheFrontendAnswers)
+    {
+        appClose.attach();
+        EXPECT_FALSE(appClose.closeRequested(start));
+        EXPECT_TRUE(appClose.closeRequested(start + AppClose::unansweredLimit));
+        EXPECT_TRUE(appClose.closeRequested(start + AppClose::unansweredLimit * 2));
+        appClose.asking();
+        EXPECT_FALSE(appClose.closeRequested(start + AppClose::unansweredLimit * 3));
+        EXPECT_EQ(asked, 2);
+    }
 }
