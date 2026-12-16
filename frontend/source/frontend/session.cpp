@@ -232,6 +232,7 @@ struct Session::Implementation
               .confirmDialog = params.confirmDialog,
               .sessionLayoutId = this->sessionLayoutId,
               .owner = params.tabId,
+              .mayAsk = params.mayAsk,
           }}
         , fileExplorerPanel{FileExplorerPanel::Params{
             .stateHolder = params.stateHolder,

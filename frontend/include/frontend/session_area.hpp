@@ -105,26 +105,39 @@ class SessionArea
      */
     bool isSaving(Ids::DocumentId const& id) const;
     /**
+     * @brief Whether the save or the reload of the document @p id is under way.
+     */
+    bool isBusy(Ids::DocumentId const& id) const;
+    /**
      * @brief The documents whose save is under way, in the order they were opened.
      */
     std::vector<Ids::DocumentId> savingDocuments() const;
     /**
-     * @brief The next step of the app's close: asks about unsaved documents not answered and not being saved, waits
-     *        for the saves under way, else ends it with its onAnswered.
+     * @brief The documents whose save or reload is under way, in the order they were opened.
+     */
+    std::vector<Ids::DocumentId> busyDocuments() const;
+    /**
+     * @brief The next step of the app's close: asks about unsaved documents not answered and not being saved or
+     *        reloaded, waits for the saves and reloads under way, else ends it.
      */
     void continueAppClose();
+    /**
+     * @brief Ends the app's close with its onAnswered: the app ends.
+     */
+    void endAppClose();
     /**
      * @brief Asks about @p unsaved for the app's close, then goes on with it.
      */
     void askForAppClose(std::vector<Ids::DocumentId> unsaved);
     /**
-     * @brief The app's close hears that the save of @p id progressed or was answered. A failed one stops the close.
+     * @brief The app's close hears that the save of @p id progressed or was answered, or its reload was answered. A
+     *        failed save or a refused reload stops the close.
      */
     void followAppCloseSave(Ids::DocumentId const& id);
     /**
-     * @brief Shows the save progress dialog for @p saving, unless it is open.
+     * @brief Shows the save progress dialog for @p busy, the documents being saved or reloaded, unless it is open.
      */
-    void showSaveProgress(std::vector<Ids::DocumentId> const& saving);
+    void showSaveProgress(std::vector<Ids::DocumentId> const& busy);
     /**
      * @brief Asks whether the app quits without waiting for the saves under way, naming their documents.
      */
@@ -136,7 +149,7 @@ class SessionArea
     /**
      * @brief Asks about the documents of @p params one at a time with the store and the confirm dialog, bringing each
      *        one's session and tab to the front. onAnswered and onStopped must be set; they and onQuestion do nothing
-     *        once the session area is gone, stillAsking guards itself.
+     *        once the session area is gone, stillAsking is false then.
      */
     void askAboutUnsaved(Documents::UnsavedSequenceParams params);
     /**

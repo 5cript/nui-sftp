@@ -247,8 +247,8 @@ namespace Documents
         );
 
         /**
-         * @brief Calls @p onSaveChanged with the document whose save progressed or was answered, until followSaves({}).
-         *        One follower at a time, a later one replaces the earlier.
+         * @brief Calls @p onSaveChanged with the document whose save progressed or was answered, or whose reload was
+         *        answered, until followSaves({}). One follower at a time, a later one replaces the earlier.
          */
         void followSaves(std::function<void(Ids::DocumentId const&)> onSaveChanged);
 

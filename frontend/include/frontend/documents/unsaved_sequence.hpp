@@ -25,13 +25,14 @@ namespace Documents
         std::vector<Ids::DocumentId> documents{};
         /**
          * @brief Whether Save waits for the save before the next question. Without, it goes on once the save started,
-         *        a save refused at once stops it, and documents being saved are not asked about: the way out waits for
-         *        the saves itself.
+         *        a save refused at once stops it, and documents being saved or reloaded are not asked about: the way
+         *        out waits for them itself.
          */
         bool waitForSaves{true};
         /**
-         * @brief Asked before each question: false stops the sequence there as a Cancel would, without asking.
-         *        Optional, guard it like show.
+         * @brief Asked before each question and after each wait for a save or reload: false stops the sequence there
+         *        as a Cancel would, without showing or asking. Optional; it returns a value, so watch the lifetime of
+         *        its owner in it.
          */
         std::function<bool()> stillAsking{};
         /**

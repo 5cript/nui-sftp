@@ -257,10 +257,19 @@ void DocumentTabs::requestClose(std::string const& documentId)
     };
     if (!impl_->params.store->openDocuments().isUnsaved(id))
         return close();
+    auto mayAsk = impl_->params.mayAsk;
+    if (mayAsk && !mayAsk())
+        return;
     Documents::askAboutUnsaved({
         .store = impl_->params.store,
         .confirmDialog = impl_->params.confirmDialog,
         .documents = {id},
+        // A close that waited for a save leaves the question to the window's close that started meanwhile.
+        .stillAsking =
+            [alive = impl_->lifetime.watch(), mayAsk = std::move(mayAsk)]()
+        {
+            return !alive.expired() && (!mayAsk || mayAsk());
+        },
         .show = impl_->lifetime.guarded(
             [this](Ids::DocumentId const& shown)
             {

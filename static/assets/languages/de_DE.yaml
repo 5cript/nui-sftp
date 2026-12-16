@@ -1596,6 +1596,8 @@ documentEditor:
   saveProgressHeader: "Speichern vor dem Beenden"
   saveProgressText: "Die App wird beendet, sobald diese Dokumente gespeichert sind."
   saveProgressSaving: "Wird gespeichert"
+  saveProgressReloading: "Wird neu geladen"
+  saveProgressReloaded: "Neu geladen"
   saveProgressBytes: "{} von {} gesendet"
   quitWithoutWaiting: "Beenden ohne zu warten"
   backToTheApp: "Zurück zur App"

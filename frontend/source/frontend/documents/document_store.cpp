@@ -664,6 +664,7 @@ namespace Documents
                     setSaveState(*reloaded, taken ? SaveState::Idle : SaveState::Conflict);
                     Nui::globalEventContext.executeActiveEventsImmediately();
                     onReloaded(std::move(taken));
+                    tellSaveFollower(id);
                     tellIdle(id);
                 }
             ),

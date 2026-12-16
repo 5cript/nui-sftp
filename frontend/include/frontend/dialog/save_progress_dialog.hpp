@@ -31,6 +31,8 @@ class SaveProgressDialog
         std::string name;
         /** @brief Where it saves to, the local path or user@host:/path. */
         std::string origin;
+        /** @brief A reload under way rather than a save: no bytes to show. */
+        bool reloading{false};
     };
 
     /**
@@ -44,8 +46,8 @@ class SaveProgressDialog
     };
 
     /**
-     * @brief Shows @p saves, each saving until its first progress. @p onAnswer runs when the user answers, not after
-     *        close() or another open(). Quit Without Waiting leaves the dialog open, for a question on top of it.
+     * @brief Shows @p saves, each saving or reloading until its first progress. @p onAnswer runs on the user's
+     *        answer, not after close() or another open(). Quit Without Waiting leaves the dialog open, for a question.
      */
     void open(std::vector<Save> saves, std::function<void(Answer)> onAnswer);
 
@@ -55,7 +57,7 @@ class SaveProgressDialog
     void setProgress(Ids::DocumentId const& id, std::uint64_t bytesSent, std::uint64_t bytesTotal);
 
     /**
-     * @brief Shows the save of @p id as done.
+     * @brief Shows the save or reload of @p id as done.
      */
     void setDone(Ids::DocumentId const& id);
 

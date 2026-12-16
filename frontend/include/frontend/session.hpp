@@ -76,6 +76,8 @@ class Session
         std::function<void(Session const*)> closeSelf{};
         /** @brief The user wants the session closed: the owner asks about its unsaved documents, then removes it. */
         std::function<void(Session const*)> requestClose{};
+        /** @brief Whether a tab close may ask about its document now, see DocumentTabs::Params::mayAsk. */
+        std::function<bool()> mayAsk{};
         /** @brief Resolves a desired tab title against sibling sessions' titles. */
         std::function<std::string(Session const* ptr, std::string const&)> disambiguateTitle{};
         /** @brief Locked-terminal R / overlay Reconnect: SessionArea builds a fresh Session from the snapshot. */
