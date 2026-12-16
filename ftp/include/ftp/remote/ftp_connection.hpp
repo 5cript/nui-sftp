@@ -131,6 +131,11 @@ namespace FileTransferProtocol
         void start() override;
 
         /**
+         * @brief Ends the operations running now and refuses later ones, see Engine::cutOff().
+         */
+        void cutOff();
+
+        /**
          * @brief A file system on the session, ready at once. NoConnection before the login succeeded,
          *        ConnectionLost once the session ends, failed or was lost.
          */

@@ -856,6 +856,44 @@ namespace FileTransferProtocol::Test
         EXPECT_FALSE(readEnded.get());
     }
 
+    TEST_P(FtpConnectionTests, CuttingTheConnectionOffEndsAStalledReadAndLaterOperationsAndReportsNoLoss)
+    {
+        serve();
+        const auto losses = std::make_shared<RecordedLosses>();
+        connectAndLogIn(
+            2u,
+            [losses](RemoteIo::RemoteError const& error)
+            {
+                losses->record(error);
+            }
+        );
+        connection_->start();
+        const auto fileSystem = openFileSystem();
+        const auto stream = openForReading(fileSystem, "/slow/big");
+        auto firstBytes = std::make_shared<std::promise<void>>();
+        auto arrived = firstBytes->get_future();
+        auto readEnded = fileSystem->performPromise(
+            [stream, firstBytes]()
+            {
+                return readToTheEnd(stream, firstBytes);
+            }
+        );
+        ASSERT_EQ(arrived.wait_for(10s), std::future_status::ready);
+
+        connection_->cutOff();
+        // The data stalls for good and its inactivity timeout is 60 s: a read that ended in time was cut off.
+        ASSERT_EQ(readEnded.wait_for(10s), std::future_status::ready) << "the read outlived the cut";
+        const auto read = readEnded.get();
+        ASSERT_FALSE(read) << "a read that stalled ended as if complete";
+        EXPECT_EQ(read.error().kind, RemoteErrorKind::ConnectionLost) << read.error().toString();
+        const auto afterwards = list(fileSystem, "/dir");
+        ASSERT_FALSE(afterwards);
+        EXPECT_EQ(afterwards.error().kind, RemoteErrorKind::ConnectionLost) << afterwards.error().toString();
+
+        EXPECT_LT(closeConnection(), 10s);
+        EXPECT_TRUE(losses->recorded().empty());
+    }
+
     TEST_P(FtpConnectionTests, AFileSystemAndAStreamKeptPastTheConnectionAreClosedAndSafeToUse)
     {
         serve();
