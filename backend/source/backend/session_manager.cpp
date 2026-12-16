@@ -4,6 +4,7 @@
 #include <utility/algorithm/case_convert.hpp>
 #include <utility/error_message.hpp>
 #include <backend/rpc_helper.hpp>
+#include <backend/cancels_at_close.hpp>
 #include <log/log.hpp>
 
 #include <nui/utility/scope_exit.hpp>
@@ -24,6 +25,7 @@
 #include <mutex>
 #include <cstring>
 #include <ranges>
+#include <vector>
 #include <string_view>
 
 using namespace Detail;
@@ -725,6 +727,8 @@ void SessionManager::registerRpc()
     registerRpcDiscardBulkResume();
     registerRpcForgetKeptTransfers();
     registerRpcDiscardKeptTransfers();
+    registerRpcOperationsAtClose();
+    registerRpcAbortOperationsAtClose();
     registerRpcStopFileTracking();
     Documents::registerDocumentStoreRpc(*this, documents_, *remoteDocuments_);
     localOperationQueue_->registerRpc();
@@ -965,6 +969,57 @@ void SessionManager::registerRpcForgetKeptTransfers()
                 {
                     Log::error("Error in forgetKeptTransfers: {}", Utility::errorMessage(e));
                     return reply({{"error", Utility::errorMessage(e)}});
+                }
+            }
+        );
+}
+
+void SessionManager::registerRpcOperationsAtClose()
+{
+    on("SessionManager::operationsAtClose")
+        .perform(
+            [this](RpcHelper::RpcOnce&& reply)
+            {
+                auto sessions = nlohmann::json::array();
+                for (auto const& [sessionId, session] : sessions_)
+                {
+                    if (const auto operations = session->operationsButSaves(); operations > 0u)
+                        sessions.push_back({{"sessionId", sessionId.value()}, {"operations", operations}});
+                }
+                reply({{"sessions", std::move(sessions)}, {"local", localOperationQueue_->operationCount()}});
+            }
+        );
+}
+
+void SessionManager::registerRpcAbortOperationsAtClose()
+{
+    on("SessionManager::abortOperationsAtClose")
+        .perform(
+            [this](RpcHelper::RpcOnce&& reply, SharedData::PartialFilesOnCancel partialFiles)
+            {
+                Log::info("The app's close aborts the operations of every queue");
+                localOperationQueue_->cancelAll();
+                auto sessions = sessions_ | std::views::values | std::ranges::to<std::vector>();
+                const auto waiting = CancelsAtClose::start(
+                    *strand_,
+                    sessions.size(),
+                    CancelsAtClose::limit,
+                    [reply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply))](bool allReported)
+                    {
+                        if (!allReported)
+                            Log::warn("The app's close goes on before every queue reported its cancels done");
+                        (*reply)({{"allCancelled", allReported}});
+                    }
+                );
+                for (auto const& session : sessions)
+                {
+                    session->cancelAllButSaves(
+                        partialFiles,
+                        [waiting]()
+                        {
+                            waiting->reported();
+                        }
+                    );
                 }
             }
         );
