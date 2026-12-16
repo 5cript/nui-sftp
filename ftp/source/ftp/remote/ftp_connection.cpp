@@ -334,6 +334,12 @@ namespace FileTransferProtocol
             fileSystem->close();
     }
 
+    void FtpConnection::cutOff()
+    {
+        shared_->close();
+        engine_->cutOff();
+    }
+
     std::future<std::expected<LoginResult, LoginFailure>> FtpConnection::logIn()
     {
         const auto promise = std::make_shared<std::promise<std::expected<LoginResult, LoginFailure>>>();

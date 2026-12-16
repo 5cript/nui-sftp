@@ -164,7 +164,7 @@ namespace FileTransferProtocol
 
     bool Engine::refusesCalls(CallRole role) const
     {
-        return stopping() || failed() || (closing_ && role != CallRole::Quit);
+        return stopping() || failed() || ((closing_ || cutOff_) && role != CallRole::Quit);
     }
 
     void Engine::armCallTimer(std::shared_ptr<Detail::CallState> const& pending, std::chrono::milliseconds duration)
@@ -313,6 +313,19 @@ namespace FileTransferProtocol
         tasks_->stopThreadAndClose();
         refusePosts();
         return waitIdle(options.closeGrace);
+    }
+
+    void Engine::cutOff()
+    {
+        if (cutOff_.exchange(true))
+            return;
+        Log::debug("FTP: Cutting the session off");
+        postAlways(
+            [self = shared_from_this()]()
+            {
+                self->failCalls(errorOf(RemoteErrorKind::ConnectionLost, "The FTP session was closed"));
+            }
+        );
     }
 
     void Engine::failCalls(RemoteIo::RemoteError const& error)
