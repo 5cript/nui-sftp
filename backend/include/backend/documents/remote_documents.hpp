@@ -65,15 +65,22 @@ namespace Documents
         using OnOpened = std::function<void(std::expected<OpenedRemoteDocument, OpenError>)>;
         using OnSaved = std::function<void(std::expected<void, SaveError>)>;
         using OnReloaded = std::function<void(std::expected<ReloadedDocument, OpenError>)>;
+        /**
+         * @brief Hears how far the upload of a save of the document @p id is, on the strand, before its answer.
+         */
+        using OnSaveProgress =
+            std::function<void(Ids::DocumentId const& id, FileTracking::DocumentSaveProgress const& progress)>;
 
         /**
          * @param sizeLimit Larger files are refused with TooLarge.
+         * @param onSaveProgress Hears how far each save is.
          * @param savingWait How long an open waits for the last save of a closed document of the file.
          */
         RemoteDocuments(
             boost::asio::strand<boost::asio::any_io_executor> strand,
             std::uintmax_t sizeLimit,
             FindRemoteSide findSide,
+            OnSaveProgress onSaveProgress,
             std::chrono::milliseconds savingWait = std::chrono::seconds{2}
         );
 
@@ -192,6 +199,7 @@ namespace Documents
         boost::asio::strand<boost::asio::any_io_executor> strand_;
         std::uintmax_t sizeLimit_;
         FindRemoteSide findSide_;
+        OnSaveProgress onSaveProgress_;
         std::chrono::milliseconds savingWait_;
         std::unordered_map<Ids::DocumentId, Entry, Ids::IdHash> entries_{};
     };

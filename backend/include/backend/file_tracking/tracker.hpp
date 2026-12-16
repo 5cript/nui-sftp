@@ -68,6 +68,17 @@ namespace FileTracking
     };
 
     /**
+     * @brief How far the upload of a save of a document is.
+     */
+    struct DocumentSaveProgress
+    {
+        /** @brief The number Tracker::saveDocument() gave it. */
+        std::uint64_t save{0};
+        std::uint64_t bytesSent{0};
+        std::uint64_t bytesTotal{0};
+    };
+
+    /**
      * @brief What the trackers of the sessions work with, both managers on the strand of the sessions.
      */
     struct TrackerServices
@@ -187,6 +198,11 @@ namespace FileTracking
         using OnDocumentSave = std::function<void(DocumentSave const& save)>;
 
         /**
+         * @brief Hears how far the upload of a save of a document is, on the strand, never after its DocumentSave.
+         */
+        using OnDocumentSaveProgress = std::function<void(DocumentSaveProgress const& progress)>;
+
+        /**
          * @brief Saves of the document @p documentId go to @p remotePath from now on, the view shows it as an entry.
          *        Refused when @p remotePath overlaps a watch or another document, like a watch is, and while the last
          *        save of a document closed there is on its way, see whenSavedTo(). @p remotePath is the file itself,
@@ -195,13 +211,15 @@ namespace FileTracking
          * @param expected What the server has at @p remotePath now, the first save replaces only that. Nothing for a
          *        server that cannot tell: every save replaces whatever it has.
          * @param onSave Hears of every save, see saveDocument().
+         * @param onProgress Hears how far the upload of each save is, it may be empty.
          * @return Why it is refused, built with Utility::localizedMessage.
          */
         std::expected<void, std::string> registerDocument(
             Ids::DocumentId const& documentId,
             Paths::RemotePath const& remotePath,
             std::optional<ExpectedDestination> expected,
-            OnDocumentSave onSave
+            OnDocumentSave onSave,
+            OnDocumentSaveProgress onProgress = {}
         );
 
         /**

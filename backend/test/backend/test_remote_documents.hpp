@@ -22,6 +22,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
+#include <vector>
 
 namespace Test
 {
@@ -48,6 +50,8 @@ namespace Test
         std::unique_ptr<FileTracking::Tracker> previousTracker_{};
         std::shared_ptr<Documents::RemoteDocuments> documents_{};
         std::optional<Saved> saved_{};
+        /** @brief The progress of saves told, by document, bytes sent and bytes in all. */
+        std::vector<std::tuple<Ids::DocumentId, std::uint64_t, std::uint64_t>> saveProgress_{};
 
         void SetUp() override
         {
@@ -84,6 +88,10 @@ namespace Test
                     if (previousTracker_ && sessionId == previousSessionId_)
                         return Documents::RemoteSide{.fileSystem = fileSystem_, .tracker = previousTracker_.get()};
                     return std::nullopt;
+                },
+                [this](Ids::DocumentId const& id, FileTracking::DocumentSaveProgress const& progress)
+                {
+                    saveProgress_.emplace_back(id, progress.bytesSent, progress.bytesTotal);
                 },
                 savingWait
             );
@@ -224,6 +232,20 @@ namespace Test
 
         startSave(id, "echo newer\n");
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, saved);
+    }
+
+    TEST_F(RemoteDocumentsTest, TheProgressOfASaveIsToldUntilItsAnswerNotAfterTheDocumentClosed)
+    {
+        const auto id = openedId();
+        startSave(id, "echo new\n");
+        progressOf(*sending().front(), 4u, 9u);
+        EXPECT_TRUE(endSave({.reason = SharedData::OperationCompletionReason::Completed}).has_value());
+
+        startSave(id, "echo last\n");
+        ASSERT_TRUE(documents_->close(id));
+        progressOf(*sending().front(), 5u, 10u);
+
+        EXPECT_EQ(saveProgress_, (decltype(saveProgress_){{id, 4u, 9u}}));
     }
 
     TEST_F(RemoteDocumentsTest, ALinkOpensTheFileItEndsAt)
