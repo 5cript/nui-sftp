@@ -27,26 +27,47 @@ class RelayedConnection {
     /** What arrived while the relay held everything back, in the order it arrived. */
     private readonly heldBack: Array<() => void> = [];
     private open = true;
+    private sentToTarget = 0;
 
-    constructor(fromClient: net.Socket, target: RelayTarget, isHeld: () => boolean, onClosed: () => void) {
+    constructor(fromClient: net.Socket, target: RelayTarget, isHeld: () => boolean, onChanged: () => void) {
         const toTarget = net.connect({host: target.host, port: target.port});
         this.ends = [fromClient, toTarget];
         const passOn = (action: () => void): void => {
-            if (isHeld())
+            if (isHeld()) {
                 this.heldBack.push(action);
-            else
+                onChanged();
+            } else {
                 action();
+            }
         };
         for (const [from, to] of [[fromClient, toTarget], [toTarget, fromClient]] as const) {
-            from.on("data", (data) => passOn(() => to.write(data)));
+            from.on("data", (data) =>
+                passOn(() => {
+                    to.write(data);
+                    if (from !== fromClient)
+                        return;
+                    this.sentToTarget += data.length;
+                    onChanged();
+                }),
+            );
             from.on("end", () => passOn(() => to.end()));
             // An end that broke is gone for the other one as well, once that is let through.
             from.on("error", () => passOn(() => to.destroy()));
         }
         fromClient.on("close", () => {
             this.open = false;
-            onClosed();
+            onChanged();
         });
+    }
+
+    /** The bytes passed on from whoever connected to the target. */
+    get bytesToTarget(): number {
+        return this.sentToTarget;
+    }
+
+    /** How much is kept back right now, in pieces as they arrived from either end. */
+    get heldBackCount(): number {
+        return this.heldBack.length;
     }
 
     /** Whether whoever connected to the relay still holds the connection. */
@@ -161,6 +182,26 @@ export class Relay {
     /** How many of them whoever connected still holds. */
     get openConnectionCount(): number {
         return this.connections.filter((connection) => connection.isOpen).length;
+    }
+
+    /** How much the held relay keeps back right now, in pieces as they arrived. */
+    get heldBackCount(): number {
+        return this.connections.reduce((count, connection) => count + connection.heldBackCount, 0);
+    }
+
+    /** The bytes passed on to the target since the relay started, from all connections. */
+    get bytesToTarget(): number {
+        return this.connections.reduce((bytes, connection) => bytes + connection.bytesToTarget, 0);
+    }
+
+    /** Waits until the relay passed that many bytes on to the target since its start. */
+    waitForBytesToTarget(bytes: number, timeoutMilliseconds: number = defaultWaitTimeoutMilliseconds): Promise<void> {
+        return this.waitUntil(() => this.bytesToTarget >= bytes, `${bytes} bytes to the target`, timeoutMilliseconds);
+    }
+
+    /** Waits until the held relay keeps back that many pieces: whoever is connected sent something meanwhile. */
+    waitForHeldBack(count: number, timeoutMilliseconds: number = defaultWaitTimeoutMilliseconds): Promise<void> {
+        return this.waitUntil(() => this.heldBackCount >= count, `${count} piece(s) held back`, timeoutMilliseconds);
     }
 
     /** Waits until the relay took that many connections since its start. */
