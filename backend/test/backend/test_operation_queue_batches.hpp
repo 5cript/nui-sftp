@@ -10,6 +10,7 @@
 #include <fmt/format.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -17,6 +18,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -534,6 +536,95 @@ namespace Test
         EXPECT_EQ(completions().front().operationId, cancelled);
         EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
         EXPECT_EQ(completions().back().operationId, later);
+        EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Completed);
+    }
+
+    TEST_F(OperationQueueBatchTests, ACancelOfAllButSavesLeavesTheQueuedSaveAndReportsAtOnce)
+    {
+        auto queue = makeQueue();
+        setPaused(true);
+        const auto save = Ids::generateOperationId();
+        ASSERT_TRUE(
+            addContentUpload(fake_, save, "saved", "/home/test/saved.txt", SharedData::OperationMode::PriorityQueued)
+                .has_value()
+        );
+        const auto download = addDownload(*queue, "file.txt");
+
+        bool reported = false;
+        const auto counted = runOnStrand(
+            [&]()
+            {
+                const auto count = queue->operationsButSaves();
+                queue->cancelAllButSaves(
+                    SharedData::PartialFilesOnCancel::Deleted,
+                    [&reported]()
+                    {
+                        reported = true;
+                    }
+                );
+                return count;
+            }
+        );
+        EXPECT_EQ(counted, 1u);
+        EXPECT_TRUE(reported);
+        setPaused(false);
+
+        workUntilCompletions(2);
+        ASSERT_EQ(completions().size(), 2u);
+        EXPECT_EQ(completions().front().operationId, download);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_EQ(completions().back().operationId, save);
+        EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Completed);
+        EXPECT_EQ(
+            runOnStrand(
+                [&queue]()
+                {
+                    return queue->operationsButSaves();
+                }
+            ),
+            0u
+        );
+    }
+
+    TEST_F(OperationQueueBatchTests, ACancelOfAllButSavesReportsOnceTheOperationInTheBatchOutEnded)
+    {
+        const auto held = holdFirstOpen();
+        auto queue = makeQueue();
+        setPaused(false);
+        const auto download = addDownload(*queue, "file.txt");
+        workUntilHeld(*queue, *held);
+        const auto save = Ids::generateOperationId();
+        ASSERT_TRUE(
+            addContentUpload(fake_, save, "saved", "/home/test/saved.txt", SharedData::OperationMode::PriorityQueued)
+                .has_value()
+        );
+
+        std::optional<std::vector<std::string>> endedAtReport{};
+        const auto counted = runOnStrandWhileHeld(
+            [&]()
+            {
+                const auto count = queue->operationsButSaves();
+                queue->cancelAllButSaves(
+                    SharedData::PartialFilesOnCancel::Deleted,
+                    [this, &endedAtReport]()
+                    {
+                        endedAtReport = completedIds();
+                    }
+                );
+                return count;
+            }
+        );
+        EXPECT_EQ(counted, 1u);
+        EXPECT_FALSE(endedAtReport.has_value());
+        held->release();
+
+        workUntilCompletions(2);
+        ASSERT_TRUE(endedAtReport.has_value());
+        EXPECT_TRUE(std::ranges::contains(*endedAtReport, download.value()));
+        ASSERT_EQ(completions().size(), 2u);
+        EXPECT_EQ(completions().front().operationId, download);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_EQ(completions().back().operationId, save);
         EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Completed);
     }
 

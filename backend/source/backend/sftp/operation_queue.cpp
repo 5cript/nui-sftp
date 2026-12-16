@@ -602,15 +602,76 @@ auto OperationQueue::makeBulkProgressCallback(std::string_view eventName, Ids::O
 
 void OperationQueue::cancelAll(PartialFilesOnCancel partialFiles)
 {
+    cancelEvery(
+        partialFiles,
+        [](Operation const&)
+        {
+            return true;
+        },
+        {}
+    );
+}
+
+void OperationQueue::cancelAllButSaves(PartialFilesOnCancel partialFiles, std::function<void()> onCancelled)
+{
+    cancelEvery(
+        partialFiles,
+        [](Operation const& operation)
+        {
+            return !operation.queuesFirst();
+        },
+        std::move(onCancelled)
+    );
+}
+
+std::size_t OperationQueue::operationsButSaves() const
+{
+    const auto isNoSave = [](QueuedOperations::value_type const& queued)
+    {
+        return !queued.second->queuesFirst();
+    };
+    auto count = std::ranges::count_if(priorityOperations_, isNoSave) + std::ranges::count_if(operations_, isNoSave);
+    // The processing thread works the operations of the batch, it never changes the deque or what they upload.
+    if (batch_)
+        count += std::ranges::count_if(batch_->operations, isNoSave);
+    return static_cast<std::size_t>(count);
+}
+
+void OperationQueue::cancelEvery(
+    PartialFilesOnCancel partialFiles,
+    std::function<bool(Operation const&)> cancels,
+    std::function<void()> onCancelled
+)
+{
     const WakeOnReturn wakeOnReturn{*this};
     onStrand(
-        [partialFiles](OperationQueue& self)
+        [partialFiles, cancels = std::move(cancels), onCancelled = std::move(onCancelled)](OperationQueue& self) mutable
         {
             // Taken out first: an owner hearing of its cancel may queue anew.
-            auto cancelled = std::exchange(self.priorityOperations_, {});
-            std::ranges::move(std::exchange(self.operations_, {}), std::back_inserter(cancelled));
+            QueuedOperations cancelled;
+            for (auto* queue : {&self.priorityOperations_, &self.operations_})
+            {
+                for (auto iter = queue->begin(); iter != queue->end();)
+                {
+                    if (!cancels(*iter->second))
+                    {
+                        ++iter;
+                        continue;
+                    }
+                    cancelled.push_back(std::move(*iter));
+                    iter = queue->erase(iter);
+                }
+            }
             // Those in the batch out are cancelled once they are back, what is queued after this stays.
-            const auto batched = self.batchOperationIds();
+            std::vector<Ids::OperationId> batched;
+            if (self.batch_)
+            {
+                for (auto const& [id, operation] : self.batch_->operations)
+                {
+                    if (cancels(*operation))
+                        batched.push_back(id);
+                }
+            }
             std::vector<decltype(self.syncScanCallbacks_)::mapped_type> waiting;
             for (auto iter = self.syncScanCallbacks_.begin(); iter != self.syncScanCallbacks_.end();)
             {
@@ -642,7 +703,12 @@ void OperationQueue::cancelAll(PartialFilesOnCancel partialFiles)
                     }
                 );
             }
-            Log::info("All operations in the queue have been canceled.");
+            Log::info("The operations in the queue have been canceled.");
+            if (!onCancelled)
+                return;
+            if (batched.empty())
+                return onCancelled();
+            self.afterBatch(std::move(onCancelled));
         }
     );
 }

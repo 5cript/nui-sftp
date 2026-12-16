@@ -16,6 +16,7 @@ add_library(
         opener_risk.cpp
         program_options.cpp
         app_close.cpp
+        cancels_at_close.cpp
         ftp/certificate_trust.cpp
         ftp/certificate_trust_prompter.cpp
         ftp/certificate_trust_store.cpp
