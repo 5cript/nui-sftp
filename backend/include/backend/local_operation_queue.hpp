@@ -16,8 +16,8 @@
 #include <boost/asio/strand.hpp>
 
 #include <atomic>
-#include <deque>
 #include <cstddef>
+#include <deque>
 #include <expected>
 #include <functional>
 #include <memory>
