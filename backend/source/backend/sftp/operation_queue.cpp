@@ -1397,6 +1397,9 @@ bool OperationQueue::finishBatch(std::shared_ptr<Batch> const& batch)
 
     const bool asked = std::exchange(workAskedDuringBatch_, false);
     const bool moreWork = applyResults(queue, results, batch->heldProgress) || asked;
+    // The batch's operations went back in front of those queued first meanwhile.
+    if (std::exchange(queuedFirstDuringBatch_, false))
+        moveFirstQueuedAhead(queue);
     for (auto& request : std::exchange(afterBatch_, {}))
         request();
     if (moreWork)
@@ -1739,6 +1742,41 @@ auto OperationQueue::queueFor(SharedData::OperationMode mode)
     -> std::deque<std::pair<Ids::OperationId, std::unique_ptr<Operation>>>&
 {
     return mode == SharedData::OperationMode::PriorityQueued ? priorityOperations_ : operations_;
+}
+
+void OperationQueue::enqueue(
+    SharedData::OperationMode mode,
+    Ids::OperationId operationId,
+    std::unique_ptr<Operation> operation
+)
+{
+    auto& queue = queueFor(mode);
+    if (!operation->queuesFirst())
+    {
+        queue.emplace_back(std::move(operationId), std::move(operation));
+        return;
+    }
+    const auto behind = std::ranges::find_if_not(
+        queue,
+        [](auto const& queued)
+        {
+            return queued.second->queuesFirst();
+        }
+    );
+    queue.emplace(behind, std::move(operationId), std::move(operation));
+    if (batch_ && (&queue == &priorityOperations_) == batch_->priority)
+        queuedFirstDuringBatch_ = true;
+}
+
+void OperationQueue::moveFirstQueuedAhead(QueuedOperations& queue)
+{
+    std::ranges::stable_partition(
+        queue,
+        [](auto const& queued)
+        {
+            return queued.second->queuesFirst();
+        }
+    );
 }
 
 template <typename RequestT, typename QueueDirectoryT, typename QueueFilesT>
@@ -2482,7 +2520,7 @@ std::expected<void, Operation::Error> OperationQueue::addContentUploadOperation(
     opts.comparedDestination = std::move(comparedDestination);
     opts.failureToast = failureToast;
     opts.onReplacing = std::move(onReplacing);
-    queueFor(mode).emplace_back(operationId, std::make_unique<UploadOperation>(fileSystem, std::move(opts)));
+    enqueue(mode, operationId, std::make_unique<UploadOperation>(fileSystem, std::move(opts)));
     rememberFailureToast(operationId, failureToast);
     // No local file to show or to continue from.
     RpcHelper::callRemoteSafely(
@@ -2495,6 +2533,7 @@ std::expected<void, Operation::Error> OperationQueue::addContentUploadOperation(
             .totalBytes = size,
             .remotePath = remotePath,
             .allowOverwrite = true,
+            .queuedFirst = true,
         }
     );
     return {};

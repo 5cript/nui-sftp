@@ -144,6 +144,14 @@ class UploadOperation : public Operation
     }
 
     /**
+     * @brief Content is a document's save.
+     */
+    bool queuesFirst() const noexcept override
+    {
+        return options_.content != nullptr;
+    }
+
+    /**
      * @brief How much parallel work does this operation do.
      *
      * @param parallel Maximum parallelism allowed.

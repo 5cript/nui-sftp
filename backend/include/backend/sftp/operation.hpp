@@ -128,6 +128,15 @@ class Operation
     virtual bool isBarrier() const noexcept = 0;
 
     /**
+     * @brief Goes to the front of its queue, behind those there that do too: a document's save, which the user waits
+     *        for.
+     */
+    virtual bool queuesFirst() const noexcept
+    {
+        return false;
+    }
+
+    /**
      * @brief How much parallel work does this operation do.
      *
      * @param parallel Maximum parallelism allowed.

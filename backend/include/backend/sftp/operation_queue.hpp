@@ -662,6 +662,17 @@ class OperationQueue
         -> std::deque<std::pair<Ids::OperationId, std::unique_ptr<Operation>>>&;
 
     /**
+     * @brief Queues @p operation to the queue of @p mode, at the front behind those there that queue first when it
+     *        does too (Operation::queuesFirst). Moved ahead again after a batch out returns, see finishBatch.
+     */
+    void enqueue(SharedData::OperationMode mode, Ids::OperationId operationId, std::unique_ptr<Operation> operation);
+
+    /**
+     * @brief Moves the operations that queue first ahead of the others of @p queue, keeping the order within both.
+     */
+    static void moveFirstQueuedAhead(QueuedOperations& queue);
+
+    /**
      * @brief Shared part of the bulk transfer requests: each directory with content goes to @p queueDirectory as
      *        (index, entry, request options) and counts when it returns true, every other entry into one request that
      *        @p queueFiles queues as the card @p bulkCardId and sets the roots of. That request is the card's backup.
@@ -781,6 +792,8 @@ class OperationQueue
     std::vector<std::function<void()>> afterBatch_{};
     /** @brief work() was called while batch_ was out, so the queue is woken once it returned. */
     bool workAskedDuringBatch_{false};
+    /** @brief An operation that queues first was queued while batch_ was out, whose operations return in front. */
+    bool queuedFirstDuringBatch_{false};
     std::atomic_bool paused_{true};
     /** @brief Shared with the transfers, which read it on the processing thread when they open a file. */
     std::shared_ptr<std::atomic_bool> unsafeFast_{std::make_shared<std::atomic_bool>(false)};
