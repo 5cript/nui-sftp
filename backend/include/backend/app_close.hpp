@@ -12,6 +12,7 @@
 class AppClose
 {
   public:
+    /** @brief Measures how long a close request stays unanswered. */
     using Clock = std::chrono::steady_clock;
 
     /**
@@ -19,6 +20,7 @@ class AppClose
      */
     static constexpr std::chrono::seconds unansweredLimit{3};
 
+    /** @brief What a close request leads to, outside of AppClose. */
     struct Callbacks
     {
         /** @brief Asks the frontend, which answers with asking() or close(). Called without the lock held. */
@@ -35,9 +37,9 @@ class AppClose
     AppClose& operator=(AppClose&&) = delete;
 
     /**
-     * @brief The window asks whether it may close (Window::onCloseRequested), from any thread. True closes it at once:
-     *        no frontend is attached, or an earlier request is unanswered for unansweredLimit. Otherwise asks the
-     *        frontend and returns false.
+     * @brief The window asks whether it may close (Window::onCloseRequested), on the window's thread. True closes it
+     *        at once: no frontend is attached, or an earlier request is unanswered for unansweredLimit. Otherwise asks
+     *        the frontend and returns false.
      */
     bool closeRequested(Clock::time_point now = Clock::now());
 
