@@ -1700,6 +1700,7 @@ sessionArea:
   cannotAddDirectConnectSession: "Die Direktverbindung kann nicht hinzugefügt werden."
   cannotAddSession: "Die Sitzung kann nicht hinzugefügt werden."
   cannotReconnectSession: "Die Sitzung kann nicht neu verbunden werden."
+  closingTab: "{} (wird geschlossen)"
   operationsAtCloseClosedSession: "Eine geschlossene Sitzung"
   operationsAtCloseHeader: "Laufende Vorgänge stoppen?"
   operationsAtCloseLine: "{}: {} anstehend oder laufend"

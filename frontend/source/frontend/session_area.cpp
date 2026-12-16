@@ -904,6 +904,17 @@ void SessionArea::removeSession(int tabId)
 
     // The shutdown takes its time and other sessions may leave meanwhile, so the index is looked up again then.
     impl_->leaving.push_back(session);
+    impl_->tabs.modifyTabById(
+        tabId,
+        [](ScriptNuiComponents::Tabs::Tab* tab)
+        {
+            if (!tab)
+                return;
+            tab->title = fmt::format(fmt::runtime(language->get("sessionArea", "closingTab")), tab->title);
+            tab->closable = false;
+        }
+    );
+    Nui::globalEventContext.executeActiveEventsImmediately();
     session->shutdown(
         [this, session, tabId]()
         {
