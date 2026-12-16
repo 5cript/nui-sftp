@@ -6,6 +6,7 @@
 #include <ids/ids.hpp>
 #include <backend/sftp/operation_queue.hpp>
 #include <backend/local_operation_queue.hpp>
+#include <backend/connection_cuts.hpp>
 #include <backend/sftp/bulk_resume_registry.hpp>
 #include <backend/sftp/kept_transfer_registry.hpp>
 #include <backend/documents/remote_documents.hpp>
@@ -67,6 +68,7 @@ class Session
         BulkResumeRegistry* bulkResumeRegistry,
         std::shared_ptr<KeptTransferRegistry> keptTransferRegistry,
         std::shared_ptr<LocalOperationQueue> localOperationQueue,
+        std::shared_ptr<ConnectionCuts> connectionCuts,
         FileTracking::TrackerServices fileTracking = {}
     );
 
@@ -483,6 +485,8 @@ class Session
     std::string remoteTempFileSuffix_;
     /** @brief Runs the local deletes of this session, which go on when it ends. */
     std::shared_ptr<LocalOperationQueue> localOperationQueue_;
+    /** @brief Holds connection_ for the shutdown's cut until connection_ goes. */
+    std::shared_ptr<ConnectionCuts> connectionCuts_;
     FileTracking::TrackerServices fileTrackingServices_;
     /** @brief Suffix of this session's downloads in progress, the file tracker ignores them. */
     std::string downloadTempFileSuffix_;
