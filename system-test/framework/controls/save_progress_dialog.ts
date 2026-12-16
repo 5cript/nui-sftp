@@ -36,7 +36,7 @@ export class SaveProgressDialog {
         )})).map((row) => ({
             name: row.getAttribute("data-test-name"),
             sent: Number(row.getAttribute("data-test-sent")),
-            done: row.getAttribute("data-test-done") === "true",
+            done: row.hasAttribute("data-test-done"),
         }))`);
     }
 
