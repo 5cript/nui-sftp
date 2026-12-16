@@ -10,6 +10,7 @@ function(add_remote_io_library name)
         STATIC
             ${REMOTE_IO_SOURCE_DIRECTORY}/async/buffer_provider.cpp
             ${REMOTE_IO_SOURCE_DIRECTORY}/async/processing_thread.cpp
+            ${REMOTE_IO_SOURCE_DIRECTORY}/async/socket_cutter.cpp
             ${REMOTE_IO_SOURCE_DIRECTORY}/async/socket_wait.cpp
             ${REMOTE_IO_SOURCE_DIRECTORY}/async/transfer_context.cpp
             ${REMOTE_IO_SOURCE_DIRECTORY}/remote_file_system_helpers.cpp
