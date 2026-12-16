@@ -192,6 +192,8 @@ namespace Documents
         void setSaveState(Document& document, SaveState state)
         {
             document.saveState = state;
+            if (document.saveProgress.value())
+                document.saveProgress = std::nullopt;
             if (const auto problem = problemOf(state); document.saveProblem.value() != problem)
                 document.saveProblem = problem;
         }
@@ -209,6 +211,32 @@ namespace Documents
         {
             return std::unexpected(OpenFailure{.message = std::move(message)});
         }
+    }
+
+    DocumentStore::DocumentStore()
+        : saveProgressUnregister_{Nui::RpcClient::autoRegisterFunction(
+              "DocumentStore::onSaveProgress",
+              [this](Nui::val progress)
+              {
+                  auto* const document = mutableDocument(Ids::makeDocumentId(progress["documentId"].as<std::string>()));
+                  // A save answered meanwhile shows no more progress.
+                  if (document == nullptr || document->saveState.value() != SaveState::Saving)
+                      return;
+                  document->saveProgress = SaveProgress{
+                      .bytesSent = static_cast<std::uint64_t>(progress["bytesSent"].as<double>()),
+                      .bytesTotal = static_cast<std::uint64_t>(progress["bytesTotal"].as<double>()),
+                  };
+                  Nui::globalEventContext.executeActiveEventsImmediately();
+                  // A copy, the follower may stop following.
+                  if (auto follower = saveFollower_)
+                      follower(document->id);
+              }
+          )}
+    {}
+
+    void DocumentStore::followSaves(std::function<void(Ids::DocumentId const&)> onSaveChanged)
+    {
+        saveFollower_ = std::move(onSaveChanged);
     }
 
     void DocumentStore::reset()
@@ -553,7 +581,10 @@ namespace Documents
                             rebindAfterSave(*saved);
                             Nui::globalEventContext.executeActiveEventsImmediately();
                         }
-                        return onSaved(std::unexpected(std::move(failure)));
+                        onSaved(std::unexpected(std::move(failure)));
+                        if (auto follower = saveFollower_)
+                            follower(id);
+                        return;
                     }
                     if (saved != nullptr)
                     {
@@ -571,6 +602,8 @@ namespace Documents
                     }
                     Nui::globalEventContext.executeActiveEventsImmediately();
                     onSaved({});
+                    if (auto follower = saveFollower_)
+                        follower(id);
                 }
             ),
             parameters
