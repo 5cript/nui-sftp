@@ -114,6 +114,18 @@ namespace Test
         EXPECT_EQ(over.error().size, sizeLimit + 1u);
     }
 
+    TEST_F(DocumentStoreTests, AChangedSizeLimitDecidesTheNextOpen)
+    {
+        const auto path = local(write("eight.txt", std::string(8u, 'a')));
+        store_.sizeLimit(7u);
+        const auto over = store_.openLocal(path);
+        ASSERT_FALSE(over.has_value());
+        EXPECT_EQ(over.error().failure, DocumentOpenFailure::TooLarge);
+
+        store_.sizeLimit(8u);
+        EXPECT_TRUE(store_.openLocal(path).has_value());
+    }
+
     TEST_F(DocumentStoreTests, RefusesMissingFilesAndDirectories)
     {
         const auto missing = store_.openLocal(local(root_.path() / "missing.txt"));

@@ -130,6 +130,11 @@ namespace Documents
         , savingWait_{savingWait}
     {}
 
+    void RemoteDocuments::sizeLimit(std::uintmax_t limit)
+    {
+        sizeLimit_ = limit;
+    }
+
     template <typename ResultT, typename FunctionT>
     auto RemoteDocuments::onStrand(FunctionT function)
     {

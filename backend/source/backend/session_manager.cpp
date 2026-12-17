@@ -167,7 +167,7 @@ SessionManager::SessionManager(
     , localOperationQueue_{std::make_shared<LocalOperationQueue>(executor_, strand_, wnd, hub, localDeletionPrevented_)}
     , remoteDocuments_{std::make_shared<Documents::RemoteDocuments>(
           *strand_,
-          Documents::editorSizeLimit,
+          Persistence::editorSizeLimitOf(Persistence::EditorOptions{}),
           [this](Ids::SessionId const& sessionId) -> std::optional<Documents::RemoteSide>
           {
               const auto session = sessions_.find(sessionId);
@@ -231,6 +231,17 @@ void SessionManager::fileTrackingDefaults(Persistence::FileTrackingOptions const
          }]()
         {
             fileTrackingDefaults_ = defaults;
+        }
+    );
+}
+
+void SessionManager::editorOptions(Persistence::EditorOptions const& options)
+{
+    within_strand_do(
+        [this, limit = Persistence::editorSizeLimitOf(options)]()
+        {
+            documents_.sizeLimit(limit);
+            remoteDocuments_->sizeLimit(limit);
         }
     );
 }

@@ -279,6 +279,18 @@ namespace Test
         EXPECT_EQ(view_->entries.size(), 1u);
     }
 
+    TEST_F(RemoteDocumentsTest, AChangedSizeLimitDecidesTheNextOpen)
+    {
+        fileSystem_->addFile(remote("/srv/eight.txt"), std::string(8u, 'a'));
+        documents_->sizeLimit(7u);
+        const auto over = open("/srv/eight.txt");
+        ASSERT_FALSE(over.has_value());
+        EXPECT_EQ(over.error().failure, OpenFailure::TooLarge);
+
+        documents_->sizeLimit(8u);
+        EXPECT_TRUE(open("/srv/eight.txt").has_value());
+    }
+
     TEST_F(RemoteDocumentsTest, AWriteProtectedFileOpensReadOnlyAndRefusesSaves)
     {
         fileSystem_->setMode(remote("/srv/deploy.sh"), std::filesystem::perms{0444});
