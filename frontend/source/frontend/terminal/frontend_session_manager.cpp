@@ -742,29 +742,34 @@ void FrontendSessionManager::dispose(std::function<void()> onComplete)
     }
 
     // Compose: primary engine first, then aux (if present).
-    auto finalStep = [this, onComplete = std::move(onComplete)]()
-    {
-        Log::info("Frontend ssh manager disposed.");
-        impl_->disposeComplete = true;
-        onComplete();
-    };
-
-    auto disposeAux = [this, finalStep = std::move(finalStep)]() mutable
-    {
-        if (!impl_->auxLocalShellEngine)
+    auto finalStep = lifetime_.guarded(
+        [this, onComplete = std::move(onComplete)]()
         {
-            finalStep();
-            return;
+            Log::info("Frontend ssh manager disposed.");
+            impl_->disposeComplete = true;
+            onComplete();
         }
-        Log::info("Disposing aux local-shell engine.");
-        impl_->auxLocalShellEngine->dispose(
-            [finalStep = std::move(finalStep)]()
+    );
+
+    // Guarded: the engines answer after this manager may be gone, as when its destructor disposed it.
+    auto disposeAux = lifetime_.guarded(
+        [this, finalStep = std::move(finalStep)]() mutable
+        {
+            if (!impl_->auxLocalShellEngine)
             {
-                Log::info("Aux local-shell engine disposed.");
                 finalStep();
+                return;
             }
-        );
-    };
+            Log::info("Disposing aux local-shell engine.");
+            impl_->auxLocalShellEngine->dispose(
+                [finalStep = std::move(finalStep)]() mutable
+                {
+                    Log::info("Aux local-shell engine disposed.");
+                    finalStep();
+                }
+            );
+        }
+    );
 
     Log::info("Disposing primary engine.");
     impl_->primaryEngine->dispose(std::move(disposeAux));

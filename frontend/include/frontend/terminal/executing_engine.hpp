@@ -7,6 +7,8 @@
 #include <roar/detail/pimpl_special_functions.hpp>
 #include <persistence/state/session_options.hpp>
 #include <ids/ids.hpp>
+#include <utility/lifetime_token.hpp>
+
 #include <nui/utility/move_detector.hpp>
 
 #include <memory>
@@ -146,4 +148,8 @@ class ExecutingTerminalEngine : public TerminalEngine
     struct Implementation;
     std::unique_ptr<Implementation> impl_;
     Nui::MoveDetector moveDetector_;
+    /**
+     * @brief Tells the replies of this engine that it is gone.
+     */
+    Utility::LifetimeToken lifetime_{};
 };
