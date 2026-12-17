@@ -25,6 +25,10 @@ const exitLimitMilliseconds = 20_000;
 const abortAllKeepingPartialFiles = "no";
 /** What the backend logs when the abort reached the upload's cancel. */
 const uploadCanceled = /UploadOperation: Upload of '.*' canceled\./;
+/** The cancel of an operation card that deletes the partial files, it asks first. */
+const cancelDeletingPartialFilesSelector = ".opq-cancel-main";
+/** What the backend logs as the upload's cancel begins to wait for the server. */
+const uploadCancelBegun = "UploadOperation: Upload of '";
 
 /** How the application ended, or null when it still ran after the limit. */
 async function exitWithin(application: Application, limitMilliseconds: number): Promise<{status: ExitStatus} | null> {
@@ -83,6 +87,20 @@ class ConnectedBehindRelay extends Fixture {
 new Suite("Session close").define((suite) => {
     suite.test(ConnectedBehindRelay, "a session whose upload waits for a server that stopped answering ends at once", async (fixture) => {
         await fixture.uploadUntilTheServerStopsAnswering();
+
+        const start = Date.now();
+        await fixture.session.end({timeoutMilliseconds: closeWaitMilliseconds}).catch(() => {});
+        const took = Date.now() - start;
+        assert.ok(took < closeLimitMilliseconds, `the session took ${took} ms to end`);
+    });
+
+    suite.test(ConnectedBehindRelay, "a session whose upload's cancel waits for a server that stopped answering ends at once", async (fixture) => {
+        await fixture.uploadUntilTheServerStopsAnswering();
+        const queue = await fixture.session.operationQueue();
+        assert.ok(queue !== null);
+        await queue.element.element(cancelDeletingPartialFilesSelector).click();
+        await fixture.application.page.element(confirmYesSelector).click();
+        await fixture.application.waitForOutput(uploadCancelBegun);
 
         const start = Date.now();
         await fixture.session.end({timeoutMilliseconds: closeWaitMilliseconds}).catch(() => {});
