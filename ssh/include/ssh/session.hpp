@@ -45,6 +45,12 @@ namespace SecureShell
         }
 
         /**
+         * @brief Takes the duplicate of the connected socket that cutOff() shuts down. Called once, after the connect
+         *        and before the session is handed to other threads.
+         */
+        void prepareCutOff();
+
+        /**
          * @brief Starts processing the session and channels.
          *
          */
@@ -137,7 +143,7 @@ namespace SecureShell
         std::atomic_bool cutOff_{false};
         std::chrono::microseconds callTimeout_{std::chrono::microseconds::max()};
         RemoteIo::ProcessingThread processingThread_;
-        /** @brief Of the socket of session_, from start() on. */
+        /** @brief Of the socket of session_, from prepareCutOff() on. */
         RemoteIo::SocketCutter socketCutter_{};
         std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter_{RemoteIo::TransferRateLimiter::create()};
         /** @brief A transfer that waits for its turn looks again when the limits change. */
