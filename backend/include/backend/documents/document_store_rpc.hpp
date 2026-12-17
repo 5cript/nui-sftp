@@ -1,5 +1,6 @@
 #pragma once
 
+#include <backend/documents/document_backups.hpp>
 #include <backend/documents/document_store.hpp>
 #include <backend/documents/remote_documents.hpp>
 #include <backend/rpc_helper.hpp>
@@ -48,8 +49,15 @@ namespace Documents
     /**
      * @brief "DocumentStore::save": a remote document's through @p remote, whose failed upload adds uploadFailure (an
      *        UploadFailureReason) and operationError (an OperationErrorType) where known, any other like answerSave().
+     *        A remote document restored from a backup removes it once saved.
      */
-    void replySave(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters, Reply reply);
+    void replySave(
+        DocumentStore& store,
+        RemoteDocuments& remote,
+        DocumentBackups& backups,
+        nlohmann::json const& parameters,
+        Reply reply
+    );
 
     /**
      * @brief "DocumentStore::reload": a remote document's through @p remote, any other like answerReload().
@@ -78,7 +86,13 @@ namespace Documents
      *        "::reload", "::adoptReload", "::close" with {documentId}, "::rebind" with {documentId, sessionId} and
      *        "::reset" on the strand of @p rpc. A
      *        document of @p remote is handled there, any other by @p store. Parameters that do not parse are answered
-     *        with {error}.
+     *        with {error}. Registers "DocumentBackups::keep", "::list", "::remove" and "::restore" there too, see
+     *        document_backup_rpc.hpp.
      */
-    void registerDocumentStoreRpc(RpcHelper::StrandRpc& rpc, DocumentStore& store, RemoteDocuments& remote);
+    void registerDocumentStoreRpc(
+        RpcHelper::StrandRpc& rpc,
+        DocumentStore& store,
+        RemoteDocuments& remote,
+        DocumentBackups& backups
+    );
 }

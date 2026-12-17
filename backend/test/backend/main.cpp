@@ -44,6 +44,7 @@
 #include "test_tracker.hpp"
 #include "test_tracker_documents.hpp"
 #include "test_remote_documents.hpp"
+#include "test_document_backup_rpc.hpp"
 #include "test_batching_remote.hpp"
 #include "test_conflict_list.hpp"
 #include "test_failure_list.hpp"

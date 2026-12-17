@@ -6,6 +6,7 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
 
+#include <algorithm>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -448,5 +449,58 @@ namespace Documents
         entry.sessionId = sessionId;
         Log::info("DocumentStore: {} is bound to session {}", id.value(), sessionId.value());
         return {};
+    }
+
+    std::optional<RemoteDocuments::SaveTarget> RemoteDocuments::saveTargetOf(Ids::DocumentId const& id) const
+    {
+        const auto found = entries_.find(id);
+        if (found == entries_.end())
+            return std::nullopt;
+        return SaveTarget{
+            .path = found->second.path, .expected = found->second.expected, .backup = found->second.backup
+        };
+    }
+
+    std::expected<Ids::DocumentId, OpenError> RemoteDocuments::adoptBackup(
+        Ids::SessionId const& sessionId,
+        Paths::RemotePath const& path,
+        std::optional<FileTracking::ExpectedDestination> expected,
+        Ids::DocumentBackupId const& backup
+    )
+    {
+        const auto restored = std::ranges::any_of(
+            std::views::values(entries_),
+            [&backup](Entry const& entry)
+            {
+                return entry.backup == backup;
+            }
+        );
+        if (restored)
+            return std::unexpected(OpenError{.failure = DocumentOpenFailure::Overlaps});
+        const auto side = findSide_(sessionId);
+        if (!side)
+            return notConnected();
+        if (side->tracker->isSavingTo(path))
+            return stillSaving(path);
+        const auto id = Ids::generateDocumentId();
+        Entry entry{.sessionId = sessionId, .path = path, .expected = std::move(expected), .backup = backup};
+        if (const auto registered = registerWith(id, entry, *side->tracker); !registered)
+            return std::unexpected(OpenError{.failure = DocumentOpenFailure::Overlaps, .message = registered.error()});
+        Log::info("DocumentStore: restored '{}' as {} from backup {}", path.value(), id.value(), backup.value());
+        entries_.emplace(id, std::move(entry));
+        return id;
+    }
+
+    void RemoteDocuments::replaceBackup(Ids::DocumentId const& id, Ids::DocumentBackupId const& backup)
+    {
+        if (const auto found = entries_.find(id); found != entries_.end())
+            found->second.backup = backup;
+    }
+
+    void RemoteDocuments::forgetBackup(Ids::DocumentBackupId const& backup)
+    {
+        for (auto& entry : std::views::values(entries_))
+            if (entry.backup == backup)
+                entry.backup.reset();
     }
 }

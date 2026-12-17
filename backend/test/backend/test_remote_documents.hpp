@@ -50,12 +50,15 @@ namespace Test
         std::unique_ptr<FileTracking::Tracker> previousTracker_{};
         std::shared_ptr<Documents::RemoteDocuments> documents_{};
         std::optional<Saved> saved_{};
+        /** @brief Made in SetUp(), below the test's root. */
+        std::optional<Documents::DocumentBackups> backups_{};
         /** @brief The progress of saves told, by document, bytes sent and bytes in all. */
         std::vector<std::tuple<Ids::DocumentId, std::uint64_t, std::uint64_t>> saveProgress_{};
 
         void SetUp() override
         {
             TrackerDocumentTest::SetUp();
+            backups_.emplace(root_ / "backups");
             processingThread_.start(std::chrono::milliseconds{1});
             makeFileSystem({});
             makeDocuments(std::chrono::seconds{30});
@@ -762,7 +765,9 @@ namespace Test
         const auto id = opened.at("documentId").get<std::string>();
 
         answer.reset();
-        Documents::replySave(local, *documents_, {{"documentId", id}, {"data", Nui::base64Encode("x")}}, keep);
+        Documents::replySave(
+            local, *documents_, *backups_, {{"documentId", id}, {"data", Nui::base64Encode("x")}}, keep
+        );
         EXPECT_FALSE(answer.has_value());
         endUpload(
             *sending().front(),
@@ -783,7 +788,11 @@ namespace Test
         ASSERT_TRUE(localDocument.has_value());
         answer.reset();
         Documents::replySave(
-            local, *documents_, {{"documentId", localDocument->id.value()}, {"data", Nui::base64Encode("saved")}}, keep
+            local,
+            *documents_,
+            *backups_,
+            {{"documentId", localDocument->id.value()}, {"data", Nui::base64Encode("saved")}},
+            keep
         );
         EXPECT_TRUE(answered().at("success").get<bool>());
         std::ifstream stream{localFile, std::ios::binary};
