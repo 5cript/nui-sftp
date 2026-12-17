@@ -1639,6 +1639,8 @@ documentEditor:
   keepLocalCopyAndQuit: "Keep a Local Copy and Quit"
   keepLocalCopyHeader: "Server Not Reachable"
   keepLocalCopyText: "These documents could not be saved, their server cannot be reached. A local copy opens again as an unsaved document when a session to its server connects."
+  keepLocalCopyAndEndSession: "Keep a Local Copy and End Session"
+  keepLocalCopyAtSessionEndText: "This document could not be saved, its server cannot be reached. A local copy opens again as an unsaved document when a session to its server connects."
   keepLocalCopyFailedHeader: "No Local Copy"
   keepLocalCopyFailedText: "The local copy of {} could not be kept: {}"
   restoredFromBackup: "Restored from the local copy kept {}. Save writes it to the server."

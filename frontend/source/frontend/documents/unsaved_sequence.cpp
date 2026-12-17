@@ -64,6 +64,8 @@ namespace Documents
                     const auto state = document->saveState.value();
                     if (state == SaveState::Failed || state == SaveState::Conflict)
                     {
+                        if (shared->onSaveFailed)
+                            shared->onSaveFailed(id);
                         if (shared->show)
                             shared->show(id);
                         return answer(UnsavedAnswer::Cancel);
@@ -141,10 +143,14 @@ namespace Documents
                     auto answer = std::make_shared<std::function<void(bool)>>(std::move(done));
                     shared->store->save(
                         id,
-                        [answer](std::expected<void, SaveFailure> const& saved)
+                        [shared, id, answer](std::expected<void, SaveFailure> const& saved)
                         {
-                            if (auto done = std::exchange(*answer, {}))
-                                done(saved.has_value());
+                            auto done = std::exchange(*answer, {});
+                            if (!done)
+                                return;
+                            if (!saved && shared->onSaveFailed)
+                                shared->onSaveFailed(id);
+                            done(saved.has_value());
                         }
                     );
                     if (!shared->waitForSaves && *answer)
