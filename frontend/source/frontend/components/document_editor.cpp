@@ -740,8 +740,42 @@ namespace Components
         }
 
         /**
-         * @brief The banners under the header, which stay while saving goes on: a server that is not connected, a
-         *        lone CR before an empty line.
+         * @brief The local date and time of @p seconds since the Unix epoch, nothing when the C library cannot tell.
+         */
+        static std::optional<std::string> dateTimeOf(std::uint64_t seconds)
+        {
+            const auto time = static_cast<std::time_t>(seconds);
+            std::tm local{};
+            if (localtime_r(&time, &local) == nullptr)
+                return std::nullopt;
+            return fmt::format("{:%Y-%m-%d %H:%M}", local);
+        }
+
+        /**
+         * @brief The banner under the header of a document restored from a local backup, until it is saved.
+         */
+        static Nui::ElementRenderer restoredBanner(Documents::RestoredBackup const& restored)
+        {
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+
+            const auto keptAt = dateTimeOf(restored.keptAt).value_or("?");
+            // clang-format off
+            return Snc::messageStrip({
+                .text = fmt::format(fmt::runtime(language->get("documentEditor", "restoredFromBackup")), keptAt),
+                .styleVariant = Snc::StyleVariant::Primary,
+                .attributes = {
+                    TEST_ID("document-restored-backup")
+                    "data-class"_attr = "document-editor-banner",
+                    title = language->get("documentEditor", "restoredFromBackupTooltip"),
+                },
+            });
+            // clang-format on
+        }
+
+        /**
+         * @brief The banners under the header, which stay while saving goes on: a document restored from a local
+         *        backup, a server that is not connected, a lone CR before an empty line.
          */
         Nui::ElementRenderer notices(Documents::Document const& document)
         {
@@ -751,6 +785,14 @@ namespace Components
 
             // clang-format off
             return div{class_ = "document-editor-notices"}(
+                div{}(
+                    observe(document.restoredFrom),
+                    [&document]() -> Nui::ElementRenderer {
+                        if (!document.restoredFrom.value())
+                            return Nui::nil();
+                        return restoredBanner(*document.restoredFrom.value());
+                    }
+                ),
                 div{}(
                     observe(document.connection),
                     [&document]() -> Nui::ElementRenderer {

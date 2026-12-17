@@ -178,6 +178,23 @@ void DocumentTabs::bindRemote(RemoteBinding binding)
 {
     impl_->remote = std::move(binding);
     impl_->params.store->rebind(impl_->params.owner, impl_->remote->sessionId, impl_->remote->server);
+    impl_->params.store->restoreBackups(
+        impl_->params.owner,
+        impl_->remote->sessionId,
+        impl_->remote->server,
+        impl_->lifetime.guarded(
+            [this](Ids::DocumentId const& restored)
+            {
+                if (!contentPanelManager().call<bool>(
+                        "addDocumentTab", impl_->params.sessionLayoutId, restored.value()
+                    ))
+                {
+                    Log::error("The tab of a restored document could not be added");
+                    impl_->params.store->close(restored);
+                }
+            }
+        )
+    );
 }
 
 void DocumentTabs::showConnection(Documents::Connection connection)
