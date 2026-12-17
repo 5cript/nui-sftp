@@ -91,6 +91,11 @@ namespace Documents
      * @brief A document open in the editor. Sessions only show it, it belongs to the store.
      */
     /**
+     * @return Whether a backup of @p backup belongs to @p server and a session to it may open it.
+     */
+    bool isBackupOf(SharedData::DocumentBackupServer const& backup, RemoteServer const& server);
+
+    /**
      * @brief The local backup a document was restored from.
      */
     struct RestoredBackup
@@ -374,6 +379,41 @@ namespace Documents
         );
 
         /**
+         * @brief Opens the local backup @p backup of @p server as an unsaved document of the session slot @p owner,
+         *        through the backend session @p sessionId.
+         */
+        void openBackup(
+            int owner,
+            Ids::SessionId const& sessionId,
+            RemoteServer const& server,
+            SharedData::DocumentBackup const& backup,
+            std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
+        );
+
+        /**
+         * @return The open document restored from @p backupId and not saved since, if any.
+         */
+        std::optional<Ids::DocumentId> documentOfBackup(Ids::DocumentBackupId const& backupId) const;
+
+        /**
+         * @return The local backups as the backend listed them last, oldest first.
+         */
+        Nui::Observed<std::vector<SharedData::DocumentBackup>>& backups();
+
+        /**
+         * @brief Lists the local backups again into backups().
+         */
+        void refreshBackups();
+
+        /**
+         * @brief Deletes the local backup @p backupId. @p onRemoved hears the error, nothing once it is gone.
+         */
+        void removeBackup(
+            Ids::DocumentBackupId const& backupId,
+            std::function<void(std::optional<std::string> const& error)> onRemoved
+        );
+
+        /**
          * @return Nothing for an unknown document.
          */
         Document const* find(Ids::DocumentId const& id) const;
@@ -458,7 +498,7 @@ namespace Documents
             Ids::SessionId const& sessionId,
             RemoteServer const& server,
             SharedData::DocumentBackup const& backup,
-            std::function<void(Ids::DocumentId const&)> const& onRestored
+            std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onDone
         );
 
         /**
@@ -484,6 +524,7 @@ namespace Documents
         std::uint64_t nextOpen_{0u};
         /** @brief The session each session slot is connected through, none while it is not, by slot. */
         std::unordered_map<int, SlotBinding> bindings_{};
+        Nui::Observed<std::vector<SharedData::DocumentBackup>> backups_{};
         /** @brief The backups restored in this run of the app, or being restored, by id. */
         std::unordered_set<std::string> restoredBackups_{};
         /** @brief The documents whose rebind has no reply yet. */
