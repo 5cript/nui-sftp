@@ -31,7 +31,7 @@ export type {FixtureContext} from "./fixture.ts";
 export {Home} from "./home.ts";
 export type {Configuration} from "./home.ts";
 export {byAttribute, byTestId, defaultPageTimeoutMilliseconds, Page, PageElement, PageError} from "./page.ts";
-export type {MouseButton, WaitOptions} from "./page.ts";
+export type {HeldBackendCalls, MouseButton, WaitOptions} from "./page.ts";
 export {ContainerServer} from "./container_server.ts";
 export type {ContainerServerOptions} from "./container_server.ts";
 export {FtpServer} from "./ftp_server.ts";
