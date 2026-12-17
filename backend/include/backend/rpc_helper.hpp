@@ -416,40 +416,12 @@ namespace RpcHelper
         template <typename FunctionT>
         void registerOnStrand(std::string_view functionName, FunctionT&& func)
         {
-            // (RpcReply&&, Param1, Param2, ...) => (Param1, Param2, ...)
-            using ArgsTuple = Detail::pop_front_t<typename Traits::FunctionTraits<std::decay_t<FunctionT>>::ArgsTuple>;
-
-            // Call lambda with template arguments FunctionT, Param1, Param2, ... and no parameters.
-            Detail::CallOperatorApplyTypesOnly<ArgsTuple>::apply(
-                [this,
-                    functionName = std::string{functionName},
-                    func = std::forward<FunctionT>(func)]<typename... ParameterTs>() mutable
+            registerRunning(
+                functionName,
+                std::forward<FunctionT>(func),
+                [strand = strand_](auto&& call)
                 {
-                    // Register function that is wrapped in a strand execute call:
-                    registeredFunctions_.emplace_back(hub_->autoRegisterFunction(
-                        functionName,
-                        [this,
-                            func = std::move(func),
-                            functionName](std::string responseId, ParameterTs&&... parameters)
-                        {
-                            strand_->execute(
-                                [responseId = std::move(responseId),
-                                    ... parameters = std::forward<ParameterTs>(parameters),
-                                    func,
-                                    wnd = wnd_,
-                                    hub = hub_]() mutable
-                                {
-                                    // Threadsafe do:
-                                    RpcHelper::rpcSafe(
-                                RpcHelper::RpcOnce{*wnd, *hub, std::move(responseId)},
-                                [&parameters..., &func](RpcOnce&& reply) mutable {
-                                    // Call actual function
-                                    func(std::move(reply), std::forward<ParameterTs>(parameters)...);
-                                })();
-                                }
-                            );
-                        }
-                    ));
+                    strand->execute(std::forward<decltype(call)>(call));
                 }
             );
         }
@@ -461,28 +433,12 @@ namespace RpcHelper
         template <typename FunctionT>
         void registerOffStrand(std::string_view functionName, FunctionT&& func)
         {
-            using ArgsTuple = Detail::pop_front_t<typename Traits::FunctionTraits<std::decay_t<FunctionT>>::ArgsTuple>;
-
-            Detail::CallOperatorApplyTypesOnly<ArgsTuple>::apply(
-                [this,
-                    functionName = std::string{functionName},
-                    func = std::forward<FunctionT>(func)]<typename... ParameterTs>() mutable
+            registerRunning(
+                functionName,
+                std::forward<FunctionT>(func),
+                [](auto&& call)
                 {
-                    registeredFunctions_.emplace_back(hub_->autoRegisterFunction(
-                        functionName,
-                        [func = std::move(func),
-                            wnd = wnd_,
-                            hub = hub_](std::string responseId, ParameterTs&&... parameters)
-                        {
-                            RpcHelper::rpcSafe(
-                                RpcHelper::RpcOnce{*wnd, *hub, std::move(responseId)},
-                                [&parameters..., &func](RpcOnce&& reply)
-                                {
-                                    func(std::move(reply), std::forward<ParameterTs>(parameters)...);
-                                }
-                            )();
-                        }
-                    ));
+                    call();
                 }
             );
         }
@@ -539,6 +495,52 @@ namespace RpcHelper
 
                     // Run func anyway, if its because of a shutdown, it will stop early.
                     func();
+                }
+            );
+        }
+
+      private:
+        /**
+         * @brief Registers @p func, taking (RpcOnce&&, parameters...), as @p functionName. @p run gets each call as a
+         *        callable without parameters and decides where it runs.
+         */
+        template <typename FunctionT, typename RunT>
+        void registerRunning(std::string_view functionName, FunctionT&& func, RunT run)
+        {
+            // (RpcReply&&, Param1, Param2, ...) => (Param1, Param2, ...)
+            using ArgsTuple = Detail::pop_front_t<typename Traits::FunctionTraits<std::decay_t<FunctionT>>::ArgsTuple>;
+
+            // Call lambda with template arguments FunctionT, Param1, Param2, ... and no parameters.
+            Detail::CallOperatorApplyTypesOnly<ArgsTuple>::apply(
+                [this,
+                    functionName = std::string{functionName},
+                    func = std::forward<FunctionT>(func),
+                    run = std::move(run)]<typename... ParameterTs>() mutable
+                {
+                    registeredFunctions_.emplace_back(hub_->autoRegisterFunction(
+                        functionName,
+                        [func = std::move(func), run = std::move(run), window = wnd_, hub = hub_](
+                            std::string responseId, ParameterTs&&... parameters
+                        )
+                        {
+                            run(
+                                [responseId = std::move(responseId),
+                                    ... parameters = std::forward<ParameterTs>(parameters),
+                                    func,
+                                    window,
+                                    hub]() mutable
+                                {
+                                    RpcHelper::rpcSafe(
+                                        RpcHelper::RpcOnce{*window, *hub, std::move(responseId)},
+                                        [&parameters..., &func](RpcOnce&& reply) mutable
+                                        {
+                                            func(std::move(reply), std::forward<ParameterTs>(parameters)...);
+                                        }
+                                    )();
+                                }
+                            );
+                        }
+                    ));
                 }
             );
         }
