@@ -468,8 +468,11 @@ class Session
 
   private:
     Ids::SessionId id_;
-    /// Has nothing to do with pause/unpause - this is used for shutdown of the session.
-    std::atomic_bool running_;
+    /**
+     * @brief Between start() and stop(), not about pausing. Read by the channel exit callbacks on the processing
+     *        thread.
+     */
+    std::atomic_bool running_{false};
     /** @brief A doOperationQueueWork is posted and not yet run. On the strand. */
     bool operationQueueWorkScheduled_{false};
     std::unique_ptr<RemoteIo::IConnection> connection_{};
