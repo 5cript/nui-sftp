@@ -788,6 +788,54 @@ namespace SecureShell::Test
         EXPECT_EQ(exited.get_future().wait_for(5s), std::future_status::ready);
     }
 
+    TEST_F(SshSessionTests, ATerminalOfACutConnectionReportsNoExit)
+    {
+        auto [result, processThread] = createSshServer();
+        ASSERT_TRUE(result);
+        auto joiner = Nui::ScopeExit{[&]() noexcept
+            {
+                result->command("exit");
+                if (processThread.joinable())
+                    processThread.join();
+            }};
+
+        std::atomic_int losses{0};
+        auto expectedSession = makePasswordTestSession(
+            result->port,
+            [&losses]()
+            {
+                ++losses;
+            }
+        );
+        ASSERT_TRUE(expectedSession.has_value());
+        auto session = std::move(expectedSession).value();
+        session->start();
+
+        auto expectedChannel = session->createPtyChannel({}).get();
+        ASSERT_TRUE(expectedChannel.has_value());
+        auto channel = expectedChannel.value().lock();
+        TerminalOutput output;
+        std::atomic_int exits{0};
+        channelStartReading(
+            channel,
+            output.sink(),
+            {},
+            [&exits]()
+            {
+                ++exits;
+            }
+        );
+        ASSERT_TRUE(output.waitFor("Welcome"));
+
+        session->cutOff();
+        // Permanent tasks run before the queued ones of a cycle: the second task runs in a cycle whose read began
+        // after the cut.
+        for (int round = 0; round < 2; ++round)
+            ASSERT_EQ(channel->resizePty(80, 24).wait_for(5s), std::future_status::ready);
+        EXPECT_EQ(exits.load(), 0);
+        EXPECT_EQ(losses.load(), 0);
+    }
+
     TEST_F(SshSessionTests, ATaskThatThrowsEndsTheSessionAsALostConnection)
     {
         auto [result, processThread] = createSftpServer();

@@ -611,8 +611,8 @@ void Session::registerRpcStartChannelRead()
                     {
                         Log::info("Channel for session '{}' lost with id: {}.", sessionId.value(), channelId.value());
                         auto self = weak.lock();
-                        // A stopping session cut its connection and closes its channels itself, the frontend closes
-                        // them with the session: an exit reported now reaches a channel that is gone.
+                        // A stopping session closes its channels itself, the frontend closes them with the session: an
+                        // exit reported now reaches a channel that is gone.
                         if (!self || !self->running_)
                             return;
                         self->hub_->call(fmt::format("sshTerminalOnExit_{}", channelId.value()));
