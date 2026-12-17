@@ -1137,4 +1137,50 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(await fixture.application.exitThrough(async () => fixture.relay.release()), 0);
         assert.equal(await fixture.read("deploy.sh"), "changed on the server\n");
     });
+
+    suite.test(ConnectedToSshServer, "a save that meets a conflict stops the session's close with its banner, the session stays", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# typed");
+        await fixture.server.writeFile(fixture.pathOf("deploy.sh"), "changed on the server\n");
+
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press(saveAnswer);
+        await document.waitForSaveConflict();
+        assert.equal(await fixture.dialog.element.exists(), false);
+        assert.equal(await fixture.session.exists(), true);
+        assert.equal(await document.isDirty(), true);
+        assert.equal(await fixture.read("deploy.sh"), "changed on the server\n");
+    });
+
+    suite.test(ConnectedToSshServer, "a save that meets a conflict stops the window's close with its banner, the app keeps running", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# typed");
+        await fixture.server.writeFile(fixture.pathOf("deploy.sh"), "changed on the server\n");
+
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press(saveAnswer);
+        await document.waitForSaveConflict();
+        assert.equal(await fixture.dialog.element.exists(), false);
+        assert.equal(fixture.application.running, true);
+        assert.equal(await document.isDirty(), true);
+        assert.equal(await fixture.read("deploy.sh"), "changed on the server\n");
+    });
+
+    suite.test(ConnectedToSlowSshServer, "a save that fails while Quit Without Waiting asks takes the question away and stops the close", async (fixture) => {
+        const large = await fixture.typedInto("large.txt", "# refused");
+        await fixture.savedOnClose("large.txt");
+        await fixture.saveProgress.waitForSentPast("large.txt", 0);
+        await fixture.saveProgress.quitWithoutWaiting();
+        await fixture.dialog.waitUntilOpen();
+
+        // The temporary file is open already, its rename into place is refused.
+        await fixture.server.changeMode(fixture.server.homeDirectory, "555");
+
+        await large.waitForSaveFailure(slowSave);
+        await fixture.dialog.waitUntilClosed();
+        await fixture.saveProgress.waitUntilClosed();
+        await large.waitUntilShown();
+        assert.equal(fixture.application.running, true);
+        assert.equal(await large.isDirty(), true);
+    });
 });
