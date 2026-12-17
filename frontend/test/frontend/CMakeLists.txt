@@ -3,6 +3,7 @@ include(GoogleTest)
 add_executable(
     nui-sftp-frontend-test
     main.cpp
+    "${CMAKE_SOURCE_DIR}/frontend/source/frontend/close_tab_rules.cpp"
     "${CMAKE_SOURCE_DIR}/frontend/source/frontend/documents/document_origin.cpp"
     "${CMAKE_SOURCE_DIR}/frontend/source/frontend/documents/save_failure.cpp"
     "${CMAKE_SOURCE_DIR}/frontend/source/frontend/session_components/file_tracking/file_tracking_texts.cpp"
