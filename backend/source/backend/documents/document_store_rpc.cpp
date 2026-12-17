@@ -140,16 +140,20 @@ namespace Documents
     )
     {
         const auto id = parameters.at("documentId").get<Ids::DocumentId>();
-        if (!remote.contains(id))
+        const auto target = remote.saveTargetOf(id);
+        if (!target)
             return reply(answerSave(store, parameters));
+        // A copy kept while this save goes holds newer text, its save removes it.
         remote.save(
             id,
             Nui::base64Decode(parameters.at("data").get<std::string>()),
             checkOf(parameters),
-            [&remote, &backups, id, reply = std::move(reply)](std::expected<void, SaveError> saved)
+            [&remote, &backups, id, backup = target->backup, reply = std::move(reply)](
+                std::expected<void, SaveError> saved
+            )
             {
-                if (saved)
-                    removeSavedBackup(remote, backups, id);
+                if (saved && backup)
+                    removeSavedBackup(remote, backups, id, *backup);
                 reply(answerSaved(saved));
             }
         );
