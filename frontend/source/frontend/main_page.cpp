@@ -23,6 +23,7 @@
 #include <frontend/notification_log.hpp>
 #include <frontend/persistence_load_warnings.hpp>
 #include <log/log.hpp>
+#include <nui/event_system/listen.hpp>
 
 #include <nui/frontend/api/timer.hpp>
 #include <nui/frontend/elements.hpp>
@@ -86,6 +87,8 @@ struct MainPage::Implementation
     Nui::RpcClient::AutoUnregister appCloseUnregister{};
     /** @brief The close requests the backend sent, counted in the log. */
     unsigned closeRequests{0u};
+    /** @brief Hands the editor settings to the document store after each change of the settings. */
+    Nui::ListenRemover<decltype(FrontendEvents::onSettingsChanged)> editorOptionsListener{};
 
     Implementation(Persistence::StateHolder* stateHolder, FrontendEvents* events, ThemeController& themeController)
         : stateHolder{stateHolder}
@@ -125,6 +128,15 @@ struct MainPage::Implementation
         toolbar.notificationCenter(notificationCenter);
         Notifications::attach(&notificationCenter);
         commandStoreClient.setOnError(&Notifications::error);
+        documentStore.editorOptions(stateHolder->stateCache().editorOptions);
+        editorOptionsListener = Nui::smartListen(
+            events->onSettingsChanged,
+            [this](auto const&)
+            {
+                documentStore.editorOptions(this->stateHolder->stateCache().editorOptions);
+                Nui::globalEventContext.executeActiveEventsImmediately();
+            }
+        );
     }
 
     ~Implementation()

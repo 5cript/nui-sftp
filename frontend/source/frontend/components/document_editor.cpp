@@ -25,6 +25,7 @@
 #include <fmt/chrono.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <nui/event_system/listen.hpp>
 #include <nui/frontend/attributes.hpp>
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/utility/functions.hpp>
@@ -221,6 +222,8 @@ namespace Components
         std::function<void()> onSaveKey{};
         HexView hexView;
         DocumentBottomBar bottomBar;
+        /** @brief Applies changed editor settings to the editor. */
+        Nui::ListenRemover<Nui::Observed<Persistence::EditorOptions>> optionsListener{};
         Utility::LifetimeToken lifetime{};
 
         Implementation(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id)
@@ -249,6 +252,14 @@ namespace Components
                   },
                   hexView
               }
+            , optionsListener{Nui::smartListen(
+                  store->editorOptions(),
+                  [this](Persistence::EditorOptions const& options)
+                  {
+                      if (isSet(editor))
+                          codeEditorUtility().call<void>("applySettings", editor, Documents::monacoSettingsOf(options));
+                  }
+              )}
         {}
 
         ~Implementation()
@@ -280,7 +291,9 @@ namespace Components
             auto const* const model = Documents::monacoModelOf(document);
             if (model == nullptr || isSet(editor) || !isSet(textHost))
                 return;
-            editor = model->attach(textHost, document.readOnly.has_value());
+            editor = model->attach(
+                textHost, document.readOnly.has_value(), Documents::monacoSettingsOf(store->editorOptions().value())
+            );
             saveAction = codeEditorUtility().call<Nui::val>(
                 "onSaveKey",
                 editor,

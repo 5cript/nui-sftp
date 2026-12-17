@@ -49,6 +49,23 @@ namespace Components
         }
 
         /**
+         * @brief The bytes per row the setting @p setting asks for, nothing for the width rule.
+         */
+        std::optional<TextDocument::BytesPerRow> bytesPerRowOf(Persistence::HexBytesPerRow setting)
+        {
+            switch (setting)
+            {
+                case Persistence::HexBytesPerRow::Eight:
+                    return TextDocument::BytesPerRow::Eight;
+                case Persistence::HexBytesPerRow::Sixteen:
+                    return TextDocument::BytesPerRow::Sixteen;
+                case Persistence::HexBytesPerRow::Automatic:
+                    break;
+            }
+            return std::nullopt;
+        }
+
+        /**
          * @brief The step of the cursor the key @p key stands for, with Ctrl or Cmd when @p control.
          */
         std::optional<TextDocument::HexMove> moveOf(std::string_view key, bool control)
@@ -139,6 +156,10 @@ namespace Components
         Nui::val resizeObserver{Nui::val::undefined()};
         std::vector<ShownRow> shownRows{};
         Nui::Observed<TextDocument::BytesPerRow> bytesPerRow{TextDocument::BytesPerRow::Sixteen};
+        /** @brief What the setting asks for, nothing for 16 or 8 by the view's width. */
+        std::optional<TextDocument::BytesPerRow> fixedBytesPerRow{};
+        /** @brief Applies changed editor settings: the font and the bytes per row. */
+        Nui::ListenRemover<Nui::Observed<Persistence::EditorOptions>> optionsListener{};
         double characterWidth{0.0};
         double rowHeight{0.0};
         /** @brief The space above the first row and below the last, in pixels. */
@@ -263,6 +284,16 @@ namespace Components
             sizer.call<void>("appendChild", rowsLayer);
             view.call<void>("appendChild", probe);
             view.call<void>("appendChild", sizer);
+            applyOptions(store->editorOptions().value());
+
+            optionsListener = Nui::smartListen(
+                store->editorOptions(),
+                [this](Persistence::EditorOptions const& options)
+                {
+                    applyOptions(options);
+                    resized();
+                }
+            );
 
             cursorListener = Nui::smartListen(
                 document.hexCursor,
@@ -363,14 +394,27 @@ namespace Components
             return true;
         }
 
+        /**
+         * @brief Takes the font and the bytes per row of the editor settings @p options.
+         */
+        void applyOptions(Persistence::EditorOptions const& options)
+        {
+            auto style = view["style"];
+            style.call<void>("setProperty", std::string{"--hex-view-font-size"}, fmt::format("{}px", options.fontSize));
+            style.set("fontFamily", options.fontFamily);
+            fixedBytesPerRow = bytesPerRowOf(options.hexBytesPerRow);
+        }
+
         void resized()
         {
             if (!isSet(view) || !measure())
                 return;
-            const auto fitting = TextDocument::bytesPerRowFor(view["clientWidth"].as<double>() / characterWidth);
-            if (fitting != bytesPerRow.value())
+            const auto wanted = fixedBytesPerRow.value_or(
+                TextDocument::bytesPerRowFor(view["clientWidth"].as<double>() / characterWidth)
+            );
+            if (wanted != bytesPerRow.value())
             {
-                bytesPerRow = fitting;
+                bytesPerRow = wanted;
                 Nui::globalEventContext.executeActiveEventsImmediately();
                 // The cursor stays on its byte, which is in another row now.
                 render();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <persistence/state/editor_options.hpp>
 #include <text_document/line_endings.hpp>
 
 #include <nui/frontend/val.hpp>
@@ -10,6 +11,11 @@
 
 namespace Documents
 {
+    /**
+     * @brief The Monaco options of the editor settings @p options: font, indentation, word wrap and whitespace.
+     */
+    Nui::val monacoSettingsOf(Persistence::EditorOptions const& options);
+
     /**
      * @brief A Monaco text model, from construction to destruction, that tells whether it differs from the state last
      *        marked saved. Monaco's alternative version id decides, so undoing back to that state counts as saved.
@@ -85,8 +91,10 @@ namespace Documents
         /**
          * @brief Creates an editor in @p host that shows the model. Dispose it with codeEditor.dispose, the model
          *        stays.
+         *
+         * @param settings The editor settings, see monacoSettingsOf().
          */
-        Nui::val attach(Nui::val const& host, bool readOnly) const;
+        Nui::val attach(Nui::val const& host, bool readOnly, Nui::val const& settings) const;
 
         /**
          * @brief The Monaco model itself.

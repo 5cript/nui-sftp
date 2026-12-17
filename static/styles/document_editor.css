@@ -439,7 +439,7 @@
 
 .hex-view {
     --hex-view-font-size: 14px;
-    --hex-view-row-height: 19px;
+    --hex-view-row-height: calc(var(--hex-view-font-size) + 5px);
     --hex-view-padding: 4px;
 
     flex: 1 1 auto;
