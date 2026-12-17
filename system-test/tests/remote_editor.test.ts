@@ -267,6 +267,53 @@ class ConnectedThroughRelay extends ConnectedToSshServer {
     }
 }
 
+const secondSessionName = "test server through a second relay";
+
+/** A second session on the server through a relay of its own, so each session can lose the server on its own. */
+class ConnectedThroughTwoRelays extends ConnectedThroughRelay {
+    secondRelay!: Relay;
+    secondFileGrid!: FileGrid;
+
+    protected override async startServer(): Promise<SshServer> {
+        const server = await super.startServer();
+        this.secondRelay = await this.startRelay(server);
+        return server;
+    }
+
+    protected override async configure(home: Home): Promise<void> {
+        await super.configure(home);
+        home.editConfiguration((configuration) => {
+            configuration.sessions[secondSessionName] = sshSession(home, this.server, this.secondRelay);
+        });
+        await trustHostKeys(home, this.server, this.secondRelay);
+    }
+
+    protected override async connect(): Promise<Session> {
+        await this.application.sessionConfigurations.select(sessionName);
+        return this.application.connect();
+    }
+
+    override async setup(): Promise<void> {
+        await super.setup();
+        await this.application.sessionConfigurations.select(secondSessionName);
+        const second = await this.application.connect();
+        const fileGrid = await second.fileGrid();
+        assert.ok(fileGrid !== null);
+        this.secondFileGrid = fileGrid;
+        await fileGrid.waitForRemoteListing();
+    }
+
+    /** Opens the file in the second session and types at its end. */
+    async typedIntoSecond(name: string, typed: string): Promise<DocumentEditor> {
+        const caption = `${this.server.user}@${this.secondRelay.host}:${this.pathOf(name)}`;
+        const document = await this.secondFileGrid.openRemoteInEditor(this.server.homeDirectory, name, caption);
+        await document.waitUntilOpen();
+        await document.typeAtEnd(typed);
+        await document.waitForDirty(true);
+        return document;
+    }
+}
+
 /** One byte more than the editor opens. */
 const tooLargeSize = 10 * 1024 * 1024 + 1;
 
@@ -1182,5 +1229,72 @@ new Suite("Documents of a session").define((suite) => {
         await large.waitUntilShown();
         assert.equal(fixture.application.running, true);
         assert.equal(await large.isDirty(), true);
+    });
+
+    suite.test(ConnectedThroughTwoRelays, "a save losing its server while local copies are kept is asked about next, then kept too", async (fixture) => {
+        const notes = await fixture.typedIntoSecond("notes.txt", "# kept next");
+        fixture.secondRelay.hold();
+        await notes.pressSave();
+        await notes.waitForTabSaving(true);
+        await fixture.session.select();
+        const deploy = await fixture.typedInto("deploy.sh", "# kept first");
+        await fixture.loseServer();
+        await deploy.waitForConnectionBanner("not-connected");
+
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        await fixture.dialog.press(saveAnswer);
+        assert.ok((await fixture.dialog.text()).includes(keepLocalCopyQuestion));
+        assert.equal((await fixture.dialog.text()).includes(fixture.pathOf("notes.txt")), false, "a save under way is not asked about");
+
+        // notes.txt loses its server while the copy of deploy.sh is being kept.
+        const keeping = await fixture.application.page.holdBackendCalls("DocumentBackups::keep");
+        await fixture.dialog.press("yes");
+        await keeping.waitForHeld(1);
+        fixture.secondRelay.drop();
+        await notes.waitForSaveFailure();
+        await keeping.release();
+
+        await fixture.dialog.waitUntilOpen();
+        const question = await fixture.dialog.text();
+        assert.ok(question.includes(keepLocalCopyQuestion));
+        assert.ok(question.includes(fixture.pathOf("notes.txt")), `asked about notes.txt: ${question}`);
+        assert.equal(question.includes(fixture.pathOf("deploy.sh")), false, "deploy.sh is kept already");
+        assert.equal(await fixture.application.exitThrough(() => fixture.dialog.pressWithoutWaiting("yes")), 0);
+        assert.deepEqual(
+            fixture.backups().map((backup) => backup.content).sort(),
+            [`${script}# kept first`, `${script}# kept next`],
+        );
+    });
+
+    suite.test(ConnectedThroughRelay, "a local copy that cannot be written stops the window's close and says why", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# not kept");
+        await fixture.loseServer();
+        await document.waitForConnectionBanner("not-connected");
+        // A file where the copies go: no directory can be made there.
+        const backups = path.join(fixture.home.applicationStateDirectory, "document-backups");
+        fs.mkdirSync(path.dirname(backups), {recursive: true});
+        fs.writeFileSync(backups, "");
+
+        try {
+            await fixture.application.requestClose();
+            await fixture.dialog.waitUntilOpen();
+            await fixture.dialog.press(saveAnswer);
+            assert.ok((await fixture.dialog.text()).includes(keepLocalCopyQuestion));
+            await fixture.dialog.press("yes");
+
+            await fixture.dialog.waitUntilOpen();
+            const failure = await fixture.dialog.text();
+            assert.ok(failure.includes("No Local Copy"), failure);
+            assert.ok(failure.includes(fixture.captionOf("deploy.sh")), failure);
+            await fixture.dialog.press("ok");
+            assert.equal(fixture.application.running, true);
+            assert.equal(await document.isDirty(), true);
+            await document.waitUntilShown();
+        } finally {
+            fs.rmSync(backups);
+        }
+        assert.deepEqual(fixture.backups(), []);
     });
 });

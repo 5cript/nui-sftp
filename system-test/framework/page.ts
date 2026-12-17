@@ -59,6 +59,14 @@ export interface WaitOptions {
     timeoutMilliseconds?: number;
 }
 
+/** Calls of a backend function the page holds back, see Page.holdBackendCalls(). */
+export interface HeldBackendCalls {
+    /** Waits until the page made at least that many calls. */
+    waitForHeld(count: number, options?: WaitOptions): Promise<void>;
+    /** Lets the calls held so far and every later one through. */
+    release(): Promise<void>;
+}
+
 /** How the toolkit in the page finds elements. */
 interface ElementSpec {
     css: string;
@@ -277,6 +285,38 @@ export class Page {
         const event = {key, code, windowsVirtualKeyCode: keyCode, modifiers};
         await this.connection.send("Input.dispatchKeyEvent", {...event, type: "rawKeyDown"});
         await this.connection.send("Input.dispatchKeyEvent", {...event, type: "keyUp"});
+    }
+
+    /**
+     * Holds back the page's calls of a backend function: the backend gets them, in their order, once the test
+     * releases them. Its answers come later than the page can tell, a point in time between a click and its answer.
+     */
+    async holdBackendCalls(name: string): Promise<HeldBackendCalls> {
+        const key = JSON.stringify(name);
+        await this.evaluate(`(() => {
+            const backend = globalThis.nui_rpc.backend;
+            const call = backend[${key}];
+            const held = [];
+            globalThis.__heldBackendCalls ??= {};
+            globalThis.__heldBackendCalls[${key}] = {
+                held,
+                release() {
+                    backend[${key}] = call;
+                    for (const args of held.splice(0))
+                        call(...args);
+                },
+            };
+            backend[${key}] = (...args) => held.push(args);
+        })()`);
+        const calls = `globalThis.__heldBackendCalls[${key}]`;
+        return {
+            waitForHeld: async (count: number, options: WaitOptions = {}) => {
+                await this.waitFor(`${calls}.held.length >= ${count}`, `${count} held calls of ${name}`, options);
+            },
+            release: async () => {
+                await this.evaluate(`${calls}.release()`);
+            },
+        };
     }
 
     /** The open dialogs as a part of an error message: they usually explain why something did not happen. */
