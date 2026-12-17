@@ -877,7 +877,9 @@ void SessionManager::registerRpcSessionDisconnect()
                     ))
                     return;
 
-                removeSession(Ids::makeSessionId(parameters["sessionId"].get<std::string>()), std::move(reply));
+                // Before the reply moves: an exception from here on is answered through it.
+                const auto sessionId = Ids::makeSessionId(parameters["sessionId"].get<std::string>());
+                removeSession(sessionId, std::move(reply));
             }
         );
 }
