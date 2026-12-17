@@ -72,6 +72,16 @@ class SessionArea
      */
     void requestClose(int tabId);
     /**
+     * @brief Asks about the unsaved documents of the session at @p tabId but @p kept, whose local copies were kept,
+     *        then removes it. A save that cannot reach its server asks to keep a local copy.
+     */
+    void askBeforeSessionEnd(int tabId, std::vector<Ids::DocumentId> kept);
+    /**
+     * @brief Asks whether @p id, whose save could not reach its server, is kept in a local backup before the session
+     *        at @p tabId ends. Keep goes on with the session's other documents, Back to the App keeps the session.
+     */
+    void askToKeepLocalCopyAtSessionEnd(int tabId, Ids::DocumentId const& id, std::vector<Ids::DocumentId> kept);
+    /**
      * @brief The app is about to close: asks about the unsaved documents of every session one at a time, session by
      *        session, like requestClose(), without waiting for the saves Save starts. Then the save progress dialog
      *        waits for every save under way, and the documents edited meanwhile are asked about again. @p onAnswered

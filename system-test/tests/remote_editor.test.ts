@@ -962,6 +962,41 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(await fixture.read("deploy.sh"), script);
     });
 
+    suite.test(ConnectedThroughRelay, "without the server ending the session offers a local copy: Back to the App keeps the session, Keep ends it", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# kept at the session's end");
+        await fixture.loseServer();
+        await document.waitForConnectionBanner("not-connected");
+
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        await fixture.dialog.press(saveAnswer);
+        assert.ok((await fixture.dialog.text()).includes(keepLocalCopyQuestion));
+        assert.ok((await fixture.dialog.text()).includes(fixture.captionOf("deploy.sh")));
+        await fixture.dialog.press("cancel");
+        assert.match(await document.saveFailureText(), /not connected/);
+        assert.equal(await document.isOpen(), true);
+        assert.deepEqual(fixture.backups(), []);
+
+        await fixture.session.requestEnd();
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press(saveAnswer);
+        assert.ok((await fixture.dialog.text()).includes(keepLocalCopyQuestion));
+        await fixture.dialog.press("yes");
+        await fixture.session.waitUntilGone();
+        await fixture.application.sessions.waitForDocumentCount(0);
+        const [backup, ...others] = fixture.backups();
+        assert.deepEqual(others, []);
+        assert.ok(backup !== undefined, "ending the session kept a local copy");
+        assert.equal(backup.content, `${script}# kept at the session's end`);
+
+        fixture.relay.release();
+        await fixture.application.connect();
+        const restored = documentEditor(fixture.application, fixture.pathOf("deploy.sh"), fixture.captionOf("deploy.sh"));
+        await restored.waitForRestoredBanner(true);
+        assert.equal(await restored.isDirty(), true);
+    });
+
     suite.test(ConnectedThroughRelay, "without the server Discard in the window's close keeps no copy and ends the app", async (fixture) => {
         const document = await fixture.typedInto("deploy.sh", "# not saved");
         await fixture.loseServer();

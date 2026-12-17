@@ -1620,6 +1620,8 @@ documentEditor:
   keepLocalCopyAndQuit: "Lokale Kopie behalten und beenden"
   keepLocalCopyHeader: "Server nicht erreichbar"
   keepLocalCopyText: "Diese Dokumente konnten nicht gespeichert werden, ihr Server ist nicht erreichbar. Eine lokale Kopie öffnet sich wieder als ungespeichertes Dokument, sobald eine Sitzung zu ihrem Server verbunden ist."
+  keepLocalCopyAndEndSession: "Lokale Kopie behalten und Sitzung beenden"
+  keepLocalCopyAtSessionEndText: "Dieses Dokument konnte nicht gespeichert werden, sein Server ist nicht erreichbar. Eine lokale Kopie öffnet sich wieder als ungespeichertes Dokument, sobald eine Sitzung zu seinem Server verbunden ist."
   keepLocalCopyFailedHeader: "Keine lokale Kopie"
   keepLocalCopyFailedText: "Die lokale Kopie von {} konnte nicht angelegt werden: {}"
   restoredFromBackup: "Wiederhergestellt aus der lokalen Kopie vom {}. Speichern schreibt sie auf den Server."

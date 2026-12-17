@@ -303,10 +303,23 @@ void SessionArea::requestClose(int tabId)
     if (impl_->appClose || impl_->asking.contains(tabId) ||
         (index && impl_->isLeaving(impl_->sessions.value()[*index].get())))
         return;
+    askBeforeSessionEnd(tabId, {});
+}
+
+void SessionArea::askBeforeSessionEnd(int tabId, std::vector<Ids::DocumentId> kept)
+{
     auto unsaved = impl_->documentStore->openDocuments().unsavedDocuments(tabId);
+    std::erase_if(
+        unsaved,
+        [&kept](Ids::DocumentId const& id)
+        {
+            return std::ranges::find(kept, id) != kept.end();
+        }
+    );
     if (unsaved.empty())
         return removeSession(tabId);
     impl_->asking.insert(tabId);
+    auto failedSave = std::make_shared<std::optional<Ids::DocumentId>>();
     askAboutUnsaved({
         .documents = std::move(unsaved),
         // A window's close takes over while it runs: a save ending meanwhile asks nothing, after it the close goes on.
@@ -335,10 +348,71 @@ void SessionArea::requestClose(int tabId)
                 removeSession(tabId);
         },
         .onStopped =
-            [this, tabId]()
+            [this, tabId, failedSave, kept]()
         {
             impl_->asking.erase(tabId);
+            if (*failedSave && !impl_->appClose && findSessionIndexByTabId(tabId) &&
+                impl_->documentStore->lostItsServer(**failedSave))
+                askToKeepLocalCopyAtSessionEnd(tabId, **failedSave, kept);
         },
+        .onSaveFailed =
+            [failedSave](Ids::DocumentId const& id)
+        {
+            *failedSave = id;
+        },
+    });
+}
+
+void SessionArea::askToKeepLocalCopyAtSessionEnd(
+    int tabId,
+    Ids::DocumentId const& id,
+    std::vector<Ids::DocumentId> kept
+)
+{
+    auto const* const document = impl_->documentStore->find(id);
+    if (document == nullptr)
+        return;
+    auto buttonLabels = localizedButtonLabels();
+    buttonLabels.yes = language->get("documentEditor", "keepLocalCopyAndEndSession");
+    buttonLabels.cancel = language->get("documentEditor", "backToTheApp");
+    impl_->asking.insert(tabId);
+    impl_->confirmDialog->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
+        .headerText = language->get("documentEditor", "keepLocalCopyHeader"),
+        .text = language->get("documentEditor", "keepLocalCopyAtSessionEndText"),
+        .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::Cancel,
+        .focusButton = ConfirmDialog::Button::Cancel,
+        .buttonLabels = std::move(buttonLabels),
+        .listItems = {{.text = Documents::originText(document->origin)}},
+        .onClose = impl_->lifetime.guarded(
+            [this, tabId, id, kept = std::move(kept)](std::optional<ConfirmDialog::Button> button) mutable
+            {
+                if (button != ConfirmDialog::Button::Yes || impl_->appClose || !findSessionIndexByTabId(tabId))
+                {
+                    impl_->asking.erase(tabId);
+                    return showDocument(id);
+                }
+                impl_->documentStore->keepLocalCopy(
+                    id,
+                    impl_->lifetime.guarded(
+                        [this, tabId, id, kept = std::move(kept)](std::expected<void, std::string> const& saved) mutable
+                        {
+                            impl_->asking.erase(tabId);
+                            if (!saved)
+                            {
+                                showDocument(id);
+                                return showKeepFailure(id, saved.error());
+                            }
+                            // The window's close started meanwhile and asks about the session's documents itself.
+                            if (impl_->appClose || !findSessionIndexByTabId(tabId))
+                                return;
+                            kept.push_back(id);
+                            askBeforeSessionEnd(tabId, std::move(kept));
+                        }
+                    )
+                );
+            }
+        ),
     });
 }
 

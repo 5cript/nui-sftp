@@ -56,6 +56,11 @@ namespace Documents
          *        show.
          */
         std::function<void()> onStopped{};
+        /**
+         * @brief A save the way out made or waited for failed or ended in a conflict for @p id, onStopped follows.
+         *        Optional, guard it like show.
+         */
+        std::function<void(Ids::DocumentId const& id)> onSaveFailed{};
     };
 
     /**
