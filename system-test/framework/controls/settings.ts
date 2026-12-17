@@ -16,6 +16,9 @@ const deleteSessionButtonId = "delete-session";
 const dialogOkButtonSelector = 'dialog[open] [id$="_ok"]';
 /** The switch component renders this for a setting that is on or off, it is not part of the application's own code. */
 const switchSelector = ".script-nui-switch";
+/** The select component renders this button and a popover with an element per option, not the application's own code. */
+const selectSelector = ".script-nui-select";
+const selectOptionSelector = ".script-nui-select-popover div[data-index]";
 
 export class Settings {
     private readonly owner: PageOwner;
@@ -46,6 +49,34 @@ export class Settings {
      * "setting-general-general-userInterface-showHiddenFilesLocally".
      */
     async toggle(settingId: string, options: WaitOptions = {}): Promise<void> {
+        const setting = await this.expandGroupOf(settingId, options);
+        await this.owner.page.element(`${setting} ${switchSelector}`).click(options);
+    }
+
+    /**
+     * Types a value into the field of a setting over what it holds and leaves the field with Tab, which saves it.
+     * Expands the group around the setting like toggle().
+     */
+    async enter(settingId: string, value: string, options: WaitOptions = {}): Promise<void> {
+        const setting = await this.expandGroupOf(settingId, options);
+        await this.owner.page.element(`${setting} input`).click(options);
+        await this.owner.page.press("Control+A");
+        await this.owner.page.insertText(value);
+        await this.owner.page.press("Tab");
+    }
+
+    /**
+     * Chooses an option of a setting with a select, by the text the option shows, which saves it. Expands the group
+     * around the setting like toggle().
+     */
+    async choose(settingId: string, optionText: string, options: WaitOptions = {}): Promise<void> {
+        const setting = await this.expandGroupOf(settingId, options);
+        await this.owner.page.element(`${setting} ${selectSelector}`).click(options);
+        await this.owner.page.element(`${setting} ${selectOptionSelector}`, optionText).click(options);
+    }
+
+    /** Expands a collapsed group around the setting and resolves the setting's selector. */
+    private async expandGroupOf(settingId: string, options: WaitOptions): Promise<string> {
         const setting = byAttribute("id", settingId);
         // The content of a group follows its header.
         const collapsedHeader = this.owner.page.element(`${byTestId(groupHeaderId)}[${collapsedAttribute}]:has(+ * ${setting})`);
@@ -53,7 +84,7 @@ export class Settings {
             await collapsedHeader.click(options);
             await collapsedHeader.waitForCount(0, options);
         }
-        await this.owner.page.element(`${setting} ${switchSelector}`).click(options);
+        return setting;
     }
 
     /**

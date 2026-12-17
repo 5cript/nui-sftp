@@ -166,7 +166,7 @@ await opening.waitUntilOpen();
 
 | Part | Members |
 |---|---|
-| `application.settings` | `open()`, `close()`, `isOpen()`, `toggle(settingId)`: flips the switch of a setting, by the id the frontend addresses the setting by. `deleteSession(name)`: deletes a session configuration and confirms it |
+| `application.settings` | `open()`, `close()`, `isOpen()`, `toggle(settingId)`: flips the switch of a setting, by the id the frontend addresses the setting by. `enter(settingId, value)`: types into its field, `choose(settingId, optionText)`: picks an option of its select. `deleteSession(name)`: deletes a session configuration and confirms it |
 | `application.sessionConfigurations` | `list()`, `selected()`, `select(name)`: the servers and local shells of the settings, as the toolbar offers them. `loads()`, `waitForLoads(count)`: how often the toolbar loaded them, once after the start and once more after every change of the settings |
 | `application.layouts` | `list()`, `selected()`, `select(name)`: the saved layouts of the type of the selected session configuration, as the toolbar offers them. `defaultLayout` is the name of the one that is always there |
 | `application.connect()` | Connects to the selected session configuration with the toolbar, resolves the `Session` |
