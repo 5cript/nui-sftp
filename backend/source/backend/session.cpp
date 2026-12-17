@@ -131,7 +131,8 @@ Session::~Session()
 
 void Session::cutOff() noexcept
 {
-    // Before the cut: no queue work finishes the operations it fails, stop() puts them back.
+    // Before the cut: no later queue step finishes the operations it fails, stop() puts them back. A step already
+    // under way on the strand ends with the cut's error.
     running_ = false;
     if (connection_)
         connection_->cutOff();

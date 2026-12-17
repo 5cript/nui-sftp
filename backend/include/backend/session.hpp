@@ -85,7 +85,7 @@ class Session
     /**
      * @brief Stops the work of the session and cuts its connection off, so what waits for the server fails at once.
      *        From any thread while the session is in its ConnectionCuts. The operations the cut fails go back to the
-     *        queue in stop().
+     *        queue in stop(), but a queue step under way at the cut ends with its error.
      */
     void cutOff() noexcept override;
 
