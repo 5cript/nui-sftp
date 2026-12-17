@@ -267,6 +267,18 @@ class ConnectedThroughRelay extends ConnectedToSshServer {
     }
 }
 
+/** One byte more than the editor opens. */
+const tooLargeSize = 10 * 1024 * 1024 + 1;
+
+/** Its home also has link.sh, a relative link to deploy.sh, and big.txt, too large for the editor. */
+class ConnectedWithLinkAndBigFile extends ConnectedToSshServer {
+    protected override async configure(home: Home): Promise<void> {
+        await super.configure(home);
+        await this.server.run(["ln", "-s", "deploy.sh", this.pathOf("link.sh")]);
+        await this.server.run(["truncate", "-s", String(tooLargeSize), this.pathOf("big.txt")]);
+    }
+}
+
 /** A file that the upload limit of ConnectedToLimitedSshServer takes seconds to save. */
 const largeText = Array.from({length: 24000}, (_, index) => `line ${index}\n`).join("");
 
@@ -408,6 +420,84 @@ new Suite("Remote editor").define((suite) => {
         await document.element.waitForCount(0);
         await fixture.fileTracking.documentRow("deploy.sh").waitForCount(0);
         assert.equal(await fixture.read("deploy.sh"), script);
+    });
+
+    suite.test(ConnectedToSshServer, "Close in File Tracking closes a clean document at once, Cancel keeps an unsaved one, Save saves it first", async (fixture) => {
+        const notes = await fixture.open("notes.txt");
+        await fixture.fileTracking.documentRow("notes.txt").waitForCount(1);
+        await fixture.fileTracking.documentAction("notes.txt", "close-document");
+        await notes.element.waitForCount(0);
+        await fixture.fileTracking.documentRow("notes.txt").waitForCount(0);
+        assert.equal(await fixture.dialog.element.exists(), false);
+
+        const document = await fixture.typedInto("deploy.sh", "# saved at its close");
+        await fixture.fileTracking.documentAction("deploy.sh", "close-document");
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press("cancel");
+        assert.equal(await document.isDirty(), true);
+        await fixture.fileTracking.documentRow("deploy.sh").waitForCount(1);
+
+        await fixture.fileTracking.documentAction("deploy.sh", "close-document");
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press(saveAnswer);
+        await document.element.waitForCount(0);
+        await fixture.fileTracking.documentRow("deploy.sh").waitForCount(0);
+        assert.equal(await fixture.read("deploy.sh"), `${script}# saved at its close`);
+    });
+
+    suite.test(ConnectedToSshServer, "a save the server refuses tells why in its banner, Retry saves once the server allows it", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# retried");
+        await fixture.server.changeMode(fixture.pathOf("deploy.sh"), "444");
+        await fixture.server.changeMode(fixture.server.homeDirectory, "555");
+
+        await document.pressSave();
+        assert.match(await document.saveFailureText(), /permission denied/);
+        assert.equal(await fixture.read("deploy.sh"), script);
+
+        await fixture.server.changeMode(fixture.server.homeDirectory, "755");
+        await document.retrySave();
+        await document.waitForDirty(false);
+        assert.equal(await fixture.read("deploy.sh"), `${script}# retried`);
+    });
+
+    suite.test(ConnectedToSshServer, "a save to a path that became a directory on the server tells so in its banner", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# refused");
+        await fixture.server.removeFile(fixture.pathOf("deploy.sh"));
+        await fixture.server.run(["mkdir", fixture.pathOf("deploy.sh")]);
+
+        await document.pressSave();
+        assert.match(await document.saveFailureText(), /no longer a file/);
+        assert.equal(await document.isDirty(), true);
+    });
+
+    suite.test(ConnectedToSshServer, "Keep server's of a file that is no longer plain text tells why and keeps the conflict", async (fixture) => {
+        // Mixed line endings open as Raw text, which a Text document cannot take.
+        const onServer = "a\r\nb\n";
+        const document = await fixture.conflicting("deploy.sh", "# typed", onServer);
+
+        await document.reload();
+        await fixture.dialog.waitUntilOpen();
+        assert.match(await fixture.dialog.text(), /file on the server is no longer plain text/);
+        await fixture.dialog.press("ok");
+        assert.equal(await document.hasSaveConflict(), true);
+        assert.equal(await document.isDirty(), true);
+        assert.equal(await fixture.read("deploy.sh"), onServer);
+    });
+
+    suite.test(ConnectedWithLinkAndBigFile, "a link opens with its own path in the header, its save goes to the file it points to", async (fixture) => {
+        const document = await fixture.edited("link.sh", "# through the link");
+        assert.equal((await document.pathTooltip())?.split("\n")[0], fixture.captionOf("link.sh"));
+        assert.equal(await fixture.read("deploy.sh"), `${script}# through the link`);
+        assert.equal((await fixture.server.run(["readlink", fixture.pathOf("link.sh")])).toString("utf8").trim(), "deploy.sh");
+    });
+
+    suite.test(ConnectedWithLinkAndBigFile, "a file on the server over the size limit offers to open it externally instead", async (fixture) => {
+        const document = await fixture.fileGrid.openRemoteInEditor(fixture.server.homeDirectory, "big.txt", fixture.captionOf("big.txt"));
+        await fixture.dialog.waitUntilOpen();
+        assert.match(await fixture.dialog.text(), /Too Large for the Editor/);
+
+        await fixture.dialog.press("no");
+        assert.equal(await document.isOpen(), false);
     });
 });
 
