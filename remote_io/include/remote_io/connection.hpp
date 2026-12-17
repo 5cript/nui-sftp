@@ -34,7 +34,7 @@ namespace RemoteIo
          *        once and later calls fail, so closing the files and channels that follow waits for nothing. No loss is
          *        reported from then on. Callable from any thread and more than once.
          */
-        virtual void cutOff() = 0;
+        virtual void cutOff() noexcept = 0;
 
         /**
          * @brief Opens a file system on the connection, which owns it. Callable from any thread.

@@ -159,7 +159,7 @@ namespace SecureShell
         return SSH_OK;
     }
 
-    void Session::cutOff()
+    void Session::cutOff() noexcept
     {
         // The loss and the channel exits that follow are the owner's doing.
         connectionLossReported_ = true;

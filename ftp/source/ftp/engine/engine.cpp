@@ -315,7 +315,7 @@ namespace FileTransferProtocol
         return waitIdle(options.closeGrace);
     }
 
-    void Engine::cutOff()
+    void Engine::cutOff() noexcept
     {
         if (cutOff_.exchange(true))
             return;

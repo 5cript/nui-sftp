@@ -53,7 +53,7 @@ namespace SecureShell
         /**
          * @brief Shuts the socket of the connection down, see SocketCutter. Its channels report no exit from then on.
          */
-        void cutOff() override;
+        void cutOff() noexcept override;
 
         /**
          * @brief Sets how long every libssh call waits for the server, before start.
