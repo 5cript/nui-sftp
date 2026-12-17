@@ -31,6 +31,7 @@ add_library(
         process/process.cpp
         process/process_store.cpp
         process/environment.cpp
+        documents/document_backups.cpp
         documents/document_store.cpp
         documents/document_store_rpc.cpp
         documents/file_bytes.cpp
