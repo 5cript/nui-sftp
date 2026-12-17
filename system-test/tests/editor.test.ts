@@ -433,6 +433,17 @@ new Suite("Editor").define((suite) => {
         await document.waitForDirty(true);
         await document.chooseEncoding(true);
         await document.waitForDirty(false);
+
+        // The path's tooltip tells what a narrow bar hides.
+        await document.chooseLineEnding("crlf");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        const saved = `﻿${script.replaceAll("\n", "\r\n")}`;
+        assert.equal(fixture.read("notes.txt"), saved);
+        await document.element.byTestId("document-path").waitForAttribute(
+            "title",
+            `${fixture.pathOf("notes.txt")}\nUTF-8 with BOM · CRLF · Plain text · ${Buffer.byteLength(saved)} bytes on disk`,
+        );
     });
 
     suite.test(OpenLocalShell, "the cursor item follows the cursor", async (fixture) => {
