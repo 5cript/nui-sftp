@@ -7,7 +7,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <utility>
 
@@ -16,56 +15,25 @@ namespace Documents
     namespace
     {
         constexpr std::string_view factsName = "backup.json";
-        constexpr std::string_view fallbackContentName = "document";
+        /** @brief The remote name stays in the facts, no local system has to take it. */
+        constexpr std::string_view contentName = "content";
         constexpr std::string_view partialPrefix = ".partial-";
         constexpr std::uintmax_t factsSizeLimit = 1024u * 1024u;
 
-        bool isReservedOnWindows(std::string_view name)
-        {
-            const auto stem = name.substr(0, name.find('.'));
-            std::string upper{stem};
-            std::ranges::transform(
-                upper,
-                upper.begin(),
-                [](char character)
-                {
-                    return static_cast<char>(character >= 'a' && character <= 'z' ? character - 'a' + 'A' : character);
-                }
-            );
-            constexpr std::array<std::string_view, 4> devices{"CON", "PRN", "AUX", "NUL"};
-            if (std::ranges::find(devices, upper) != devices.end())
-                return true;
-            return upper.size() == 4u && (upper.starts_with("COM") || upper.starts_with("LPT")) && upper[3] >= '1' &&
-                upper[3] <= '9';
-        }
-
-        bool isPortableFileName(std::string_view name)
-        {
-            constexpr std::string_view refused = "<>:\"/\\|?*";
-            if (name.empty() || name == "." || name == ".." || name == factsName)
-                return false;
-            if (name.back() == '.' || name.back() == ' ')
-                return false;
-            const auto refusedCharacter = std::ranges::any_of(
-                name,
-                [refused](char character)
-                {
-                    return static_cast<unsigned char>(character) < 0x20u ||
-                        refused.find(character) != std::string_view::npos;
-                }
-            );
-            return !refusedCharacter && !isReservedOnWindows(name);
-        }
-
         /**
-         * @brief The name of the content file: the remote file's own where every local system takes it.
+         * @brief Whether @p name can be the id of a backup, a UUID: letters, digits and dashes only.
          */
-        std::string contentNameOf(Paths::RemotePath const& path)
+        bool isBackupIdName(std::string_view name)
         {
-            const auto name = path.filename();
-            if (!name || !isPortableFileName(name->value()))
-                return std::string{fallbackContentName};
-            return name->value();
+            return !name.empty() &&
+                std::ranges::all_of(
+                       name,
+                       [](char character)
+                       {
+                           return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'z') ||
+                               (character >= 'A' && character <= 'Z') || character == '-';
+                       }
+                );
         }
 
         std::uint64_t secondsSinceEpoch()
@@ -152,8 +120,7 @@ namespace Documents
     {
         const auto id = Ids::generateDocumentBackupId();
         const auto partial = root_ / Paths::nativeFromUtf8(std::string{partialPrefix} + id.value());
-        const auto contentName = contentNameOf(facts.path);
-        const auto content = Paths::LocalPath::make(directoryOf(id) / Paths::nativeFromUtf8(contentName));
+        const auto content = Paths::LocalPath::make(directoryOf(id) / contentName);
         if (!content)
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
 
@@ -173,7 +140,7 @@ namespace Documents
             .mode = facts.mode,
             .expected = facts.expected,
         };
-        const auto written = writeOwnerOnly(partial / Paths::nativeFromUtf8(contentName), bytes)
+        const auto written = writeOwnerOnly(partial / contentName, bytes)
                                  .and_then(
                                      [&partial, &backup]()
                                      {
@@ -224,7 +191,7 @@ namespace Documents
 
     std::optional<SharedData::DocumentBackup> DocumentBackups::find(Ids::DocumentBackupId const& id) const
     {
-        if (!isPortableFileName(id.value()) || id.value().starts_with('.'))
+        if (!isBackupIdName(id.value()))
             return std::nullopt;
         auto backup = readFacts(directoryOf(id));
         if (!backup || backup->id != id)
@@ -235,12 +202,12 @@ namespace Documents
     std::expected<std::string, std::error_code> DocumentBackups::read(SharedData::DocumentBackup const& backup) const
     {
         // Read below the backup's own directory, whatever its facts name.
-        return readBytes(directoryOf(backup.id) / backup.content.native().filename(), backup.sizeBytes);
+        return readBytes(directoryOf(backup.id) / contentName, backup.sizeBytes);
     }
 
     std::expected<void, std::error_code> DocumentBackups::remove(Ids::DocumentBackupId const& id)
     {
-        if (!isPortableFileName(id.value()) || id.value().starts_with('.'))
+        if (!isBackupIdName(id.value()))
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         std::error_code error{};
         std::filesystem::remove_all(directoryOf(id), error);
