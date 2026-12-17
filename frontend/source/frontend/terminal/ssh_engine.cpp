@@ -159,58 +159,62 @@ void SshTerminalEngine::createChannelImpl(
     Log::info("Creating {} channel for session '{}'", fileMode ? "sftp" : "pty", impl_->sshSessionId.value());
     Nui::RpcClient::callWithBackChannel(
         fmt::format("Session::{}::Channel::create", impl_->sshSessionId.value()),
-        [this,
-            onCreated = std::move(onCreated),
-            handler = std::move(handler),
-            errorHandler = std::move(errorHandler),
-            onChannelLoss = std::move(onChannelLoss),
-            fileMode](Nui::val val)
-        {
-            if (val.hasOwnProperty("error"))
+        lifetime_.guarded(
+            [this,
+                onCreated = std::move(onCreated),
+                handler = std::move(handler),
+                errorHandler = std::move(errorHandler),
+                onChannelLoss = std::move(onChannelLoss),
+                fileMode](Nui::val val)
             {
-                Log::error("Failed to create channel: {}", val["error"].as<std::string>());
-                onCreated(std::nullopt, val["error"].as<std::string>());
-                return;
-            }
+                if (val.hasOwnProperty("error"))
+                {
+                    Log::error("Failed to create channel: {}", val["error"].as<std::string>());
+                    onCreated(std::nullopt, val["error"].as<std::string>());
+                    return;
+                }
 
-            if (!val.hasOwnProperty("id"))
-            {
-                Log::error("Session::Channel::create callback did not return an id");
-                onCreated(std::nullopt, "Session::Channel::create callback did not return an id");
-                return;
-            }
+                if (!val.hasOwnProperty("id"))
+                {
+                    Log::error("Session::Channel::create callback did not return an id");
+                    onCreated(std::nullopt, "Session::Channel::create callback did not return an id");
+                    return;
+                }
 
-            const auto channelId = Ids::makeChannelId(val["id"].as<std::string>());
-            [[maybe_unused]] const auto [iter, _] =
-                impl_->channels.emplace(channelId, SshChannel{impl_->sshSessionId, channelId});
+                const auto channelId = Ids::makeChannelId(val["id"].as<std::string>());
+                [[maybe_unused]] const auto [iter, _] =
+                    impl_->channels.emplace(channelId, SshChannel{impl_->sshSessionId, channelId});
 
-            // Creates recepticals for stdout/stderr
-            iter->second.open(handler, errorHandler, onChannelLoss, fileMode);
+                // Creates recepticals for stdout/stderr
+                iter->second.open(handler, errorHandler, onChannelLoss, fileMode);
 
-            if (!fileMode)
-            {
-                Nui::RpcClient::callWithBackChannel(
-                    fmt::format("Session::{}::Channel::startReading", impl_->sshSessionId.value()),
-                    [this, channelId, onCreated](Nui::val val)
-                    {
-                        if (val.hasOwnProperty("error"))
-                        {
-                            Log::error("Failed to start reading: {}", val["error"].as<std::string>());
-                            closeChannel(channelId, []() {});
-                            onCreated(std::nullopt, val["error"].as<std::string>());
-                            return;
-                        }
-                        Log::info("Started reading: {}", channelId.value());
-                        onCreated(channelId, "Started reading successfully");
-                    },
-                    channelId.value()
-                );
+                if (!fileMode)
+                {
+                    Nui::RpcClient::callWithBackChannel(
+                        fmt::format("Session::{}::Channel::startReading", impl_->sshSessionId.value()),
+                        lifetime_.guarded(
+                            [this, channelId, onCreated](Nui::val val)
+                            {
+                                if (val.hasOwnProperty("error"))
+                                {
+                                    Log::error("Failed to start reading: {}", val["error"].as<std::string>());
+                                    closeChannel(channelId, []() {});
+                                    onCreated(std::nullopt, val["error"].as<std::string>());
+                                    return;
+                                }
+                                Log::info("Started reading: {}", channelId.value());
+                                onCreated(channelId, "Started reading successfully");
+                            }
+                        ),
+                        channelId.value()
+                    );
+                }
+                else
+                {
+                    onCreated(channelId, "Started reading successfully");
+                }
             }
-            else
-            {
-                onCreated(channelId, "Started reading successfully");
-            }
-        },
+        ),
         obj
     );
 }
@@ -266,13 +270,13 @@ void SshTerminalEngine::closeChannel(Ids::ChannelId const& channelId, std::funct
     Log::info("SshTerminalEngine: Closing channel: {}", channelId.value());
     if (auto channel = impl_->channels.find(channelId); channel != impl_->channels.end())
     {
-        channel->second.dispose(
+        channel->second.dispose(lifetime_.guarded(
             [this, channelId, onChannelClosed = std::move(onChannelClosed)]()
             {
                 impl_->channels.erase(channelId);
                 onChannelClosed();
             }
-        );
+        ));
     }
     else
     {

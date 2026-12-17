@@ -287,57 +287,61 @@ void FrontendSessionManager::createChannel(
             if (auto* channel = impl_->findChannel(*channelId))
                 channel->writeStderr(data, false);
         },
-        [this, channelId, onChannelCreated, host, options, primary, bootstrap = bootstrapFor(channelOptions)](
-            std::optional<Ids::ChannelId> const& creationResult, std::string const& info
-        )
-        {
-            if (!creationResult)
+        lifetime_.guarded(
+            [this, channelId, onChannelCreated, host, options, primary, bootstrap = bootstrapFor(channelOptions)](
+                std::optional<Ids::ChannelId> const& creationResult, std::string const& info
+            )
             {
-                onChannelCreated(std::nullopt, info);
-                return;
-            }
-            Log::info("Primary channel created.");
-
-            *channelId = creationResult;
-
-            [[maybe_unused]] auto [channelIter, _] = impl_->channels.emplace(
-                **channelId,
-                std::make_unique<TerminalChannel>(
-                    primary, **channelId, impl_->onLockedUserInput, impl_->captureMode
-                )
-            );
-            if (channelIter == impl_->channels.end())
-            {
-                Log::error("Failed to create channel");
-                onChannelCreated(std::nullopt, "Failed to create channel");
-                return;
-            }
-            impl_->channelEngine[**channelId] = primary;
-            impl_->bindCommandCapture(**channelId, *channelIter->second);
-            impl_->bindInteractionTracking(**channelId, *channelIter->second);
-
-            Log::info("Opening channel");
-            channelIter->second->open(
-                host,
-                options,
-                [this, onChannelCreated, chId = **channelId, host, bootstrap](
-                    bool success, std::string const& info
-                ) mutable
+                if (!creationResult)
                 {
-                    if (!success)
-                    {
-                        onChannelCreated(std::nullopt, info);
-                        return;
-                    }
-                    host.call<void>("setAttribute", "data-channelid"s, chId.value());
-                    // A fresh shell has no preexec hook yet; installShellIntegration is a no-op
-                    // unless the capture mode is smart.
-                    if (auto* channel = impl_->findChannel(chId))
-                        channel->installShellIntegration(bootstrap.line, bootstrap.echoes);
-                    onChannelCreated(chId, info);
+                    onChannelCreated(std::nullopt, info);
+                    return;
                 }
-            );
-        },
+                Log::info("Primary channel created.");
+
+                *channelId = creationResult;
+
+                [[maybe_unused]] auto [channelIter, _] = impl_->channels.emplace(
+                    **channelId,
+                    std::make_unique<TerminalChannel>(
+                        primary, **channelId, impl_->onLockedUserInput, impl_->captureMode
+                    )
+                );
+                if (channelIter == impl_->channels.end())
+                {
+                    Log::error("Failed to create channel");
+                    onChannelCreated(std::nullopt, "Failed to create channel");
+                    return;
+                }
+                impl_->channelEngine[**channelId] = primary;
+                impl_->bindCommandCapture(**channelId, *channelIter->second);
+                impl_->bindInteractionTracking(**channelId, *channelIter->second);
+
+                Log::info("Opening channel");
+                channelIter->second->open(
+                    host,
+                    options,
+                    lifetime_.guarded(
+                        [this, onChannelCreated, chId = **channelId, host, bootstrap](
+                            bool success, std::string const& info
+                        ) mutable
+                        {
+                            if (!success)
+                            {
+                                onChannelCreated(std::nullopt, info);
+                                return;
+                            }
+                            host.call<void>("setAttribute", "data-channelid"s, chId.value());
+                            // A fresh shell has no preexec hook yet; installShellIntegration is a no-op
+                            // unless the capture mode is smart.
+                            if (auto* channel = impl_->findChannel(chId))
+                                channel->installShellIntegration(bootstrap.line, bootstrap.echoes);
+                            onChannelCreated(chId, info);
+                        }
+                    )
+                );
+            }
+        ),
         [this, onChannelLoss](Ids::ChannelId const& lostChannelId)
         {
             Log::info("Channel lost: '{}'", lostChannelId.value());
@@ -406,60 +410,64 @@ void FrontendSessionManager::createLocalShellChannel(
             if (auto* channel = impl_->findChannel(*channelId))
                 channel->writeStderr(data, false);
         },
-        [this,
-         channelId,
-         onChannelCreated,
-         host,
-         terminalOptions,
-         aux,
-         bootstrap = bootstrapFor(execOptions),
-         localShell = shellOptions.command.string()](
-            std::optional<Ids::ChannelId> const& creationResult, std::string const& info
-        )
-        {
-            if (!creationResult)
-            {
-                onChannelCreated(std::nullopt, info);
-                return;
-            }
-            Log::info("Local-shell channel created.");
-
-            *channelId = creationResult;
-
-            [[maybe_unused]] auto [channelIter, _] = impl_->channels.emplace(
-                **channelId,
-                std::make_unique<TerminalChannel>(aux, **channelId, impl_->onLockedUserInput, impl_->captureMode)
-            );
-            if (channelIter == impl_->channels.end())
-            {
-                Log::error("Failed to create local-shell channel");
-                onChannelCreated(std::nullopt, "Failed to create local-shell channel");
-                return;
-            }
-            impl_->channelEngine[**channelId] = aux;
-            impl_->bindCommandCapture(**channelId, *channelIter->second, localShell);
-            impl_->bindInteractionTracking(**channelId, *channelIter->second);
-
-            Log::info("Opening local-shell channel");
-            channelIter->second->open(
+        lifetime_.guarded(
+            [this,
+                channelId,
+                onChannelCreated,
                 host,
                 terminalOptions,
-                [this, onChannelCreated, chId = **channelId, host, bootstrap](
-                    bool success, std::string const& info
-                ) mutable
+                aux,
+                bootstrap = bootstrapFor(execOptions),
+                localShell = shellOptions.command.string()](
+                std::optional<Ids::ChannelId> const& creationResult, std::string const& info
+            )
+            {
+                if (!creationResult)
                 {
-                    if (!success)
-                    {
-                        onChannelCreated(std::nullopt, info);
-                        return;
-                    }
-                    host.call<void>("setAttribute", "data-channelid"s, chId.value());
-                    if (auto* channel = impl_->findChannel(chId))
-                        channel->installShellIntegration(bootstrap.line, bootstrap.echoes);
-                    onChannelCreated(chId, info);
+                    onChannelCreated(std::nullopt, info);
+                    return;
                 }
-            );
-        },
+                Log::info("Local-shell channel created.");
+
+                *channelId = creationResult;
+
+                [[maybe_unused]] auto [channelIter, _] = impl_->channels.emplace(
+                    **channelId,
+                    std::make_unique<TerminalChannel>(aux, **channelId, impl_->onLockedUserInput, impl_->captureMode)
+                );
+                if (channelIter == impl_->channels.end())
+                {
+                    Log::error("Failed to create local-shell channel");
+                    onChannelCreated(std::nullopt, "Failed to create local-shell channel");
+                    return;
+                }
+                impl_->channelEngine[**channelId] = aux;
+                impl_->bindCommandCapture(**channelId, *channelIter->second, localShell);
+                impl_->bindInteractionTracking(**channelId, *channelIter->second);
+
+                Log::info("Opening local-shell channel");
+                channelIter->second->open(
+                    host,
+                    terminalOptions,
+                    lifetime_.guarded(
+                        [this, onChannelCreated, chId = **channelId, host, bootstrap](
+                            bool success, std::string const& info
+                        ) mutable
+                        {
+                            if (!success)
+                            {
+                                onChannelCreated(std::nullopt, info);
+                                return;
+                            }
+                            host.call<void>("setAttribute", "data-channelid"s, chId.value());
+                            if (auto* channel = impl_->findChannel(chId))
+                                channel->installShellIntegration(bootstrap.line, bootstrap.echoes);
+                            onChannelCreated(chId, info);
+                        }
+                    )
+                );
+            }
+        ),
         [this, onChannelLoss](Ids::ChannelId const& lostChannelId)
         {
             Log::info("Local-shell channel lost (process exit): '{}'", lostChannelId.value());
@@ -508,13 +516,15 @@ void FrontendSessionManager::closeChannel(Ids::ChannelId const& channelId)
     {
         Log::info("Closing channel: '{}'", channelId.value());
         found->second->dispose(
-            [this, channelId]()
-            {
-                impl_->channels.erase(channelId);
-                impl_->channelEngine.erase(channelId);
-                if (impl_->lastInteractedChannel == channelId)
-                    impl_->lastInteractedChannel.reset();
-            },
+            lifetime_.guarded(
+                [this, channelId]()
+                {
+                    impl_->channels.erase(channelId);
+                    impl_->channelEngine.erase(channelId);
+                    if (impl_->lastInteractedChannel == channelId)
+                        impl_->lastInteractedChannel.reset();
+                }
+            ),
             true // also close backend resources immediately
         );
     }

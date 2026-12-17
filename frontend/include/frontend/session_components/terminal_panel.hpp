@@ -5,6 +5,7 @@
 #include <persistence/state/termios.hpp>
 #include <frontend/session_snapshot.hpp>
 #include <ids/ids.hpp>
+#include <utility/lifetime_token.hpp>
 
 #include <nui/event_system/observed_value.hpp>
 #include <nui/frontend/element_renderer.hpp>
@@ -172,4 +173,8 @@ class TerminalPanel
   private:
     struct Implementation;
     std::unique_ptr<Implementation> impl_;
+    /**
+     * @brief Tells the timer of a channel loss that this panel is gone.
+     */
+    Utility::LifetimeToken lifetime_{};
 };
