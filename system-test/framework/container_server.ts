@@ -118,6 +118,11 @@ export abstract class ContainerServer {
         await this.runningContainer().run(["chmod", mode, file], {user: this.user});
     }
 
+    /** Runs a command on the server as its user, for files the helpers above cannot make: ["ln", "-s", target, link]. */
+    run(commandLine: string[]): Promise<Buffer> {
+        return this.runningContainer().run(commandLine, {user: this.user});
+    }
+
     /** The home directory of the user on the server, where a login starts. */
     get homeDirectory(): string {
         return `/home/${this.user}`;
