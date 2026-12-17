@@ -1,5 +1,7 @@
 #include <backend/session_manager.hpp>
 #include <backend/documents/document_store_rpc.hpp>
+#include <constants/persistence.hpp>
+#include <nui/backend/filesystem/special_paths.hpp>
 #include <backend/ftp/ftp_connect.hpp>
 #include <utility/algorithm/case_convert.hpp>
 #include <utility/error_message.hpp>
@@ -182,6 +184,7 @@ SessionManager::SessionManager(
               );
           }
       )}
+    , documentBackups_{Nui::resolvePath(std::filesystem::path{Constants::documentBackupsPath})}
 {}
 
 void SessionManager::preventLocalDeletion(bool prevent)
@@ -747,7 +750,7 @@ void SessionManager::registerRpc()
     registerRpcOperationsAtClose();
     registerRpcAbortOperationsAtClose();
     registerRpcStopFileTracking();
-    Documents::registerDocumentStoreRpc(*this, documents_, *remoteDocuments_);
+    Documents::registerDocumentStoreRpc(*this, documents_, *remoteDocuments_, documentBackups_);
     localOperationQueue_->registerRpc();
 }
 

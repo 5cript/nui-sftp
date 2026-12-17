@@ -144,6 +144,46 @@ namespace Documents
         std::expected<void, OpenError> rebind(Ids::DocumentId const& id, Ids::SessionId const& sessionId);
 
         /**
+         * @brief What a save of a document replaces and expects there.
+         */
+        struct SaveTarget
+        {
+            Paths::RemotePath path;
+            /** @brief Nothing for a document saved unchecked. */
+            std::optional<FileTracking::ExpectedDestination> expected;
+            /** @brief The backup the document was restored from, while it is there. */
+            std::optional<Ids::DocumentBackupId> backup;
+        };
+
+        /**
+         * @brief Nothing for an unknown document.
+         */
+        std::optional<SaveTarget> saveTargetOf(Ids::DocumentId const& id) const;
+
+        /**
+         * @brief Opens a document of a backup's bytes under a new id, bound to the session @p sessionId: registers it
+         *        with that session's tracker expecting what the backup expected, without reading the file, like a
+         *        rebind. Refused without the session (NotConnected), while a save goes to the file (StillSaving), for a
+         *        file a watch or another document claims, and while a document of the same backup is open (Overlaps).
+         */
+        std::expected<Ids::DocumentId, OpenError> adoptBackup(
+            Ids::SessionId const& sessionId,
+            Paths::RemotePath const& path,
+            std::optional<FileTracking::ExpectedDestination> expected,
+            Ids::DocumentBackupId const& backup
+        );
+
+        /**
+         * @brief The document holds @p backup from now on, the newer copy of its text.
+         */
+        void replaceBackup(Ids::DocumentId const& id, Ids::DocumentBackupId const& backup);
+
+        /**
+         * @brief The backup is gone: the document that was restored from it, if any, no longer refers to it.
+         */
+        void forgetBackup(Ids::DocumentBackupId const& backup);
+
+        /**
          * @brief A file as an open or a reload examined and read it.
          */
         struct RemoteRead;
@@ -168,6 +208,8 @@ namespace Documents
             std::optional<PendingReload> pendingReload{};
             /** @brief The saves on their way, by their number from the tracker. */
             std::map<std::uint64_t, OnSaved> saves{};
+            /** @brief The backup the document was restored from, removed after its next save. */
+            std::optional<Ids::DocumentBackupId> backup{};
         };
 
         /**

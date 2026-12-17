@@ -1,6 +1,7 @@
 #pragma once
 
 #include <backend/session.hpp>
+#include <backend/documents/document_backups.hpp>
 #include <backend/documents/document_store.hpp>
 #include <backend/documents/remote_documents.hpp>
 #include <backend/file_tracking/local_watch_manager.hpp>
@@ -414,6 +415,8 @@ class SessionManager
     Documents::DocumentStore documents_{Documents::editorSizeLimit};
     /** @brief Outlives the sessions, on the strand. */
     std::shared_ptr<Documents::RemoteDocuments> remoteDocuments_;
+    /** @brief On the strand. */
+    Documents::DocumentBackups documentBackups_;
 };
 
 /**

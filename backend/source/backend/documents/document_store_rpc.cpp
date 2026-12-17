@@ -1,3 +1,4 @@
+#include <backend/documents/document_backup_rpc.hpp>
 #include <backend/documents/document_store_rpc.hpp>
 #include <backend/rpc_path_parameters.hpp>
 #include <utility/enum_string_convert.hpp>
@@ -130,7 +131,13 @@ namespace Documents
         );
     }
 
-    void replySave(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters, Reply reply)
+    void replySave(
+        DocumentStore& store,
+        RemoteDocuments& remote,
+        DocumentBackups& backups,
+        nlohmann::json const& parameters,
+        Reply reply
+    )
     {
         const auto id = parameters.at("documentId").get<Ids::DocumentId>();
         if (!remote.contains(id))
@@ -139,8 +146,10 @@ namespace Documents
             id,
             Nui::base64Decode(parameters.at("data").get<std::string>()),
             checkOf(parameters),
-            [reply = std::move(reply)](std::expected<void, SaveError> saved)
+            [&remote, &backups, id, reply = std::move(reply)](std::expected<void, SaveError> saved)
             {
+                if (saved)
+                    removeSavedBackup(remote, backups, id);
                 reply(answerSaved(saved));
             }
         );
@@ -185,7 +194,12 @@ namespace Documents
         return {{"success", true}};
     }
 
-    void registerDocumentStoreRpc(RpcHelper::StrandRpc& rpc, DocumentStore& store, RemoteDocuments& remote)
+    void registerDocumentStoreRpc(
+        RpcHelper::StrandRpc& rpc,
+        DocumentStore& store,
+        RemoteDocuments& remote,
+        DocumentBackups& backups
+    )
     {
         rpc.on("DocumentStore::open")
             .perform(
@@ -203,9 +217,9 @@ namespace Documents
             );
         rpc.on("DocumentStore::save")
             .perform(
-                [&store, &remote](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                [&store, &remote, &backups](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
                 {
-                    replySave(store, remote, parameters, later(std::move(reply)));
+                    replySave(store, remote, backups, parameters, later(std::move(reply)));
                 }
             );
         rpc.on("DocumentStore::reload")
@@ -234,6 +248,34 @@ namespace Documents
                 [&remote](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
                 {
                     reply(answerRebind(remote, parameters));
+                }
+            );
+        rpc.on("DocumentBackups::keep")
+            .perform(
+                [&remote, &backups](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                {
+                    reply(answerKeepBackup(remote, backups, parameters));
+                }
+            );
+        rpc.on("DocumentBackups::list")
+            .perform(
+                [&backups](RpcHelper::RpcOnce&& reply)
+                {
+                    reply(answerListBackups(backups));
+                }
+            );
+        rpc.on("DocumentBackups::remove")
+            .perform(
+                [&remote, &backups](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                {
+                    reply(answerRemoveBackup(remote, backups, parameters));
+                }
+            );
+        rpc.on("DocumentBackups::restore")
+            .perform(
+                [&remote, &backups](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                {
+                    reply(answerRestoreBackup(remote, backups, parameters));
                 }
             );
         rpc.on("DocumentStore::reset")
