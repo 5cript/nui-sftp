@@ -10,6 +10,7 @@ const saveConflictId = "document-save-conflict";
 const saveFailedId = "document-save-failed";
 const retryId = "document-save-retry";
 const notConnectedId = "document-not-connected";
+const restoredBackupId = "document-restored-backup";
 const connectionAttribute = "data-test-connection";
 const overwriteId = "document-overwrite";
 const reloadId = "document-reload";
@@ -917,6 +918,16 @@ export class DocumentEditor {
         return this.element
             .element(`${byTestId(notConnectedId)}${byAttribute(connectionAttribute, expected)}`)
             .waitForCount(1, options);
+    }
+
+    /** Waits until the banner of a document restored from a local backup shows, or until there is none. */
+    waitForRestoredBanner(shown: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.byTestId(restoredBackupId).waitForCount(shown ? 1 : 0, options);
+    }
+
+    /** What the banner of a document restored from a local backup tells, empty without one. */
+    async restoredBannerText(): Promise<string> {
+        return (await this.element.byTestId(restoredBackupId).texts()).join("");
     }
 
     /** Answers a save conflict with Overwrite, which writes the editor's text over the file. */

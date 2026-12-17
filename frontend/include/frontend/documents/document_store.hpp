@@ -7,6 +7,7 @@
 #include <frontend/test_injections.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
+#include <shared_data/documents/document_backup.hpp>
 #include <shared_data/documents/document_failures.hpp>
 #include <text_document/detect.hpp>
 #include <text_document/hex_view.hpp>
@@ -89,6 +90,16 @@ namespace Documents
     /**
      * @brief A document open in the editor. Sessions only show it, it belongs to the store.
      */
+    /**
+     * @brief The local backup a document was restored from.
+     */
+    struct RestoredBackup
+    {
+        Ids::DocumentBackupId id;
+        /** @brief When it was kept, seconds since the Unix epoch. */
+        std::uint64_t keptAt{0};
+    };
+
     struct Document
     {
         Ids::DocumentId id;
@@ -130,6 +141,8 @@ namespace Documents
         /** @brief Why the backend did not bind it to its session's server, while Refused. */
         std::optional<SharedData::DocumentOpenFailure> refusal{};
         Nui::Observed<bool> dirty{false};
+        /** @brief The backup it was restored from, until it is saved: unsaved until then. */
+        Nui::Observed<std::optional<RestoredBackup>> restoredFrom{};
         Nui::Observed<SaveState> saveState{SaveState::Idle};
         /**
          * @brief The problem saveState names, if any. Changes only when that does, for views that swap their header
@@ -349,6 +362,18 @@ namespace Documents
         void rebind(int owner, Ids::SessionId const& sessionId, RemoteServer const& server);
 
         /**
+         * @brief Opens the local backups of @p server as unsaved documents of the session slot @p owner, through the
+         *        backend session @p sessionId. Each backup once per run of the app, a refused one tries again at the
+         *        next call. @p onRestored hears of each document restored.
+         */
+        void restoreBackups(
+            int owner,
+            Ids::SessionId const& sessionId,
+            RemoteServer const& server,
+            std::function<void(Ids::DocumentId const&)> onRestored
+        );
+
+        /**
          * @return Nothing for an unknown document.
          */
         Document const* find(Ids::DocumentId const& id) const;
@@ -428,6 +453,14 @@ namespace Documents
          */
         std::optional<std::string> bytesOf(Document const& document) const;
 
+        void restoreBackup(
+            int owner,
+            Ids::SessionId const& sessionId,
+            RemoteServer const& server,
+            SharedData::DocumentBackup const& backup,
+            std::function<void(Ids::DocumentId const&)> const& onRestored
+        );
+
         /**
          * @brief Adds the document of a successful open reply, or why it cannot be added.
          */
@@ -451,6 +484,8 @@ namespace Documents
         std::uint64_t nextOpen_{0u};
         /** @brief The session each session slot is connected through, none while it is not, by slot. */
         std::unordered_map<int, SlotBinding> bindings_{};
+        /** @brief The backups restored in this run of the app, or being restored, by id. */
+        std::unordered_set<std::string> restoredBackups_{};
         /** @brief The documents whose rebind has no reply yet. */
         std::unordered_set<Ids::DocumentId, Ids::IdHash> rebinding_{};
         TEST_ONLY(Nui::Observed<std::size_t> documentCount_{0u};)

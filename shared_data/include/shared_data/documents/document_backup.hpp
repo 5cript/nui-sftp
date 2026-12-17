@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace SharedData
 {
@@ -72,4 +73,14 @@ namespace SharedData
         std::optional<DocumentBackupExpectation> expected{};
     };
     BOOST_DESCRIBE_STRUCT(DocumentBackup, (), (id, server, path, content, sizeBytes, keptAt, mode, expected))
+
+    /**
+     * @brief The answer to "DocumentBackups::list".
+     */
+    struct DocumentBackupList
+    {
+        /** @brief Oldest first. */
+        std::vector<DocumentBackup> backups{};
+    };
+    BOOST_DESCRIBE_STRUCT(DocumentBackupList, (), (backups))
 }

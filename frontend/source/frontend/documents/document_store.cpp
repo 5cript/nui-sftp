@@ -1,5 +1,7 @@
 #include <frontend/documents/document_store.hpp>
 #include <frontend/documents/languages.hpp>
+#include <shared_data/documents/document_backup.hpp>
+#include <shared_data/error_or_success.hpp>
 #include <log/log.hpp>
 #include <text_document/byte_order_mark.hpp>
 #include <text_document/escape_codec.hpp>
@@ -88,6 +90,25 @@ namespace Documents
                     return "Text";
             }
             return "Text";
+        }
+
+        std::optional<TextDocument::DocumentMode> modeOfName(std::string_view name)
+        {
+            if (name == "RawText")
+                return TextDocument::DocumentMode::RawText;
+            if (name == "Hex")
+                return TextDocument::DocumentMode::Hex;
+            if (name == "Text")
+                return TextDocument::DocumentMode::Text;
+            return std::nullopt;
+        }
+
+        bool sameServer(SharedData::DocumentBackupServer const& backup, RemoteServer const& server)
+        {
+            const auto protocol = server.protocol == RemoteProtocol::Ftp ? SharedData::DocumentBackupProtocol::Ftp
+                                                                         : SharedData::DocumentBackupProtocol::Sftp;
+            return backup.protocol == protocol && backup.host == server.host && backup.port == server.port &&
+                backup.user == server.user;
         }
 
         Nui::val parametersOf(Ids::DocumentId const& id)
@@ -620,6 +641,74 @@ namespace Documents
         );
     }
 
+    void DocumentStore::restoreBackups(
+        int owner,
+        Ids::SessionId const& sessionId,
+        RemoteServer const& server,
+        std::function<void(Ids::DocumentId const&)> onRestored
+    )
+    {
+        Nui::RpcClient::callWithBackChannel(
+            "DocumentBackups::list",
+            lifetime_.guarded(
+                [this, owner, sessionId, server, onRestored = std::move(onRestored)](
+                    SharedData::ErrorOrSuccess<SharedData::DocumentBackupList> const& listed
+                )
+                {
+                    if (!listed)
+                        return Log::warn("DocumentStore: the local backups are not listed: {}", *listed.error);
+                    for (auto const& backup : listed.backups)
+                    {
+                        if (!sameServer(backup.server, server) || !restoredBackups_.insert(backup.id.value()).second)
+                            continue;
+                        restoreBackup(owner, sessionId, server, backup, onRestored);
+                    }
+                }
+            )
+        );
+    }
+
+    void DocumentStore::restoreBackup(
+        int owner,
+        Ids::SessionId const& sessionId,
+        RemoteServer const& server,
+        SharedData::DocumentBackup const& backup,
+        std::function<void(Ids::DocumentId const&)> const& onRestored
+    )
+    {
+        auto parameters = Nui::val::object();
+        parameters.set("backupId", backup.id.value());
+        parameters.set("sessionId", sessionId.value());
+        requestOpen(
+            "DocumentBackups::restore",
+            std::move(parameters),
+            RemoteOrigin{.sessionId = sessionId, .server = server, .path = backup.path},
+            owner,
+            [this, backup, onRestored](std::expected<Ids::DocumentId, OpenFailure> const& restored)
+            {
+                if (!restored)
+                {
+                    // The next session to the server tries again.
+                    restoredBackups_.erase(backup.id.value());
+                    return Log::warn(
+                        "DocumentStore: the local backup of '{}' was not restored: {}",
+                        backup.path.value(),
+                        restored.error().message
+                    );
+                }
+                auto* const document = mutableDocument(*restored);
+                if (document == nullptr)
+                    return;
+                document->restoredFrom = RestoredBackup{.id = backup.id, .keptAt = backup.keptAt};
+                if (const auto mode = modeOfName(backup.mode); mode && canSwitchMode(document->id, *mode))
+                    switchMode(document->id, *mode);
+                updateDirty(*document);
+                Nui::globalEventContext.executeActiveEventsImmediately();
+                onRestored(document->id);
+            }
+        );
+    }
+
     void DocumentStore::save(
         Ids::DocumentId const& id,
         std::function<void(std::expected<void, SaveFailure>)> onSaved,
@@ -693,6 +782,7 @@ namespace Documents
                     {
                         saved->savedBytes = std::move(bytes);
                         saved->savedByteOrderMark = byteOrderMark;
+                        saved->restoredFrom = std::nullopt;
                         model->markSaved(version);
                         updateDirty(*saved);
                         showSaved(*saved);
@@ -867,7 +957,8 @@ namespace Documents
         auto const* const model = monacoModelOf(document);
         // Read-only documents have nothing to save, also after a switch of their mode changed line endings.
         const auto dirty = !document.readOnly &&
-            ((model != nullptr && model->dirty()) || document.byteOrderMark.value() != document.savedByteOrderMark);
+            (document.restoredFrom.value().has_value() || (model != nullptr && model->dirty()) ||
+                document.byteOrderMark.value() != document.savedByteOrderMark);
         if (dirty == document.dirty.value())
             return;
         document.dirty = dirty;

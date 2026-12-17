@@ -1613,6 +1613,8 @@ documentEditor:
   keepLocalCopyText: "These documents could not be saved, their server cannot be reached. A local copy opens again as an unsaved document when a session to its server connects."
   keepLocalCopyFailedHeader: "No Local Copy"
   keepLocalCopyFailedText: "The local copy of {} could not be kept: {}"
+  restoredFromBackup: "Restored from the local copy kept {}. Save writes it to the server."
+  restoredFromBackupTooltip: "The server could not be reached when the app quit. The local copy goes once this document is saved."
   saved: "Saved"
   savedAt: "Saved {}"
   sizeBytes: "{} bytes on disk"
