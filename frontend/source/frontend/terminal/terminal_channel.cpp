@@ -12,6 +12,8 @@
 #include <roar/detail/pimpl_special_functions.hpp>
 
 #include <cctype>
+#include <string_view>
+#include <utility>
 
 // clang-format off
 #ifdef NUI_INLINE
@@ -235,6 +237,11 @@ namespace
      */
     constexpr int echoReleaseDelayMilliseconds = 100;
 
+    /**
+     * @brief What xterm throws when it drops output because more waits than it keeps.
+     */
+    constexpr std::string_view outputDiscardedMessage = "write data discarded";
+
     Nui::val terminalUtility()
     {
         return Nui::val::global("terminalUtility");
@@ -283,6 +290,8 @@ struct TerminalChannel::Implementation
     std::vector<std::pair<std::string, bool>> writeCache{};
     /** @brief The terminal dropped output once already, which the log tells only once. */
     bool outputDropReported{false};
+    /** @brief A write to the terminal failed otherwise once already, which the log tells only once. */
+    bool writeFailureReported{false};
     std::function<void(std::string const&, bool)> doWrite{};
     bool isLocked{false};
     std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput;
@@ -344,9 +353,10 @@ struct TerminalChannel::Implementation
 
     void writeRespectingCache(std::string const& data, bool isUserInput);
     /**
-     * @brief Logs the first output the terminal dropped. @p refusal is what terminalUtility.write returned.
+     * @brief Logs the first output the terminal dropped and the first other failure of a write. @p refusal is what
+     *        terminalUtility.write returned.
      */
-    void reportDroppedOutput(Nui::val const& refusal);
+    void reportRefusedWrite(Nui::val const& refusal);
     void writeAfterCache(std::string const& data, bool isUserInput);
     void writeToTerminal(std::string const& output);
 
@@ -467,15 +477,22 @@ void TerminalChannel::Implementation::writeToTerminal(std::string const& output)
         Log::error("Failed to get terminal with id to write to it: '{}", termId);
         return;
     }
-    reportDroppedOutput(terminalUtility().call<Nui::val>("write", term, nlFixedData));
+    reportRefusedWrite(terminalUtility().call<Nui::val>("write", term, nlFixedData));
 }
 
-void TerminalChannel::Implementation::reportDroppedOutput(Nui::val const& refusal)
+void TerminalChannel::Implementation::reportRefusedWrite(Nui::val const& refusal)
 {
-    if (refusal.isUndefined() || outputDropReported)
+    if (refusal.isUndefined())
         return;
-    outputDropReported = true;
-    Log::warn("Terminal '{}' dropped output it could not keep up with: {}", termId, refusal.as<std::string>());
+    const auto message = refusal.as<std::string>();
+    if (message.contains(outputDiscardedMessage))
+    {
+        if (!std::exchange(outputDropReported, true))
+            Log::warn("Terminal '{}' dropped output it could not keep up with: {}", termId, message);
+        return;
+    }
+    if (!std::exchange(writeFailureReported, true))
+        Log::error("Writing to terminal '{}' failed: {}", termId, message);
 }
 
 TerminalChannel::TerminalChannel(
@@ -516,7 +533,7 @@ void TerminalChannel::replayContent(std::string const& serializedDump)
     }
     if (serializedDump.empty())
         return;
-    impl_->reportDroppedOutput(terminalUtility().call<Nui::val>("replayIntoTerminal", impl_->termId, serializedDump));
+    impl_->reportRefusedWrite(terminalUtility().call<Nui::val>("replayIntoTerminal", impl_->termId, serializedDump));
 }
 
 std::string TerminalChannel::stealTerminal()
