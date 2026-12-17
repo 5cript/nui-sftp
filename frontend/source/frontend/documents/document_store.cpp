@@ -9,6 +9,7 @@
 #include <utility/enum_string_convert.hpp>
 #include <utility/language.hpp>
 
+#include <nlohmann/json.hpp>
 #include <nui/base64/base64.hpp>
 #include <nui/frontend/rpc_client.hpp>
 #include <nui/frontend/utility/functions.hpp>
@@ -26,6 +27,18 @@ namespace Documents
     {
         /** @brief How long the header shows a successful save. */
         constexpr int justSavedMilliseconds = 4000;
+
+        TextDocument::LineEnding lineEndingOf(Persistence::EditorLineEnding ending)
+        {
+            switch (ending)
+            {
+                case Persistence::EditorLineEnding::CrLf:
+                    return TextDocument::LineEnding::CrLf;
+                case Persistence::EditorLineEnding::Lf:
+                    break;
+            }
+            return TextDocument::LineEnding::Lf;
+        }
 
         bool succeeded(Nui::val const& reply)
         {
@@ -423,7 +436,8 @@ namespace Documents
 
     void DocumentStore::createModel(Document& document)
     {
-        document.lineEnding = document.detection.lineEnding.value_or(TextDocument::LineEnding::Lf);
+        document.lineEnding =
+            document.detection.lineEnding.value_or(lineEndingOf(editorOptions_.value().defaultLineEnding));
         switch (document.detection.mode)
         {
             case TextDocument::DocumentMode::Text:
@@ -939,7 +953,8 @@ namespace Documents
             document.byteOrderMark = split.byteOrderMark;
             document.savedByteOrderMark = split.byteOrderMark;
             document.model->replaceSaved(
-                std::string{split.text}, detection.lineEnding.value_or(TextDocument::LineEnding::Lf)
+                std::string{split.text},
+                detection.lineEnding.value_or(lineEndingOf(editorOptions_.value().defaultLineEnding))
             );
         }
         document.savedBytes = std::move(*bytes);
@@ -1226,6 +1241,18 @@ namespace Documents
     TextDocument::OpenDocuments const& DocumentStore::openDocuments() const
     {
         return openDocuments_;
+    }
+
+    void DocumentStore::editorOptions(Persistence::EditorOptions const& options)
+    {
+        if (nlohmann::json(options) == nlohmann::json(editorOptions_.value()))
+            return;
+        editorOptions_ = options;
+    }
+
+    Nui::Observed<Persistence::EditorOptions>& DocumentStore::editorOptions()
+    {
+        return editorOptions_;
     }
 
 #ifdef NUI_SFTP_TEST_INJECTIONS

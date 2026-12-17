@@ -7,6 +7,7 @@
 #include <frontend/test_injections.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
+#include <persistence/state/editor_options.hpp>
 #include <shared_data/documents/document_backup.hpp>
 #include <shared_data/documents/document_failures.hpp>
 #include <text_document/detect.hpp>
@@ -420,6 +421,16 @@ namespace Documents
 
         TextDocument::OpenDocuments const& openDocuments() const;
 
+        /**
+         * @brief Takes the editor settings; the views of the documents follow them when they changed.
+         */
+        void editorOptions(Persistence::EditorOptions const& options);
+
+        /**
+         * @return The editor settings, see editorOptions(Persistence::EditorOptions const&).
+         */
+        Nui::Observed<Persistence::EditorOptions>& editorOptions();
+
         /** @brief How many documents the store holds, for tests to see a document leave it. */
         TEST_ONLY(Nui::Observed<std::size_t> const& documentCount() const;)
 
@@ -525,6 +536,7 @@ namespace Documents
         /** @brief The session each session slot is connected through, none while it is not, by slot. */
         std::unordered_map<int, SlotBinding> bindings_{};
         Nui::Observed<std::vector<SharedData::DocumentBackup>> backups_{};
+        Nui::Observed<Persistence::EditorOptions> editorOptions_{};
         /** @brief The backups restored in this run of the app, or being restored, by id. */
         std::unordered_set<std::string> restoredBackups_{};
         /** @brief The documents whose rebind has no reply yet. */

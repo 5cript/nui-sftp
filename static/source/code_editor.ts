@@ -109,6 +109,19 @@ const ensureTheme = () => {
     themeApplied = true;
 };
 
+/**
+ * The editor settings of the app, see Documents::monacoSettingsOf. tabSize and insertSpaces are global in Monaco: every
+ * model takes them, where it does not detect its own indentation.
+ */
+interface EditorSettings {
+    fontFamily: string;
+    fontSize: number;
+    tabSize: number;
+    insertSpaces: boolean;
+    wordWrap: "on" | "off";
+    renderWhitespace: "none" | "boundary" | "selection" | "trailing" | "all";
+}
+
 const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstructionOptions => ({
     readOnly,
     theme: themeName,
@@ -284,9 +297,16 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     /**
      * Creates an editor inside host that shows model.
      */
-    attach(host: HTMLElement, model: monaco.editor.ITextModel, options: { readOnly?: boolean }) {
+    attach(host: HTMLElement, model: monaco.editor.ITextModel, options: { readOnly?: boolean; settings?: EditorSettings }) {
         ensureTheme();
-        return monaco.editor.create(host, { ...editorOptions(options.readOnly ?? false), model });
+        return monaco.editor.create(host, { ...editorOptions(options.readOnly ?? false), ...options.settings, model });
+    },
+
+    /**
+     * Applies changed editor settings to editor.
+     */
+    applySettings(editor: monaco.editor.IStandaloneCodeEditor, settings: EditorSettings) {
+        editor.updateOptions(settings);
     },
 
     /**

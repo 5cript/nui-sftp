@@ -15,6 +15,36 @@ namespace Documents
         {
             return lineEnding == TextDocument::LineEnding::CrLf ? "\r\n" : "\n";
         }
+
+        std::string whitespaceOf(Persistence::EditorWhitespace whitespace)
+        {
+            switch (whitespace)
+            {
+                case Persistence::EditorWhitespace::None:
+                    return "none";
+                case Persistence::EditorWhitespace::Boundary:
+                    return "boundary";
+                case Persistence::EditorWhitespace::Trailing:
+                    return "trailing";
+                case Persistence::EditorWhitespace::All:
+                    return "all";
+                case Persistence::EditorWhitespace::Selection:
+                    break;
+            }
+            return "selection";
+        }
+    }
+
+    Nui::val monacoSettingsOf(Persistence::EditorOptions const& options)
+    {
+        auto settings = Nui::val::object();
+        settings.set("fontFamily", options.fontFamily);
+        settings.set("fontSize", options.fontSize);
+        settings.set("tabSize", options.tabSize);
+        settings.set("insertSpaces", options.insertSpaces);
+        settings.set("wordWrap", std::string{options.wordWrap ? "on" : "off"});
+        settings.set("renderWhitespace", whitespaceOf(options.renderWhitespace));
+        return settings;
     }
 
     MonacoModel::MonacoModel(
@@ -96,10 +126,11 @@ namespace Documents
         codeEditorUtility().call<void>("pushEndOfLine", model_, endOfLineOf(lineEnding));
     }
 
-    Nui::val MonacoModel::attach(Nui::val const& host, bool readOnly) const
+    Nui::val MonacoModel::attach(Nui::val const& host, bool readOnly, Nui::val const& settings) const
     {
         auto options = Nui::val::object();
         options.set("readOnly", readOnly);
+        options.set("settings", settings);
         return codeEditorUtility().call<Nui::val>("attach", host, model_, options);
     }
 
