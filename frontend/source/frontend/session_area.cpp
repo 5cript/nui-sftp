@@ -829,18 +829,24 @@ void SessionArea::askToKeepLocalCopies()
                     stopAppClose();
                     return showDocument(first);
                 }
+                // Saves failing while these are kept join unreachable and are asked about next.
+                auto kept = state.unreachable;
                 keepLocalCopies(
-                    state.unreachable,
-                    [this, run]()
+                    kept,
+                    [this, run, kept]()
                     {
                         if (!impl_->appClose || impl_->appCloseRun != run)
                             return;
                         auto& state = *impl_->appClose;
                         // Kept like an answer of Discard: the close asks about them no more.
-                        state.discarded.insert(
-                            state.discarded.end(), state.unreachable.begin(), state.unreachable.end()
+                        state.discarded.insert(state.discarded.end(), kept.begin(), kept.end());
+                        std::erase_if(
+                            state.unreachable,
+                            [&kept](Ids::DocumentId const& id)
+                            {
+                                return std::ranges::contains(kept, id);
+                            }
                         );
-                        state.unreachable.clear();
                         continueAppClose();
                     }
                 );
