@@ -15,12 +15,9 @@ namespace Test
     /**
      * @brief Counts its cuts, a cut can be held until the test lets it end.
      */
-    class CountedConnection : public RemoteIo::IConnection
+    class CountedTarget : public ConnectionCuts::Target
     {
       public:
-        void start() override
-        {}
-
         void cutOff() noexcept override
         {
             entered.set_value();
@@ -29,30 +26,19 @@ namespace Test
             ++cuts;
         }
 
-        std::future<std::expected<std::weak_ptr<RemoteIo::IRemoteFileSystem>, RemoteIo::RemoteError>>
-        createFileSystem() override
-        {
-            return {};
-        }
-
-        std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter() const override
-        {
-            return nullptr;
-        }
-
         std::atomic_int cuts{0};
         bool holdCut{false};
         std::atomic_bool released{false};
         std::promise<void> entered{};
     };
 
-    TEST(ConnectionCutsTests, ACutReachesTheConnectionsAddedAndNotForgotten)
+    TEST(ConnectionCutsTests, ACutOfAllReachesTheTargetsAddedAndNotForgotten)
     {
         ConnectionCuts cuts{};
-        CountedConnection kept{};
-        CountedConnection forgotten{};
-        cuts.add(kept);
-        cuts.add(forgotten);
+        CountedTarget kept{};
+        CountedTarget forgotten{};
+        cuts.add(Ids::makeSessionId("kept"), kept);
+        cuts.add(Ids::makeSessionId("forgotten"), forgotten);
         cuts.forget(forgotten);
 
         cuts.cutAll();
@@ -61,16 +47,42 @@ namespace Test
         EXPECT_EQ(forgotten.cuts, 0);
     }
 
+    TEST(ConnectionCutsTests, ACutOfASessionReachesOnlyItsTarget)
+    {
+        ConnectionCuts cuts{};
+        CountedTarget closing{};
+        CountedTarget other{};
+        cuts.add(Ids::makeSessionId("closing"), closing);
+        cuts.add(Ids::makeSessionId("other"), other);
+
+        cuts.cut(Ids::makeSessionId("closing"));
+
+        EXPECT_EQ(closing.cuts, 1);
+        EXPECT_EQ(other.cuts, 0);
+    }
+
+    TEST(ConnectionCutsTests, ACutOfAForgottenSessionReachesNothing)
+    {
+        ConnectionCuts cuts{};
+        CountedTarget forgotten{};
+        cuts.add(Ids::makeSessionId("forgotten"), forgotten);
+        cuts.forget(forgotten);
+
+        cuts.cut(Ids::makeSessionId("forgotten"));
+
+        EXPECT_EQ(forgotten.cuts, 0);
+    }
+
     TEST(ConnectionCutsTests, AForgetWaitsForTheCutUnderWay)
     {
         ConnectionCuts cuts{};
-        CountedConnection connection{};
+        CountedTarget connection{};
         connection.holdCut = true;
-        cuts.add(connection);
+        cuts.add(Ids::makeSessionId("session"), connection);
         auto entered = connection.entered.get_future();
         std::thread cutter{[&cuts]()
             {
-                cuts.cutAll();
+                cuts.cut(Ids::makeSessionId("session"));
             }};
         ASSERT_EQ(entered.wait_for(std::chrono::seconds{5}), std::future_status::ready);
 

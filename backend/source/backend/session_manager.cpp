@@ -676,12 +676,21 @@ void SessionManager::addSession(
     );
 }
 
-void SessionManager::removeSession(Ids::SessionId sessionId)
+void SessionManager::removeSession(Ids::SessionId sessionId, RpcHelper::RpcOnce reply)
 {
+    connectionCuts_->cut(sessionId);
     within_strand_do(
-        [this, sessionId]()
+        [this, sessionId, reply = std::move(reply)]()
         {
-            eraseSession(sessionId, /*connectionLost=*/false);
+            RpcHelper::answeringExceptions(
+                reply,
+                "Removing a session",
+                [this, &sessionId, &reply]()
+                {
+                    eraseSession(sessionId, /*connectionLost=*/false);
+                    reply({{"success", true}});
+                }
+            );
         }
     );
 }
@@ -858,8 +867,9 @@ void SessionManager::registerRpcSessionConnect()
 
 void SessionManager::registerRpcSessionDisconnect()
 {
+    // Off the strand: work on it may wait for the server of the session, which the cut of the removal ends.
     on("SessionManager::disconnect")
-        .perform(
+        .performOffStrand(
             [this](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
             {
                 if (!RpcHelper::ParameterVerifyView{reply, "SessionManager::disconnect", parameters}.hasValueDeep(
@@ -867,16 +877,7 @@ void SessionManager::registerRpcSessionDisconnect()
                     ))
                     return;
 
-                try
-                {
-                    removeSession(Ids::makeSessionId(parameters["sessionId"].get<std::string>()));
-                    return reply({{"success", true}});
-                }
-                catch (std::exception const& e)
-                {
-                    Log::error("Error disconnecting to ssh server: {}", Utility::errorMessage(e));
-                    return reply({{"error", Utility::errorMessage(e)}});
-                }
+                removeSession(Ids::makeSessionId(parameters["sessionId"].get<std::string>()), std::move(reply));
             }
         );
 }

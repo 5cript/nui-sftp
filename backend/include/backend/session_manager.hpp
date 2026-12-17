@@ -274,9 +274,10 @@ class SessionManager
     void registerRpcSessionDisconnect();
 
     /**
-     * @brief Removes a session and closes all its channels. Safe to call from any thread.
+     * @brief Removes a session and closes all its channels, then answers @p reply. From any thread: the session's
+     *        connection is cut off at once, what waits on the strand for its server ends.
      */
-    void removeSession(Ids::SessionId sessionId);
+    void removeSession(Ids::SessionId sessionId, RpcHelper::RpcOnce reply);
 
     /**
      * @brief Stops the session and removes it. On the strand.
