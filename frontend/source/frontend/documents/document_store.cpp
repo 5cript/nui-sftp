@@ -73,6 +73,23 @@ namespace Documents
             }
         }
 
+        /**
+         * @brief The name of @p mode, as a backup records it.
+         */
+        std::string modeName(TextDocument::DocumentMode mode)
+        {
+            switch (mode)
+            {
+                case TextDocument::DocumentMode::RawText:
+                    return "RawText";
+                case TextDocument::DocumentMode::Hex:
+                    return "Hex";
+                case TextDocument::DocumentMode::Text:
+                    return "Text";
+            }
+            return "Text";
+        }
+
         Nui::val parametersOf(Ids::DocumentId const& id)
         {
             auto parameters = Nui::val::object();
@@ -548,6 +565,59 @@ namespace Documents
         if (document.model)
             return TextDocument::joinByteOrderMark(document.byteOrderMark.value(), document.model->text());
         return std::nullopt;
+    }
+
+    bool DocumentStore::lostItsServer(Ids::DocumentId const& id) const
+    {
+        auto const* const document = find(id);
+        if (document == nullptr || !isRemote(document->origin))
+            return false;
+        auto const& failure = document->lastSaveFailure;
+        if (!failure.failure)
+            return false;
+        switch (*failure.failure)
+        {
+            case SharedData::DocumentSaveFailure::NotConnected:
+            case SharedData::DocumentSaveFailure::Stopped:
+                return true;
+            case SharedData::DocumentSaveFailure::WriteFailed:
+                return failure.uploadFailure == SharedData::UploadFailureReason::ConnectionProblem;
+            default:
+                return false;
+        }
+    }
+
+    void DocumentStore::keepLocalCopy(
+        Ids::DocumentId const& id,
+        std::function<void(std::expected<void, std::string>)> onKept
+    )
+    {
+        auto const* const document = find(id);
+        auto const* const origin = document == nullptr ? nullptr : std::get_if<RemoteOrigin>(&document->origin);
+        if (origin == nullptr)
+            return onKept(std::unexpected(std::string{"Not a remote document"}));
+        const auto bytes = bytesOf(*document);
+        if (!bytes)
+            return onKept(std::unexpected(language->get("documentEditor", "lineEndingsLost")));
+        auto server = Nui::val::object();
+        server.set("protocol", origin->server.protocol == RemoteProtocol::Ftp ? "Ftp" : "Sftp");
+        server.set("host", origin->server.host);
+        server.set("port", origin->server.port);
+        server.set("user", origin->server.user);
+        auto parameters = parametersOf(id);
+        parameters.set("data", Nui::base64Encode(*bytes));
+        parameters.set("server", server);
+        parameters.set("mode", modeName(document->mode.value()));
+        Nui::RpcClient::callWithBackChannel(
+            "DocumentBackups::keep",
+            [onKept = std::move(onKept)](Nui::val const& reply)
+            {
+                if (!succeeded(reply))
+                    return onKept(std::unexpected(errorOf(reply)));
+                onKept({});
+            },
+            parameters
+        );
     }
 
     void DocumentStore::save(

@@ -132,7 +132,12 @@ SaveProgressDialog::SaveProgressDialog(std::string id)
 
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(SaveProgressDialog);
 
-void SaveProgressDialog::open(std::vector<Save> saves, bool abortingOperations, std::function<void(Answer)> onAnswer)
+void SaveProgressDialog::open(
+    std::vector<Save> saves,
+    bool abortingOperations,
+    bool offerLocalCopy,
+    std::function<void(Answer)> onAnswer
+)
 {
     impl_->text = saves.empty() ? std::string{} : language->get("documentEditor", "saveProgressText");
     impl_->aborting = abortingOperations;
@@ -150,12 +155,13 @@ void SaveProgressDialog::open(std::vector<Save> saves, bool abortingOperations, 
     impl_->shown = true;
     auto labels = localizedButtonLabels();
     labels.yes = language->get("documentEditor", "quitWithoutWaiting");
+    labels.no = language->get("documentEditor", "keepLocalCopyAndQuit");
     labels.cancel = language->get("documentEditor", "backToTheApp");
     impl_->dialog->setButtonLabels(labels);
     impl_->dialog->open({
         .headerText =
             language->get("documentEditor", impl_->rows.value().empty() ? "abortProgressHeader" : "saveProgressHeader"),
-        .buttons = Button::Yes | Button::Cancel,
+        .buttons = offerLocalCopy ? Button::Yes | Button::No | Button::Cancel : Button::Yes | Button::Cancel,
         .initialFocus = Button::Cancel,
         .onClose =
             [implementation = impl_.get()](std::optional<Button>)
@@ -168,11 +174,11 @@ void SaveProgressDialog::open(std::vector<Save> saves, bool abortingOperations, 
         .onButton =
             [implementation = impl_.get()](Button button)
         {
-            if (button != Button::Yes)
+            if (button != Button::Yes && button != Button::No)
                 return true;
             // A copy, the answer may close the dialog.
             if (auto onAnswer = implementation->onAnswer)
-                onAnswer(Answer::QuitWithoutWaiting);
+                onAnswer(button == Button::Yes ? Answer::QuitWithoutWaiting : Answer::KeepLocalCopyAndQuit);
             return false;
         },
         .modal = true,

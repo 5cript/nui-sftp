@@ -70,13 +70,23 @@ export class SaveProgressDialog {
         await this.button("yes").click(options);
     }
 
+    /** Presses Keep a Local Copy and Quit, offered when every save goes to a server. */
+    async keepLocalCopyAndQuit(options: WaitOptions = {}): Promise<void> {
+        await this.button("no").click(options);
+    }
+
+    /** Whether it offers Keep a Local Copy and Quit. */
+    async offersLocalCopy(): Promise<boolean> {
+        return this.button("no").exists();
+    }
+
     /** Presses Back to the App and waits for the dialog to go. */
     async backToTheApp(options: WaitOptions = {}): Promise<void> {
         await this.button("cancel").click(options);
         await this.waitUntilClosed(options);
     }
 
-    private button(name: "yes" | "cancel"): PageElement {
+    private button(name: "yes" | "no" | "cancel"): PageElement {
         return this.owner.page.element(`${openDialogSelector} [id$="_${name}"]`);
     }
 }
