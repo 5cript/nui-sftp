@@ -122,13 +122,18 @@ namespace Documents
         };
     }
 
-    void removeSavedBackup(RemoteDocuments& remote, DocumentBackups& backups, Ids::DocumentId const& id)
+    void removeSavedBackup(
+        RemoteDocuments& remote,
+        DocumentBackups& backups,
+        Ids::DocumentId const& id,
+        Ids::DocumentBackupId const& backup
+    )
     {
         const auto target = remote.saveTargetOf(id);
-        if (!target || !target->backup)
+        if (target && target->backup != backup)
             return;
-        removeOld(backups, *target->backup);
-        remote.forgetBackup(*target->backup);
-        Log::info("DocumentBackups: {} reached its server, its backup {} went", id.value(), target->backup->value());
+        removeOld(backups, backup);
+        remote.forgetBackup(backup);
+        Log::info("DocumentBackups: {} reached its server, its backup {} went", id.value(), backup.value());
     }
 }

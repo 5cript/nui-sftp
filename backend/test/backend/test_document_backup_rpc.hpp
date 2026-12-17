@@ -199,4 +199,24 @@ namespace Test
 
         EXPECT_FALSE(documents_->saveTargetOf(restoredId)->backup.has_value());
     }
+
+    TEST_F(DocumentBackupRpcTest, ACopyKeptWhileASaveGoesStaysWhenThatSaveEnds)
+    {
+        const auto id = openedId();
+        const auto first = keep(id, "echo first\n").at("backup").at("id").get<std::string>();
+        documents_->close(id);
+        const auto restoredId = restore(first).at("documentId").get<Ids::DocumentId>();
+        startRpcSave(restoredId, "echo first\n");
+
+        const auto second = keep(restoredId, "echo newer\n").at("backup").at("id").get<std::string>();
+        const auto saved = endRpcSave(
+            {.reason = SharedData::OperationCompletionReason::Completed,
+                .destinationState = FileTracking::ServerState{.mtime = 300u, .size = 11u}}
+        );
+
+        EXPECT_TRUE(saved.at("success").get<bool>());
+        const auto listed = backups_->list();
+        ASSERT_EQ(listed.size(), 1u);
+        EXPECT_EQ(listed.front().id.value(), second);
+    }
 }
