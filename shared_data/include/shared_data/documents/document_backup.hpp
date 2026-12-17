@@ -62,7 +62,7 @@ namespace SharedData
         DocumentBackupServer server{};
         /** @brief The file its saves replace. */
         Paths::RemotePath path{};
-        /** @brief The file holding the bytes, named like the remote file where the local system allows. */
+        /** @brief The file holding the bytes, "content" in the backup's directory. */
         Paths::LocalPath content{};
         std::uint64_t sizeBytes{0};
         /** @brief When it was kept, seconds since the Unix epoch. */

@@ -16,7 +16,7 @@ namespace Documents
 {
     /**
      * @brief Remote documents kept on the local disk because they could not reach their server. Each backup is a
-     *        directory of its own below the root: the bytes in a file named like the remote file, and its facts.
+     *        directory of its own below the root: the bytes in "content", and its facts.
      */
     class DocumentBackups
     {

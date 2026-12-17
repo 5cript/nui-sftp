@@ -76,22 +76,25 @@ namespace Test
         EXPECT_EQ(backups_.read(backup), bytes);
     }
 
-    TEST_F(DocumentBackupsTests, TheBytesAreInAFileNamedLikeTheRemoteFile)
+    TEST_F(DocumentBackupsTests, TheBytesAreInAFileOfItsOwnNameWhateverTheRemoteName)
     {
-        const auto kept = backups_.keep(factsFor("/srv/app/settings.yaml"), "key: value");
-        ASSERT_TRUE(kept.has_value());
-
-        EXPECT_EQ(kept->content.native().filename(), "settings.yaml");
-        EXPECT_EQ(contentOf(kept->content.native()), "key: value");
-    }
-
-    TEST_F(DocumentBackupsTests, ANameSomeLocalSystemRefusesIsReplaced)
-    {
-        for (const auto* remote : {"/srv/a:b", "/srv/CON", "/srv/trailing.", "/srv/backup.json"})
+        for (const auto* remote :
+             {"/srv/app/settings.yaml", "/srv/Backup.json", "/srv/backup.json", "/srv/a:b", "/srv/CON", "/srv/trailing.",
+              "/srv/\xc3\xbcml\xc3\xa4ut \xe2\x98\x83.txt"})
         {
-            const auto kept = backups_.keep(factsFor(remote), "x");
+            const auto kept = backups_.keep(factsFor(remote), remote);
             ASSERT_TRUE(kept.has_value()) << remote;
-            EXPECT_EQ(kept->content.native().filename(), "document") << remote;
+            EXPECT_EQ(kept->content.native().filename(), "content") << remote;
+            EXPECT_EQ(contentOf(kept->content.native()), remote);
+            ASSERT_EQ(backups_.read(*kept), std::string{remote});
+            ASSERT_TRUE(backups_.find(kept->id).has_value()) << remote;
+            EXPECT_EQ(backups_.find(kept->id)->path.value(), remote);
+
+            std::vector<std::filesystem::path> names{};
+            for (auto const& entry : std::filesystem::directory_iterator{kept->content.native().parent_path()})
+                names.push_back(entry.path().filename());
+            std::ranges::sort(names);
+            EXPECT_EQ(names, (std::vector<std::filesystem::path>{"backup.json", "content"})) << remote;
         }
     }
 
@@ -115,6 +118,8 @@ namespace Test
         EXPECT_EQ(backups_.find(kept->id)->path.value(), "/etc/deploy.sh");
         EXPECT_FALSE(backups_.find(Ids::makeDocumentBackupId("..")).has_value());
         EXPECT_FALSE(backups_.find(Ids::makeDocumentBackupId("../document-backups")).has_value());
+        EXPECT_FALSE(backups_.find(Ids::makeDocumentBackupId(".partial-x")).has_value());
+        EXPECT_FALSE(backups_.find(Ids::makeDocumentBackupId("")).has_value());
         EXPECT_FALSE(backups_.remove(Ids::makeDocumentBackupId("..")).has_value());
         EXPECT_TRUE(std::filesystem::exists(kept->content.native()));
     }

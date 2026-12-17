@@ -901,7 +901,7 @@ new Suite("Documents of a session").define((suite) => {
         assert.deepEqual(others, []);
         assert.ok(backup !== undefined, "the close kept a local copy");
         assert.equal(backup.content, `${script}# not saved`);
-        assert.equal(backup.contentName, "deploy.sh");
+        assert.equal(backup.contentName, "content");
         assert.equal(backup.facts.path, fixture.pathOf("deploy.sh"));
         assert.equal(backup.facts.mode, "Text");
     });
