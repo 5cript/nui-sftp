@@ -1,12 +1,9 @@
 #include <backend/documents/document_store.hpp>
+#include <backend/documents/file_bytes.hpp>
 #include <utility/error_message.hpp>
 #include <utility/extended_length_path.hpp>
 #include <utility/flush_to_disk.hpp>
-#include <utility/permissions.hpp>
 
-#include <cerrno>
-#include <fstream>
-#include <ios>
 #include <optional>
 #include <utility>
 
@@ -16,13 +13,6 @@ namespace Documents
     {
         using SharedData::DocumentOpenFailure;
         using SharedData::DocumentSaveFailure;
-
-        std::error_code lastErrorOr(std::errc fallback)
-        {
-            if (errno != 0)
-                return {errno, std::generic_category()};
-            return std::make_error_code(fallback);
-        }
 
         bool isNotFound(std::error_code const& error)
         {
@@ -59,38 +49,6 @@ namespace Documents
             std::filesystem::path path_;
             bool kept_{false};
         };
-
-        std::expected<std::string, std::error_code> readBytes(std::filesystem::path const& path, std::uintmax_t size)
-        {
-            errno = 0;
-            std::ifstream stream{path, std::ios::binary};
-            if (!stream.is_open())
-                return std::unexpected(lastErrorOr(std::errc::io_error));
-            std::string bytes(static_cast<std::size_t>(size), '\0');
-            stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-            if (stream.bad())
-                return std::unexpected(lastErrorOr(std::errc::io_error));
-            bytes.resize(static_cast<std::size_t>(stream.gcount()));
-            return bytes;
-        }
-
-        /**
-         * @brief Creates @p path, readable by its owner alone (POSIX), and writes @p bytes to it, up to the disk.
-         */
-        std::expected<void, std::error_code> writeOwnerOnly(std::filesystem::path const& path, std::string_view bytes)
-        {
-            if (const auto restricted = Utility::restrictToOwner(path); !restricted)
-                return restricted;
-            errno = 0;
-            std::ofstream stream{path, std::ios::binary | std::ios::trunc};
-            if (!stream.is_open())
-                return std::unexpected(lastErrorOr(std::errc::io_error));
-            stream.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-            stream.close();
-            if (stream.fail())
-                return std::unexpected(lastErrorOr(std::errc::io_error));
-            return Utility::flushToDisk(path);
-        }
 
         SaveError saveErrorOf(std::error_code const& error)
         {

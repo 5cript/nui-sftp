@@ -33,6 +33,7 @@ add_library(
         process/environment.cpp
         documents/document_store.cpp
         documents/document_store_rpc.cpp
+        documents/file_bytes.cpp
         documents/local_file_facts.cpp
         documents/remote_documents.cpp
         file_tracking/batching_remote.cpp
