@@ -101,6 +101,8 @@ target_sources(
         sidebar.cpp
         toolbar.cpp
         session_area.cpp
+        close_tab_rules.cpp
+        close_tab_shortcut.cpp
         session.cpp
         proto_session.cpp
         settings.cpp

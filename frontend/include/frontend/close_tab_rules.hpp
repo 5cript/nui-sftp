@@ -29,6 +29,12 @@ namespace CloseTab
     bool isCloseTabPress(KeyPress const& press, bool macOs);
 
     /**
+     * @brief Whether @p press types into what has the focus: no Ctrl, Cmd or Alt held and not a modifier key itself.
+     *        Typing marks the tab area it goes to as the one the user works in.
+     */
+    bool isTypingPress(KeyPress const& press);
+
+    /**
      * @brief Whether the shortcut closes a dock tab: every tab with a × except the terminals, whose shell keeps the
      *        key.
      *
