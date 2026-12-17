@@ -12,17 +12,18 @@ namespace FileTracking
     /**
      * @brief The groups of the outliner, in the order they are shown. Their names are the values of data-ft-group.
      */
-    BOOST_DEFINE_ENUM_CLASS(OutlinerGroup, NeedsYou, Syncing, Watching, Stopped, Orphaned)
+    BOOST_DEFINE_ENUM_CLASS(OutlinerGroup, NeedsYou, Syncing, Watching, Stopped, Orphaned, Backups)
 
     /**
      * @brief Every outliner group in display order.
      */
-    inline constexpr std::array<OutlinerGroup, 5> outlinerGroupOrder{
+    inline constexpr std::array<OutlinerGroup, 6> outlinerGroupOrder{
         OutlinerGroup::NeedsYou,
         OutlinerGroup::Syncing,
         OutlinerGroup::Watching,
         OutlinerGroup::Stopped,
         OutlinerGroup::Orphaned,
+        OutlinerGroup::Backups,
     };
 
     /**
@@ -62,7 +63,7 @@ namespace FileTracking
     };
 
     /**
-     * @brief What the detail pane shows: nothing, a watch, or an orphaned copy.
+     * @brief What the detail pane shows: nothing, a watch, an orphaned copy, or a local copy of a document.
      */
-    using Selection = std::variant<std::monostate, Ids::WatchId, Ids::InstanceId>;
+    using Selection = std::variant<std::monostate, Ids::WatchId, Ids::InstanceId, Ids::DocumentBackupId>;
 }

@@ -3,6 +3,7 @@
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <ids/ids.hpp>
 #include <paths/paths.hpp>
+#include <shared_data/documents/document_backup.hpp>
 
 #include <nui/frontend/element_renderer.hpp>
 #include <roar/detail/pimpl_special_functions.hpp>
@@ -10,16 +11,36 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 /**
- * @brief The File Tracking panel of a session: the outliner of its watches and orphaned copies beside the detail of
- *        the selected one. Shows the file tracker that lives in the backend as "FileTracker::<sessionId>", forwards
- *        what the user asks for and decides nothing. Also drives the attention of its dock tab.
+ * @brief The File Tracking panel of a session: the outliner of its watches, orphaned copies and local copies of
+ *        documents beside the detail of the selected one. Shows the file tracker that lives in the backend as
+ * "FileTracker::<sessionId>", forwards what the user asks for and decides nothing. Also drives the attention of its
+ * dock tab.
  */
 class FileTrackingPanel
 {
   public:
+    /**
+     * @brief What the panel does with the local copies of documents, filled by the session.
+     */
+    struct BackupActions
+    {
+        /** @brief Whether this session reaches the server of a copy, so Open restores it here. */
+        std::function<bool(SharedData::DocumentBackup const& backup)> canOpen{};
+        /** @brief Open of a copy that canOpen allows. */
+        std::function<void(SharedData::DocumentBackup const& backup)> open{};
+        /** @brief Delete Copy, once confirmed. @p onRemoved hears the error, nothing when the copy is gone. */
+        std::function<void(
+            Ids::DocumentBackupId const& backupId,
+            std::function<void(std::optional<std::string> const& error)> onRemoved
+        )>
+            remove{};
+    };
+
     struct Params
     {
         /** @brief Asks before deleting orphaned copies and shows errors of opening local items. */
@@ -94,6 +115,16 @@ class FileTrackingPanel
         std::function<void(Ids::DocumentId const& documentId)> showDocument,
         std::function<void(Ids::DocumentId const& documentId)> closeDocument
     );
+
+    /**
+     * @brief What Open and Delete Copy of a local copy of a document do.
+     */
+    void setBackupActions(BackupActions actions);
+
+    /**
+     * @brief Lists @p backups, the local copies of documents, asking BackupActions::canOpen of each.
+     */
+    void showBackups(std::vector<SharedData::DocumentBackup> backups);
 
     /**
      * @brief The user activated the dock tab: jumps to the newest conflict when conflicts arrived since the last

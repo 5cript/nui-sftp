@@ -53,6 +53,10 @@ namespace FileTracking
         std::function<void(Ids::InstanceId const& instanceId)> deleteOrphanedCopy{};
         /** @brief The trash icon of the Orphaned group. The facade asks for confirmation first. */
         std::function<void()> deleteAllOrphanedCopies{};
+        /** @brief Open on a local copy of a document: restores it into this session's editor. */
+        std::function<void(Ids::DocumentBackupId const& backupId)> openBackup{};
+        /** @brief Delete Copy on a local copy of a document, or its trash icon. The facade asks first. */
+        std::function<void(Ids::DocumentBackupId const& backupId)> deleteBackup{};
         /** @brief Open Local Item on a watch, Show Folder on an orphan: opens @p path on this computer. */
         std::function<void(Paths::LocalPath const& path)> openLocally{};
         /** @brief Reveal on Server: shows @p path in the remote side of the file explorer. */

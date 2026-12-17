@@ -279,9 +279,12 @@ namespace FileTracking
         TrackingModel model{};
         std::map<Ids::WatchId, WatchRecord> watches{};
         std::map<Ids::InstanceId, std::shared_ptr<OrphanItem>> orphanItems{};
+        std::map<Ids::DocumentBackupId, std::shared_ptr<BackupItem>> backupItems{};
         std::array<Nui::Observed<std::vector<std::shared_ptr<WatchItem>>>, outlinerGroupOrder.size()> members{};
         Nui::Observed<std::vector<std::shared_ptr<OrphanItem>>> orphans{};
+        Nui::Observed<std::vector<std::shared_ptr<BackupItem>>> backups{};
         std::array<std::shared_ptr<Nui::Observed<std::uint64_t>>, outlinerGroupOrder.size()> counts{
+            std::make_shared<Nui::Observed<std::uint64_t>>(0u),
             std::make_shared<Nui::Observed<std::uint64_t>>(0u),
             std::make_shared<Nui::Observed<std::uint64_t>>(0u),
             std::make_shared<Nui::Observed<std::uint64_t>>(0u),
@@ -296,7 +299,7 @@ namespace FileTracking
         Nui::Observed<std::string> filter{};
         /** @brief The filter the member lists follow, the observed one may run ahead of it while being typed. */
         std::string appliedFilter{};
-        std::array<bool, outlinerGroupOrder.size()> expanded{true, true, true, true, true};
+        std::array<bool, outlinerGroupOrder.size()> expanded{true, true, true, true, true, true};
         std::function<void(AttentionCounts const& counts)> onAttentionChanged{};
         AttentionCounts attentionCounts{};
 
@@ -346,10 +349,27 @@ namespace FileTracking
             assignIfChanged(*counts[indexOf(OutlinerGroup::Orphaned)], static_cast<std::uint64_t>(target.size()));
         }
 
+        void refreshBackupMembers()
+        {
+            std::vector<std::shared_ptr<BackupItem>> target{};
+            for (auto const& member : model.members(OutlinerGroup::Backups, appliedFilter))
+            {
+                if (auto const* backupId = std::get_if<Ids::DocumentBackupId>(&member))
+                {
+                    if (const auto backup = backupItems.find(*backupId); backup != backupItems.end())
+                        target.push_back(backup->second);
+                }
+            }
+            syncList(backups, target);
+            assignIfChanged(*counts[indexOf(OutlinerGroup::Backups)], static_cast<std::uint64_t>(target.size()));
+        }
+
         void refreshMembers(OutlinerGroup group)
         {
             if (group == OutlinerGroup::Orphaned)
                 refreshOrphanMembers();
+            else if (group == OutlinerGroup::Backups)
+                refreshBackupMembers();
             else
                 refreshWatchMembers(group);
         }
@@ -386,6 +406,34 @@ namespace FileTracking
             refreshOrphanMembers();
             if (auto const* selected = std::get_if<Ids::InstanceId>(&selection.value());
                 selected != nullptr && !orphanItems.contains(*selected))
+                selectNothing();
+        }
+
+        /**
+         * @brief Rebuilds the backup items from the model, keeping the items of copies still listed, and drops the
+         *        selection of a copy that is gone.
+         */
+        void refreshBackups(std::function<bool(SharedData::DocumentBackup const&)> const& openable)
+        {
+            std::map<Ids::DocumentBackupId, std::shared_ptr<BackupItem>> listed{};
+            for (auto const& member : model.members(OutlinerGroup::Backups, {}))
+            {
+                auto const* backupId = std::get_if<Ids::DocumentBackupId>(&member);
+                auto const* backup = backupId == nullptr ? nullptr : model.backupOf(*backupId);
+                if (backup == nullptr)
+                    continue;
+                const auto known = backupItems.find(*backupId);
+                auto item = known != backupItems.end() ? known->second : std::make_shared<BackupItem>(*backupId);
+                assignIfChanged(item->backup, *backup);
+                assignIfChanged(item->name, backupNameOf(*backup));
+                assignIfChanged(item->sideText, localDateTime(backup->keptAt));
+                assignIfChanged(item->openable, openable(*backup));
+                listed.emplace(*backupId, std::move(item));
+            }
+            backupItems = std::move(listed);
+            refreshBackupMembers();
+            if (auto const* selected = std::get_if<Ids::DocumentBackupId>(&selection.value());
+                selected != nullptr && !backupItems.contains(*selected))
                 selectNothing();
         }
 
@@ -715,6 +763,15 @@ namespace FileTracking
         impl_->refreshOrphans();
     }
 
+    void TrackingStore::showBackups(
+        std::vector<SharedData::DocumentBackup> backups,
+        std::function<bool(SharedData::DocumentBackup const&)> const& openable
+    )
+    {
+        impl_->model.showBackups(std::move(backups));
+        impl_->refreshBackups(openable);
+    }
+
     void TrackingStore::clear()
     {
         impl_->selectNothing();
@@ -745,6 +802,11 @@ namespace FileTracking
         return impl_->orphans;
     }
 
+    Nui::Observed<std::vector<std::shared_ptr<BackupItem>>>& TrackingStore::backupMembers()
+    {
+        return impl_->backups;
+    }
+
     std::shared_ptr<Nui::Observed<std::uint64_t>> TrackingStore::countOf(OutlinerGroup group)
     {
         return impl_->counts[indexOf(group)];
@@ -760,6 +822,12 @@ namespace FileTracking
     {
         const auto orphan = impl_->orphanItems.find(instanceId);
         return orphan != impl_->orphanItems.end() ? orphan->second : nullptr;
+    }
+
+    std::shared_ptr<BackupItem> TrackingStore::backupItem(Ids::DocumentBackupId const& backupId) const
+    {
+        const auto backup = impl_->backupItems.find(backupId);
+        return backup != impl_->backupItems.end() ? backup->second : nullptr;
     }
 
     Nui::Observed<Selection>& TrackingStore::selection()
@@ -783,6 +851,11 @@ namespace FileTracking
             {
                 for (auto const& item : impl_->orphans.value())
                     shown.emplace_back(item->instanceId);
+            }
+            else if (group == OutlinerGroup::Backups)
+            {
+                for (auto const& item : impl_->backups.value())
+                    shown.emplace_back(item->backupId);
             }
             else
             {

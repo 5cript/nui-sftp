@@ -309,7 +309,7 @@
     }
 }
 
-.file-tracking-orphan-facts {
+.file-tracking-facts {
     padding: 8px 10px;
     border: 1px solid var(--file-tracking-detail-line);
     border-radius: 4px;
@@ -317,17 +317,17 @@
     font-size: 0.78rem;
 }
 
-.file-tracking-orphan-fact-list {
+.file-tracking-fact-list {
     display: flex;
     flex-direction: column;
     gap: 4px;
 }
 
-.file-tracking-orphan-fact {
+.file-tracking-fact {
     overflow-wrap: anywhere;
 }
 
-.file-tracking-orphan-explanation {
+.file-tracking-explanation {
     margin: 0;
     color: var(--color-secondary);
     font-size: 0.78rem;

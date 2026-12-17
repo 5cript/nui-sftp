@@ -157,6 +157,8 @@ target_sources(
         session_components/command_snippets_panel.cpp
         session_components/document_tabs.cpp
         session_components/file_tracking.cpp
+        session_components/file_tracking/backup_detail.cpp
+        session_components/file_tracking/backup_row.cpp
         session_components/file_tracking/conflicts_tab.cpp
         session_components/file_tracking/detail_tabs.cpp
         session_components/file_tracking/dock_tab_attention.cpp

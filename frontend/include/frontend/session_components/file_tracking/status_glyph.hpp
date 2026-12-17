@@ -17,4 +17,9 @@ namespace FileTracking
      * @brief The file icon that leads an orphan row, span.file-tracking-glyph[data-status=Orphaned].
      */
     Nui::ElementRenderer orphanGlyph();
+
+    /**
+     * @brief The glyph of a local copy of a document: data-status=Backup with the save icon.
+     */
+    Nui::ElementRenderer backupGlyph();
 }

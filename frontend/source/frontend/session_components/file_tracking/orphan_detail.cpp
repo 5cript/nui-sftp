@@ -25,7 +25,7 @@ namespace FileTracking
             using namespace Nui::Attributes;
             using Nui::Elements::div;
 
-            return div{class_ = "file-tracking-orphan-fact"}(text{std::move(line)}());
+            return div{class_ = "file-tracking-fact"}(text{std::move(line)}());
         }
 
         /**
@@ -44,7 +44,7 @@ namespace FileTracking
                 : language->get("fileTracking", "orphanOriginUnknown");
 
             // clang-format off
-            return div{class_ = "file-tracking-orphan-fact-list"}(
+            return div{class_ = "file-tracking-fact-list"}(
                 fact(origin),
                 copy.downloadedAt
                     ? fact(fmt::format(
@@ -144,14 +144,14 @@ namespace FileTracking
                     )
                 )
             ),
-            div{class_ = "file-tracking-orphan-facts"}(
+            div{class_ = "file-tracking-facts"}(
                 Nui::observe(item->copy),
                 [item]() -> Nui::ElementRenderer
                 {
                     return orphanFacts(item->copy.value());
                 }
             ),
-            p{class_ = "file-tracking-orphan-explanation"}(
+            p{class_ = "file-tracking-explanation"}(
                 text{language->get("fileTracking", "orphanExplanation")}()
             )
         );

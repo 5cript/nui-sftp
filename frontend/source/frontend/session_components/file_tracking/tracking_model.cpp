@@ -237,6 +237,18 @@ namespace FileTracking
         orphans_ = copies.copies;
     }
 
+    std::string backupNameOf(SharedData::DocumentBackup const& backup)
+    {
+        if (const auto name = backup.path.filename(); name)
+            return name->value();
+        return backup.path.value();
+    }
+
+    void TrackingModel::showBackups(std::vector<SharedData::DocumentBackup> backups)
+    {
+        backups_ = std::move(backups);
+    }
+
     void TrackingModel::clear()
     {
         entries_.clear();
@@ -270,6 +282,18 @@ namespace FileTracking
             }
         );
         return found == orphans_.end() ? nullptr : &*found;
+    }
+
+    SharedData::DocumentBackup const* TrackingModel::backupOf(Ids::DocumentBackupId const& backupId) const
+    {
+        const auto found = std::ranges::find_if(
+            backups_,
+            [&backupId](SharedData::DocumentBackup const& backup)
+            {
+                return backup.id == backupId;
+            }
+        );
+        return found == backups_.end() ? nullptr : &*found;
     }
 
     std::optional<Ids::WatchId> TrackingModel::watchOfConflict(Ids::ConflictId const& conflictId) const
@@ -359,6 +383,17 @@ namespace FileTracking
                     copies.push_back({.foldedName = foldedName(copy.name), .id = copy.instanceId});
             }
             return inNameOrder(std::move(copies));
+        }
+        if (group == OutlinerGroup::Backups)
+        {
+            std::vector<NamedMember<Ids::DocumentBackupId>> backups;
+            for (auto const& backup : backups_)
+            {
+                const auto name = backupNameOf(backup);
+                if (matchesFilter(name, filter))
+                    backups.push_back({.foldedName = foldedName(name), .id = backup.id});
+            }
+            return inNameOrder(std::move(backups));
         }
         std::vector<NamedMember<Ids::WatchId>> watches;
         for (auto const& [watchId, entry] : entries_)

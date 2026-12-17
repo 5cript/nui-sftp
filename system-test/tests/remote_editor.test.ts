@@ -223,6 +223,28 @@ class ConnectedThroughRelay extends ConnectedToSshServer {
         await this.session.waitForConnectionLoss();
     }
 
+    /** Types into @p name, takes the server away and ends the app with Keep a Local Copy and Quit of the window's close. */
+    async keptLocallyAtClose(name: string, typed: string): Promise<void> {
+        const document = await this.typedInto(name, typed);
+        await this.loseServer();
+        await document.waitForConnectionBanner("not-connected");
+        await this.application.requestClose();
+        await this.dialog.waitUntilOpen();
+        await this.dialog.press(saveAnswer);
+        assert.equal(await this.application.exitThrough(() => this.dialog.pressWithoutWaiting("yes")), 0);
+    }
+
+    /** Starts the app again with the server back, connects the session and resolves the document of @p name. */
+    async restartedWith(name: string): Promise<DocumentEditor> {
+        this.relay.release();
+        await this.application.start();
+        this.session = await this.application.connect();
+        const fileTracking = await this.session.fileTracking();
+        assert.ok(fileTracking !== null);
+        this.fileTracking = fileTracking;
+        return documentEditor(this.application, this.pathOf(name), this.captionOf(name));
+    }
+
     /** Starts to reconnect the session that lost its server. Its connect waits at the relay until finishReconnect(). */
     async beginReconnect(): Promise<void> {
         const connections = this.relay.connectionCount;
@@ -885,20 +907,10 @@ new Suite("Documents of a session").define((suite) => {
     });
 
     suite.test(ConnectedThroughRelay, "a local copy kept at close opens again unsaved when the session connects after a restart, its save removes it", async (fixture) => {
-        const document = await fixture.typedInto("deploy.sh", "# kept over a restart");
-        await fixture.loseServer();
-        await document.waitForConnectionBanner("not-connected");
-        await fixture.application.requestClose();
-        await fixture.dialog.waitUntilOpen();
-        await fixture.dialog.press(saveAnswer);
-        assert.equal(await fixture.application.exitThrough(() => fixture.dialog.pressWithoutWaiting("yes")), 0);
+        await fixture.keptLocallyAtClose("deploy.sh", "# kept over a restart");
         assert.equal(fixture.backups().length, 1);
 
-        fixture.relay.release();
-        await fixture.application.start();
-        await fixture.application.connect();
-
-        const restored = documentEditor(fixture.application, fixture.pathOf("deploy.sh"), fixture.captionOf("deploy.sh"));
+        const restored = await fixture.restartedWith("deploy.sh");
         await restored.waitUntilOpen();
         await restored.waitForRestoredBanner(true);
         assert.match(await restored.restoredBannerText(), /local copy/);
@@ -911,25 +923,43 @@ new Suite("Documents of a session").define((suite) => {
     });
 
     suite.test(ConnectedThroughRelay, "a local copy of a file changed on the server meanwhile saves into a conflict, not over the change", async (fixture) => {
-        const document = await fixture.typedInto("deploy.sh", "# kept");
-        await fixture.loseServer();
-        await document.waitForConnectionBanner("not-connected");
-        await fixture.application.requestClose();
-        await fixture.dialog.waitUntilOpen();
-        await fixture.dialog.press(saveAnswer);
-        assert.equal(await fixture.application.exitThrough(() => fixture.dialog.pressWithoutWaiting("yes")), 0);
+        await fixture.keptLocallyAtClose("deploy.sh", "# kept");
         await fixture.server.writeFile(fixture.pathOf("deploy.sh"), "changed meanwhile\n");
 
-        fixture.relay.release();
-        await fixture.application.start();
-        await fixture.application.connect();
-
-        const restored = documentEditor(fixture.application, fixture.pathOf("deploy.sh"), fixture.captionOf("deploy.sh"));
+        const restored = await fixture.restartedWith("deploy.sh");
         await restored.waitForRestoredBanner(true);
         await restored.saveButton().click();
         await restored.waitForSaveConflict();
         assert.equal(await fixture.read("deploy.sh"), "changed meanwhile\n");
         assert.equal(fixture.backups().length, 1);
+    });
+
+    suite.test(ConnectedThroughRelay, "File Tracking lists a local copy: Open brings it back after its document was closed, Delete removes it", async (fixture) => {
+        await fixture.keptLocallyAtClose("deploy.sh", "# listed");
+        const restored = await fixture.restartedWith("deploy.sh");
+        await restored.waitForRestoredBanner(true);
+        await fixture.fileTracking.backupRow("deploy.sh").waitForCount(1);
+
+        await restored.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press(discardAnswer);
+        await restored.element.waitForCount(0);
+        assert.equal(fixture.backups().length, 1, "closing without saving keeps the copy");
+
+        await fixture.fileTracking.backupAction("deploy.sh", "open-backup");
+        await restored.waitForRestoredBanner(true);
+        assert.equal(await restored.isDirty(), true);
+        await restored.requestClose();
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press(discardAnswer);
+
+        await fixture.fileTracking.backupAction("deploy.sh", "delete-backup");
+        await fixture.dialog.waitUntilOpen();
+        assert.ok((await fixture.dialog.text()).includes("deploy.sh"));
+        await fixture.dialog.press("yes");
+        await fixture.fileTracking.backupRow("deploy.sh").waitForCount(0);
+        assert.deepEqual(fixture.backups(), []);
+        assert.equal(await fixture.read("deploy.sh"), script);
     });
 
     suite.test(ConnectedThroughRelay, "without the server Discard in the window's close keeps no copy and ends the app", async (fixture) => {
