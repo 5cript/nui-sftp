@@ -6,6 +6,21 @@ const serverSession = "silent server";
 const shell = "laptop";
 /** A page that shows output without end answers late. */
 const busyPageOptions = {timeoutMilliseconds: 15_000};
+/** Each refusal that unwound through the WebAssembly code left a bit of its stack behind, and threw in the page. */
+const refusedWritesToWaitFor = 200;
+const refusalWaitOptions = {timeoutMilliseconds: 30_000};
+/** Makes the terminals the page creates from now on refuse their output the way xterm does once more waits than it keeps. */
+const refuseTerminalOutput = `(() => {
+    globalThis.__refusedWrites = 0;
+    const set = globalThis.terminalUtility.set;
+    globalThis.terminalUtility.set = (id, terminal, addons) => {
+        terminal.write = () => {
+            ++globalThis.__refusedWrites;
+            throw new Error("write data discarded, use flow control to avoid losing data");
+        };
+        set(id, terminal, addons);
+    };
+})()`;
 /** What the backend logs when a connect to an SSH server fails. */
 const connectFailureLine = "Failed to connect to SSH server";
 const creationFailureHeader = "Session Creation Failed";
@@ -118,6 +133,11 @@ class ApplicationWithPrintingServer extends ApplicationWithServerBehindRelay {
     protected override readonly loginScript = "yes printing";
 }
 
+/** The same, but the shell of a session prints about 2 MB once it started, then falls silent. */
+class ApplicationWithOutputBurst extends ApplicationWithServerBehindRelay {
+    protected override readonly loginScript = "seq 1 300000";
+}
+
 new Suite("Connecting session").define((suite) => {
     suite.test(ApplicationWithSilentServer, "a session that still connects is ended at once", async (fixture) => {
         const session = await fixture.beginConnect();
@@ -169,6 +189,21 @@ new Suite("Connecting session").define((suite) => {
         await fixture.loseServer(session, busyPageOptions);
 
         assert.deepEqual((await application.sessions.list()).map((open) => open.id), [session.id]);
+    });
+
+    suite.test(ApplicationWithOutputBurst, "output the terminal refuses does no harm", async (fixture) => {
+        const {application} = fixture;
+        await application.page.evaluate(refuseTerminalOutput);
+        const session = await fixture.connectCompletely(busyPageOptions);
+
+        await application.page.waitFor(
+            `globalThis.__refusedWrites >= ${refusedWritesToWaitFor}`,
+            `${refusedWritesToWaitFor} refused writes`,
+            refusalWaitOptions,
+        );
+
+        assert.deepEqual((await application.sessions.list()).map((open) => open.id), [session.id]);
+        assert.match(application.output(), /dropped output it could not keep up with/);
     });
 
     suite.test(ApplicationWithServerBehindRelay, "the failing connect of an ended reconnect does no harm", async (fixture) => {
