@@ -352,6 +352,7 @@ new Suite("Remote editor").define((suite) => {
         assert.equal(await document.hasSaveConflict(), false);
 
         await document.typeAtEnd("# after keeping");
+        await document.waitForDirty(true);
         await document.pressSave();
         await document.waitForDirty(false);
         assert.equal(await fixture.read("deploy.sh"), "changed on the server\n# after keeping");
@@ -363,9 +364,9 @@ new Suite("Remote editor").define((suite) => {
         assert.equal(await document.saveButton().exists(), false);
 
         await document.typeAtEnd("# typed");
-        await document.pressSave();
+        await document.waitForReadOnlyRefusal();
+        assert.equal(await document.shownText(), script);
         assert.equal(await document.isDirty(), false);
-        assert.equal(await fixture.read("locked.txt"), script);
     });
 
     suite.test(ConnectedToSshServer, "the remote menu opens in the editor or externally", async (fixture) => {
@@ -393,7 +394,7 @@ new Suite("Remote editor").define((suite) => {
         assert.doesNotMatch((await document.tab().attribute("class")) ?? "", /lm-mod-current/);
 
         await fixture.fileTracking.documentAction("deploy.sh", "show-in-editor");
-        assert.match((await document.tab().attribute("class")) ?? "", /lm-mod-current/);
+        await document.tab().waitForClass("lm-mod-current");
     });
 
     suite.test(ConnectedToSshServer, "Close in File Tracking asks about unsaved text, then closes the document and its tab", async (fixture) => {

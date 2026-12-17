@@ -125,6 +125,20 @@ export class DocumentEditor {
         return this.element.byTestId(readOnlyId).exists();
     }
 
+    /** Waits until Monaco tells that the text takes no edits, which it does at an attempt to edit a read-only text. */
+    waitForReadOnlyRefusal(options: WaitOptions = {}): Promise<void> {
+        return this.element.element(".monaco-editor-overlaymessage").waitForCount(1, options);
+    }
+
+    /** The text the editor shows, its lines from top to bottom: for short texts, which it shows whole. */
+    shownText(): Promise<string> {
+        const lines = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} .view-line`;
+        return this.owner.page.evaluate<string>(`[...document.querySelectorAll(${JSON.stringify(lines)})]
+            .sort((first, second) => parseFloat(first.style.top) - parseFloat(second.style.top))
+            .map((line) => line.textContent.replaceAll("\\u00a0", " "))
+            .join("\\n")`);
+    }
+
     /** Clicks into the text, goes to its end with the keyboard and types there. */
     async typeAtEnd(text: string, options: WaitOptions = {}): Promise<void> {
         await this.element.byTestId(textId).click(options);
