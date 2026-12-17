@@ -15,6 +15,7 @@
 #include <persistence/state/local_filesystem_options.hpp>
 #include <persistence/state/localization_options.hpp>
 #include <persistence/state/log_options.hpp>
+#include <persistence/state/editor_options.hpp>
 
 #include <array>
 #include <map>
@@ -52,8 +53,8 @@ namespace Persistence
 
     struct State : public DefaultMissingMember
     {
-        /** @brief Missing in the configs of versions before FTP, see DefaultMissingMember. */
-        static constexpr std::array<std::string_view, 1u> silentlyDefaulted{"ftpOptions"};
+        /** @brief Missing in the configs of earlier versions, see DefaultMissingMember. */
+        static constexpr std::array<std::string_view, 2u> silentlyDefaulted{"ftpOptions", "editorOptions"};
 
         std::map<std::string, TerminalOptions> terminalOptions{};
         std::map<std::string, Termios> termios{};
@@ -68,6 +69,7 @@ namespace Persistence
         UiOptions uiOptions{};
         LogOptions logOptions{};
         LocalizationOptions localizationOptions{};
+        EditorOptions editorOptions{};
         std::optional<SshSessionOptions> lastDirectConnect{};
         std::optional<InheritableReferences> lastDirectConnectInheritables{};
         /**
@@ -143,6 +145,7 @@ namespace Persistence
             historyOptions,
             fileTrackingOptions,
             localFilesystemOptions,
+            editorOptions,
             lastDirectConnect,
             lastDirectConnectInheritables,
             appliedMigrations,
