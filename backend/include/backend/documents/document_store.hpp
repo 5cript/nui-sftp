@@ -18,11 +18,6 @@
 
 namespace Documents
 {
-    /**
-     * @brief The largest file the editor opens.
-     */
-    constexpr std::uintmax_t editorSizeLimit = 10u * 1024u * 1024u;
-
     struct OpenedDocument
     {
         Ids::DocumentId id{};
@@ -90,6 +85,11 @@ namespace Documents
          * @param stat How files are examined, replaced by tests.
          */
         explicit DocumentStore(std::uintmax_t sizeLimit, LocalFileStat stat = statLocalFile);
+
+        /**
+         * @brief Refuses larger files from the next open or reload on.
+         */
+        void sizeLimit(std::uintmax_t limit);
 
         /**
          * @brief Reads the file at @p path (a link's target) and keeps it under a new id. Refuses missing files

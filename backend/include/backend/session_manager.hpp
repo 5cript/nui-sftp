@@ -17,6 +17,7 @@
 #include <backend/sftp/kept_transfer_registry.hpp>
 #include <backend/ssh/host_key_provider.hpp>
 #include <log/toast.hpp>
+#include <persistence/state/editor_options.hpp>
 #include <persistence/state/file_tracking_options.hpp>
 #include <persistence/state/session_options.hpp>
 #include <persistence/state_holder.hpp>
@@ -86,6 +87,12 @@ class SessionManager
      * @brief The options a new watch starts with from now on. Safe to call from any thread.
      */
     void fileTrackingDefaults(Persistence::FileTrackingOptions const& options);
+
+    /**
+     * @brief Refuses larger files from the next local or remote open of a document on. Safe to call from any
+     *        thread.
+     */
+    void editorOptions(Persistence::EditorOptions const& options);
 
     void addPasswordProvider(int priority, PasswordProvider* provider);
 
@@ -412,7 +419,7 @@ class SessionManager
     /** @brief Shared with the queue of every session, so a kept transfer outlives a reconnect. */
     std::shared_ptr<KeptTransferRegistry> keptTransferRegistry_{std::make_shared<KeptTransferRegistry>()};
     /** @brief Outlives the sessions, on the strand. */
-    Documents::DocumentStore documents_{Documents::editorSizeLimit};
+    Documents::DocumentStore documents_{Persistence::editorSizeLimitOf(Persistence::EditorOptions{})};
     /** @brief Outlives the sessions, on the strand. */
     std::shared_ptr<Documents::RemoteDocuments> remoteDocuments_;
     /** @brief On the strand. */

@@ -382,6 +382,7 @@ void Main::registerRpc()
                         window_, state.uiOptions.reducedMotion.value_or(Persistence::ReducedMotion::System)
                     );
                     sshSessionManager_->fileTrackingDefaults(state.fileTrackingOptions);
+                    sshSessionManager_->editorOptions(state.editorOptions);
                 }
             );
 
@@ -393,6 +394,7 @@ void Main::registerRpc()
                 ));
             sshSessionManager_->startFileTracking(temporaryDownloadsDirectory);
             sshSessionManager_->fileTrackingDefaults(holder.stateCache().fileTrackingOptions);
+            sshSessionManager_->editorOptions(holder.stateCache().editorOptions);
 
             if (error)
             {

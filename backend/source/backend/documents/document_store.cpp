@@ -96,6 +96,11 @@ namespace Documents
         , stat_{std::move(stat)}
     {}
 
+    void DocumentStore::sizeLimit(std::uintmax_t limit)
+    {
+        sizeLimit_ = limit;
+    }
+
     std::expected<DocumentStore::ReadFile, OpenError> DocumentStore::readFile(Paths::LocalPath const& path) const
     {
         const auto native = Utility::extendedLengthPath(path.native());

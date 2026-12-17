@@ -85,6 +85,11 @@ namespace Documents
         );
 
         /**
+         * @brief Refuses larger files from the next open or reload on. On the strand.
+         */
+        void sizeLimit(std::uintmax_t limit);
+
+        /**
          * @brief Reads the file at @p path through the session @p sessionId, its links resolved, and registers it with
          *        the session's tracker under a new id. Refused like a local open, for a file whose closed document
          *        still saves to it after the wait (StillSaving), and for a file a watch or another document claims
