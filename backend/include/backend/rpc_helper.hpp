@@ -454,6 +454,39 @@ namespace RpcHelper
             );
         }
 
+        /**
+         * @brief Like registerOnStrand(), but @p func runs on the thread the call arrives on: for what must not wait
+         *        for the work on the strand.
+         */
+        template <typename FunctionT>
+        void registerOffStrand(std::string_view functionName, FunctionT&& func)
+        {
+            using ArgsTuple = Detail::pop_front_t<typename Traits::FunctionTraits<std::decay_t<FunctionT>>::ArgsTuple>;
+
+            Detail::CallOperatorApplyTypesOnly<ArgsTuple>::apply(
+                [this,
+                    functionName = std::string{functionName},
+                    func = std::forward<FunctionT>(func)]<typename... ParameterTs>() mutable
+                {
+                    registeredFunctions_.emplace_back(hub_->autoRegisterFunction(
+                        functionName,
+                        [func = std::move(func),
+                            wnd = wnd_,
+                            hub = hub_](std::string responseId, ParameterTs&&... parameters)
+                        {
+                            RpcHelper::rpcSafe(
+                                RpcHelper::RpcOnce{*wnd, *hub, std::move(responseId)},
+                                [&parameters..., &func](RpcOnce&& reply)
+                                {
+                                    func(std::move(reply), std::forward<ParameterTs>(parameters)...);
+                                }
+                            )();
+                        }
+                    ));
+                }
+            );
+        }
+
         class Proxy
         {
           private:
@@ -470,6 +503,12 @@ namespace RpcHelper
             void perform(Args&&... args)
             {
                 parent_->registerOnStrand(functionName, std::forward<Args>(args)...);
+            }
+
+            template <typename... Args>
+            void performOffStrand(Args&&... args)
+            {
+                parent_->registerOffStrand(functionName, std::forward<Args>(args)...);
             }
         };
         Proxy on(std::string_view functionName)

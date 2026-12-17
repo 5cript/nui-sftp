@@ -119,14 +119,22 @@ Session::Session(
 {
     assert(connectionCuts_ && "a session is made with the connection cuts of its manager");
     if (connection_)
-        connectionCuts_->add(*connection_);
+        connectionCuts_->add(id_, *this);
 }
 
 Session::~Session()
 {
     stop();
     if (connection_)
-        connectionCuts_->forget(*connection_);
+        connectionCuts_->forget(*this);
+}
+
+void Session::cutOff() noexcept
+{
+    // Before the cut: no queue work finishes the operations it fails, stop() puts them back.
+    running_ = false;
+    if (connection_)
+        connection_->cutOff();
 }
 
 void Session::start()
@@ -229,8 +237,7 @@ void Session::stop()
 
             // Before anything below waits for a processing thread, which may be stuck on a server that does not
             // answer, and every session shares this strand.
-            if (self->connection_)
-                self->connection_->cutOff();
+            self->cutOff();
 
             // Every operation back in its queue, so the teardown below reaches all of them. What they did since is the
             // cut's doing and goes nowhere.
@@ -280,7 +287,7 @@ void Session::stop()
             {
                 Log::info("Closing the connection of session '{}'", self->id_.value());
                 self->terminalHost_ = nullptr;
-                self->connectionCuts_->forget(*self->connection_);
+                self->connectionCuts_->forget(*self);
                 self->connection_.reset();
             }
         }

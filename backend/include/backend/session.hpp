@@ -52,6 +52,7 @@ struct SessionConnection
  */
 class Session
     : public RpcHelper::StrandRpc
+    , public ConnectionCuts::Target
     , public std::enable_shared_from_this<Session>
 {
   public:
@@ -80,6 +81,13 @@ class Session
 
     void start();
     void stop();
+
+    /**
+     * @brief Stops the work of the session and cuts its connection off, so what waits for the server fails at once.
+     *        From any thread while the session is in its ConnectionCuts. The operations the cut fails go back to the
+     *        queue in stop().
+     */
+    void cutOff() noexcept override;
 
     /**
      * @brief Adopts previously-saved bulk operations into this session's
@@ -469,8 +477,8 @@ class Session
   private:
     Ids::SessionId id_;
     /**
-     * @brief Between start() and stop(), not about pausing. Read by the channel exit callbacks on the processing
-     *        thread.
+     * @brief Between start() and stop() or cutOff(), not about pausing. Read by the channel exit callbacks on the
+     *        processing thread.
      */
     std::atomic_bool running_{false};
     /** @brief A doOperationQueueWork is posted and not yet run. On the strand. */
@@ -488,7 +496,7 @@ class Session
     std::string remoteTempFileSuffix_;
     /** @brief Runs the local deletes of this session, which go on when it ends. */
     std::shared_ptr<LocalOperationQueue> localOperationQueue_;
-    /** @brief Holds connection_ for the shutdown's cut until connection_ goes. */
+    /** @brief Holds this session for the cuts of its close and the shutdown until connection_ goes. */
     std::shared_ptr<ConnectionCuts> connectionCuts_;
     FileTracking::TrackerServices fileTrackingServices_;
     /** @brief Suffix of this session's downloads in progress, the file tracker ignores them. */
