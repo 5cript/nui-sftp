@@ -51,7 +51,7 @@ namespace SecureShell
         void start() override;
 
         /**
-         * @brief Shuts the socket of the connection down, see SocketCutter.
+         * @brief Shuts the socket of the connection down, see SocketCutter. Its channels report no exit from then on.
          */
         void cutOff() override;
 
@@ -133,6 +133,8 @@ namespace SecureShell
         std::function<void()> onConnectionLoss_;
         /** @brief Set once the loss was reported or the session shuts down. */
         std::atomic_bool connectionLossReported_{false};
+        /** @brief Set before the cut, so the channels it ends know their end is the owner's doing. */
+        std::atomic_bool cutOff_{false};
         std::chrono::microseconds callTimeout_{std::chrono::microseconds::max()};
         RemoteIo::ProcessingThread processingThread_;
         /** @brief Of the socket of session_, from start() on. */

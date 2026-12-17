@@ -161,8 +161,9 @@ namespace SecureShell
 
     void Session::cutOff()
     {
-        // The loss that follows is the owner's doing.
+        // The loss and the channel exits that follow are the owner's doing.
         connectionLossReported_ = true;
+        cutOff_ = true;
         socketCutter_.cut();
     }
 
