@@ -1,5 +1,6 @@
 #include <frontend/session_area.hpp>
 #include <frontend/test_injections.hpp>
+#include <frontend/close_tab_shortcut.hpp>
 #include <frontend/session.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
 #include <frontend/documents/document_origin.hpp>
@@ -259,6 +260,7 @@ struct SessionArea::Implementation
     /// (swap in) or the user cancels.
     std::unordered_map<int, ReconnectState> reconnectStates;
     Utility::LifetimeToken lifetime{};
+    std::optional<CloseTabShortcut> closeTabShortcut{};
 
     Implementation(
         Persistence::StateHolder* stateHolder,
@@ -1025,6 +1027,16 @@ SessionArea::SessionArea(
         {
             Log::info("onNewSession Event: Adding session with name '{}'", request.name);
             addSession(request.name, request.userIndex);
+        }
+    );
+
+    impl_->closeTabShortcut.emplace(
+        [this]() -> std::optional<std::string>
+        {
+            auto const* const session = getActiveSession();
+            if (session == nullptr)
+                return std::nullopt;
+            return session->layoutId();
         }
     );
 

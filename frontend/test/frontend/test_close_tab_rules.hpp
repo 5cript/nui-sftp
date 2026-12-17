@@ -41,6 +41,25 @@ namespace CloseTab::Test
         EXPECT_FALSE(isMacOsUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/158.0"));
     }
 
+    TEST(CloseTabRulesTests, TypingIsAKeyWithoutCommandModifiers)
+    {
+        EXPECT_TRUE(isTypingPress({.key = "a"}));
+        EXPECT_TRUE(isTypingPress({.key = "A", .shift = true}));
+        EXPECT_TRUE(isTypingPress({.key = "Backspace"}));
+        EXPECT_TRUE(isTypingPress({.key = "Enter"}));
+    }
+
+    TEST(CloseTabRulesTests, ModifierKeysAndCommandChordsAreNoTyping)
+    {
+        EXPECT_FALSE(isTypingPress({.key = "Control", .control = true}));
+        EXPECT_FALSE(isTypingPress({.key = "Meta", .meta = true}));
+        EXPECT_FALSE(isTypingPress({.key = "Shift", .shift = true}));
+        EXPECT_FALSE(isTypingPress({.key = "Alt", .alt = true}));
+        EXPECT_FALSE(isTypingPress({.key = "w", .control = true}));
+        EXPECT_FALSE(isTypingPress({.key = "w", .meta = true}));
+        EXPECT_FALSE(isTypingPress({.key = "w", .alt = true}));
+    }
+
     TEST(CloseTabRulesTests, EveryClosableTabButTerminalsCloses)
     {
         EXPECT_TRUE(closableByShortcut("document:4f1c", true));

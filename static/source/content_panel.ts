@@ -14,6 +14,7 @@ import {
     DockPanel,
     Widget,
     TabBar,
+    Title,
     DockLayout
 } from '@lumino/widgets';
 import { MessageLoop } from '@lumino/messaging';
@@ -281,6 +282,32 @@ export class ContentPanel {
             this.dock.addWidget(tab);
         this.dock.activateWidget(tab);
         return true;
+    }
+
+    /**
+     * The tab area of the dock that holds node, in its tab bar or in one of its widgets. Undefined outside the dock and
+     * for a node of the dock outside its tab areas, such as a split handle.
+     */
+    tabAreaOf(node: Node): TabBar<Widget> | undefined {
+        if (!this.dock.node.contains(node))
+            return undefined;
+        for (const tabBar of this.dock.tabBars()) {
+            if (tabBar.node.contains(node) || tabBar.titles.some(title => title.owner.node.contains(node)))
+                return tabBar;
+        }
+        return undefined;
+    }
+
+    /** The current tab of a tab area, undefined once the area left the dock. */
+    currentTitleIn(tabBar: TabBar<Widget>): Title<Widget> | undefined {
+        if (!Array.from(this.dock.tabBars()).includes(tabBar))
+            return undefined;
+        return tabBar.currentTitle ?? undefined;
+    }
+
+    /** The view of a document's tab, undefined when the panel shows no such document. */
+    documentNode(documentId: string): HTMLElement | undefined {
+        return this.findDocumentTab(documentId)?.node;
     }
 
     /** Closes the tab of a document without asking. Returns false when the panel shows no such document. */
