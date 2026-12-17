@@ -509,6 +509,21 @@ new Suite("Remote editor over FTP").define((suite) => {
             assert.equal(await document.element.byTestId("document-unchecked").exists(), false);
             assert.equal(await fixture.read("deploy.sh"), `${script}# saved`);
         });
+
+        suite.test(connectedToFtpServer(kind), `a file changed on ${kind} shows the conflict on save, Replace on server uploads the editor's text`, async (fixture) => {
+            const document = await fixture.conflicting("deploy.sh", "# typed", "changed on the server\n");
+            assert.equal(await fixture.read("deploy.sh"), "changed on the server\n");
+
+            await document.overwrite();
+            await document.waitForDirty(false);
+            assert.equal(await fixture.read("deploy.sh"), `${script}# typed`);
+        });
+
+        suite.test(connectedToFtpServer(kind), `a write-protected file on ${kind} opens read-only`, async (fixture) => {
+            const document = await fixture.open("locked.txt");
+            assert.equal(await document.isReadOnly(), true);
+            assert.equal(await document.saveButton().exists(), false);
+        });
     }
 
     suite.test(connectedToFtpServer("pyftpdlib"), "a server without MLST and SIZE is announced, its documents are marked unchecked and save", async (fixture) => {
