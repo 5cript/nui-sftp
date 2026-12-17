@@ -267,14 +267,15 @@ export class Application {
         return this.output().trimEnd().split("\n").slice(-lines).join("\n");
     }
 
-    /** Waits until the process wrote the text since its last start, its log goes there. */
-    async waitForOutput(text: string, options: WaitOptions = {}): Promise<void> {
+    /** Waits until the process wrote the text, or something the pattern matches, since its last start. */
+    async waitForOutput(text: string | RegExp, options: WaitOptions = {}): Promise<void> {
         const timeoutMilliseconds = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
         const deadline = Date.now() + timeoutMilliseconds;
-        let written = this.output().includes(text);
+        const isWritten = () => (typeof text === "string" ? this.output().includes(text) : text.test(this.output()));
+        let written = isWritten();
         while (!written && Date.now() < deadline) {
             await sleep(outputPollMilliseconds);
-            written = this.output().includes(text);
+            written = isWritten();
         }
         if (!written)
             throw new TimeoutError(`${this.name} did not write "${text}" within ${timeoutMilliseconds} ms`);

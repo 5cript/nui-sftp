@@ -9,7 +9,7 @@ const busyPageOptions = {timeoutMilliseconds: 15_000};
 /** Each refusal that unwound through the WebAssembly code left a bit of its stack behind, and threw in the page. */
 const refusedWritesToWaitFor = 200;
 const refusalWaitOptions = {timeoutMilliseconds: 30_000};
-/** Makes the terminals the page creates from now on refuse their output the way xterm does once more waits than it keeps. */
+/** Makes the terminals the page creates from now on refuse output like xterm does once more waits than it keeps. */
 const refuseTerminalOutput = `(() => {
     globalThis.__refusedWrites = 0;
     const set = globalThis.terminalUtility.set;

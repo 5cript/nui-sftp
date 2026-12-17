@@ -27,8 +27,6 @@ const abortAllKeepingPartialFiles = "no";
 const uploadCanceled = /UploadOperation: Upload of '.*' canceled\./;
 /** The cancel of an operation card that deletes the partial files, it asks first. */
 const cancelDeletingPartialFilesSelector = ".opq-cancel-main";
-/** What the backend logs as the upload's cancel begins to wait for the server. */
-const uploadCancelBegun = "UploadOperation: Upload of '";
 
 /** How the application ended, or null when it still ran after the limit. */
 async function exitWithin(application: Application, limitMilliseconds: number): Promise<{status: ExitStatus} | null> {
@@ -84,14 +82,22 @@ class ConnectedBehindRelay extends Fixture {
     }
 }
 
+/** Ends the session of @p fixture and checks that it is gone within closeLimitMilliseconds. */
+async function assertEndsAtOnce(fixture: ConnectedBehindRelay): Promise<void> {
+    const start = Date.now();
+    // A close that waits fails on the time below, the end's own timeout only bounds the test.
+    await fixture.session.end({timeoutMilliseconds: closeWaitMilliseconds}).catch(() => {});
+    const took = Date.now() - start;
+    assert.ok(took < closeLimitMilliseconds, `the session took ${took} ms to end`);
+    const open = await fixture.application.sessions.list();
+    assert.ok(!open.some((session) => session.id === fixture.session.id), "the session is still open");
+}
+
 new Suite("Session close").define((suite) => {
     suite.test(ConnectedBehindRelay, "a session whose upload waits for a server that stopped answering ends at once", async (fixture) => {
         await fixture.uploadUntilTheServerStopsAnswering();
 
-        const start = Date.now();
-        await fixture.session.end({timeoutMilliseconds: closeWaitMilliseconds}).catch(() => {});
-        const took = Date.now() - start;
-        assert.ok(took < closeLimitMilliseconds, `the session took ${took} ms to end`);
+        await assertEndsAtOnce(fixture);
     });
 
     suite.test(ConnectedBehindRelay, "a session whose upload's cancel waits for a server that stopped answering ends at once", async (fixture) => {
@@ -100,12 +106,9 @@ new Suite("Session close").define((suite) => {
         assert.ok(queue !== null);
         await queue.element.element(cancelDeletingPartialFilesSelector).click();
         await fixture.application.page.element(confirmYesSelector).click();
-        await fixture.application.waitForOutput(uploadCancelBegun);
+        await fixture.application.waitForOutput(uploadCanceled);
 
-        const start = Date.now();
-        await fixture.session.end({timeoutMilliseconds: closeWaitMilliseconds}).catch(() => {});
-        const took = Date.now() - start;
-        assert.ok(took < closeLimitMilliseconds, `the session took ${took} ms to end`);
+        await assertEndsAtOnce(fixture);
     });
 
     suite.test(ConnectedBehindRelay, "the window's close that aborts an upload waiting for a silent server ends the process", async (fixture) => {
