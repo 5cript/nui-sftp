@@ -3,6 +3,7 @@
 
 #include <ui5-sap-icons/icons/accept.hpp>
 #include <ui5-sap-icons/icons/document.hpp>
+#include <ui5-sap-icons/icons/save.hpp>
 #include <ui5-sap-icons/icons/status-inactive.hpp>
 #include <ui5-sap-icons/icons/sys-help.hpp>
 #include <ui5-sap-icons/icons/warning.hpp>
@@ -59,5 +60,10 @@ namespace FileTracking
     Nui::ElementRenderer orphanGlyph()
     {
         return glyph("Orphaned", Ui5Icons::document());
+    }
+
+    Nui::ElementRenderer backupGlyph()
+    {
+        return glyph("Backup", Ui5Icons::save());
     }
 }

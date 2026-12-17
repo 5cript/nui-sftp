@@ -1,6 +1,7 @@
 #pragma once
 
 #include <frontend/session_components/file_tracking/panel_state.hpp>
+#include <shared_data/documents/document_backup.hpp>
 #include <shared_data/file_tracking/orphaned_copy.hpp>
 #include <shared_data/file_tracking/tracked_entry.hpp>
 #include <shared_data/file_tracking/upload_failure.hpp>
@@ -138,5 +139,24 @@ namespace FileTracking
         Nui::Observed<std::string> name{};
         /** @brief Its size, the outliner side text. */
         Nui::Observed<std::string> sideText{};
+    };
+
+    /**
+     * @brief What the views show of one local copy of a document. The store owns it while the copy is listed.
+     */
+    struct BackupItem
+    {
+        explicit BackupItem(Ids::DocumentBackupId backupId)
+            : backupId{std::move(backupId)}
+        {}
+
+        Ids::DocumentBackupId backupId;
+        /** @brief The copy as it was listed last. */
+        Nui::Observed<SharedData::DocumentBackup> backup{};
+        Nui::Observed<std::string> name{};
+        /** @brief When it was kept, the outliner side text. */
+        Nui::Observed<std::string> sideText{};
+        /** @brief Whether this session reaches its server, so Open can restore it here. */
+        Nui::Observed<bool> openable{false};
     };
 }

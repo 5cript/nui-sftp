@@ -171,7 +171,22 @@ export class FileTracking extends SessionComponent {
         await this.documentRow(name).click(options);
         await this.element.element(`[data-ft-detail="watch"][data-ft-document] [data-ft-action="${action}"]`).click(options);
     }
+
+    /** The outliner row of a local copy of a document, by its file name. */
+    backupRow(name: string): PageElement {
+        return this.element.element(`[data-ft-backup-id][data-ft-name=${JSON.stringify(name)}]`);
+    }
+
+    /** Selects the row of a local copy of a document and clicks an action of its detail. */
+    async backupAction(name: string, action: BackupAction, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileTrackingTabLabel).click(options);
+        await this.backupRow(name).click(options);
+        await this.element.element(`[data-ft-detail="backup"] [data-ft-action="${action}"]`).click(options);
+    }
 }
+
+/** The File Tracking actions of a local copy of a document. */
+export type BackupAction = "open-backup" | "show-folder" | "delete-backup";
 
 /** The command history. */
 export class CommandHistory extends SessionComponent {}

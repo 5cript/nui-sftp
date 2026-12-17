@@ -170,6 +170,8 @@ struct Session::Implementation
     std::unique_ptr<TerminalPanel> terminalPanel;
     SessionOptions sessionOptions;
     FileTrackingPanel fileTrackingPanel;
+    /** @brief Lists the local copies of documents in fileTrackingPanel whenever the store lists them again. */
+    std::optional<Nui::ListenRemover<Nui::Observed<std::vector<SharedData::DocumentBackup>>>> backupsListener{};
     CommandHistoryPanel commandHistoryPanel;
     CommandSnippetsPanel commandSnippetsPanel;
     std::unique_ptr<SessionLayoutInitializer> layoutInitializer;
@@ -324,6 +326,47 @@ struct Session::Implementation
                 documentTabs.requestClose(documentId.value());
             }
         );
+        if (params.documentStore != nullptr)
+            wireBackups(*params.documentStore);
+    }
+
+    /**
+     * @brief Lists the local copies of documents in the File Tracking panel, which opens them in this session's
+     *        editor and deletes them through @p store.
+     */
+    void wireBackups(Documents::DocumentStore& store)
+    {
+        fileTrackingPanel.setBackupActions({
+            .canOpen =
+                [this](SharedData::DocumentBackup const& backup)
+            {
+                return documentTabs.canOpenBackup(backup);
+            },
+            .open =
+                [this](SharedData::DocumentBackup const& backup)
+            {
+                documentTabs.openBackup(backup);
+            },
+            .remove =
+                [&store](
+                    Ids::DocumentBackupId const& backupId,
+                    std::function<void(std::optional<std::string> const& error)> onRemoved
+                )
+            {
+                store.removeBackup(backupId, std::move(onRemoved));
+            },
+        });
+        backupsListener.emplace(
+            Nui::smartListen(
+                store.backups(),
+                [this](std::vector<SharedData::DocumentBackup> const& backups)
+                {
+                    fileTrackingPanel.showBackups(backups);
+                    Nui::globalEventContext.executeActiveEventsImmediately();
+                }
+            )
+        );
+        fileTrackingPanel.showBackups(store.backups().value());
     }
 
     /**

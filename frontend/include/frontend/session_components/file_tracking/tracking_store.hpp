@@ -90,6 +90,15 @@ namespace FileTracking
         void showOrphanedCopies(SharedData::OrphanedCopies const& copies);
 
         /**
+         * @brief Replaces the local copies of documents, selecting nothing when the selected one is gone. @p openable
+         *        tells which of them this session can open.
+         */
+        void showBackups(
+            std::vector<SharedData::DocumentBackup> backups,
+            std::function<bool(SharedData::DocumentBackup const&)> const& openable
+        );
+
+        /**
          * @brief Forgets every item and the selection, the session ended. The filter and the folded groups stay.
          */
         void clear();
@@ -117,6 +126,11 @@ namespace FileTracking
         Nui::Observed<std::vector<std::shared_ptr<OrphanItem>>>& orphanMembers();
 
         /**
+         * @return The local copies of documents that pass the filter, in TrackingModel::members order.
+         */
+        Nui::Observed<std::vector<std::shared_ptr<BackupItem>>>& backupMembers();
+
+        /**
          * @return The number of members @p group shows, for its count badge and for hiding it while empty.
          */
         std::shared_ptr<Nui::Observed<std::uint64_t>> countOf(OutlinerGroup group);
@@ -130,6 +144,11 @@ namespace FileTracking
          * @return The item of @p instanceId, nullptr when it is not listed. Kept while filtered out.
          */
         std::shared_ptr<OrphanItem> orphanItem(Ids::InstanceId const& instanceId) const;
+
+        /**
+         * @return The item of @p backupId, nullptr when it is not listed. Kept while filtered out.
+         */
+        std::shared_ptr<BackupItem> backupItem(Ids::DocumentBackupId const& backupId) const;
 
         /**
          * @return What the detail pane shows.

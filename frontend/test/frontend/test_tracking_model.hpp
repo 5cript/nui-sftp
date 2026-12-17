@@ -110,13 +110,21 @@ namespace FileTracking::Test
             return copy;
         }
 
+        inline SharedData::DocumentBackup backupOf(std::string const& backupId, std::string_view path)
+        {
+            SharedData::DocumentBackup backup{};
+            backup.id = Ids::makeDocumentBackupId(backupId);
+            backup.path = remotePath(path);
+            return backup;
+        }
+
         inline SharedData::OrphanedCopies orphansOf(std::vector<SharedData::OrphanedCopy> copies)
         {
             return SharedData::OrphanedCopies{.copies = std::move(copies)};
         }
 
         /**
-         * @brief "watch:<id>" or "instance:<id>" per member, readable in failure messages.
+         * @brief "watch:<id>", "instance:<id>" or "backup:<id>" per member, readable in failure messages.
          */
         inline Names namesOf(std::vector<Selection> const& members)
         {
@@ -127,6 +135,8 @@ namespace FileTracking::Test
                     names.push_back(fmt::format("watch:{}", watchId->value()));
                 else if (auto const* instanceId = std::get_if<Ids::InstanceId>(&member))
                     names.push_back(fmt::format("instance:{}", instanceId->value()));
+                else if (auto const* backupId = std::get_if<Ids::DocumentBackupId>(&member))
+                    names.push_back(fmt::format("backup:{}", backupId->value()));
                 else
                     names.push_back("none");
             }
@@ -557,6 +567,40 @@ namespace FileTracking::Test
         EXPECT_EQ(membersOf(model, OutlinerGroup::Stopped), Names{});
         ASSERT_NE(model.orphanOf(Ids::makeInstanceId("held")), nullptr);
         EXPECT_EQ(model.orphanOf(Ids::makeInstanceId("held"))->name, "notes.txt");
+    }
+
+    TEST(TrackingModelTests, LocalCopiesOfDocumentsAreListedByFileNameIgnoringCase)
+    {
+        using namespace TrackingModelTestDetail;
+        TrackingModel model;
+        model.showEntry(watchEntry("watch", "notes.txt"));
+        model.showBackups(
+            {backupOf("charlie", "/srv/b.txt"), backupOf("bravo", "/home/a.txt"), backupOf("alpha", "/B.txt")}
+        );
+
+        EXPECT_EQ(membersOf(model, OutlinerGroup::Backups), (Names{"backup:bravo", "backup:alpha", "backup:charlie"}));
+        EXPECT_EQ(membersOf(model, OutlinerGroup::Backups, "A.T"), Names{"backup:bravo"});
+        EXPECT_EQ(membersOf(model, OutlinerGroup::Backups, "srv"), Names{});
+        EXPECT_EQ(membersOf(model, OutlinerGroup::Watching), Names{"watch:watch"});
+        EXPECT_EQ(membersOf(model, OutlinerGroup::Orphaned), Names{});
+    }
+
+    TEST(TrackingModelTests, LocalCopiesReplaceTheListShownBeforeAndOutliveClear)
+    {
+        using namespace TrackingModelTestDetail;
+        TrackingModel model;
+        model.showBackups({backupOf("first", "/first.txt"), backupOf("second", "/second.txt")});
+        model.showBackups({backupOf("third", "/third.txt")});
+        model.clear();
+
+        EXPECT_EQ(membersOf(model, OutlinerGroup::Backups), Names{"backup:third"});
+        EXPECT_EQ(model.backupOf(Ids::makeDocumentBackupId("first")), nullptr);
+        ASSERT_NE(model.backupOf(Ids::makeDocumentBackupId("third")), nullptr);
+        EXPECT_EQ(backupNameOf(*model.backupOf(Ids::makeDocumentBackupId("third"))), "third.txt");
+
+        model.showBackups({});
+
+        EXPECT_EQ(membersOf(model, OutlinerGroup::Backups), Names{});
     }
 
     TEST(TrackingModelTests, ARunningCopyHoldsItsInstanceToo)
