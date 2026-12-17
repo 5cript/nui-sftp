@@ -334,7 +334,7 @@ namespace FileTransferProtocol
             fileSystem->close();
     }
 
-    void FtpConnection::cutOff()
+    void FtpConnection::cutOff() noexcept
     {
         shared_->close();
         engine_->cutOff();

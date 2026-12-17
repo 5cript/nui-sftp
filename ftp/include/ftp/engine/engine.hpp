@@ -251,7 +251,7 @@ namespace FileTransferProtocol
          * @brief Ends the operations running now and refuses later ones but the QUIT of close(), from any thread, so a
          *        close does not wait for a server that does not answer. close() still ends the session.
          */
-        void cutOff();
+        void cutOff() noexcept;
 
       private:
         /**

@@ -21,7 +21,7 @@ namespace Test
         void start() override
         {}
 
-        void cutOff() override
+        void cutOff() noexcept override
         {
             entered.set_value();
             if (holdCut)
