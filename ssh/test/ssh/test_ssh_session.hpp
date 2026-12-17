@@ -836,6 +836,37 @@ namespace SecureShell::Test
         EXPECT_EQ(losses.load(), 0);
     }
 
+    TEST_F(SshSessionTests, ACutBeforeTheStartEndsTheConnection)
+    {
+        auto [result, processThread] = createSshServer();
+        ASSERT_TRUE(result);
+        auto joiner = Nui::ScopeExit{[&]() noexcept
+            {
+                result->command("exit");
+                if (processThread.joinable())
+                    processThread.join();
+            }};
+
+        std::atomic_int losses{0};
+        auto expectedSession = makePasswordTestSession(
+            result->port,
+            [&losses]()
+            {
+                ++losses;
+            }
+        );
+        ASSERT_TRUE(expectedSession.has_value());
+        auto session = std::move(expectedSession).value();
+
+        session->cutOff();
+        session->start();
+
+        auto channel = session->createPtyChannel({});
+        ASSERT_EQ(channel.wait_for(5s), std::future_status::ready);
+        EXPECT_FALSE(channel.get().has_value()) << "a channel opened on a connection that was cut off";
+        EXPECT_EQ(losses.load(), 0);
+    }
+
     TEST_F(SshSessionTests, ATaskThatThrowsEndsTheSessionAsALostConnection)
     {
         auto [result, processThread] = createSftpServer();

@@ -71,13 +71,16 @@ namespace SecureShell
         , channels_{}
     {}
 
-    void Session::start()
+    void Session::prepareCutOff()
     {
-        // Before the processing thread runs, which may close the socket.
         if (auto cutter = RemoteIo::SocketCutter::duplicate(ssh_get_fd(session_.getCSession())); cutter)
             socketCutter_ = std::move(cutter).value();
         else
             Log::error("The connection cannot be cut off, closing it may wait for the server: {}", cutter.error());
+    }
+
+    void Session::start()
+    {
         // Without its thread the session runs nothing more, which the owner learns as a lost connection.
         processingThread_.onFailure(
             [this](std::string const&)
@@ -889,6 +892,8 @@ namespace SecureShell
             return std::unexpected(fmt::format("Failed to authenticate: {}", authResult));
         }
 
+        // Before the session is handed out: a cut may come from any thread from then on.
+        session->prepareCutOff();
         return session;
     }
 }
