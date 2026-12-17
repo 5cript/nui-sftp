@@ -4,6 +4,7 @@
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
+#include <shared_data/documents/document_backup.hpp>
 
 #include <nui/frontend/val.hpp>
 #include <roar/detail/pimpl_special_functions.hpp>
@@ -75,6 +76,17 @@ class DocumentTabs
      * @brief Whether remote files can be opened: the session's server is known.
      */
     bool canOpenRemote() const;
+
+    /**
+     * @brief Whether the session's server is the one of @p backup, so openBackup can restore it here.
+     */
+    bool canOpenBackup(SharedData::DocumentBackup const& backup) const;
+
+    /**
+     * @brief Brings the document restored from @p backup to the front, or restores it as an unsaved document of this
+     *        session when none is open.
+     */
+    void openBackup(SharedData::DocumentBackup const& backup);
 
     /**
      * @brief Opens the file at @p path on the session's server in a tab, like openLocal().

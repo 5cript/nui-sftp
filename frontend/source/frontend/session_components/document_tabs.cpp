@@ -207,6 +207,31 @@ bool DocumentTabs::canOpenRemote() const
     return impl_->remote.has_value();
 }
 
+bool DocumentTabs::canOpenBackup(SharedData::DocumentBackup const& backup) const
+{
+    return impl_->remote.has_value() && Documents::isBackupOf(backup.server, impl_->remote->server);
+}
+
+void DocumentTabs::openBackup(SharedData::DocumentBackup const& backup)
+{
+    if (const auto open = impl_->params.store->documentOfBackup(backup.id); open)
+    {
+        auto const* const document = impl_->params.store->find(*open);
+        if (document != nullptr && document->owner == impl_->params.owner)
+            return show(*open);
+    }
+    if (!canOpenBackup(backup))
+        return Log::error("A local copy was to open in a session of another server");
+    auto origin = Documents::RemoteOrigin{
+        .sessionId = impl_->remote->sessionId,
+        .server = impl_->remote->server,
+        .path = backup.path,
+    };
+    impl_->params.store->openBackup(
+        impl_->params.owner, origin.sessionId, origin.server, backup, impl_->onOpened(origin, {})
+    );
+}
+
 void DocumentTabs::openRemote(Paths::RemotePath const& path, std::function<void()> openExternally)
 {
     if (!impl_->remote)
