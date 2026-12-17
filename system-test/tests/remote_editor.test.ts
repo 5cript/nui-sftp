@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
     answerPasswordPrompt,
     confirmDialog,
@@ -34,12 +36,23 @@ const saveAnswer = "yes";
 const discardAnswer = "no";
 
 /** What the confirm asks about a document with unsaved changes. */
+/** The question of the window's close for saves that cannot reach their server. */
+const keepLocalCopyQuestion = "Server Not Reachable";
+
+/** A backup of a document as the app keeps it on disk. */
+interface KeptBackup {
+    facts: {path: string; mode: string; server: {host: string}};
+    content: string;
+    contentName: string;
+}
+
 function unsavedQuestion(name: string): string {
     return `Save Changes to '${name}'?`;
 }
 
 /** An application connected to a server of the test, its remote side listing the home with the test files. */
 abstract class Connected<Server extends ContainerServer> extends Fixture {
+    home!: Home;
     server!: Server;
     application!: Application;
     session!: Session;
@@ -67,6 +80,7 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
             skipOnboarding(configuration);
             configuration.sessions[sessionName] = this.sessionOf(home);
         });
+        this.home = home;
         await this.configure(home);
         this.application = await this.startApplication({home});
         this.session = await this.connect();
@@ -108,6 +122,22 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
 
     get saveProgress(): SaveProgressDialog {
         return saveProgressDialog(this.application);
+    }
+
+    /** The local backups of documents the application kept, oldest first. */
+    backups(): KeptBackup[] {
+        const root = path.join(this.home.applicationStateDirectory, "document-backups");
+        if (!fs.existsSync(root))
+            return [];
+        return fs
+            .readdirSync(root)
+            .filter((name) => !name.startsWith("."))
+            .map((name) => {
+                const directory = path.join(root, name);
+                const facts = JSON.parse(fs.readFileSync(path.join(directory, "backup.json"), "utf8"));
+                const contentName = fs.readdirSync(directory).find((entry) => entry !== "backup.json") ?? "";
+                return {facts, content: fs.readFileSync(path.join(directory, contentName), "utf8"), contentName};
+            });
     }
 
     /** Closes the window and answers Save for @p name, the only document asked about: the save progress shows then. */
@@ -543,6 +573,19 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(await fixture.read("large.txt"), largeText);
     });
 
+    suite.test(ConnectedToSlowSshServer, "Keep a Local Copy and Quit in the save progress keeps the text being saved and ends the app", async (fixture) => {
+        await fixture.typedInto("large.txt", "# kept locally");
+        await fixture.savedOnClose("large.txt");
+        assert.equal(await fixture.saveProgress.offersLocalCopy(), true);
+
+        assert.equal(await fixture.application.exitThrough(() => fixture.saveProgress.keepLocalCopyAndQuit()), 0);
+        const [backup, ...others] = fixture.backups();
+        assert.deepEqual(others, []);
+        assert.ok(backup !== undefined, "the close kept a local copy");
+        assert.equal(backup.content, `${largeText}# kept locally`);
+        assert.equal(backup.facts.path, fixture.pathOf("large.txt"));
+    });
+
     suite.test(ConnectedToLimitedSshServer, "the last save ending while Quit Without Waiting asks takes the question away and ends the app", async (fixture) => {
         await fixture.typedInto("large.txt", "# saved after all");
         await fixture.savedOnClose("large.txt");
@@ -808,7 +851,7 @@ new Suite("Documents of a session").define((suite) => {
         await fixture.session.waitUntilGone();
         await fixture.application.sessions.waitForDocumentCount(0);
     });
-    suite.test(ConnectedThroughRelay, "without the server the window's close refuses Save with the banner, Discard ends the app", async (fixture) => {
+    suite.test(ConnectedThroughRelay, "without the server the window's close offers a local copy: Back to the App shows the banner, Keep ends the app", async (fixture) => {
         const document = await fixture.typedInto("deploy.sh", "# not saved");
         await fixture.loseServer();
         await document.waitForConnectionBanner("not-connected");
@@ -817,14 +860,39 @@ new Suite("Documents of a session").define((suite) => {
         await fixture.dialog.waitUntilOpen();
         assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
         await fixture.dialog.press(saveAnswer);
+        assert.ok((await fixture.dialog.text()).includes(keepLocalCopyQuestion));
+        assert.ok((await fixture.dialog.text()).includes(fixture.captionOf("deploy.sh")));
+        await fixture.dialog.press("cancel");
         assert.match(await document.saveFailureText(), /not connected/);
         assert.equal(fixture.application.running, true);
+        assert.deepEqual(fixture.backups(), []);
 
         await fixture.application.requestClose();
         await fixture.dialog.waitUntilOpen();
         assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
+        await fixture.dialog.press(saveAnswer);
+        assert.ok((await fixture.dialog.text()).includes(keepLocalCopyQuestion));
+        assert.equal(await fixture.application.exitThrough(() => fixture.dialog.pressWithoutWaiting("yes")), 0);
+        assert.equal(await fixture.read("deploy.sh"), script);
+        const [backup, ...others] = fixture.backups();
+        assert.deepEqual(others, []);
+        assert.ok(backup !== undefined, "the close kept a local copy");
+        assert.equal(backup.content, `${script}# not saved`);
+        assert.equal(backup.contentName, "deploy.sh");
+        assert.equal(backup.facts.path, fixture.pathOf("deploy.sh"));
+        assert.equal(backup.facts.mode, "Text");
+    });
+
+    suite.test(ConnectedThroughRelay, "without the server Discard in the window's close keeps no copy and ends the app", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# not saved");
+        await fixture.loseServer();
+        await document.waitForConnectionBanner("not-connected");
+
+        await fixture.application.requestClose();
+        await fixture.dialog.waitUntilOpen();
         assert.equal(await fixture.application.exitThrough(() => fixture.dialog.pressWithoutWaiting(discardAnswer)), 0);
         assert.equal(await fixture.read("deploy.sh"), script);
+        assert.deepEqual(fixture.backups(), []);
     });
 
     suite.test(ConnectedThroughRelay, "the window's close shows a reload under way, a second request draws the eye to it, it ends after the reload", async (fixture) => {

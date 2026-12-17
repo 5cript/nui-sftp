@@ -163,6 +163,12 @@ namespace
         bool operationsAnswered{false};
         /** @brief Whether a question of its own is on the confirm dialog: about a document, or the operations. */
         bool questionShown{false};
+        /** @brief The documents whose saves could not reach their servers, for Keep a Local Copy and Quit. */
+        std::vector<Ids::DocumentId> unreachable{};
+        /** @brief Whether Keep a Local Copy and Quit asks. */
+        bool keepQuestion{false};
+        /** @brief Whether local copies are being kept, the answers on screen do nothing meanwhile. */
+        bool keeping{false};
         std::function<void()> onAnswered{};
     };
 
@@ -171,7 +177,7 @@ namespace
      */
     bool questionOnScreen(AppCloseState const& state)
     {
-        return state.questionShown || state.quitQuestion;
+        return state.questionShown || state.quitQuestion || state.keepQuestion;
     }
 }
 
@@ -209,6 +215,8 @@ struct SessionArea::Implementation
      * @brief Counts the app's closes, so an answer to an earlier one's question does nothing.
      */
     std::uint64_t appCloseRun{0u};
+    /** @brief Counts the questions of Keep a Local Copy and Quit, one that was replaced is not answered. */
+    std::uint64_t keepQuestionRun{0u};
     SaveProgressDialog saveProgressDialog{"SaveProgressDialog"};
 
     /**
@@ -397,6 +405,12 @@ std::vector<Ids::DocumentId> SessionArea::busyDocuments() const
 void SessionArea::continueAppClose()
 {
     auto& state = *impl_->appClose;
+    if (!state.unreachable.empty())
+    {
+        if (!state.keepQuestion)
+            askToKeepLocalCopies();
+        return;
+    }
     const auto busy = busyDocuments();
     // Documents edited while their save was under way, or opened meanwhile, are asked about before the app ends.
     // Those being saved or reloaded are left out by their state, as the sequence skips them.
@@ -582,15 +596,25 @@ void SessionArea::followAppCloseSave(Ids::DocumentId const& id)
     if (isBusy(id))
         return;
     const auto saveState = document == nullptr ? Documents::SaveState::Idle : document->saveState.value();
-    // A save that fails stops the close at once, with its banner.
+    // A save that cannot reach its server may be kept locally, once the questions on screen are answered. Any other
+    // failure stops the close at once, with its banner.
+    if (saveState == Documents::SaveState::Failed && impl_->documentStore->lostItsServer(id))
+    {
+        auto& state = *impl_->appClose;
+        if (!std::ranges::contains(state.unreachable, id))
+            state.unreachable.push_back(id);
+        if (!state.asking && !state.keeping)
+            askToKeepLocalCopies();
+        return;
+    }
     if (saveState == Documents::SaveState::Failed || saveState == Documents::SaveState::Conflict)
     {
         stopAppClose();
         return showDocument(id);
     }
     impl_->saveProgressDialog.setDone(id);
-    // The answers to the questions on screen look at the saves again.
-    if (!impl_->appClose->asking)
+    // The answers to the questions on screen look at the saves again, so does the end of keeping local copies.
+    if (!impl_->appClose->asking && !impl_->appClose->keeping)
         continueAppClose();
 }
 
@@ -611,16 +635,39 @@ void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& busy, boo
             });
         }
     }
+    // Offered when every save under way goes to a server, a local one has nowhere else to go.
+    const auto saving = savingDocuments();
+    const auto offerLocalCopy = !saving.empty() &&
+        std::ranges::all_of(
+            saving,
+            [this](Ids::DocumentId const& id)
+            {
+                auto const* const document = impl_->documentStore->find(id);
+                return document != nullptr && Documents::isRemote(document->origin);
+            }
+        );
     impl_->saveProgressDialog.open(
         std::move(saves),
         abortingOperations,
+        offerLocalCopy,
         impl_->lifetime.guarded(
             [this, run = impl_->appCloseRun](SaveProgressDialog::Answer answer)
             {
-                if (!impl_->appClose || impl_->appCloseRun != run)
+                if (!impl_->appClose || impl_->appCloseRun != run || impl_->appClose->keeping)
                     return;
                 if (answer == SaveProgressDialog::Answer::BackToTheApp)
                     return stopAppClose();
+                if (answer == SaveProgressDialog::Answer::KeepLocalCopyAndQuit)
+                {
+                    return keepLocalCopies(
+                        savingDocuments(),
+                        [this, run]()
+                        {
+                            if (impl_->appClose && impl_->appCloseRun == run)
+                                endAppClose();
+                        }
+                    );
+                }
                 // Only reloads left: quitting loses no changes, nothing to ask.
                 if (savingDocuments().empty())
                     return endAppClose();
@@ -671,6 +718,113 @@ void SessionArea::askQuitWithoutWaiting()
     });
     // After open(): the question it replaces, an earlier list of this one, says it is answered first.
     impl_->appClose->quitQuestion = true;
+}
+
+void SessionArea::askToKeepLocalCopies()
+{
+    auto& state = *impl_->appClose;
+    std::vector<ConfirmDialog::OpenOptions::ListElement> unreachable{};
+    for (auto const& id : state.unreachable)
+    {
+        if (auto const* const document = impl_->documentStore->find(id))
+            unreachable.push_back({.text = Documents::originText(document->origin)});
+    }
+    auto buttonLabels = localizedButtonLabels();
+    buttonLabels.yes = language->get("documentEditor", "keepLocalCopyAndQuit");
+    buttonLabels.cancel = language->get("documentEditor", "backToTheApp");
+    // Before open(): the question it replaces, an earlier list of this one, is not answered.
+    const auto question = ++impl_->keepQuestionRun;
+    impl_->confirmDialog->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
+        .headerText = language->get("documentEditor", "keepLocalCopyHeader"),
+        .text = language->get("documentEditor", "keepLocalCopyText"),
+        .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::Cancel,
+        .focusButton = ConfirmDialog::Button::Cancel,
+        .buttonLabels = std::move(buttonLabels),
+        .listItems = std::move(unreachable),
+        .onClose = impl_->lifetime.guarded(
+            [this, run = impl_->appCloseRun, question](std::optional<ConfirmDialog::Button> button)
+            {
+                if (!impl_->appClose || impl_->appCloseRun != run || impl_->keepQuestionRun != question)
+                    return;
+                auto& state = *impl_->appClose;
+                state.keepQuestion = false;
+                if (button != ConfirmDialog::Button::Yes)
+                {
+                    const auto first = state.unreachable.front();
+                    stopAppClose();
+                    return showDocument(first);
+                }
+                keepLocalCopies(
+                    state.unreachable,
+                    [this, run]()
+                    {
+                        if (!impl_->appClose || impl_->appCloseRun != run)
+                            return;
+                        auto& state = *impl_->appClose;
+                        // Kept like an answer of Discard: the close asks about them no more.
+                        state.discarded.insert(
+                            state.discarded.end(), state.unreachable.begin(), state.unreachable.end()
+                        );
+                        state.unreachable.clear();
+                        continueAppClose();
+                    }
+                );
+            }
+        ),
+    });
+    state.keepQuestion = true;
+}
+
+void SessionArea::keepLocalCopies(std::vector<Ids::DocumentId> const& documents, std::function<void()> onKept)
+{
+    if (documents.empty())
+        return onKept();
+    impl_->appClose->keeping = true;
+    struct Keeping
+    {
+        std::size_t remaining;
+        bool failed{false};
+        std::function<void()> onKept;
+    };
+    auto keeping = std::make_shared<Keeping>(Keeping{.remaining = documents.size(), .onKept = std::move(onKept)});
+    for (auto const& id : documents)
+    {
+        impl_->documentStore->keepLocalCopy(
+            id,
+            impl_->lifetime.guarded(
+                [this, id, keeping, run = impl_->appCloseRun](std::expected<void, std::string> const& kept)
+                {
+                    if (keeping->failed || !impl_->appClose || impl_->appCloseRun != run)
+                        return;
+                    if (!kept)
+                    {
+                        keeping->failed = true;
+                        stopAppClose();
+                        showDocument(id);
+                        return showKeepFailure(id, kept.error());
+                    }
+                    if (--keeping->remaining > 0u)
+                        return;
+                    impl_->appClose->keeping = false;
+                    keeping->onKept();
+                }
+            )
+        );
+    }
+}
+
+void SessionArea::showKeepFailure(Ids::DocumentId const& id, std::string const& error)
+{
+    auto const* const document = impl_->documentStore->find(id);
+    const auto origin = document == nullptr ? std::string{} : Documents::originText(document->origin);
+    impl_->confirmDialog->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+        .headerText = language->get("documentEditor", "keepLocalCopyFailedHeader"),
+        .text = fmt::format(fmt::runtime(language->get("documentEditor", "keepLocalCopyFailedText")), origin, error),
+        .buttons = ConfirmDialog::Button::Ok,
+        .onClose = [](std::optional<ConfirmDialog::Button>) {},
+    });
 }
 
 void SessionArea::stopAppClose()

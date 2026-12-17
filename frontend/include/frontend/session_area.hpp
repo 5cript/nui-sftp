@@ -168,6 +168,20 @@ class SessionArea
      */
     void askQuitWithoutWaiting();
     /**
+     * @brief Asks whether the documents whose saves could not reach their servers are kept in local backups before
+     *        the app quits, naming them. Back to the App stops the close and shows the first.
+     */
+    void askToKeepLocalCopies();
+    /**
+     * @brief Keeps local backups of @p documents, then calls @p onKept. A copy that cannot be kept stops the close,
+     *        shows its document and says why.
+     */
+    void keepLocalCopies(std::vector<Ids::DocumentId> const& documents, std::function<void()> onKept);
+    /**
+     * @brief Says that the local copy of @p id could not be kept, and why.
+     */
+    void showKeepFailure(Ids::DocumentId const& id, std::string const& error);
+    /**
      * @brief Ends the app's close without closing the app: the saves go on.
      */
     void stopAppClose();

@@ -247,6 +247,18 @@ namespace Documents
         );
 
         /**
+         * @brief Whether the last save of the remote document @p id failed because its server could not be reached:
+         *        no session, the session's end stopped it, or the connection broke.
+         */
+        bool lostItsServer(Ids::DocumentId const& id) const;
+
+        /**
+         * @brief Keeps the text of the remote document @p id in a local backup, see "DocumentBackups::keep".
+         *        @p onKept gets the error's text when it failed.
+         */
+        void keepLocalCopy(Ids::DocumentId const& id, std::function<void(std::expected<void, std::string>)> onKept);
+
+        /**
          * @brief Calls @p onSaveChanged with the document whose save progressed or was answered, or whose reload was
          *        answered, until followSaves({}). One follower at a time, a later one replaces the earlier.
          */

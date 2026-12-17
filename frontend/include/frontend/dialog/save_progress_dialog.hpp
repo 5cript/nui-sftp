@@ -42,6 +42,8 @@ class SaveProgressDialog
     enum class Answer
     {
         QuitWithoutWaiting,
+        /** @brief Keeps the text of the documents being saved in local backups, then quits. */
+        KeepLocalCopyAndQuit,
         /** @brief Also Escape. */
         BackToTheApp
     };
@@ -50,8 +52,10 @@ class SaveProgressDialog
      * @brief Shows @p saves, each saving or reloading until its first progress. @p onAnswer runs on the user's
      *        answer, not after close() or another open(). Quit Without Waiting leaves the dialog open, for a question.
      * @param abortingOperations It also says that the running operations are being aborted, until abortingDone().
+     * @param offerLocalCopy Offers Keep a Local Copy and Quit, which leaves the dialog open while the copies are kept.
      */
-    void open(std::vector<Save> saves, bool abortingOperations, std::function<void(Answer)> onAnswer);
+    void
+    open(std::vector<Save> saves, bool abortingOperations, bool offerLocalCopy, std::function<void(Answer)> onAnswer);
 
     /**
      * @brief The operations are aborted, the dialog no longer says they are being aborted.
