@@ -4,7 +4,8 @@ export type {ExitStatus} from "./application.ts";
 export type {ApplicationOptions, StopOptions, Viewport} from "./application_options.ts";
 export {ftpSession, shellSession, skipOnboarding, sshSession, terminalLayout, trustHostKeys} from "./configuration.ts";
 export type {ServerAddress, SessionConfiguration, SessionLayout, ShellSessionOptions} from "./configuration.ts";
-export {defaultLayout, Layouts} from "./controls/layouts.ts";
+export {defaultLayout, dockTabArea, dockTabAreas, Layouts} from "./controls/layouts.ts";
+export type {DockTabArea} from "./controls/layouts.ts";
 export {SessionConfigurations} from "./controls/session_configurations.ts";
 export {
     CommandHistory,

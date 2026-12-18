@@ -14,6 +14,12 @@ const sectionId = "settings-section";
 const deleteSessionButtonId = "delete-session";
 /** The notice a setting shows about its value, its data-test-style the style of the strip. */
 const noticeId = "setting-notice";
+/** The picture of the dock that picks where new documents open, its tabs, tab areas and zones carry test attributes. */
+const placementId = "document-placement";
+const placementSettingId = "setting-general-general-editor-documentPlacement";
+const placementSentenceId = "document-placement-sentence";
+/** What the reset button of every setting says as its alt text. */
+const resetAlternativeText = "Reset to default value";
 /** The dialog component gives its Ok button this id, it is not part of the application's own code. */
 const dialogOkButtonSelector = 'dialog[open] [id$="_ok"]';
 /** The switch component renders this for a setting that is on or off, it is not part of the application's own code. */
@@ -75,6 +81,47 @@ export class Settings {
         const setting = await this.expandGroupOf(settingId, options);
         await this.owner.page.element(`${setting} ${selectSelector}`).click(options);
         await this.owner.page.element(`${setting} ${selectOptionSelector}`, optionText).click(options);
+    }
+
+    /**
+     * Picks where new documents open on the picture of the dock: clicks the tab of the anchor, then the zone of the
+     * action in its tab area, which saves it. Anchor and action are the names the configuration uses: "FileTracking",
+     * "SplitBelow".
+     */
+    async placeDocuments(anchor: string, action: string, options: WaitOptions = {}): Promise<void> {
+        await this.expandGroupOf(placementSettingId, options);
+        const picker = this.owner.page.byTestId(placementId);
+        await picker.element(byAttribute("data-test-tab", anchor)).click(options);
+        await picker.element(`${byAttribute("data-test-anchor", anchor)} ${byAttribute("data-test-action", action)}`).click(options);
+    }
+
+    /** Presses the reset button of a setting, which saves its default. Expands the group around it like toggle(). */
+    async reset(settingId: string, options: WaitOptions = {}): Promise<void> {
+        const setting = await this.expandGroupOf(settingId, options);
+        await this.owner.page.element(`${setting} ${byAttribute("alt", resetAlternativeText)}`).click(options);
+    }
+
+    /** The anchors the tab areas of the picture of the dock aim at, in the order of the areas. */
+    placementAnchors(): Promise<Array<string | null>> {
+        return this.owner.page.byTestId(placementId).element("[data-test-anchor]").attributes("data-test-anchor");
+    }
+
+    /** The zone of the picture that is chosen: its tab area's anchor and its action, null for none. */
+    chosenPlacementZone(): Promise<{anchor: string; action: string} | null> {
+        const zone = JSON.stringify(`${byTestId(placementId)} .document-placement-zone.chosen`);
+        return this.owner.page.evaluate(`(() => {
+            const zone = document.querySelector(${zone});
+            return zone === null ? null : {
+                anchor: zone.closest("[data-test-anchor]").getAttribute("data-test-anchor"),
+                action: zone.getAttribute("data-test-action"),
+            };
+        })()`);
+    }
+
+    /** The placement of new documents in words, as the settings show it. */
+    async placementText(): Promise<string> {
+        const [text] = await this.owner.page.byTestId(placementSentenceId).texts();
+        return text ?? "";
     }
 
     /** Waits until the settings show a notice in the style, "warning" or "danger", or none for null. */
