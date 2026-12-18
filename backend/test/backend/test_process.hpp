@@ -2,6 +2,9 @@
 
 #include <backend/process/environment.hpp>
 #include <backend/process/process.hpp>
+#ifdef _WIN32
+#    include <backend/pty/windows/conpty.hpp>
+#endif
 
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
@@ -243,4 +246,54 @@ namespace Test
         EXPECT_GE(std::chrono::steady_clock::now() - destroyed, exitTimeout);
         EXPECT_TRUE(processGone(pid));
     }
+
+#ifdef _WIN32
+    TEST_F(ProcessTests, ClosingThePseudoConsoleEndsItsShellWithoutTheExitTimeout)
+    {
+        namespace bp2 = boost::process::v2;
+        const auto exitTimeout = std::chrono::seconds{30};
+
+        auto console = ConPTY::createPseudoConsole();
+        auto launcher = std::make_shared<bp2::windows::default_launcher>();
+        ASSERT_TRUE(console.prepareProcessLauncher(*launcher));
+
+        auto process = std::make_shared<Process>(context_.get_executor(), []() {});
+        Environment environment{};
+        environment.loadFromCurrent();
+        process->spawn(
+            "cmd.exe",
+            {},
+            environment,
+            exitTimeout,
+            [launcher](auto executor, auto const& executable, auto const& arguments, auto const& launchEnvironment)
+            {
+                return std::make_unique<bp2::process>(
+                    (*launcher)(executor, executable, arguments, bp2::process_environment{launchEnvironment})
+                );
+            }
+        );
+        console.closeOtherPipeEnd();
+        console.startReading(
+            [this](std::string_view data)
+            {
+                append(output_, data);
+            },
+            {}
+        );
+        ASSERT_TRUE(waitFor(
+            [this]()
+            {
+                return output_.find('>') != std::string::npos;
+            }
+        )) << "output: '" << output_ << "'";
+        const auto pid = process->pid();
+
+        const auto closed = std::chrono::steady_clock::now();
+        console.close();
+        process.reset();
+
+        EXPECT_LT(std::chrono::steady_clock::now() - closed, exitTimeout);
+        EXPECT_TRUE(processGone(pid));
+    }
+#endif
 }
