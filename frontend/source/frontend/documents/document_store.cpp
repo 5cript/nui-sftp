@@ -53,6 +53,14 @@ namespace Documents
         }
 
         /**
+         * @brief The error of a reply in the user's language, for errors the user sees.
+         */
+        std::string shownErrorOf(Nui::val const& reply)
+        {
+            return language->translate(errorOf(reply));
+        }
+
+        /**
          * @brief The enumerator a reply names under @p key, nothing when it names none or an unknown one.
          */
         template <typename EnumT>
@@ -245,7 +253,7 @@ namespace Documents
         {
             return OpenFailure{
                 .failure = enumeratorOf<SharedData::DocumentOpenFailure>(reply, "failure"),
-                .message = errorOf(reply),
+                .message = shownErrorOf(reply),
                 .size = reply.hasOwnProperty("size") ? static_cast<std::uintmax_t>(reply["size"].as<double>()) : 0u,
             };
         }
@@ -640,7 +648,7 @@ namespace Documents
             [onKept = std::move(onKept)](Nui::val const& reply)
             {
                 if (!succeeded(reply))
-                    return onKept(std::unexpected(errorOf(reply)));
+                    return onKept(std::unexpected(shownErrorOf(reply)));
                 onKept({});
             },
             parameters
@@ -842,7 +850,7 @@ namespace Documents
                     {
                         auto failure = SaveFailure{
                             .failure = enumeratorOf<SharedData::DocumentSaveFailure>(reply, "failure"),
-                            .message = errorOf(reply),
+                            .message = shownErrorOf(reply),
                             .uploadFailure = enumeratorOf<SharedData::UploadFailureReason>(reply, "uploadFailure"),
                             .operationError = enumeratorOf<SharedData::OperationErrorType>(reply, "operationError"),
                         };

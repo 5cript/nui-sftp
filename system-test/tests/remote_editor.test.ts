@@ -531,6 +531,18 @@ new Suite("Remote editor").define((suite) => {
         assert.equal(await fixture.read("deploy.sh"), onServer);
     });
 
+    suite.test(ConnectedWithLinkAndBigFile, "a link to a file open in the editor is refused in the user's language", async (fixture) => {
+        await fixture.open("deploy.sh");
+
+        const refused = await fixture.fileGrid.openRemoteInEditor(fixture.server.homeDirectory, "link.sh", fixture.captionOf("link.sh"));
+        await fixture.dialog.waitUntilOpen();
+        const text = await fixture.dialog.text();
+        assert.match(text, /is open in the editor already, perhaps through a link to it/);
+        assert.doesNotMatch(text, /backend\.fileTracking/);
+        await fixture.dialog.press("ok");
+        assert.equal(await refused.isOpen(), false);
+    });
+
     suite.test(ConnectedWithLinkAndBigFile, "a link opens with its own path in the header, its save goes to the file it points to", async (fixture) => {
         const document = await fixture.edited("link.sh", "# through the link");
         assert.equal((await document.pathTooltip())?.split("\n")[0], fixture.captionOf("link.sh"));
