@@ -95,8 +95,10 @@ namespace Documents
          * @brief Reads the file at @p path (a link's target) and keeps it under a new id. Refuses missing files
          *        (NotFound), anything but a regular file (NotAFile) and files over the size limit (TooLarge). Files
          *        of another user or write-protected files open read-only.
+         * @param sizeLimit A lower size limit than the store's for this open.
          */
-        std::expected<OpenedDocument, OpenError> openLocal(Paths::LocalPath const& path);
+        std::expected<OpenedDocument, OpenError>
+        openLocal(Paths::LocalPath const& path, std::optional<std::uintmax_t> sizeLimit = std::nullopt);
 
         /**
          * @brief Writes @p bytes to the file of the document. Refused for read-only documents, and for files that are
@@ -148,9 +150,9 @@ namespace Documents
         };
 
         /**
-         * @brief Examines and reads the file at @p path like an open does.
+         * @brief Examines and reads the file at @p path like an open does, refusing it above @p sizeLimit.
          */
-        std::expected<ReadFile, OpenError> readFile(Paths::LocalPath const& path) const;
+        std::expected<ReadFile, OpenError> readFile(Paths::LocalPath const& path, std::uintmax_t sizeLimit) const;
 
         struct Entry
         {
