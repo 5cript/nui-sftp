@@ -129,6 +129,7 @@ target_sources(
         dialog/snippet_presets_dialog.cpp
         settings/general_settings.cpp
         settings/setting_notice.cpp
+        settings/document_placement_setting.cpp
         settings/addressable_setting.cpp
         settings/optional_converters.cpp
         settings/sftp_options.cpp

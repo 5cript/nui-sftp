@@ -487,6 +487,26 @@ GeneralSettings::GeneralSettings(
                 return "???";
             },
         },
+        .documentPlacement = DocumentPlacementSetting{
+            editorFactory_.identity({"general", "editor", "documentPlacement"}),
+            onChange,
+            valueReset(editor.documentPlacement, onChange, Persistence::EditorOptions{}.documentPlacement),
+        },
+        .nextToLastDocument = BoolSetting<>{
+            editorFactory_.identity({"general", "editor", "nextToLastDocument"}),
+            onChange,
+            valueReset(editor.nextToLastDocument, onChange, Persistence::EditorOptions{}.nextToLastDocument),
+        },
+        .documentsToFront = BoolSetting<>{
+            editorFactory_.identity({"general", "editor", "documentsToFront"}),
+            onChange,
+            valueReset(editor.documentsToFront, onChange, Persistence::EditorOptions{}.documentsToFront),
+        },
+        .doubleClickOpensText = BoolSetting<>{
+            editorFactory_.identity({"general", "editor", "doubleClickOpensText"}),
+            onChange,
+            valueReset(editor.doubleClickOpensText, onChange, Persistence::EditorOptions{}.doubleClickOpensText),
+        },
     }
     , logOptions(factory.within({"loggingAndErrorReportingGroupHeader"}), onChange)
     , availableThemesListener{
@@ -587,6 +607,10 @@ void GeneralSettings::applyToState(Persistence::State& state) const
             editor.sizeLimitMebibytes.value().value_or(editorDefaults.sizeLimitMebibytes);
     state.editorOptions.defaultLineEnding = editor.defaultLineEnding.value();
     state.editorOptions.hexBytesPerRow = editor.hexBytesPerRow.value();
+    state.editorOptions.documentPlacement = editor.documentPlacement.value();
+    state.editorOptions.nextToLastDocument = editor.nextToLastDocument.value();
+    state.editorOptions.documentsToFront = editor.documentsToFront.value();
+    state.editorOptions.doubleClickOpensText = editor.doubleClickOpensText.value();
 }
 void GeneralSettings::loadFromState(Persistence::State const& state)
 {
@@ -643,6 +667,10 @@ void GeneralSettings::loadFromState(Persistence::State const& state)
     editor.sizeLimitMebibytes.value(state.editorOptions.sizeLimitMebibytes);
     editor.defaultLineEnding.value(state.editorOptions.defaultLineEnding);
     editor.hexBytesPerRow.value(state.editorOptions.hexBytesPerRow);
+    editor.documentPlacement.value(state.editorOptions.documentPlacement);
+    editor.nextToLastDocument.value(state.editorOptions.nextToLastDocument);
+    editor.documentsToFront.value(state.editorOptions.documentsToFront);
+    editor.doubleClickOpensText.value(state.editorOptions.doubleClickOpensText);
 }
 void GeneralSettings::assumeDefaultsFrom(Persistence::State const&)
 {
@@ -729,7 +757,11 @@ Nui::ElementRenderer GeneralSettings::render(
                 },
             }),
             editor.defaultLineEnding(),
-            editor.hexBytesPerRow()
+            editor.hexBytesPerRow(),
+            editor.documentPlacement(),
+            editor.nextToLastDocument(),
+            editor.documentsToFront(),
+            editor.doubleClickOpensText()
         );
 
         auto layoutsUi = fragment(
