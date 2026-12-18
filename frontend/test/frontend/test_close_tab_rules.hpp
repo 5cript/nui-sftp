@@ -34,6 +34,12 @@ namespace CloseTab::Test
         EXPECT_FALSE(isCloseTabPress({.key = "Control", .control = true}, false));
     }
 
+    TEST(CloseTabRulesTests, RepeatsOfAHeldKeyDoNotClose)
+    {
+        EXPECT_FALSE(isCloseTabPress({.key = "w", .control = true, .repeat = true}, false));
+        EXPECT_FALSE(isCloseTabPress({.key = "w", .meta = true, .repeat = true}, true));
+    }
+
     TEST(CloseTabRulesTests, MacOsIsToldByTheUserAgent)
     {
         EXPECT_TRUE(isMacOsUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"));
