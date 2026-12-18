@@ -3,6 +3,7 @@
 #include <frontend/events/frontend_events.hpp>
 #include <frontend/dialog/multi_input_dialog.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
+#include <frontend/settings/document_placement_setting.hpp>
 #include <frontend/settings/layout_setting.hpp>
 #include <frontend/settings/log_options.hpp>
 #include <frontend/settings/search/setting_factory.hpp>
@@ -140,6 +141,10 @@ struct GeneralSettings
         NumberSetting<int, true> sizeLimitMebibytes;
         ComboSetting<Persistence::EditorLineEnding, std::string> defaultLineEnding;
         ComboSetting<Persistence::HexBytesPerRow, std::string> hexBytesPerRow;
+        DocumentPlacementSetting documentPlacement;
+        BoolSetting<> nextToLastDocument;
+        BoolSetting<> documentsToFront;
+        BoolSetting<> doubleClickOpensText;
     } editor;
 
     LogOptions logOptions;
