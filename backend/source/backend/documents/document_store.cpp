@@ -4,6 +4,7 @@
 #include <utility/extended_length_path.hpp>
 #include <utility/flush_to_disk.hpp>
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 
@@ -101,7 +102,8 @@ namespace Documents
         sizeLimit_ = limit;
     }
 
-    std::expected<DocumentStore::ReadFile, OpenError> DocumentStore::readFile(Paths::LocalPath const& path) const
+    std::expected<DocumentStore::ReadFile, OpenError>
+    DocumentStore::readFile(Paths::LocalPath const& path, std::uintmax_t sizeLimit) const
     {
         const auto native = Utility::extendedLengthPath(path.native());
         const auto facts = stat_(native);
@@ -109,7 +111,7 @@ namespace Documents
             return std::unexpected(openErrorOf(facts.error()));
         if (!facts->regularFile)
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::NotAFile});
-        if (facts->size > sizeLimit_)
+        if (facts->size > sizeLimit)
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::TooLarge, .size = facts->size});
         return readBytes(native, facts->size)
             .transform_error(openErrorOf)
@@ -121,20 +123,25 @@ namespace Documents
             );
     }
 
-    std::expected<OpenedDocument, OpenError> DocumentStore::openLocal(Paths::LocalPath const& path)
+    std::expected<OpenedDocument, OpenError>
+    DocumentStore::openLocal(Paths::LocalPath const& path, std::optional<std::uintmax_t> sizeLimit)
     {
-        return readFile(path).transform(
-            [this, &path](ReadFile read)
-            {
-                const auto readOnly = readOnlyReasonOf(read.facts);
-                auto id = Ids::generateDocumentId();
-                entries_.insert_or_assign(
-                    id,
-                    Entry{.path = path, .size = read.facts.size, .modified = read.facts.modified, .readOnly = readOnly}
-                );
-                return OpenedDocument{.id = std::move(id), .bytes = std::move(read.bytes), .readOnly = readOnly};
-            }
-        );
+        const auto limit = std::min(sizeLimit_, sizeLimit.value_or(sizeLimit_));
+        return readFile(path, limit)
+            .transform(
+                [this, &path](ReadFile read)
+                {
+                    const auto readOnly = readOnlyReasonOf(read.facts);
+                    auto id = Ids::generateDocumentId();
+                    entries_.insert_or_assign(
+                        id,
+                        Entry{
+                            .path = path, .size = read.facts.size, .modified = read.facts.modified, .readOnly = readOnly
+                        }
+                    );
+                    return OpenedDocument{.id = std::move(id), .bytes = std::move(read.bytes), .readOnly = readOnly};
+                }
+            );
     }
 
     std::expected<ReloadedDocument, OpenError> DocumentStore::reload(Ids::DocumentId const& id)
@@ -143,7 +150,7 @@ namespace Documents
         if (found == entries_.end())
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::UnknownDocument});
         auto& entry = found->second;
-        return readFile(entry.path)
+        return readFile(entry.path, sizeLimit_)
             .transform(
                 [&entry](ReadFile read)
                 {

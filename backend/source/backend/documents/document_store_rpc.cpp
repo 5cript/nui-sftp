@@ -5,7 +5,9 @@
 
 #include <nui/base64/base64.hpp>
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -74,6 +76,17 @@ namespace Documents
         }
 
         /**
+         * @brief The size limit an open asks for below the store's, as the double click does.
+         */
+        std::optional<std::uintmax_t> sizeLimitOf(nlohmann::json const& parameters)
+        {
+            const auto found = parameters.find("sizeLimit");
+            if (found == parameters.end() || found->is_null())
+                return std::nullopt;
+            return found->get<std::uintmax_t>();
+        }
+
+        /**
          * @brief @p reply as a Reply that may be copied, it is answered once.
          */
         Reply later(RpcHelper::RpcOnce&& reply)
@@ -90,7 +103,7 @@ namespace Documents
         const auto path = RpcHelper::parseLocalPath(parameters.at("path").get<std::string>());
         if (!path)
             throw std::invalid_argument{path.error()};
-        return answerOpened(store.openLocal(*path));
+        return answerOpened(store.openLocal(*path, sizeLimitOf(parameters)));
     }
 
     nlohmann::json answerSave(DocumentStore& store, nlohmann::json const& parameters)
@@ -127,7 +140,8 @@ namespace Documents
             [reply = std::move(reply)](std::expected<OpenedRemoteDocument, OpenError> opened)
             {
                 reply(answerOpenedRemote(opened));
-            }
+            },
+            sizeLimitOf(parameters)
         );
     }
 

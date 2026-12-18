@@ -78,6 +78,7 @@ namespace Documents
         Ids::SessionId sessionId;
         Paths::RemotePath path;
         OnOpened onOpened;
+        std::uintmax_t sizeLimit;
     };
 
     struct RemoteDocuments::RemoteRead
@@ -152,12 +153,17 @@ namespace Documents
     }
 
     template <typename FunctionT>
-    void RemoteDocuments::readRemote(RemoteSide const& side, Paths::RemotePath path, FunctionT then)
+    void RemoteDocuments::readRemote(
+        RemoteSide const& side,
+        Paths::RemotePath path,
+        std::uintmax_t sizeLimit,
+        FunctionT then
+    )
     {
         side.fileSystem->perform(
             [fileSystem = std::weak_ptr{side.fileSystem},
                 path = std::move(path),
-                sizeLimit = sizeLimit_]() -> std::expected<RemoteRead, OpenError>
+                sizeLimit]() -> std::expected<RemoteRead, OpenError>
             {
                 const auto locked = fileSystem.lock();
                 if (!locked)
@@ -168,10 +174,19 @@ namespace Documents
         );
     }
 
-    void RemoteDocuments::open(Ids::SessionId const& sessionId, Paths::RemotePath const& path, OnOpened onOpened)
+    void RemoteDocuments::open(
+        Ids::SessionId const& sessionId,
+        Paths::RemotePath const& path,
+        OnOpened onOpened,
+        std::optional<std::uintmax_t> sizeLimit
+    )
     {
-        auto opening =
-            std::make_shared<Opening>(Opening{.sessionId = sessionId, .path = path, .onOpened = std::move(onOpened)});
+        auto opening = std::make_shared<Opening>(Opening{
+            .sessionId = sessionId,
+            .path = path,
+            .onOpened = std::move(onOpened),
+            .sizeLimit = std::min(sizeLimit_, sizeLimit.value_or(sizeLimit_)),
+        });
         const auto side = findSide_(sessionId);
         if (!side)
             return opening->onOpened(notConnected());
@@ -231,6 +246,7 @@ namespace Documents
         readRemote(
             *side,
             opening->path,
+            opening->sizeLimit,
             [opening](RemoteDocuments& self, std::expected<RemoteRead, OpenError> read)
             {
                 if (!read)
@@ -356,6 +372,7 @@ namespace Documents
         readRemote(
             *side,
             found->second.path,
+            sizeLimit_,
             [id, onReloaded = std::move(onReloaded)](
                 RemoteDocuments& self, std::expected<RemoteRead, OpenError> read
             ) mutable

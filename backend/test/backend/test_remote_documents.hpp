@@ -100,7 +100,7 @@ namespace Test
             );
         }
 
-        Opened open(std::string const& path = "/srv/deploy.sh")
+        Opened open(std::string const& path = "/srv/deploy.sh", std::optional<std::uintmax_t> sizeLimit = std::nullopt)
         {
             std::optional<Opened> opened;
             documents_->open(
@@ -109,7 +109,8 @@ namespace Test
                 [&opened](Opened result)
                 {
                     opened = std::move(result);
-                }
+                },
+                sizeLimit
             );
             EXPECT_TRUE(runUntil(
                 [&opened]()
@@ -289,6 +290,19 @@ namespace Test
 
         documents_->sizeLimit(8u);
         EXPECT_TRUE(open("/srv/eight.txt").has_value());
+    }
+
+    TEST_F(RemoteDocumentsTest, AnOpenMayAskForALowerSizeLimitButNotAHigherOne)
+    {
+        fileSystem_->addFile(remote("/srv/eight.txt"), std::string(8u, 'a'));
+        fileSystem_->addFile(remote("/srv/over.txt"), std::string(sizeLimit + 1u, 'a'));
+
+        const auto lower = open("/srv/eight.txt", 7u);
+        ASSERT_FALSE(lower.has_value());
+        EXPECT_EQ(lower.error().failure, OpenFailure::TooLarge);
+        EXPECT_EQ(lower.error().size, 8u);
+        EXPECT_TRUE(open("/srv/eight.txt", 8u).has_value());
+        EXPECT_EQ(open("/srv/over.txt", sizeLimit * 2u).error().failure, OpenFailure::TooLarge);
     }
 
     TEST_F(RemoteDocumentsTest, AWriteProtectedFileOpensReadOnlyAndRefusesSaves)
