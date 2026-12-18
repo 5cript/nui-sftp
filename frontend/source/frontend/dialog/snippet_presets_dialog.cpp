@@ -61,6 +61,9 @@ namespace
     // clang-format off
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
+#if __has_warning("-Wc++26-extensions")
+#pragma clang diagnostic ignored "-Wc++26-extensions"
+#endif
     constexpr unsigned char apkPreset[] = {
 #embed "../../../../command-store/presets/apk.json"
         ,

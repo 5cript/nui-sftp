@@ -35,6 +35,9 @@ inline Paths::LocalPath toLocal(std::filesystem::path const& path)
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
+#if __has_warning("-Wc++26-extensions")
+#    pragma clang diagnostic ignored "-Wc++26-extensions"
+#endif
 
 static const char sftpServer[] = {
 #embed "../../../ssh/test/ssh/test_ssh2_servers/dist/sftp.mjs"
