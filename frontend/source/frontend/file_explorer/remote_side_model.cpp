@@ -231,12 +231,10 @@ void RemoteSideModel::setDocumentTabs(DocumentTabs* documentTabs)
 
 void RemoteSideModel::onOpenInEditor(NuiFileExplorer::Item const& item)
 {
-    const auto remotePath = remotePathOf(item);
-    if (!remotePath)
-        return showPathRefused(language->get("remoteSideModel", "openInEditorFailedTitle"), remotePath.error());
     // Too large for the editor: offered to open externally, as Open does.
-    documentTabs_->openRemote(
-        *remotePath,
+    openInEditor(
+        item,
+        EditorOpening::OpenInEditor,
         lifetime_.guarded(
             [this, item]()
             {
@@ -244,6 +242,18 @@ void RemoteSideModel::onOpenInEditor(NuiFileExplorer::Item const& item)
             }
         )
     );
+}
+
+void RemoteSideModel::openInEditor(
+    NuiFileExplorer::Item const& item,
+    EditorOpening opening,
+    std::function<void()> openExternally
+)
+{
+    const auto remotePath = remotePathOf(item);
+    if (!remotePath)
+        return showPathRefused(language->get("remoteSideModel", "openInEditorFailedTitle"), remotePath.error());
+    documentTabs_->openRemote(*remotePath, std::move(openExternally), opening);
 }
 
 std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::currentRemotePath() const
@@ -290,10 +300,15 @@ void RemoteSideModel::onActivateItem(NuiFileExplorer::Item const& item)
 
     if (!item.isDirectoryLike())
     {
-        const bool canOpen = localModel_ ? localModel_->openerCapabilities().canOpenFile : true;
-        if (fileTracking_ != nullptr && canOpen)
-            onDownloadAndOpen(item, false, false);
-        return;
+        auto openExternally = [this, item]()
+        {
+            const bool canOpen = localModel_ ? localModel_->openerCapabilities().canOpenFile : true;
+            if (fileTracking_ != nullptr && canOpen)
+                onDownloadAndOpen(item, false, false);
+        };
+        if (documentTabs_ != nullptr && documentTabs_->canOpenRemote() && documentTabs_->doubleClickTriesEditor(item))
+            return openInEditor(item, EditorOpening::DoubleClick, lifetime_.guarded(std::move(openExternally)));
+        return openExternally();
     }
 
     Log::debug("Remote onActivateItem: {}.", item.displayName());

@@ -57,6 +57,39 @@ export interface PanelFactories {
  */
 export type LayoutPurpose = 'saved' | 'snapshot';
 
+/** The names of Persistence::DocumentAnchor. */
+export type DocumentAnchor =
+    'FileExplorer' | 'Terminal' | 'OperationQueue' | 'FileTracking' | 'CommandHistory' | 'CommandSnippets';
+
+/** The names of Persistence::DocumentPlacementAction. */
+export type DocumentPlacementAction = 'Tab' | 'SplitAbove' | 'SplitBelow' | 'SplitLeft' | 'SplitRight';
+
+/** Where a new document tab opens, from the editor options. */
+export interface DocumentPlacement {
+    anchor: DocumentAnchor;
+    action: DocumentPlacementAction;
+    /** A new document goes next to the document used last while there is one, else where anchor and action say. */
+    nextToLastDocument: boolean;
+    front: boolean;
+}
+
+/** The widget types of the anchors that name one, the terminal is resolved by ContentPanel. */
+const anchorTypes: Partial<Record<DocumentAnchor, new (...args: any[]) => Widget>> = {
+    FileExplorer: FileExplorer,
+    OperationQueue: OperationQueue,
+    FileTracking: FileTracking,
+    CommandHistory: CommandHistory,
+    CommandSnippets: CommandSnippets,
+};
+
+/** The dock insert modes of the split actions. */
+const splitModes: Partial<Record<DocumentPlacementAction, DockLayout.InsertMode>> = {
+    SplitAbove: 'split-top',
+    SplitBelow: 'split-bottom',
+    SplitLeft: 'split-left',
+    SplitRight: 'split-right',
+};
+
 /** A tab area or split area of a layout whose widgets are layout ids. */
 type DehydratedArea = any;
 
@@ -137,6 +170,14 @@ export class ContentPanel {
     private resizeObserver: ResizeObserver | undefined;
     /** The last attention of the File Tracking tab, for File Tracking widgets created later. */
     private fileTrackingAttention: FileTrackingAttention | undefined;
+    /** The terminal the user worked in last, the anchor Terminal of a document placement. */
+    private lastTerminal: Widget | undefined;
+    /** The documents the user worked in, the one used last first, where nextToLastDocument puts new documents. */
+    private usedDocuments: DocumentTab[] = [];
+    /** The tab areas the splits of document placements made, by placement, where its next documents go. */
+    private documentAreas = new Map<string, TabBar<Widget>>();
+    /** The tab areas of documents restored from a snapshot, the first split placement takes one as its area. */
+    private restoredDocumentAreas: TabBar<Widget>[] = [];
 
     constructor(
         id: string,
@@ -158,6 +199,8 @@ export class ContentPanel {
             this.dock = this.makeDefaultDock();
         } else {
             this.dock = this.makeDockFromLayout(layoutString);
+            this.restoredDocumentAreas = Array.from(this.dock.tabBars())
+                .filter(tabBar => this.holdsOnlyDocuments(tabBar));
         }
         this.dock.id = 'dock_' + id;
 
@@ -265,23 +308,20 @@ export class ContentPanel {
     }
 
     /**
-     * Opens the tab of a document as the last tab of the file explorer's tab area, or where the dock puts new widgets
-     * when there is no file explorer, and brings it to the front. Returns false when its view cannot be made.
+     * Opens the tab of a document where placement says: with nextToLastDocument next to the document used last, or the
+     * last document when none was used, while the session has one; else as the last tab of the anchor's tab area, or in
+     * a split of it. After a split the next documents of the same placement join the area it made while it holds tabs.
+     * A missing anchor falls back to the file explorer, then to where the dock puts new widgets. Returns false when its
+     * view cannot be made.
      */
-    addDocumentTab(documentId: string): boolean {
+    addDocumentTab(documentId: string, placement: DocumentPlacement): boolean {
         const tab = this.makeDocumentTab(documentId);
         if (!tab)
             return false;
         try {
-            const explorer = this.findWidget(widget => widget instanceof FileExplorer);
-            const explorerArea = explorer === undefined
-                ? undefined
-                : Array.from(this.dock.tabBars()).find(bar => bar.titles.includes(explorer.title));
-            if (explorerArea !== undefined)
-                this.dock.addWidget(tab, { mode: 'tab-after', ref: explorerArea.titles[explorerArea.titles.length - 1].owner });
-            else
-                this.dock.addWidget(tab);
-            this.dock.activateWidget(tab);
+            this.placeDocumentTab(tab, placement);
+            if (placement.front)
+                this.dock.activateWidget(tab);
             return true;
         } catch (error) {
             // A tab that failed to show is taken away, so the caller closes its document.
@@ -289,6 +329,15 @@ export class ContentPanel {
             tab.dispose();
             return false;
         }
+    }
+
+    /** Takes the terminal or document node belongs to, in its view or its tab, as the one used last. */
+    noteUsed(node: Node) {
+        const widget = this.widgetAt(node);
+        if (widget instanceof DocumentTab)
+            this.usedDocuments = [widget, ...this.usedDocuments.filter(used => used !== widget)];
+        else if (widget instanceof Terminal || widget instanceof LocalShellTerminal)
+            this.lastTerminal = widget;
     }
 
     /**
@@ -544,6 +593,105 @@ export class ContentPanel {
             dockLayout.restoreLayout(area as DockPanel.ILayoutConfig);
         }
         return dock;
+    }
+
+    private placeDocumentTab(tab: DocumentTab, placement: DocumentPlacement) {
+        const lastDocument = placement.nextToLastDocument ? this.lastDocument() : undefined;
+        const lastDocumentArea = lastDocument === undefined ? undefined : this.tabBarOf(lastDocument);
+        if (lastDocumentArea !== undefined)
+            return this.addAfterLastTab(tab, lastDocumentArea);
+        const split = splitModes[placement.action];
+        const placementKey = `${placement.anchor} ${placement.action}`;
+        const documentArea = split === undefined ? undefined : this.documentAreaOf(placementKey);
+        if (documentArea !== undefined)
+            return this.addAfterLastTab(tab, documentArea);
+        const anchor = this.anchorWidget(placement.anchor) ?? this.findWidget(widget => widget instanceof FileExplorer);
+        if (anchor === undefined)
+            return this.dock.addWidget(tab);
+        if (split === undefined) {
+            const anchorArea = this.tabBarOf(anchor);
+            if (anchorArea === undefined)
+                return this.dock.addWidget(tab);
+            return this.addAfterLastTab(tab, anchorArea);
+        }
+        this.dock.addWidget(tab, { mode: split, ref: anchor });
+        const made = this.tabBarOf(tab);
+        if (made !== undefined)
+            this.documentAreas.set(placementKey, made);
+    }
+
+    /** The document used last while the dock shows it, else the last document of the dock. */
+    private lastDocument(): DocumentTab | undefined {
+        this.usedDocuments = this.usedDocuments.filter(used => this.shown(used) !== undefined);
+        if (this.usedDocuments.length > 0)
+            return this.usedDocuments[0];
+        let last: DocumentTab | undefined = undefined;
+        for (const widget of this.dock.widgets()) {
+            if (widget instanceof DocumentTab)
+                last = widget;
+        }
+        return last;
+    }
+
+    /**
+     * The tab area a split of the placement @p placementKey made while it holds tabs. A placement without one takes a
+     * tab area of documents restored from a snapshot.
+     */
+    private documentAreaOf(placementKey: string): TabBar<Widget> | undefined {
+        const known = this.documentAreas.get(placementKey);
+        if (known !== undefined && this.tabBarIsShown(known))
+            return known;
+        this.documentAreas.delete(placementKey);
+        const restored = this.restoredDocumentAreas.find(tabBar =>
+            this.tabBarIsShown(tabBar) && this.holdsOnlyDocuments(tabBar));
+        if (restored === undefined)
+            return undefined;
+        this.restoredDocumentAreas = this.restoredDocumentAreas.filter(tabBar => tabBar !== restored);
+        this.documentAreas.set(placementKey, restored);
+        return restored;
+    }
+
+    private holdsOnlyDocuments(tabBar: TabBar<Widget>): boolean {
+        return tabBar.titles.length > 0 && tabBar.titles.every(title => title.owner instanceof DocumentTab);
+    }
+
+    private addAfterLastTab(tab: Widget, tabBar: TabBar<Widget>) {
+        this.dock.addWidget(tab, { mode: 'tab-after', ref: tabBar.titles[tabBar.titles.length - 1].owner });
+    }
+
+    /** The widget while the dock shows it, undefined once it left the dock. */
+    private shown<WidgetType extends Widget>(widget: WidgetType | undefined): WidgetType | undefined {
+        const inDock = widget !== undefined && this.findWidget(candidate => candidate === widget) !== undefined;
+        return inDock ? widget : undefined;
+    }
+
+    private anchorWidget(anchor: DocumentAnchor): Widget | undefined {
+        if (anchor === 'Terminal') {
+            return this.shown(this.lastTerminal) ??
+                this.findWidget(widget => widget instanceof Terminal || widget instanceof LocalShellTerminal);
+        }
+        const type = anchorTypes[anchor];
+        return type === undefined ? undefined : this.findWidget(widget => widget instanceof type);
+    }
+
+    private tabBarIsShown(tabBar: TabBar<Widget>): boolean {
+        return tabBar.titles.length > 0 && Array.from(this.dock.tabBars()).includes(tabBar);
+    }
+
+    private tabBarOf(widget: Widget): TabBar<Widget> | undefined {
+        return Array.from(this.dock.tabBars()).find(bar => bar.titles.includes(widget.title));
+    }
+
+    /** The widget whose view or tab holds node, undefined for any other node. */
+    private widgetAt(node: Node): Widget | undefined {
+        const tabBar = this.tabAreaOf(node);
+        if (tabBar === undefined)
+            return undefined;
+        const tabs = Array.from(tabBar.contentNode.children);
+        const tabIndex = tabs.findIndex(tabNode => tabNode.contains(node));
+        if (tabIndex >= 0)
+            return tabBar.titles[tabIndex]?.owner;
+        return tabBar.titles.find(title => title.owner.node.contains(node))?.owner;
     }
 
     private makeDocumentTab(documentId: string): DocumentTab | undefined {

@@ -297,9 +297,14 @@ void LocalSideModel::onActivateItem(NuiFileExplorer::Item const& item)
 {
     if (!item.isDirectoryLike())
     {
-        if (openerCaps_.canOpenFile)
-            onOpen(item, false);
-        return;
+        auto openExternally = [this, item]()
+        {
+            if (openerCaps_.canOpenFile)
+                onOpen(item, false);
+        };
+        if (documentTabs_ != nullptr && documentTabs_->doubleClickTriesEditor(item))
+            return openInEditor(item, EditorOpening::DoubleClick, lifetime_.guarded(std::move(openExternally)));
+        return openExternally();
     }
 
     Log::debug("Local onActivateItem: {}.", item.displayName());
@@ -1242,18 +1247,29 @@ void LocalSideModel::onOpen(NuiFileExplorer::Item const& item, bool openWith)
 
 void LocalSideModel::onOpenInEditor(NuiFileExplorer::Item const& item)
 {
-    const auto path = localPathOf(item);
-    if (!path)
-        return showPathRefused(language->get("localSideModel", "failedToOpenFile"), path.error());
-    documentTabs_->openLocal(
-        *path,
+    openInEditor(
+        item,
+        EditorOpening::OpenInEditor,
         lifetime_.guarded(
-            [this, path = *path]()
+            [this, item]()
             {
-                FileExplorer::openLocalFile(lifetime_, *confirmDialog_, path, false);
+                if (const auto path = localPathOf(item); path)
+                    FileExplorer::openLocalFile(lifetime_, *confirmDialog_, *path, false);
             }
         )
     );
+}
+
+void LocalSideModel::openInEditor(
+    NuiFileExplorer::Item const& item,
+    EditorOpening opening,
+    std::function<void()> openExternally
+)
+{
+    const auto path = localPathOf(item);
+    if (!path)
+        return showPathRefused(language->get("localSideModel", "failedToOpenFile"), path.error());
+    documentTabs_->openLocal(*path, std::move(openExternally), opening);
 }
 
 void LocalSideModel::onOpenInFileManager(NuiFileExplorer::Item const& item)

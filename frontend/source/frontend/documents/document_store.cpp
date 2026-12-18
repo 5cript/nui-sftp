@@ -333,23 +333,29 @@ namespace Documents
     void DocumentStore::openLocal(
         Paths::LocalPath const& path,
         int owner,
+        std::optional<std::uint64_t> sizeLimit,
         std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
     )
     {
         auto parameters = Nui::val::object();
         parameters.set("path", path.toUtf8());
+        if (sizeLimit)
+            parameters.set("sizeLimit", static_cast<double>(*sizeLimit));
         requestOpen("DocumentStore::open", std::move(parameters), path, owner, std::move(onOpened));
     }
 
     void DocumentStore::openRemote(
         RemoteOrigin origin,
         int owner,
+        std::optional<std::uint64_t> sizeLimit,
         std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
     )
     {
         auto parameters = Nui::val::object();
         parameters.set("sessionId", origin.sessionId.value());
         parameters.set("path", origin.path.value());
+        if (sizeLimit)
+            parameters.set("sizeLimit", static_cast<double>(*sizeLimit));
         requestOpen("DocumentStore::openRemote", std::move(parameters), std::move(origin), owner, std::move(onOpened));
     }
 
