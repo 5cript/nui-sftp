@@ -77,10 +77,18 @@ namespace ConPTY
     {
         if (!moveDetector_.wasMoved())
         {
-            impl_->closePseudoConsole(impl_->consoleHandle);
+            close();
             if (impl_->isReading)
                 stopReading();
         }
+    }
+
+    void PseudoConsole::close()
+    {
+        if (impl_->consoleHandle == nullptr)
+            return;
+        impl_->closePseudoConsole(impl_->consoleHandle);
+        impl_->consoleHandle = nullptr;
     }
 
     void PseudoConsole::closeOtherPipeEnd()

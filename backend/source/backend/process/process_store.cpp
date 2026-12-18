@@ -63,7 +63,16 @@ ProcessStore::ProcessStore(
 #endif
 }
 ProcessStore::~ProcessStore()
-{}
+{
+#ifdef _WIN32
+    // Console programs take the close of their console as the exit request, without it each sits out its exit timeout.
+    for (auto const& [id, process] : processes_)
+    {
+        if (process->getState<ProcessInfo>(ProcessAttachedState::ProcessInfo).isPty)
+            process->getState<ConPTY::PseudoConsole>(ProcessAttachedState::PseudoConsole).close();
+    }
+#endif
+}
 
 std::string ProcessStore::emplace(
     std::string const& command,
