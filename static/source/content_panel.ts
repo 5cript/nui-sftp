@@ -272,16 +272,23 @@ export class ContentPanel {
         const tab = this.makeDocumentTab(documentId);
         if (!tab)
             return false;
-        const explorer = this.findWidget(widget => widget instanceof FileExplorer);
-        const explorerArea = explorer === undefined
-            ? undefined
-            : Array.from(this.dock.tabBars()).find(bar => bar.titles.includes(explorer.title));
-        if (explorerArea !== undefined)
-            this.dock.addWidget(tab, { mode: 'tab-after', ref: explorerArea.titles[explorerArea.titles.length - 1].owner });
-        else
-            this.dock.addWidget(tab);
-        this.dock.activateWidget(tab);
-        return true;
+        try {
+            const explorer = this.findWidget(widget => widget instanceof FileExplorer);
+            const explorerArea = explorer === undefined
+                ? undefined
+                : Array.from(this.dock.tabBars()).find(bar => bar.titles.includes(explorer.title));
+            if (explorerArea !== undefined)
+                this.dock.addWidget(tab, { mode: 'tab-after', ref: explorerArea.titles[explorerArea.titles.length - 1].owner });
+            else
+                this.dock.addWidget(tab);
+            this.dock.activateWidget(tab);
+            return true;
+        } catch (error) {
+            // A tab that failed to show is taken away, so the caller closes its document.
+            console.error("The tab of a document failed to show", error);
+            tab.dispose();
+            return false;
+        }
     }
 
     /**
