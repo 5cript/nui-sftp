@@ -4,15 +4,18 @@
 #include <frontend/documents/document_store.hpp>
 #include <frontend/documents/unsaved_sequence.hpp>
 #include <log/log.hpp>
+#include <text_document/detect.hpp>
 #include <utility/language.hpp>
 #include <utility/lifetime_token.hpp>
 
+#include <boost/describe/enum_to_string.hpp>
 #include <fmt/format.h>
 #include <nui/frontend/dom/element.hpp>
 #include <nui/event_system/event_context.hpp>
 #include <nui/event_system/listen.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <optional>
@@ -22,6 +25,11 @@
 
 namespace
 {
+    static_assert(
+        Persistence::doubleClickEditorSizeLimit == TextDocument::binarySampleSize,
+        "the double click opens text files whose whole content detect() reads"
+    );
+
     Nui::val contentPanelManager()
     {
         return Nui::val::global("contentPanelManager");
@@ -40,6 +48,38 @@ namespace
             return language->get("documentEditor", "openNotAFile");
         return language->get("documentEditor", "openFailed");
     }
+
+    /**
+     * @brief Whether a double click hands a file to the external program, without a question, for @p failure.
+     */
+    bool opensExternallyOnDoubleClick(Documents::OpenFailure const& failure)
+    {
+        return failure.failure == SharedData::DocumentOpenFailure::TooLarge ||
+            failure.failure == SharedData::DocumentOpenFailure::NotAFile;
+    }
+
+    /**
+     * @brief The size limit of an open that @p opening asks for below the editor options'.
+     */
+    std::optional<std::uint64_t> sizeLimitOf(EditorOpening opening)
+    {
+        if (opening == EditorOpening::DoubleClick)
+            return Persistence::doubleClickEditorSizeLimit;
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Where the content panel puts a new document tab, from @p options.
+     */
+    Nui::val placementOf(Persistence::EditorOptions const& options)
+    {
+        auto placement = Nui::val::object();
+        placement.set("anchor", std::string{boost::describe::enum_to_string(options.documentPlacement.anchor, "")});
+        placement.set("action", std::string{boost::describe::enum_to_string(options.documentPlacement.action, "")});
+        placement.set("nextToLastDocument", options.nextToLastDocument);
+        placement.set("front", options.documentsToFront);
+        return placement;
+    }
 }
 
 struct DocumentTabs::Implementation
@@ -53,10 +93,21 @@ struct DocumentTabs::Implementation
         std::shared_ptr<void> saveStateListener;
     };
 
+    /** @brief An open not answered yet: its file, and whether a double click or Open in Editor asked for it. */
+    struct PendingOpen
+    {
+        Documents::Origin origin;
+        EditorOpening opening;
+    };
+
     Params params;
     /** @brief The server the session's remote side shows, nothing before it is connected. */
     std::optional<RemoteBinding> remote{};
     std::unordered_map<std::string, View> views{};
+    /** @brief The opens not answered yet, by request, so a second open of one file waits for the first. */
+    std::unordered_map<std::uint64_t, PendingOpen> pendingOpens{};
+    /** @brief The request of the next open. */
+    std::uint64_t nextOpen{0u};
     Utility::LifetimeToken lifetime{};
 
     explicit Implementation(Params params)
@@ -86,25 +137,109 @@ struct DocumentTabs::Implementation
     }
 
     /**
+     * @brief Whether the session shows the file of @p origin, or opens it now: its tab comes to the front, if any. An
+     *        Open in Editor (@p opening) of a file a double click opens makes that open one of Open in Editor.
+     */
+    bool shownOrOpening(Documents::Origin const& origin, EditorOpening opening)
+    {
+        if (activateShown(origin))
+            return true;
+        const auto pending = std::ranges::find_if(
+            pendingOpens,
+            [&origin](auto const& open)
+            {
+                return Documents::sameFile(open.second.origin, origin);
+            }
+        );
+        if (pending == pendingOpens.end())
+            return false;
+        if (opening == EditorOpening::OpenInEditor)
+            pending->second.opening = EditorOpening::OpenInEditor;
+        return true;
+    }
+
+    /**
+     * @brief Notes an open of @p origin until its answer, the request to hand to onOpened.
+     */
+    std::uint64_t notePending(Documents::Origin const& origin, EditorOpening opening)
+    {
+        const auto request = nextOpen++;
+        pendingOpens.emplace(request, PendingOpen{.origin = origin, .opening = opening});
+        return request;
+    }
+
+    /**
+     * @brief The kind of the open @p request, which a later Open in Editor may have changed, and forgets the request.
+     */
+    EditorOpening answered(std::optional<std::uint64_t> request, EditorOpening opening)
+    {
+        if (!request)
+            return opening;
+        const auto pending = pendingOpens.find(*request);
+        if (pending == pendingOpens.end())
+            return opening;
+        const auto asked = pending->second.opening;
+        pendingOpens.erase(pending);
+        return asked;
+    }
+
+    /**
      * @brief What an open hands its answer to: a tab for the document, or the failure shown.
      */
-    std::function<void(std::expected<Ids::DocumentId, Documents::OpenFailure> const&)>
-    onOpened(Documents::Origin origin, std::function<void()> openExternally)
+    std::function<void(std::expected<Ids::DocumentId, Documents::OpenFailure> const&)> onOpened(
+        Documents::Origin origin,
+        std::function<void()> openExternally,
+        EditorOpening opening,
+        std::optional<std::uint64_t> request
+    )
     {
         return lifetime.guarded(
-            [this, origin = std::move(origin), openExternally = std::move(openExternally)](
+            [this, origin = std::move(origin), openExternally = std::move(openExternally), opening, request](
                 std::expected<Ids::DocumentId, Documents::OpenFailure> const& opened
             ) mutable
             {
+                const bool doubleClick = answered(request, opening) == EditorOpening::DoubleClick;
                 if (!opened)
-                    return showOpenFailure(origin, opened.error(), std::move(openExternally));
-                if (!contentPanelManager().call<bool>("addDocumentTab", params.sessionLayoutId, opened->value()))
                 {
-                    Log::error("The tab of a document could not be added");
-                    params.store->close(*opened);
+                    if (doubleClick && opensExternallyOnDoubleClick(opened.error()))
+                        return handToExternalProgram(openExternally);
+                    return showOpenFailure(origin, opened.error(), std::move(openExternally));
                 }
+                if (doubleClick && isBinary(*opened))
+                {
+                    params.store->close(*opened);
+                    return handToExternalProgram(openExternally);
+                }
+                addTab(*opened, "The tab of a document could not be added");
             }
         );
+    }
+
+    /** @brief Hands the file to its external program, when the open has one. */
+    static void handToExternalProgram(std::function<void()> const& openExternally)
+    {
+        if (openExternally)
+            openExternally();
+    }
+
+    /** @brief Whether the document @p id was detected as binary, so it shows in Hex. */
+    bool isBinary(Ids::DocumentId const& id) const
+    {
+        auto const* const document = params.store->find(id);
+        return document != nullptr && document->detection.mode == TextDocument::DocumentMode::Hex;
+    }
+
+    /**
+     * @brief Shows the document @p id in a tab where the editor options place it, or closes it with @p failure logged.
+     */
+    void addTab(Ids::DocumentId const& id, std::string_view failure)
+    {
+        const auto placement = placementOf(params.store->editorOptions().value());
+        if (!contentPanelManager().call<bool>("addDocumentTab", params.sessionLayoutId, id.value(), placement))
+        {
+            Log::error("{}", failure);
+            params.store->close(id);
+        }
     }
 
     static Nui::val titleOf(Documents::Document const& document)
@@ -167,11 +302,22 @@ DocumentTabs::DocumentTabs(Params params)
 
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(DocumentTabs);
 
-void DocumentTabs::openLocal(Paths::LocalPath const& path, std::function<void()> openExternally)
+void DocumentTabs::openLocal(Paths::LocalPath const& path, std::function<void()> openExternally, EditorOpening opening)
 {
-    if (impl_->activateShown(path))
+    if (impl_->shownOrOpening(path, opening))
         return;
-    impl_->params.store->openLocal(path, impl_->params.owner, impl_->onOpened(path, std::move(openExternally)));
+    const auto request = impl_->notePending(path, opening);
+    impl_->params.store->openLocal(
+        path,
+        impl_->params.owner,
+        sizeLimitOf(opening),
+        impl_->onOpened(path, std::move(openExternally), opening, request)
+    );
+}
+
+bool DocumentTabs::doubleClickTriesEditor(SharedData::DirectoryEntry const& entry) const
+{
+    return Persistence::doubleClickTriesEditor(impl_->params.store->editorOptions().value(), entry);
 }
 
 void DocumentTabs::bindRemote(RemoteBinding binding)
@@ -185,13 +331,7 @@ void DocumentTabs::bindRemote(RemoteBinding binding)
         impl_->lifetime.guarded(
             [this](Ids::DocumentId const& restored)
             {
-                if (!contentPanelManager().call<bool>(
-                        "addDocumentTab", impl_->params.sessionLayoutId, restored.value()
-                    ))
-                {
-                    Log::error("The tab of a restored document could not be added");
-                    impl_->params.store->close(restored);
-                }
+                impl_->addTab(restored, "The tab of a restored document could not be added");
             }
         )
     );
@@ -228,11 +368,19 @@ void DocumentTabs::openBackup(SharedData::DocumentBackup const& backup)
         .path = backup.path,
     };
     impl_->params.store->openBackup(
-        impl_->params.owner, origin.sessionId, origin.server, backup, impl_->onOpened(origin, {})
+        impl_->params.owner,
+        origin.sessionId,
+        origin.server,
+        backup,
+        impl_->onOpened(origin, {}, EditorOpening::OpenInEditor, std::nullopt)
     );
 }
 
-void DocumentTabs::openRemote(Paths::RemotePath const& path, std::function<void()> openExternally)
+void DocumentTabs::openRemote(
+    Paths::RemotePath const& path,
+    std::function<void()> openExternally,
+    EditorOpening opening
+)
 {
     if (!impl_->remote)
         return Log::error("A remote file was to open in the editor before the session's server was known");
@@ -241,10 +389,11 @@ void DocumentTabs::openRemote(Paths::RemotePath const& path, std::function<void(
         .server = impl_->remote->server,
         .path = path,
     };
-    if (impl_->activateShown(origin))
+    if (impl_->shownOrOpening(origin, opening))
         return;
-    auto onOpened = impl_->onOpened(origin, std::move(openExternally));
-    impl_->params.store->openRemote(std::move(origin), impl_->params.owner, std::move(onOpened));
+    const auto request = impl_->notePending(origin, opening);
+    auto onOpened = impl_->onOpened(origin, std::move(openExternally), opening, request);
+    impl_->params.store->openRemote(std::move(origin), impl_->params.owner, sizeLimitOf(opening), std::move(onOpened));
 }
 
 void DocumentTabs::show(Ids::DocumentId const& id)

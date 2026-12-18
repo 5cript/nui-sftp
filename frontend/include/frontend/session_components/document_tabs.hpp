@@ -1,6 +1,7 @@
 #pragma once
 
 #include <frontend/documents/document_origin.hpp>
+#include <frontend/session_components/editor_opening.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
@@ -17,6 +18,10 @@ namespace Documents
 {
     class DocumentStore;
     enum class Connection;
+}
+namespace SharedData
+{
+    struct DirectoryEntry;
 }
 class ConfirmDialog;
 
@@ -56,9 +61,14 @@ class DocumentTabs
 
     /**
      * @brief Opens the local file at @p path in a tab, or brings its tab to the front when the session shows it
-     *        already. A file too large for the editor is offered to @p openExternally instead.
+     *        already or opens it now. A file too large for the editor is offered to @p openExternally instead; on a
+     *        double click (@p opening) a file the editor does not take goes there without a question.
      */
-    void openLocal(Paths::LocalPath const& path, std::function<void()> openExternally);
+    void openLocal(
+        Paths::LocalPath const& path,
+        std::function<void()> openExternally,
+        EditorOpening opening = EditorOpening::OpenInEditor
+    );
 
     /**
      * @brief Opens remote files through @p binding from now on. The slot's documents of that server, from before a
@@ -91,7 +101,16 @@ class DocumentTabs
     /**
      * @brief Opens the file at @p path on the session's server in a tab, like openLocal().
      */
-    void openRemote(Paths::RemotePath const& path, std::function<void()> openExternally);
+    void openRemote(
+        Paths::RemotePath const& path,
+        std::function<void()> openExternally,
+        EditorOpening opening = EditorOpening::OpenInEditor
+    );
+
+    /**
+     * @brief Whether a double click on @p entry tries the editor first, by the editor options.
+     */
+    bool doubleClickTriesEditor(SharedData::DirectoryEntry const& entry) const;
 
     /**
      * @brief Brings the tab of the document @p id to the front.
