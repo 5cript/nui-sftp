@@ -94,8 +94,14 @@ namespace Documents
          *        the session's tracker under a new id. Refused like a local open, for a file whose closed document
          *        still saves to it after the wait (StillSaving), and for a file a watch or another document claims
          *        (Overlaps). The state examined before the read is what the first save expects.
+         * @param sizeLimit A lower size limit than the store's for this open.
          */
-        void open(Ids::SessionId const& sessionId, Paths::RemotePath const& path, OnOpened onOpened);
+        void open(
+            Ids::SessionId const& sessionId,
+            Paths::RemotePath const& path,
+            OnOpened onOpened,
+            std::optional<std::uintmax_t> sizeLimit = std::nullopt
+        );
 
         /**
          * @brief Saves @p bytes through the bound session, see FileTracking::Tracker::saveDocument(). A file deleted
@@ -228,7 +234,7 @@ namespace Documents
          *        the outcome on the strand.
          */
         template <typename FunctionT>
-        void readRemote(RemoteSide const& side, Paths::RemotePath path, FunctionT then);
+        void readRemote(RemoteSide const& side, Paths::RemotePath path, std::uintmax_t sizeLimit, FunctionT then);
 
         void waitForSaves(std::shared_ptr<Opening> opening);
         void read(std::shared_ptr<Opening> opening);
