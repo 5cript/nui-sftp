@@ -186,6 +186,8 @@ struct Process::Implementation
             return;
 
         exitRequested = true;
+        // The end of its input is the exit request a shell on pipes takes on Windows, where request_exit has no effect.
+        stdinPipe.close(error);
         child->request_exit(error);
         if (!waitForChildExit(*child, defaultExitWaitTimeout))
             child->terminate(error);

@@ -247,6 +247,46 @@ namespace Test
         EXPECT_TRUE(processGone(pid));
     }
 
+    TEST_F(ProcessTests, DestroyingTheProcessEndsTheInputOfAChildReadingIt)
+    {
+        const auto exitTimeout = std::chrono::seconds{30};
+
+        auto process = std::make_shared<Process>(context_.get_executor(), []() {});
+        Environment environment{};
+        environment.loadFromCurrent();
+#ifdef _WIN32
+        process->spawn("cmd.exe", {}, environment, exitTimeout);
+        const std::string readyText = ">";
+#else
+        process->spawn("sh", {"-c", "trap '' TERM; echo ready; exec cat"}, environment, exitTimeout);
+        const std::string readyText = "ready\n";
+#endif
+        process->startReading(
+            [this](std::string_view data)
+            {
+                return append(output_, data);
+            },
+            [this](std::string_view data)
+            {
+                return append(errors_, data);
+            }
+        );
+        ASSERT_TRUE(waitFor(
+            [this, &readyText]()
+            {
+                return output_.find(readyText) != std::string::npos;
+            }
+        )) << "stdout: '" << output_ << "', stderr: '" << errors_ << "'";
+        const auto pid = process->pid();
+        flushHandlers();
+
+        const auto destroyed = std::chrono::steady_clock::now();
+        process.reset();
+
+        EXPECT_LT(std::chrono::steady_clock::now() - destroyed, exitTimeout);
+        EXPECT_TRUE(processGone(pid));
+    }
+
 #ifdef _WIN32
     TEST_F(ProcessTests, ClosingThePseudoConsoleEndsItsShellWithoutTheExitTimeout)
     {
