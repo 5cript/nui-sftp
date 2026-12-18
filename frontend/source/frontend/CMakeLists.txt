@@ -231,11 +231,6 @@ target_sources(
 
 target_include_directories(${PROJECT_NAME} PRIVATE "${NUI_SFTP_LICENSES_GEN_DIR}")
 add_dependencies(${PROJECT_NAME} nui-sftp-licenses-data)
-# Nui's inline preprocessor compiles every .cpp into a .i before the WASM
-# target builds, so it also needs the generated header to exist first.
-if (TARGET nui-inline-${PROJECT_NAME})
-    add_dependencies(nui-inline-${PROJECT_NAME} nui-sftp-licenses-data)
-endif()
 
 function(set_memory64_flags)
     cmake_parse_arguments(
@@ -409,6 +404,15 @@ nui_prepare_emscripten_target(
         "${CMAKE_SOURCE_DIR}/static/source/content_panel.ts"
         "${CMAKE_SOURCE_DIR}/static/source/code_editor.ts"
 )
+
+# Nui's inline preprocessor compiles every .cpp into a .i before the WASM
+# target builds, so it also needs the generated header to exist first. The
+# inline target exists only after nui_prepare_emscripten_target.
+if (TARGET nui-inline-${PROJECT_NAME})
+    add_dependencies(nui-inline-${PROJECT_NAME} nui-sftp-licenses-data)
+else()
+    message(FATAL_ERROR "nui-inline-${PROJECT_NAME} is missing, its sources would not wait for licenses_data.hpp")
+endif()
 
 add_custom_command(
     TARGET ${PROJECT_NAME}-parcel
