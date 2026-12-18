@@ -42,8 +42,11 @@ namespace Persistence
     };
     BOOST_DESCRIBE_ENUM(HexBytesPerRow, Automatic, Eight, Sixteen)
 
-    /** @brief The largest size limit of the editor the settings offer, in MiB. */
-    inline constexpr int maximumEditorSizeLimitMebibytes = 100;
+    /**
+     * @brief The largest size limit of the editor the settings offer, in MiB. A file is sent to the page as base64 in
+     *        one string, which stays below the string length limit of the engines up to about 380 MiB.
+     */
+    inline constexpr int maximumEditorSizeLimitMebibytes = 256;
 
     struct EditorOptions : public DefaultMissingMember
     {
