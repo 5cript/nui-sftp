@@ -55,6 +55,7 @@ struct CloseTabShortcut::Implementation
             .meta = event.metaKey(),
             .shift = event.shiftKey(),
             .alt = event.altKey(),
+            .repeat = event.repeat(),
         };
         auto manager = Nui::val::global("contentPanelManager");
         if (CloseTab::isTypingPress(press))

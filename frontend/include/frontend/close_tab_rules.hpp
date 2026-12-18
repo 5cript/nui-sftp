@@ -14,6 +14,10 @@ namespace CloseTab
         bool meta{false};
         bool shift{false};
         bool alt{false};
+        /**
+         * @brief Whether the key is held and the press is one of its repeats.
+         */
+        bool repeat{false};
     };
 
     /**
@@ -22,7 +26,8 @@ namespace CloseTab
     bool isMacOsUserAgent(std::string_view userAgent);
 
     /**
-     * @brief Whether @p press closes the current tab of the dock: Ctrl+W, Cmd+W on macOS, no other modifier.
+     * @brief Whether @p press closes the current tab of the dock: Ctrl+W, Cmd+W on macOS, no other modifier, and
+     *        not a repeat of a held key, so holding it closes one tab.
      *
      * @param macOs Whether the page runs on macOS.
      */

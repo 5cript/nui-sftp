@@ -22,7 +22,7 @@ namespace CloseTab
     {
         if (press.key != "w" && press.key != "W")
             return false;
-        if (press.shift || press.alt)
+        if (press.shift || press.alt || press.repeat)
             return false;
         if (macOs)
             return press.meta && !press.control;
