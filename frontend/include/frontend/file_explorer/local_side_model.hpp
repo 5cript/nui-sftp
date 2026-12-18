@@ -1,6 +1,7 @@
 #pragma once
 
 #include <frontend/file_explorer/side_model.hpp>
+#include <frontend/session_components/editor_opening.hpp>
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/local_copy_request.hpp>
 #include <shared_data/opener_capabilities.hpp>
@@ -118,6 +119,12 @@ class LocalSideModel
      * @brief Opens @p item in a document tab of the session, a file too large for it externally if the user wants.
      */
     void onOpenInEditor(NuiFileExplorer::Item const& item);
+
+    /**
+     * @brief Opens @p item in a document tab of the session. A file too large for it goes through @p openExternally
+     *        after a question, one the editor does not take on a double click without one.
+     */
+    void openInEditor(NuiFileExplorer::Item const& item, EditorOpening opening, std::function<void()> openExternally);
 
     /**
      *  @brief Reveal @p item in the native file manager. Opens the parent directory with the item

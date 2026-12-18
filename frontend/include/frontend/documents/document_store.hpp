@@ -239,10 +239,12 @@ namespace Documents
 
         /**
          * @brief Opens the local file at @p path for the session slot @p owner, in the mode its bytes call for.
+         * @param sizeLimit A lower size limit than the editor options' for this open, in bytes.
          */
         void openLocal(
             Paths::LocalPath const& path,
             int owner,
+            std::optional<std::uint64_t> sizeLimit,
             std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
         );
 
@@ -253,6 +255,7 @@ namespace Documents
         void openRemote(
             RemoteOrigin origin,
             int owner,
+            std::optional<std::uint64_t> sizeLimit,
             std::function<void(std::expected<Ids::DocumentId, OpenFailure>)> onOpened
         );
 

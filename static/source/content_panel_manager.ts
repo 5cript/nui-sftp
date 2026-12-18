@@ -1,4 +1,4 @@
-import { ContentPanel, LayoutPurpose, PanelFactories } from './content_panel';
+import { ContentPanel, DocumentPlacement, LayoutPurpose, PanelFactories } from './content_panel';
 import { DocumentTitle } from './content_panels/document_tab';
 import {
     DockPanel,
@@ -210,11 +210,12 @@ class ContentPanelManager {
         return this.panels.get(id)?.saveLayout(purpose);
     }
 
-    addDocumentTab = (panelId: string, documentId: string): boolean => {
+    addDocumentTab = (panelId: string, documentId: string, placement: DocumentPlacement): boolean => {
         const panel = this.panels.get(panelId);
-        if (!panel?.addDocumentTab(documentId))
+        if (!panel?.addDocumentTab(documentId, placement))
             return false;
-        this.noteTabAreaOf(panel.documentNode(documentId));
+        if (placement.front)
+            this.noteTabAreaOf(panel.documentNode(documentId));
         return true;
     }
 
@@ -313,6 +314,7 @@ class ContentPanelManager {
             const tabBar = panel.tabAreaOf(node);
             if (tabBar !== undefined) {
                 this.lastTabArea = { panelId: panel.id, tabBar };
+                panel.noteUsed(node);
                 return;
             }
         }
@@ -336,8 +338,10 @@ class ContentPanelManager {
             if (!panel.dock.node.contains(node))
                 continue;
             const tabBar = panel.tabAreaOf(node);
-            if (tabBar !== undefined)
+            if (tabBar !== undefined) {
                 this.lastTabArea = { panelId: panel.id, tabBar };
+                panel.noteUsed(node);
+            }
             return;
         }
         this.lastTabArea = undefined;
