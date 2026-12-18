@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -39,6 +41,11 @@ namespace Test
         EXPECT_EQ(Persistence::editorSizeLimitOf(options), 10u * 1024u * 1024u);
         EXPECT_EQ(options.defaultLineEnding, Persistence::EditorLineEnding::Lf);
         EXPECT_EQ(options.hexBytesPerRow, Persistence::HexBytesPerRow::Automatic);
+        EXPECT_EQ(options.documentPlacement.anchor, Persistence::DocumentAnchor::Terminal);
+        EXPECT_EQ(options.documentPlacement.action, Persistence::DocumentPlacementAction::Tab);
+        EXPECT_FALSE(options.nextToLastDocument);
+        EXPECT_TRUE(options.documentsToFront);
+        EXPECT_TRUE(options.doubleClickOpensText);
     }
 
     TEST(EditorOptionsTests, AConfigWithoutThemGetsTheDefaultsSilently)
@@ -77,6 +84,14 @@ namespace Test
             .sizeLimitMebibytes = 3,
             .defaultLineEnding = Persistence::EditorLineEnding::CrLf,
             .hexBytesPerRow = Persistence::HexBytesPerRow::Sixteen,
+            .documentPlacement =
+                {
+                    .anchor = Persistence::DocumentAnchor::CommandSnippets,
+                    .action = Persistence::DocumentPlacementAction::SplitBelow,
+                },
+            .nextToLastDocument = true,
+            .documentsToFront = false,
+            .doubleClickOpensText = false,
         };
 
         const auto written = nlohmann::json(state);
@@ -94,6 +109,10 @@ namespace Test
                 {"sizeLimitMebibytes", 3},
                 {"defaultLineEnding", "CrLf"},
                 {"hexBytesPerRow", "Sixteen"},
+                {"documentPlacement", {{"anchor", "CommandSnippets"}, {"action", "SplitBelow"}}},
+                {"nextToLastDocument", true},
+                {"documentsToFront", false},
+                {"doubleClickOpensText", false},
             })
         );
         EXPECT_EQ(nlohmann::json(reread), written);
@@ -121,5 +140,70 @@ namespace Test
             Persistence::editorSizeLimitOf(options),
             static_cast<std::uint64_t>(Persistence::maximumEditorSizeLimitMebibytes) * 1024u * 1024u
         );
+    }
+
+    TEST(EditorOptionsTests, APlacementWithoutItsActionKeepsItsAnchor)
+    {
+        const auto state = nlohmann::json{
+            {"editorOptions", {{"documentPlacement", {{"anchor", "OperationQueue"}}}}}
+        }.get<Persistence::State>();
+
+        EXPECT_EQ(state.editorOptions.documentPlacement.anchor, Persistence::DocumentAnchor::OperationQueue);
+        EXPECT_EQ(state.editorOptions.documentPlacement.action, Persistence::DocumentPlacementAction::Tab);
+        EXPECT_TRUE(state.editorOptions.documentsToFront);
+    }
+
+    TEST(EditorOptionsTests, ADoubleClickTriesTheEditorUpToTheDetectionWindow)
+    {
+        Persistence::EditorOptions options{};
+        const auto file = [](std::uint64_t size)
+        {
+            return SharedData::DirectoryEntry{.type = SharedData::FileType::Regular, .size = size};
+        };
+
+        EXPECT_TRUE(Persistence::doubleClickTriesEditor(options, file(0u)));
+        EXPECT_TRUE(Persistence::doubleClickTriesEditor(options, file(64u * 1024u)));
+        EXPECT_FALSE(Persistence::doubleClickTriesEditor(options, file(64u * 1024u + 1u)));
+
+        options.doubleClickOpensText = false;
+        EXPECT_FALSE(Persistence::doubleClickTriesEditor(options, file(10u)));
+    }
+
+    TEST(EditorOptionsTests, ADoubleClickOnALinkGoesByItsTarget)
+    {
+        const Persistence::EditorOptions options{};
+        const auto linkTo = [](std::shared_ptr<SharedData::DirectoryEntry> target)
+        {
+            return SharedData::DirectoryEntry{
+                .type = SharedData::FileType::Symlink, .size = 20u, .resolvedTarget = std::move(target)
+            };
+        };
+        const auto file = [](std::uint64_t size)
+        {
+            return std::make_shared<SharedData::DirectoryEntry>(
+                SharedData::DirectoryEntry{.type = SharedData::FileType::Regular, .size = size}
+            );
+        };
+
+        EXPECT_TRUE(Persistence::doubleClickTriesEditor(options, linkTo(file(1024u))));
+        EXPECT_FALSE(Persistence::doubleClickTriesEditor(options, linkTo(file(3u * 1024u * 1024u))));
+        EXPECT_FALSE(Persistence::doubleClickTriesEditor(options, linkTo(nullptr)));
+    }
+
+    TEST(EditorOptionsTests, ADoubleClickOnASpecialFileKeepsTheExternalProgram)
+    {
+        const Persistence::EditorOptions options{};
+        const std::array specialTypes{
+            SharedData::FileType::Fifo,
+            SharedData::FileType::Socket,
+            SharedData::FileType::CharDevice,
+            SharedData::FileType::BlockDevice,
+            SharedData::FileType::Special,
+        };
+        for (const auto type : specialTypes)
+            EXPECT_FALSE(Persistence::doubleClickTriesEditor(options, SharedData::DirectoryEntry{.type = type}))
+                << static_cast<int>(type);
+        const SharedData::DirectoryEntry unknown{.type = SharedData::FileType::Unknown};
+        EXPECT_TRUE(Persistence::doubleClickTriesEditor(options, unknown));
     }
 }

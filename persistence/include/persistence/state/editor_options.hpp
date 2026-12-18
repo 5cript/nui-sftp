@@ -1,6 +1,7 @@
 #pragma once
 
 #include <persistence/state_core.hpp>
+#include <shared_data/directory_entry.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -43,6 +44,57 @@ namespace Persistence
     BOOST_DESCRIBE_ENUM(HexBytesPerRow, Automatic, Eight, Sixteen)
 
     /**
+     * @brief The tab a new document tab is placed relative to. Terminal is the terminal used last.
+     */
+    enum class DocumentAnchor
+    {
+        FileExplorer,
+        Terminal,
+        OperationQueue,
+        FileTracking,
+        CommandHistory,
+        CommandSnippets
+    };
+    BOOST_DESCRIBE_ENUM(
+        DocumentAnchor,
+        FileExplorer,
+        Terminal,
+        OperationQueue,
+        FileTracking,
+        CommandHistory,
+        CommandSnippets
+    )
+
+    /**
+     * @brief Where a new document tab goes next to its anchor: a tab in the anchor's tab area, or a split of that area.
+     */
+    enum class DocumentPlacementAction
+    {
+        Tab,
+        SplitAbove,
+        SplitBelow,
+        SplitLeft,
+        SplitRight
+    };
+    BOOST_DESCRIBE_ENUM(DocumentPlacementAction, Tab, SplitAbove, SplitBelow, SplitLeft, SplitRight)
+
+    /**
+     * @brief Where new document tabs open. A split is made once, the next documents join the area it made.
+     */
+    struct DocumentPlacement : public DefaultMissingMember
+    {
+        DocumentAnchor anchor{DocumentAnchor::Terminal};
+        DocumentPlacementAction action{DocumentPlacementAction::Tab};
+    };
+    BOOST_DESCRIBE_STRUCT(DocumentPlacement, (), (anchor, action))
+
+    /**
+     * @brief Files up to this size open in the editor on a double click when they look like text, in bytes. It is the
+     *        window detect() reads to tell text from binary data, so the whole file decides.
+     */
+    inline constexpr std::uint64_t doubleClickEditorSizeLimit = 64u * 1024u;
+
+    /**
      * @brief The largest size limit of the editor the settings offer, in MiB. A file is sent to the page as base64 in
      *        one string, which stays below the string length limit of the engines up to about 380 MiB.
      */
@@ -60,6 +112,16 @@ namespace Persistence
         int sizeLimitMebibytes{10};
         EditorLineEnding defaultLineEnding{EditorLineEnding::Lf};
         HexBytesPerRow hexBytesPerRow{HexBytesPerRow::Automatic};
+        DocumentPlacement documentPlacement{};
+        /**
+         * @brief A new document opens as a tab next to the document used last, while the session has one; otherwise
+         *        documentPlacement applies.
+         */
+        bool nextToLastDocument{false};
+        /** @brief A new document tab comes to the front of its tab area. */
+        bool documentsToFront{true};
+        /** @brief A double click opens a file that looks like text in the editor, up to doubleClickEditorSizeLimit. */
+        bool doubleClickOpensText{true};
     };
     BOOST_DESCRIBE_STRUCT(
         EditorOptions,
@@ -72,8 +134,28 @@ namespace Persistence
             renderWhitespace,
             sizeLimitMebibytes,
             defaultLineEnding,
-            hexBytesPerRow)
+            hexBytesPerRow,
+            documentPlacement,
+            nextToLastDocument,
+            documentsToFront,
+            doubleClickOpensText)
     )
+
+    /**
+     * @brief Whether a double click on @p entry tries the editor first, not an external program: a file of at most
+     *        doubleClickEditorSizeLimit bytes, or a link to one by the size of its target. Directories, special files
+     *        and links whose target is not known keep the external program.
+     */
+    inline bool doubleClickTriesEditor(EditorOptions const& options, SharedData::DirectoryEntry const& entry)
+    {
+        const auto isFile = [](SharedData::DirectoryEntry const& file)
+        {
+            return file.type == SharedData::FileType::Regular || file.type == SharedData::FileType::Unknown;
+        };
+        const auto opened = entry.isSymlink() ? entry.resolvedTarget.get() : &entry;
+        return options.doubleClickOpensText && opened != nullptr && isFile(*opened) &&
+            opened->size <= doubleClickEditorSizeLimit;
+    }
 
     /**
      * @brief The size limit of @p options in bytes, at least 1 MiB and at most maximumEditorSizeLimitMebibytes.
