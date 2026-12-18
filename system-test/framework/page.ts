@@ -63,6 +63,8 @@ export interface WaitOptions {
 export interface HeldBackendCalls {
     /** Waits until the page made at least that many calls. */
     waitForHeld(count: number, options?: WaitOptions): Promise<void>;
+    /** The arguments of the calls held so far, as JSON: callbacks are left out. */
+    heldArguments(): Promise<unknown[][]>;
     /** Lets the calls held so far and every later one through. */
     release(): Promise<void>;
 }
@@ -210,6 +212,17 @@ export class Page {
         await mouse("mouseReleased", 0);
     }
 
+    /** A double click with the real mouse at a place of the viewport. */
+    async doubleClickAt(x: number, y: number): Promise<void> {
+        const mouse = (type: string, buttons: number, clickCount: number): Promise<unknown> =>
+            this.connection.send("Input.dispatchMouseEvent", {type, x, y, button: "left", buttons, clickCount});
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
+        for (const clickCount of [1, 2]) {
+            await mouse("mousePressed", mouseButtonBits.left, clickCount);
+            await mouse("mouseReleased", 0, clickCount);
+        }
+    }
+
     /** Moves the real mouse to a place of the viewport, without a click. */
     async moveMouseTo(x: number, y: number): Promise<void> {
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
@@ -313,6 +326,7 @@ export class Page {
             waitForHeld: async (count: number, options: WaitOptions = {}) => {
                 await this.waitFor(`${calls}.held.length >= ${count}`, `${count} held calls of ${name}`, options);
             },
+            heldArguments: () => this.evaluate<unknown[][]>(`JSON.parse(JSON.stringify(${calls}.held))`),
             release: async () => {
                 await this.evaluate(`${calls}.release()`);
             },
@@ -362,6 +376,15 @@ export class PageElement {
         if (!point.ok)
             throw new TimeoutError(`waited ${timeout} ms to click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
         await this.page.clickAt(point.x, point.y, button);
+    }
+
+    /** Double clicks with the real mouse once the element can be clicked, see click(). */
+    async doubleClick(options: WaitOptions = {}): Promise<void> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
+        if (!point.ok)
+            throw new TimeoutError(`waited ${timeout} ms to double click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        await this.page.doubleClickAt(point.x, point.y);
     }
 
     /**

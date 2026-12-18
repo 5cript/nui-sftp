@@ -64,9 +64,24 @@ export class FileGrid extends SessionComponent {
         await item.rightClick(options);
     }
 
+    /**
+     * Double clicks a local item, after bringing the file explorer's tab to the front. A small text file opens in the
+     * editor, as documentEditor(directory/name) shows, other files open externally.
+     */
+    async doubleClickLocal(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
+        await this.localItem(name).doubleClick(options);
+    }
+
     /** An item of the remote side's listing by its name. */
     remoteItem(name: string): PageElement {
         return this.element.element(sideSelector).at(1).element(itemSelector, name);
+    }
+
+    /** Double clicks a remote item, after bringing the file explorer's tab to the front. */
+    async doubleClickRemote(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
+        await this.remoteItem(name).doubleClick(options);
     }
 
     /** Opens the context menu of a remote item, after bringing the file explorer's tab to the front. */

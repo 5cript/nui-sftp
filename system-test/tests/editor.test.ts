@@ -161,11 +161,15 @@ new Suite("Editor").define((suite) => {
         assert.equal(fixture.read("deploy.sh"), `${script}# saved`);
     });
 
-    suite.test(OpenLocalShell, "documents open as tabs after the file explorer's, in front", async (fixture) => {
+    suite.test(OpenLocalShell, "documents open as tabs after the terminal's, in front", async (fixture) => {
+        // The terminal of a local shell is titled after the shell: its area is the one without the File Explorer.
         const deploy = await fixture.open("deploy.sh");
-        assert.deepEqual(await deploy.tabAreaLabels(), ["File Explorer", "Command History", "Command Snippets", "deploy.sh"]);
+        const deployArea = await deploy.tabAreaLabels();
+        assert.equal(deployArea.length, 2);
+        assert.equal(deployArea[1], "deploy.sh");
+        assert.equal(deployArea.includes("File Explorer"), false);
         const notes = await fixture.open("notes.txt");
-        assert.deepEqual((await notes.tabAreaLabels()).slice(-2), ["deploy.sh", "notes.txt"]);
+        assert.deepEqual((await notes.tabAreaLabels()).slice(1), ["deploy.sh", "notes.txt"]);
         assert.match((await notes.tab().attribute("class")) ?? "", /lm-mod-current/);
     });
 
