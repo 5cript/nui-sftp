@@ -10,6 +10,7 @@ const tooLargeHeader = "Too Large for the Editor";
 const fontSizeSetting = "setting-general-general-editor-fontSize";
 const hexBytesPerRowSetting = "setting-general-general-editor-hexBytesPerRow";
 const sizeLimitSetting = "setting-general-general-editor-sizeLimitMebibytes";
+const lineEndingSetting = "setting-general-general-editor-defaultLineEnding";
 /** Monaco draws the lines of the text in this element, in the font of the editor. */
 const monacoLinesSelector = ".monaco-editor .view-lines";
 
@@ -25,6 +26,7 @@ class OpenLocalShell extends Fixture {
             configuration.sessions[sessionName] = shellSession();
         });
         fs.writeFileSync(this.pathOf("notes.txt"), "#!/bin/sh\necho hello\n");
+        fs.writeFileSync(this.pathOf("single.txt"), "a");
         fs.writeFileSync(this.pathOf("data.bin"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]));
         // Sparse: only their sizes count.
         this.writeSparse("two.bin", 2 * mebibyte);
@@ -36,6 +38,10 @@ class OpenLocalShell extends Fixture {
 
     pathOf(name: string): string {
         return path.join(this.home.directory, name);
+    }
+
+    read(name: string): string {
+        return fs.readFileSync(this.pathOf(name), "latin1");
     }
 
     writeSparse(name: string, size: number): void {
@@ -108,6 +114,22 @@ new Suite("Editor settings").define((suite) => {
         const reopenedHex = await fixture.open("data.bin");
         await reopenedHex.waitForBytesPerRow(8);
         await reopenedHex.hexView().waitForStyle("font-size", "20px");
+    });
+
+    suite.test(OpenLocalShell, "the default line ending decides the bytes of new lines in a file without one", async (fixture) => {
+        await fixture.changeSettings(() => fixture.application.settings.choose(lineEndingSetting, "CRLF"));
+
+        const document = await fixture.open("single.txt");
+        await document.waitForBarText("line-ending", "CRLF");
+        await document.pressInText("Control+End");
+        // Monaco gives a typed line break the ending of the document.
+        await document.type("\nb");
+        await document.pressSave();
+        await document.waitForDirty(false);
+        assert.equal(fixture.read("single.txt"), "a\r\nb");
+
+        const withLineBreaks = await fixture.open("notes.txt");
+        await withLineBreaks.waitForBarText("line-ending", "LF");
     });
 
     suite.test(OpenLocalShell, "a lower size limit shows the too large dialog for a file the default opens", async (fixture) => {
