@@ -6,6 +6,30 @@ import type {PageElement, PageOwner, WaitOptions} from "../page.ts";
 /** The name of the layout that is always there, the one of a session without a saved layout. */
 export const defaultLayout = "---";
 
+/** A tab area of the dock: where it is in the page and the labels of its tabs. */
+export interface DockTabArea {
+    left: number;
+    top: number;
+    labels: string[];
+}
+
+/** The tab areas of the dock the page shows, hidden ones left out. */
+export function dockTabAreas(owner: PageOwner): Promise<DockTabArea[]> {
+    return owner.page.evaluate(`[...document.querySelectorAll(".lm-DockPanel-tabBar")]
+        .map((bar) => ({bar, box: bar.getBoundingClientRect()}))
+        .filter(({box}) => box.width > 0)
+        .map(({bar, box}) => ({
+            left: box.left,
+            top: box.top,
+            labels: [...bar.querySelectorAll(".lm-TabBar-tabLabel")].map((node) => node.textContent),
+        }))`);
+}
+
+/** The tab area of the dock with the tab labelled so, undefined when none has it. */
+export async function dockTabArea(owner: PageOwner, label: string): Promise<DockTabArea | undefined> {
+    return (await dockTabAreas(owner)).find((area) => area.labels.includes(label));
+}
+
 const layoutSelectId = "layout-select";
 const saveLayoutButtonId = "save-layout";
 /** The input of the dialog that asks for the layout's name, rendered by the text input component. */

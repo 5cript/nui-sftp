@@ -4,6 +4,7 @@ import path from "node:path";
 import {
     answerPasswordPrompt,
     confirmDialog,
+    dockTabArea,
     documentEditor,
     Fixture,
     ftpSession,
@@ -76,6 +77,7 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
         await this.server.writeFile(this.pathOf("deploy.sh"), script);
         await this.server.writeFile(this.pathOf("notes.txt"), script);
         await this.server.writeFile(this.pathOf("locked.txt"), script);
+        await this.server.writeFile(this.pathOf("data.bin"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]));
         await this.server.changeMode(this.pathOf("locked.txt"), "444");
         const home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
@@ -119,6 +121,16 @@ abstract class Connected<Server extends ContainerServer> extends Fixture {
 
     get dialog(): ConfirmDialog {
         return confirmDialog(this.application);
+    }
+
+    /** Opens the settings, changes them and closes them again once the change is saved. */
+    async changeSettings(change: () => Promise<void>): Promise<void> {
+        const {settings, sessionConfigurations} = this.application;
+        await settings.open();
+        const loads = await sessionConfigurations.loads();
+        await change();
+        await sessionConfigurations.waitForLoads(loads + 1);
+        await settings.close();
     }
 
     get saveProgress(): SaveProgressDialog {
@@ -445,11 +457,36 @@ new Suite("Remote editor").define((suite) => {
         assert.match(await fixture.dialog.text(), /open in the editor/);
     });
 
+    suite.test(ConnectedToSshServer, "a double click opens a small text file in the editor, a binary one through the download", async (fixture) => {
+        const opened = await fixture.application.page.holdBackendCalls("RpcFilesystem::open");
+        await fixture.fileGrid.doubleClickRemote("notes.txt");
+        const notes = documentEditor(fixture.application, fixture.pathOf("notes.txt"), fixture.captionOf("notes.txt"));
+        await notes.waitUntilOpen();
+        await notes.waitUntilShown();
+
+        await fixture.fileGrid.doubleClickRemote("data.bin");
+        await opened.waitForHeld(1);
+        assert.match(JSON.stringify(await opened.heldArguments()), /data\.bin/);
+        assert.equal(await documentEditor(fixture.application, fixture.pathOf("data.bin"), fixture.captionOf("data.bin")).isOpen(), false);
+    });
+
+    suite.test(ConnectedToSshServer, "a split right of File Tracking takes the documents", async (fixture) => {
+        await fixture.changeSettings(() => fixture.application.settings.placeDocuments("FileTracking", "SplitRight"));
+        const notes = await fixture.open("notes.txt");
+        assert.deepEqual(await notes.tabAreaLabels(), ["notes.txt"]);
+        const fileTracking = await dockTabArea(fixture.application, "File Tracking");
+        const documents = await dockTabArea(fixture.application, "notes.txt");
+        assert.ok(fileTracking && documents);
+        assert.equal(documents.top, fileTracking.top);
+        assert.ok(documents.left > fileTracking.left, "the documents are right of File Tracking");
+    });
+
     suite.test(ConnectedToSshServer, "File Tracking lists the document, Show in Editor brings its tab to the front", async (fixture) => {
         const document = await fixture.open("deploy.sh");
         await fixture.fileTracking.documentRow("deploy.sh").waitForCount(1);
-        // The file explorer's tab shares the tab area with the document's.
-        await fixture.application.page.element(".lm-TabBar-tabLabel", "File Explorer").click();
+        // The first tab of the document's area, the terminal by default, goes to the front.
+        const [first] = await document.tabAreaLabels();
+        await fixture.application.page.element(".lm-TabBar-tabLabel", first).click();
         assert.doesNotMatch((await document.tab().attribute("class")) ?? "", /lm-mod-current/);
 
         await fixture.fileTracking.documentAction("deploy.sh", "show-in-editor");
@@ -1004,6 +1041,36 @@ new Suite("Documents of a session").define((suite) => {
         await document.retrySave();
         await document.waitForDirty(false);
         assert.equal(await fixture.read("deploy.sh"), `${script}# through the reconnect`);
+    });
+
+    suite.test(ConnectedThroughRelay, "after a reconnect the next document of a split placement joins the restored split", async (fixture) => {
+        await fixture.changeSettings(() => fixture.application.settings.placeDocuments("Terminal", "SplitBelow"));
+        const deploy = await fixture.open("deploy.sh");
+        assert.deepEqual(await deploy.tabAreaLabels(), ["deploy.sh"]);
+
+        await fixture.loseServer();
+        await fixture.beginReconnect();
+        await fixture.finishReconnect();
+        await fixture.fileGrid.waitForRemoteListing();
+
+        const notes = await fixture.open("notes.txt");
+        assert.deepEqual(await notes.tabAreaLabels(), ["deploy.sh", "notes.txt"]);
+    });
+
+    suite.test(ConnectedThroughRelay, "after a reconnect a document opens next to the last restored one", async (fixture) => {
+        await fixture.changeSettings(() => fixture.application.settings.placeDocuments("Terminal", "SplitBelow"));
+        const deploy = await fixture.open("deploy.sh");
+        await fixture.changeSettings(() => fixture.application.settings.placeDocuments("FileExplorer", "Tab"));
+        await fixture.changeSettings(() => fixture.application.settings.toggle("setting-general-general-editor-nextToLastDocument"));
+
+        await fixture.loseServer();
+        await fixture.beginReconnect();
+        await fixture.finishReconnect();
+        await fixture.fileGrid.waitForRemoteListing();
+
+        const notes = await fixture.open("notes.txt");
+        assert.deepEqual(await notes.tabAreaLabels(), ["deploy.sh", "notes.txt"]);
+        assert.deepEqual(await deploy.tabAreaLabels(), ["deploy.sh", "notes.txt"]);
     });
 
     suite.test(ConnectedThroughRelay, "a document closed while the session reconnects stays closed after the reconnect", async (fixture) => {

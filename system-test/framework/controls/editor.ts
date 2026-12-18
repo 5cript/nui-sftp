@@ -809,11 +809,11 @@ export class DocumentEditor {
     }
 
     /**
-     * Makes the document's view narrower than 560 px, where the bar hides its less important items: drags the dock's
-     * split handle at its left edge to the right, and waits until it is that narrow.
+     * Makes the document's view narrower than 560 px, where the bar hides its less important items: drags a dock split
+     * handle at one of its edges, and waits until it is that narrow.
      */
     async makeNarrow(options: WaitOptions = {}): Promise<void> {
-        await this.dragLeftEdge(400, options);
+        await this.dragEdgeTo(400, options);
         const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
         await this.owner.page.waitFor<boolean>(
             `(document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect().width ?? 1e9) < 560 ? true : null`,
@@ -822,9 +822,9 @@ export class DocumentEditor {
         );
     }
 
-    /** Makes the document's view at least 900 px wide: drags the dock's split handle at its left edge to the left. */
+    /** Makes the document's view at least 900 px wide: drags a dock split handle at one of its edges. */
     async makeWide(options: WaitOptions = {}): Promise<void> {
-        await this.dragLeftEdge(1000, options);
+        await this.dragEdgeTo(1000, options);
         const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
         await this.owner.page.waitFor<boolean>(
             `(document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect().width ?? 0) >= 900 ? true : null`,
@@ -833,17 +833,23 @@ export class DocumentEditor {
         );
     }
 
-    /** Drags the dock's split handle at the left edge of the document's view to width pixels left of its right edge. */
-    private async dragLeftEdge(width: number, options: WaitOptions): Promise<void> {
+    /**
+     * Drags the dock's split handle at the left edge of the document's view, or at its right edge when it has none at
+     * the left, so the view becomes width pixels wide.
+     */
+    private async dragEdgeTo(width: number, options: WaitOptions): Promise<void> {
         const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
         const handle = await this.owner.page.waitFor<{x: number; y: number; target: number}>(
             `(() => { const view = document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect();
                 if (!view || view.width === 0) return null;
                 const handles = [...document.querySelectorAll(".lm-DockPanel-handle, .lm-SplitPanel-handle")].map((handle) => handle.getBoundingClientRect())
-                    .filter((box) => box.height > 0 && Math.abs(box.right - view.left) < 12);
-                if (handles.length === 0) return null;
-                return {x: handles[0].left + handles[0].width / 2, y: view.top + view.height / 2, target: view.right - ${width}}; })()`,
-            "the split handle at the left of the document",
+                    .filter((box) => box.height > 0 && box.top < view.bottom && box.bottom > view.top);
+                const left = handles.find((box) => Math.abs(box.right - view.left) < 12);
+                if (left) return {x: left.left + left.width / 2, y: view.top + view.height / 2, target: view.right - ${width}};
+                const right = handles.find((box) => Math.abs(box.left - view.right) < 12);
+                if (right) return {x: right.left + right.width / 2, y: view.top + view.height / 2, target: view.left + ${width}};
+                return null; })()`,
+            "a split handle at the left or right of the document",
             options,
         );
         await this.owner.page.drag(handle.x, handle.y, handle.target, handle.y);
