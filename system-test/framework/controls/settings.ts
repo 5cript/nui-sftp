@@ -12,6 +12,8 @@ const collapsedAttribute = "data-test-collapsed";
 /** One per section in the side panel of the settings, those of the session configurations carry their name. */
 const sectionId = "settings-section";
 const deleteSessionButtonId = "delete-session";
+/** The notice a setting shows about its value, its data-test-style the style of the strip. */
+const noticeId = "setting-notice";
 /** The dialog component gives its Ok button this id, it is not part of the application's own code. */
 const dialogOkButtonSelector = 'dialog[open] [id$="_ok"]';
 /** The switch component renders this for a setting that is on or off, it is not part of the application's own code. */
@@ -73,6 +75,21 @@ export class Settings {
         const setting = await this.expandGroupOf(settingId, options);
         await this.owner.page.element(`${setting} ${selectSelector}`).click(options);
         await this.owner.page.element(`${setting} ${selectOptionSelector}`, optionText).click(options);
+    }
+
+    /** Waits until the settings show a notice in the style, "warning" or "danger", or none for null. */
+    async waitForNotice(style: "warning" | "danger" | null, options: WaitOptions = {}): Promise<void> {
+        if (style === null) {
+            await this.owner.page.byTestId(noticeId).waitForCount(0, options);
+            return;
+        }
+        await this.owner.page.byTestId(noticeId, {style}).waitForCount(1, options);
+    }
+
+    /** The text of the notice the settings show. */
+    async noticeText(): Promise<string> {
+        const [text] = await this.owner.page.byTestId(noticeId).texts();
+        return text ?? "";
     }
 
     /** Expands a collapsed group around the setting and resolves the setting's selector. */

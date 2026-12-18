@@ -192,3 +192,13 @@
         display: contents;
     }
 }
+/* A notice row of a setting: the strip spans the row, an empty one takes no row. */
+.settings-notice {
+    &:empty {
+        display: none;
+    }
+
+    &>.script-nui-message-strip {
+        grid-column: 1 / -1;
+    }
+}

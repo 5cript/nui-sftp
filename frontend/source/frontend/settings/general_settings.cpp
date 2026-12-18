@@ -1,12 +1,21 @@
 #include <frontend/settings/general_settings.hpp>
 #include <frontend/settings/addressable_setting.hpp>
 #include <frontend/settings/nullopt_reset.hpp>
+#include <frontend/settings/setting_notice.hpp>
 #include <frontend/dialog/input_dialog.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 
 #include <nui-file-explorer/tile_size_name.hpp>
 
 using namespace std::string_literals;
+
+namespace
+{
+    /** @brief Above this size limit, in MiB, the settings warn that the editor gets slow. */
+    constexpr int slowEditorSizeMebibytes = 10;
+    /** @brief Above this size limit, in MiB, the settings warn that the editor may freeze or run out of memory. */
+    constexpr int riskyEditorSizeMebibytes = 100;
+}
 
 GeneralSettings::GeneralSettings(
     SettingFactory const& factory,
@@ -751,6 +760,18 @@ Nui::ElementRenderer GeneralSettings::render(
             editor.wordWrap(),
             editor.renderWhitespace(),
             editor.sizeLimitMebibytes(),
+            settingNotice(editor.sizeLimitMebibytes.state(), {
+                {
+                    .above = slowEditorSizeMebibytes,
+                    .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
+                    .text = []() { return language->getObserved("settings", "general", "editor", "sizeLimitSlowWarning"); },
+                },
+                {
+                    .above = riskyEditorSizeMebibytes,
+                    .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+                    .text = []() { return language->getObserved("settings", "general", "editor", "sizeLimitRiskyWarning"); },
+                },
+            }),
             editor.defaultLineEnding(),
             editor.hexBytesPerRow()
         );

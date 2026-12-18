@@ -128,6 +128,7 @@ target_sources(
         dialog/snippet_import_dialog.cpp
         dialog/snippet_presets_dialog.cpp
         settings/general_settings.cpp
+        settings/setting_notice.cpp
         settings/addressable_setting.cpp
         settings/optional_converters.cpp
         settings/sftp_options.cpp
