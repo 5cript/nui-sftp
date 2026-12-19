@@ -1228,6 +1228,24 @@ new Suite("Documents of a session").define((suite) => {
         assert.equal(fixture.backups().length, 1);
     });
 
+    suite.test(ConnectedThroughRelay, "Keep server's on a local copy that met a conflict takes the server's file and removes the copy", async (fixture) => {
+        await fixture.keptLocallyAtClose("deploy.sh", "# kept");
+        await fixture.server.writeFile(fixture.pathOf("deploy.sh"), "changed meanwhile\n");
+        const restored = await fixture.restartedWith("deploy.sh");
+        await restored.waitForRestoredBanner(true);
+        await restored.saveButton().click();
+        await restored.waitForSaveConflict();
+        await fixture.fileTracking.backupRow("deploy.sh").waitForCount(1);
+
+        await restored.reload();
+        await restored.waitForDirty(false);
+        await restored.waitForRestoredBanner(false);
+        assert.equal(await restored.hasSaveConflict(), false);
+        await fixture.fileTracking.backupRow("deploy.sh").waitForCount(0);
+        assert.deepEqual(fixture.backups(), []);
+        assert.equal(await fixture.read("deploy.sh"), "changed meanwhile\n");
+    });
+
     suite.test(ConnectedThroughRelay, "File Tracking lists a local copy: Open brings it back after its document was closed, Delete removes it", async (fixture) => {
         await fixture.keptLocallyAtClose("deploy.sh", "# listed");
         const restored = await fixture.restartedWith("deploy.sh");
