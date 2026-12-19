@@ -328,4 +328,16 @@ namespace TextDocument
             return interpreted;
         return byMarkup(languages, firstLine);
     }
+
+    std::string languageAfterSaveAs(
+        std::span<Language const> languages,
+        std::string_view currentId,
+        std::string_view fileName,
+        std::string_view firstLine
+    )
+    {
+        if (currentId != plainTextId)
+            return std::string{currentId};
+        return matchLanguage(languages, fileName, firstLine).value_or(std::string{plainTextId});
+    }
 }

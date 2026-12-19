@@ -235,4 +235,21 @@ namespace Test
         EXPECT_EQ(TextDocument::firstContaining(sorted, ""), std::nullopt);
         EXPECT_EQ(TextDocument::firstContaining(sorted, "cobol"), std::nullopt);
     }
+
+    TEST(LanguageMatchTests, PlainTextIsMatchedAgainAfterSaveAs)
+    {
+        const auto& languages = LanguageMatchDetail::languages();
+        EXPECT_EQ(TextDocument::languageAfterSaveAs(languages, "plaintext", "deploy.sh", ""), "shell");
+        EXPECT_EQ(TextDocument::languageAfterSaveAs(languages, "plaintext", "deploy", "#!/bin/sh"), "shell");
+        EXPECT_EQ(TextDocument::languageAfterSaveAs(languages, "plaintext", "Dockerfile", ""), "dockerfile");
+        EXPECT_EQ(TextDocument::languageAfterSaveAs(languages, "plaintext", "notes", "just text"), "plaintext");
+    }
+
+    TEST(LanguageMatchTests, AnyOtherLanguageStaysAfterSaveAs)
+    {
+        const auto& languages = LanguageMatchDetail::languages();
+        EXPECT_EQ(TextDocument::languageAfterSaveAs(languages, "python", "notes.txt", ""), "python");
+        EXPECT_EQ(TextDocument::languageAfterSaveAs(languages, "python", "deploy.sh", "#!/bin/sh"), "python");
+        EXPECT_EQ(TextDocument::languageAfterSaveAs(languages, "unknown", "deploy.sh", ""), "unknown");
+    }
 }
