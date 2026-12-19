@@ -3,6 +3,7 @@
 #include <paths/native.hpp>
 #include <persistence/state/state.hpp>
 #include <persistence/legacy_migration.hpp>
+#include <persistence/unknown_enum_values.hpp>
 #include <utility/resources.hpp>
 #include <utility/localized_message.hpp>
 #include <constants/persistence.hpp>
@@ -14,6 +15,7 @@
 #include <fmt/ranges.h>
 #include <nui/backend/filesystem/special_paths.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <chrono>
@@ -53,6 +55,15 @@ namespace Persistence
             }
             Log::info("Copied config file to backup: {}", Paths::nativeToUtf8(backupFileName));
             return backupFileName;
+        }
+
+        std::string describeUnknownEnumValues(std::vector<UnknownEnumValue> const& unknownValues)
+        {
+            std::vector<std::string> lines{};
+            lines.reserve(unknownValues.size());
+            for (auto const& unknown : unknownValues)
+                lines.push_back(fmt::format("- {}: {}", fmt::join(unknown.path, "."), unknown.value));
+            return fmt::format("{}", fmt::join(lines, "\n"));
         }
 
         LoadWarning unreadableConfig(std::filesystem::path const& path, std::exception const& exception)
@@ -177,6 +188,24 @@ namespace Persistence
             warnings.push_back(LoadWarning{.kind = kind, .arguments = std::move(arguments)});
         };
 
+        const auto unknownEnumValues = collectUnknownEnumValues(stateCache_);
+        if (!unknownEnumValues.empty())
+        {
+            Log::warn("Reset config values this version does not know to their defaults.");
+            addWarning(LoadWarningKind::UnknownValuesDefaulted, {describeUnknownEnumValues(unknownEnumValues)});
+        }
+        const auto isResetUnknownValue = [&unknownEnumValues](nlohmann::json const& operation)
+        {
+            const auto path = operation.value("path", std::string{});
+            return std::ranges::any_of(
+                unknownEnumValues,
+                [&path](UnknownEnumValue const& unknown)
+                {
+                    return jsonPointerOf(unknown).to_string() == path;
+                }
+            );
+        };
+
         if (mustSave)
         {
             Log::warn("Config diff: {}", diff.dump());
@@ -188,7 +217,7 @@ namespace Persistence
             nlohmann::json droppedOps = nlohmann::json::array();
             for (auto const& op : diff)
             {
-                if (op.is_object() && op.value("op", std::string{}) == "remove")
+                if (op.is_object() && op.value("op", std::string{}) == "remove" && !isResetUnknownValue(op))
                     droppedOps.push_back(op);
             }
             if (!droppedOps.empty())

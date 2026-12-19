@@ -349,6 +349,53 @@ namespace SharedData
         obj.handleMissingElement(obj, member, memberName);
     }
 
+    /**
+     * @brief Whether @p T takes an enum member whose value names no enumerator, instead of the read failing.
+     */
+    template <typename T, typename ElementT>
+    concept HasHandleUnknownEnumValue =
+        requires(T& obj, ElementT const& element, char const* name, nlohmann::json const& value) {
+            obj.handleUnknownEnumValue(obj, element, name, value);
+        };
+
+    namespace Detail
+    {
+        template <typename T>
+        constexpr bool isDescribedEnumOrOptional =
+            boost::describe::has_describe_enumerators<Utility::StripOptional_t<T>>::value;
+
+        /**
+         * @brief Whether @p j is no name of an enumerator of the enum @p MemberT holds. Null is an empty optional.
+         */
+        template <typename MemberT>
+        bool namesNoEnumerator(nlohmann::json const& j)
+        {
+            if (Utility::OptionalType<MemberT> && j.is_null())
+                return false;
+            return !j.is_string() ||
+                !Utility::tryEnumFromString<Utility::StripOptional_t<MemberT>>(j.get_ref<std::string const&>())
+                     .has_value();
+        }
+
+        template <typename T, typename MemberDescriptor>
+        void readMember(T& obj, nlohmann::json const& j, MemberDescriptor const& member)
+        {
+            using MemberType = std::decay_t<decltype(obj.*member.pointer)>;
+            auto const& value = j.at(member.name);
+            if constexpr (
+                isDescribedEnumOrOptional<MemberType> && HasHandleUnknownEnumValue<T, decltype(member.pointer)>
+            )
+            {
+                if (namesNoEnumerator<MemberType>(value))
+                {
+                    obj.handleUnknownEnumValue(obj, member.pointer, member.name, value);
+                    return;
+                }
+            }
+            from_json_impl(obj, j, value, obj.*member.pointer);
+        }
+    }
+
     template <
         typename T,
         class Bases = boost::describe::describe_bases<T, boost::describe::mod_any_access>,
@@ -370,12 +417,12 @@ namespace SharedData
                 if constexpr (Utility::OptionalType<memberType>)
                 {
                     if (j.contains(memAccessor.name))
-                        Detail::from_json_impl(obj, j, j.at(memAccessor.name), obj.*memAccessor.pointer);
+                        Detail::readMember(obj, j, memAccessor);
                 }
                 else
                 {
                     if (j.contains(memAccessor.name))
-                        Detail::from_json_impl(obj, j, j.at(memAccessor.name), obj.*memAccessor.pointer);
+                        Detail::readMember(obj, j, memAccessor);
                     else
                         invokeElementMissingHandler(obj, memAccessor.pointer, memAccessor.name);
                 }

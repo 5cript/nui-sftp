@@ -14,6 +14,22 @@
 namespace Persistence
 {
     /**
+     * @brief A member of an enum type whose value in the config names no enumerator of this version.
+     */
+    struct UnknownEnumValue
+    {
+        /**
+         * @brief The json keys from the config root, or from the object holding the member while it is recorded.
+         */
+        std::vector<std::string> path{};
+
+        /**
+         * @brief The value as the config wrote it, as json text.
+         */
+        std::string value{};
+    };
+
+    /**
      * @brief Gives the members a config misses their defaults and reports them, except the members the derived type
      *        lists in a static `silentlyDefaulted`: those a version added with a complete default, which every config
      *        of an earlier version misses.
@@ -31,6 +47,30 @@ namespace Persistence
                     return;
             }
             defaultedMissingMembers_.emplace_back(name);
+        }
+
+        /**
+         * @brief Gives an enum member whose value names no enumerator its default and records it, so one setting of
+         *        a newer version or a typo does not fail the whole config.
+         */
+        template <typename DerivedType, typename ElementT>
+        void handleUnknownEnumValue(
+            DerivedType& derived,
+            ElementT const& element,
+            char const* name,
+            nlohmann::json const& value
+        )
+        {
+            derived.*element = DerivedType{}.*element;
+            unknownEnumValues_.push_back(UnknownEnumValue{.path = {name}, .value = value.dump()});
+        }
+
+        /**
+         * @brief The enum members of this object that handleUnknownEnumValue reset, without those of nested objects.
+         */
+        std::vector<UnknownEnumValue> const& unknownEnumValues() const
+        {
+            return unknownEnumValues_;
         }
 
         template <typename DerivedT, typename ElementT>
@@ -107,5 +147,6 @@ namespace Persistence
 
       private:
         std::vector<std::string> defaultedMissingMembers_;
+        std::vector<UnknownEnumValue> unknownEnumValues_;
     };
 }
