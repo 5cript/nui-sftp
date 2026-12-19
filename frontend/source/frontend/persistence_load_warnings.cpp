@@ -37,6 +37,8 @@ namespace
                 return language->get("persistence", "loadWarnings", "wroteMissingDefaults");
             case SessionsKeptUnread:
                 return language->get("persistence", "loadWarnings", "sessionsKeptUnread");
+            case UnknownValuesDefaulted:
+                return language->get("persistence", "loadWarnings", "unknownValuesDefaulted");
         }
         return {};
     }

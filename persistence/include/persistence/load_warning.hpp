@@ -29,7 +29,8 @@ namespace Persistence
         AddedDefaultQueueOptions,
         AddedDefaultHistoryOptions,
         WroteMissingDefaults,
-        SessionsKeptUnread
+        SessionsKeptUnread,
+        UnknownValuesDefaulted
     )
 
     /**

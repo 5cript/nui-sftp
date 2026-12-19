@@ -4,11 +4,14 @@
 
 #include <persistence/state/state.hpp>
 #include <persistence/state_holder.hpp>
+#include <persistence/unknown_enum_values.hpp>
+#include <shared_data/shared_data.hpp>
 #include <constants/persistence.hpp>
 
 #include <nlohmann/json.hpp>
 #include <gtest/gtest.h>
 #include <nui/backend/filesystem/special_paths.hpp>
+#include <fmt/format.h>
 
 #include <filesystem>
 #include <fstream>
@@ -35,6 +38,30 @@ namespace Test
                 {"icon", "folder"},
                 {"engine", {{"host", "dav.example.com"}, {"tls", true}, {"davOptions", {{"$ref", "default"}}}}},
             };
+        }
+
+        nlohmann::json ftpServer(std::string const& tlsMode)
+        {
+            return nlohmann::json{
+                {"type", "ftp"},
+                {"engine", {{"host", "ftp.example.com"}, {"port", 2121}, {"tlsMode", tlsMode}}},
+            };
+        }
+
+        struct EnumWithoutHandler
+        {
+            SharedData::DarkLightMode mode{SharedData::DarkLightMode::System};
+        };
+        BOOST_DESCRIBE_STRUCT(EnumWithoutHandler, (), (mode))
+
+        std::vector<std::string> describedUnknownValues(Persistence::State const& state)
+        {
+            std::vector<std::string> described{};
+            for (auto const& unknown : Persistence::collectUnknownEnumValues(state))
+                described.push_back(
+                    fmt::format("{} = {}", Persistence::jsonPointerOf(unknown).to_string(), unknown.value)
+                );
+            return described;
         }
 
         std::vector<std::string> unreadNames(Persistence::State const& state)
@@ -149,6 +176,89 @@ namespace Test
         EXPECT_EQ(nlohmann::json(state), before);
     }
 
+    TEST(UnknownConfigEntriesTests, AnUnknownEnumValueResetsOnlyThatMember)
+    {
+        auto before = nlohmann::json(Persistence::State{});
+        before["uiOptions"]["darkLightMode"] = "Dim";
+        before["uiOptions"]["fileGridPageSize"] = 42;
+        before["uiOptions"]["theme"] = "custom";
+
+        const auto state = before.get<Persistence::State>();
+
+        EXPECT_EQ(state.uiOptions.darkLightMode, SharedData::DarkLightMode::System);
+        EXPECT_EQ(state.uiOptions.fileGridPageSize, 42);
+        EXPECT_EQ(state.uiOptions.theme, "custom");
+        EXPECT_EQ(describedUnknownValues(state), (std::vector<std::string>{R"(/uiOptions/darkLightMode = "Dim")"}));
+    }
+
+    TEST(UnknownConfigEntriesTests, AnUnknownOptionalEnumValueIsEmptied)
+    {
+        auto before = nlohmann::json(Persistence::State{});
+        before["uiOptions"]["reducedMotion"] = "Sometimes";
+        before["uiOptions"]["fileGridTileSize"] = "Large";
+
+        const auto state = before.get<Persistence::State>();
+
+        EXPECT_FALSE(state.uiOptions.reducedMotion.has_value());
+        EXPECT_EQ(state.uiOptions.fileGridTileSize, SharedData::FileGridTileSize::Large);
+        EXPECT_EQ(
+            describedUnknownValues(state), (std::vector<std::string>{R"(/uiOptions/reducedMotion = "Sometimes")"})
+        );
+    }
+
+    TEST(UnknownConfigEntriesTests, AnEnumValueOfAnotherJsonTypeIsUnknownToo)
+    {
+        auto before = nlohmann::json(Persistence::State{});
+        before["uiOptions"]["darkLightMode"] = 2;
+
+        const auto state = before.get<Persistence::State>();
+
+        EXPECT_EQ(state.uiOptions.darkLightMode, SharedData::DarkLightMode::System);
+        EXPECT_EQ(describedUnknownValues(state), (std::vector<std::string>{"/uiOptions/darkLightMode = 2"}));
+    }
+
+    TEST(UnknownConfigEntriesTests, UnknownEnumValuesInsideSessionsAreFoundByTheirPath)
+    {
+        auto before = nlohmann::json(Persistence::State{});
+        before["sessions"]["files/2"] = ftpServer("Quantum");
+        before["sessions"]["files/2"]["historyOptions"] = {{"captureMode", "everything"}};
+        before["sessions"]["kept"] = ftpServer("Implicit");
+
+        const auto state = before.get<Persistence::State>();
+
+        auto const& reset = std::get<Persistence::FtpSessionOptions>(state.sessions.at("files/2").engine);
+        EXPECT_EQ(reset.tlsMode, Persistence::FtpTlsMode::Explicit);
+        EXPECT_EQ(reset.host, "ftp.example.com");
+        EXPECT_EQ(reset.port, 2121);
+        EXPECT_FALSE(state.sessions.at("files/2").historyOptions->captureMode.has_value());
+        auto const& kept = std::get<Persistence::FtpSessionOptions>(state.sessions.at("kept").engine);
+        EXPECT_EQ(kept.tlsMode, Persistence::FtpTlsMode::Implicit);
+        EXPECT_EQ(
+            describedUnknownValues(state),
+            (std::vector<std::string>{
+                R"(/sessions/files~12/engine/tlsMode = "Quantum")",
+                R"(/sessions/files~12/historyOptions/captureMode = "everything")",
+            })
+        );
+    }
+
+    TEST(UnknownConfigEntriesTests, EnumNamesStayCaseInsensitive)
+    {
+        auto before = nlohmann::json(Persistence::State{});
+        before["uiOptions"]["darkLightMode"] = "light";
+
+        const auto state = before.get<Persistence::State>();
+
+        EXPECT_EQ(state.uiOptions.darkLightMode, SharedData::DarkLightMode::Light);
+        EXPECT_TRUE(describedUnknownValues(state).empty());
+    }
+
+    TEST(UnknownConfigEntriesTests, TypesWithoutTheHandlerStillRefuseUnknownEnumValues)
+    {
+        EnumWithoutHandler read{};
+        EXPECT_THROW(SharedData::from_json(nlohmann::json{{"mode", "Dim"}}, read), std::invalid_argument);
+    }
+
 #ifndef _WIN32
     TEST(UnknownConfigEntriesTests, StateHolderKeepsUnreadSessionsAndWarnsOnce)
     {
@@ -205,6 +315,83 @@ namespace Test
         const auto written = nlohmann::json::parse(reader);
         EXPECT_EQ(written["sessions"]["files"], webdavServer());
         EXPECT_EQ(written["sessions"]["server"]["icon"], "changed");
+    }
+
+    TEST(UnknownConfigEntriesTests, StateHolderResetsUnknownEnumValuesAndWarnsOnce)
+    {
+        const auto configWith = [](std::string const& darkLightMode, std::string const& tlsMode)
+        {
+            auto config = nlohmann::json(Persistence::State{});
+            config["uiOptions"]["darkLightMode"] = darkLightMode;
+            config["uiOptions"]["theme"] = "custom";
+            config["sessions"]["files"] = ftpServer(tlsMode);
+            return config;
+        };
+        auto broken = configWith("Dim", "Quantum");
+        broken["uiOptions"]["reducedMotion"] = "Sometimes";
+
+        struct Loaded
+        {
+            Persistence::LoadWarnings firstWarnings;
+            Persistence::LoadWarnings secondWarnings;
+            nlohmann::json written;
+        };
+        const auto loadTwice = [](std::string const& name, nlohmann::json const& config)
+        {
+            const ScopedVariable configHomeVariable{"XDG_CONFIG_HOME", (temporaryRoot / name).string()};
+            const auto path = Nui::resolvePath(Constants::persistencePath);
+            std::filesystem::create_directories(path.parent_path());
+            {
+                std::ofstream writer{path, std::ios_base::binary};
+                writer << config.dump(4);
+            }
+
+            Persistence::StateHolder holder{};
+            const auto load = [&holder]()
+            {
+                std::optional<std::string> loadError{"not loaded"};
+                Persistence::LoadWarnings warnings{};
+                holder.load(
+                    [&loadError, &warnings](
+                        std::optional<std::string> const& error,
+                        Persistence::StateHolder&,
+                        Persistence::LoadWarnings const& loaded
+                    )
+                    {
+                        loadError = error;
+                        warnings = loaded;
+                    }
+                );
+                EXPECT_FALSE(loadError.has_value()) << *loadError;
+                holder.clearWarnings();
+                return warnings;
+            };
+
+            Loaded loaded{.firstWarnings = load(), .secondWarnings = {}, .written = {}};
+            std::ifstream reader{path, std::ios_base::binary};
+            loaded.written = nlohmann::json::parse(reader);
+            loaded.secondWarnings = load();
+            return loaded;
+        };
+
+        const auto loaded = loadTwice("unknown_config_enum_values", broken);
+        const auto control = loadTwice("unknown_config_enum_values_control", configWith("System", "Explicit"));
+
+        EXPECT_TRUE(warningsOfKind(loaded.firstWarnings, Persistence::LoadWarningKind::UnknownEntriesRemoved).empty());
+        const auto unknownWarnings =
+            warningsOfKind(loaded.firstWarnings, Persistence::LoadWarningKind::UnknownValuesDefaulted);
+        ASSERT_EQ(unknownWarnings.size(), 1u);
+        EXPECT_EQ(
+            unknownWarnings.front().arguments,
+            (std::vector<std::string>{"- sessions.files.engine.tlsMode: \"Quantum\"\n"
+                                      "- uiOptions.darkLightMode: \"Dim\"\n"
+                                      "- uiOptions.reducedMotion: \"Sometimes\""})
+        );
+        EXPECT_TRUE(
+            warningsOfKind(loaded.secondWarnings, Persistence::LoadWarningKind::UnknownValuesDefaulted).empty()
+        );
+        EXPECT_EQ(nlohmann::json::diff(control.written, loaded.written), nlohmann::json::array());
+        EXPECT_EQ(loaded.written["uiOptions"]["theme"], "custom");
     }
 #endif
 }

@@ -1449,6 +1449,7 @@ persistence:
     addedDefaultHistoryOptions: "Standard-Verlaufsoptionen hinzugefügt."
     wroteMissingDefaults: "Die fehlenden Standardeinstellungen wurden in die Konfigurationsdatei geschrieben."
     sessionsKeptUnread: "Die Konfiguration enthält Sitzungen eines Typs, den diese Version nicht öffnen kann, vermutlich aus einer neueren Version. Sie werden nicht angezeigt, bleiben aber in der Konfigurationsdatei erhalten:\n{}"
+    unknownValuesDefaulted: "Diese Einstellungen haben einen Wert, den diese Version nicht kennt, vermutlich aus einer neueren Version oder ein Tippfehler. Sie wurden auf ihre Standardwerte zurückgesetzt:\n{}"
   errorSavingState: "Fehler beim Speichern des Zustands"
   saveFailed: "Beim Speichern des Anwendungszustands ist ein Fehler aufgetreten: {}."
 rootWarning:
