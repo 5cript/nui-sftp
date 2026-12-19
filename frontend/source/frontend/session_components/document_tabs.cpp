@@ -420,7 +420,16 @@ Nui::val DocumentTabs::makeView(std::string const& documentId)
     };
     auto dirtyListener = Nui::smartListen(document->dirty, onChange);
     auto saveStateListener = Nui::smartListen(document->saveState, onChange);
-    auto movesListener = Nui::smartListen(document->moves, onChange);
+    auto movesListener = Nui::smartListen(
+        document->moves,
+        [this, id, onChange](auto const& moves)
+        {
+            onChange(moves);
+            auto const* const moved = impl_->params.store->find(id);
+            if (moved != nullptr && impl_->params.onMoved)
+                impl_->params.onMoved(moved->origin);
+        }
+    );
     auto& view = impl_->views[documentId] = Implementation::View{
         .editor = std::move(editor),
         .element = std::move(element),

@@ -406,6 +406,7 @@ new Suite("Remote editor").define((suite) => {
         assert.equal(await fixture.read("deploy.sh"), script, "the old file stays as it was");
         assert.equal(await moved.shownPath(), fixture.pathOf("copy.sh"));
         await moved.tab().waitForCount(1);
+        await fixture.fileGrid.remoteItem("copy.sh").waitForCount(1);
 
         await moved.typeAtEnd(" again");
         await moved.pressSave();

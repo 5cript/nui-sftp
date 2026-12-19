@@ -181,6 +181,7 @@ new Suite("Editor").define((suite) => {
         assert.equal(fixture.read("deploy-new.sh"), "#!/bin/sh\necho hi\n");
         assert.equal(fixture.read("draft"), "", "the old file stays as it was");
         await saved.waitForEditorLanguage("shell");
+        await fixture.fileGrid.localItem("deploy-new.sh").waitForCount(1);
         assert.equal(await saved.shownPath(), fixture.pathOf("deploy-new.sh"));
         await saved.tab().waitForCount(1);
         assert.equal(await document.tab().exists(), false, "no tab names the old file");
