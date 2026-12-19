@@ -882,6 +882,29 @@ export class DocumentEditor {
         return this.owner.page.press("Control+S");
     }
 
+    /** Starts Save as with Ctrl+Shift+S, which goes to the editor that has the focus. */
+    pressSaveAs(): Promise<void> {
+        return this.owner.page.press("Control+Shift+S");
+    }
+
+    /** Starts Save as through the menu of the arrow beside Save. */
+    async chooseSaveAs(options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId("document-save-more").click(options);
+        await this.element.byTestId("document-save-as").click(options);
+    }
+
+    /** The path the header shows. */
+    async shownPath(options: WaitOptions = {}): Promise<string> {
+        const shown = this.element.byTestId("document-path");
+        await shown.waitForCount(1, options);
+        return (await shown.texts())[0];
+    }
+
+    /** The same document under the path a Save as moved it to. */
+    movedTo(path: string, caption: string = path): DocumentEditor {
+        return new DocumentEditor(this.owner, path, caption);
+    }
+
     /**
      * Saves with Ctrl+S and waits for the save's answer, for a save whose outcome looks like the state before it (a
      * conflict that stays).
