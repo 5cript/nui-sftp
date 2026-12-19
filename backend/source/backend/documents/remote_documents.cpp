@@ -135,8 +135,29 @@ namespace Documents
         }
 
         /**
+         * @brief A Save as onto the link @p path whose target is missing writes where its chain ends, as a local one
+         *        does. Fails with @p missing where links cannot be followed.
+         */
+        std::expected<SaveAsLook, SaveError> lookAtLinkWithoutTarget(
+            RemoteIo::IRemoteFileSystem& fileSystem,
+            Paths::RemotePath const& path,
+            RemoteIo::RemoteError const& missing
+        )
+        {
+            if (!fileSystem.capabilities().symlinks)
+                return lookFailed(missing);
+            auto link = fileSystem.inStrand(RemoteIo::ReadLinkDeep{.path = path});
+            if (!link)
+                return lookFailed(link.error());
+            if (link->targetInfo)
+                return lookFailed(missing);
+            return SaveAsLook{.path = std::move(link->linkTarget), .file = std::nullopt};
+        }
+
+        /**
          * @brief Looks at @p path for a Save as, on the processing thread: a file there is refused unless @p existing
-         *        says Replace, as is anything but a file and a write-protected file.
+         *        says Replace, as is anything but a file and a write-protected file. A path the server resolves is
+         *        resolved also when the probe told no link: MLST and SIZE over FTP follow links.
          */
         std::expected<SaveAsLook, SaveError>
         lookInStrand(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path, ExistingFile existing)
@@ -147,15 +168,21 @@ namespace Documents
             if (!found)
                 return lookFailed(found.error());
             auto target = path;
-            if (found->type == SharedData::FileType::Symlink && fileSystem.capabilities().canonicalPath)
+            if (fileSystem.capabilities().canonicalPath)
             {
-                auto resolved = fileSystem.inStrand(RemoteIo::CanonicalPath{.path = path});
+                auto resolved = fileSystem.inStrand(RemoteIo::CanonicalPath{.path = path})
+                                    .and_then(
+                                        [&fileSystem, &target](Paths::RemotePath resolvedPath)
+                                        {
+                                            target = std::move(resolvedPath);
+                                            return fileSystem.inStrand(RemoteIo::Lstat{.path = target});
+                                        }
+                                    );
+                if (!resolved && RemoteIo::isMissing(resolved.error()))
+                    return lookAtLinkWithoutTarget(fileSystem, path, resolved.error());
                 if (!resolved)
                     return lookFailed(resolved.error());
-                target = *std::move(resolved);
-                found = fileSystem.inStrand(RemoteIo::Lstat{.path = target});
-                if (!found)
-                    return lookFailed(found.error());
+                found = *std::move(resolved);
             }
             if (found->type != SharedData::FileType::Regular && found->type != SharedData::FileType::Unknown)
                 return saveRefused(DocumentSaveFailure::NotAFile);

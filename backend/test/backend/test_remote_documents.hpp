@@ -75,7 +75,7 @@ namespace Test
 
         void makeFileSystem(RemoteIo::Test::FakeRemoteFileSystem::Options options, bool resolvesLinks = true)
         {
-            options.capabilities = {.canonicalPath = resolvesLinks, .probeEntries = true};
+            options.capabilities = {.symlinks = true, .canonicalPath = resolvesLinks, .probeEntries = true};
             fileSystem_ = std::make_shared<RemoteIo::Test::FakeRemoteFileSystem>(processingStrand_.get(), options);
             fileSystem_->addFile(remote("/srv/deploy.sh"), content_);
         }
@@ -336,6 +336,38 @@ namespace Test
         startSaveAs(id, "/home/test/link", "mine\n", Documents::ExistingFile::Replace);
         ASSERT_EQ(sending().size(), 1u);
         EXPECT_EQ(sending().front()->destination, "/srv/target.sh");
+    }
+
+    TEST_F(RemoteDocumentsTest, SaveAsOntoALinkWritesWhereItEndsAlsoWhenTheProbeFollowsLinks)
+    {
+        makeFileSystem({.probeFollowsLinks = true});
+        makeDocuments(std::chrono::seconds{30});
+        fileSystem_->addFile(remote("/srv/target.sh"), "target\n");
+        fileSystem_->addSymlink(remote("/home/test/link"), "/srv/target.sh");
+        const auto id = openedId();
+
+        startSaveAs(id, "/home/test/link", "mine\n", Documents::ExistingFile::Refuse);
+        EXPECT_EQ(savedAs_.value().error().failure, SaveFailure::TargetExists);
+        startSaveAs(id, "/home/test/link", "mine\n", Documents::ExistingFile::Replace);
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->destination, "/srv/target.sh");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, examined("/srv/target.sh"));
+    }
+
+    TEST_F(RemoteDocumentsTest, SaveAsOntoALinkWithoutTargetMakesTheTarget)
+    {
+        fileSystem_->addSymlink(remote("/home/test/deploy"), "/srv/new/deploy.sh");
+        const auto id = openedId();
+
+        for (const auto existing : {Documents::ExistingFile::Refuse, Documents::ExistingFile::Replace})
+        {
+            startSaveAs(id, "/home/test/deploy", "mine\n", existing);
+            ASSERT_EQ(sending().size(), 1u);
+            EXPECT_EQ(sending().front()->destination, "/srv/new/deploy.sh");
+            EXPECT_EQ(sending().front()->upload.expectedDestination->file, std::nullopt)
+                << "nothing is there to replace";
+            EXPECT_FALSE(endSaveAs({.reason = SharedData::OperationCompletionReason::Canceled}).has_value());
+        }
     }
 
     TEST_F(RemoteDocumentsTest, AFailedSaveAsMovesTheDocumentBackToItsFile)

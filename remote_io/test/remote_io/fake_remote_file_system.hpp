@@ -119,6 +119,8 @@ namespace RemoteIo::Test
             std::optional<std::size_t> writableBytes{};
             /** @brief The mode of every file an open creates, whatever it asks for, as over FTP. */
             std::optional<std::filesystem::perms> createdMode{};
+            /** @brief ProbeEntry tells where a link ends, not the link, as MLST and SIZE over FTP. */
+            bool probeFollowsLinks{false};
         };
 
         FakeRemoteFileSystem(ProcessingStrand* strand, Options options)
@@ -545,7 +547,15 @@ namespace RemoteIo::Test
             if (operation.lookingFor == ProbeFor::File && node != nullptr &&
                 node->type != SharedData::FileType::Regular)
                 return std::unexpected(noSuchFile(operation.path));
-            return run(Lstat{.path = operation.path})
+            auto probed = operation.path;
+            if (options_.probeFollowsLinks)
+            {
+                auto resolved = run(CanonicalPath{.path = operation.path});
+                if (!resolved)
+                    return std::unexpected(std::move(resolved).error());
+                probed = *std::move(resolved);
+            }
+            return run(Lstat{.path = probed})
                 .transform(
                     [this](FileInformation information)
                     {
@@ -696,6 +706,32 @@ namespace RemoteIo::Test
                     return std::unexpected(noSuchFile(path));
                 if (node->type != SharedData::FileType::Symlink)
                     return path;
+                auto target = Paths::RemotePath::make(node->linkTarget);
+                if (!target)
+                    return std::unexpected(errorOf(RemoteErrorKind::Failure, "Only absolute links are followed"));
+                path = *std::move(target);
+            }
+            return std::unexpected(errorOf(RemoteErrorKind::Failure, "Too many links"));
+        }
+        /**
+         * @brief Follows absolute links up to a chain of 8, as CanonicalPath does, to an end that may be missing.
+         */
+        OperationResult<ReadLinkDeep> run(ReadLinkDeep const& operation)
+        {
+            auto const* link = find(operation.path);
+            if (link == nullptr)
+                return std::unexpected(noSuchFile(operation.path));
+            if (link->type != SharedData::FileType::Symlink)
+                return std::unexpected(errorOf(RemoteErrorKind::Failure, "Not a link"));
+            auto path = operation.path;
+            for (int hop = 0; hop < operation.maxDepth; ++hop)
+            {
+                auto const* node = find(path);
+                if (node == nullptr || node->type != SharedData::FileType::Symlink)
+                {
+                    auto info = node == nullptr ? std::optional<FileInformation>{} : run(Lstat{.path = path}).value();
+                    return DeepLinkResult{.linkContent = link->linkTarget, .linkTarget = path, .targetInfo = info};
+                }
                 auto target = Paths::RemotePath::make(node->linkTarget);
                 if (!target)
                     return std::unexpected(errorOf(RemoteErrorKind::Failure, "Only absolute links are followed"));
