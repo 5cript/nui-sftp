@@ -232,6 +232,7 @@ struct Session::Implementation
         , documentTabs{DocumentTabs::Params{
               .store = params.documentStore,
               .confirmDialog = params.confirmDialog,
+              .inputDialog = params.newItemAskDialog,
               .sessionLayoutId = this->sessionLayoutId,
               .owner = params.tabId,
               .mayAsk = params.mayAsk,

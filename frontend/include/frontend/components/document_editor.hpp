@@ -12,6 +12,7 @@ namespace Documents
     class DocumentStore;
 }
 class ConfirmDialog;
+class InputDialog;
 
 namespace Components
 {
@@ -25,9 +26,15 @@ namespace Components
     {
       public:
         /**
-         * @param confirmDialog Tells why a reload failed.
+         * @param confirmDialog Tells why a reload or a Save as failed, and asks before Save as replaces a file.
+         * @param inputDialog Asks for the path of a remote document's Save as.
          */
-        DocumentEditor(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id);
+        DocumentEditor(
+            Documents::DocumentStore* store,
+            ConfirmDialog* confirmDialog,
+            InputDialog* inputDialog,
+            Ids::DocumentId id
+        );
         ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentEditor);
 
         Nui::ElementRenderer operator()();
@@ -38,8 +45,9 @@ namespace Components
         void save();
 
         /**
-         * @brief Asks where to save the document, then saves it there and makes that its file. Not for read-only and
-         *        remote documents, nor while a save or a reload is under way.
+         * @brief Asks where to save the document, then saves it there and makes that its file: a local one in the
+         *        system's save dialog, a remote one by its path on the server. Not for read-only documents, nor while
+         *        a save or a reload is under way.
          */
         void saveAs();
 

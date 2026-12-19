@@ -3,6 +3,7 @@
 #include <frontend/components/hex_view.hpp>
 #include <frontend/components/raw_text_decorations.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
+#include <frontend/dialog/input_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
 #include <frontend/documents/languages.hpp>
 #include <frontend/monaco_glue.hpp>
@@ -231,6 +232,7 @@ namespace Components
     {
         Documents::DocumentStore* store;
         ConfirmDialog* confirmDialog;
+        InputDialog* inputDialog;
         Ids::DocumentId id;
         Nui::val editor{Nui::val::undefined()};
         /** @brief Ctrl+S of this editor, disposed before it. */
@@ -253,9 +255,15 @@ namespace Components
         Nui::ListenRemover<Nui::Observed<Persistence::EditorOptions>> optionsListener{};
         Utility::LifetimeToken lifetime{};
 
-        Implementation(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id)
+        Implementation(
+            Documents::DocumentStore* store,
+            ConfirmDialog* confirmDialog,
+            InputDialog* inputDialog,
+            Ids::DocumentId id
+        )
             : store{store}
             , confirmDialog{confirmDialog}
+            , inputDialog{inputDialog}
             , id{std::move(id)}
             , saveMenu{{.id = fmt::format("document-save-menu-{}", this->id.value())}, saveMenuBody()}
             , hexView{
@@ -564,21 +572,80 @@ namespace Components
         }
 
         /**
-         * @brief Saves the document to the file of @p target, telling a failure in a dialog.
+         * @brief Asks for the path on the server where to save the remote document @p document, prefilled with its
+         *        own: a relative one is taken from its folder. Then saves it there.
+         */
+        void chooseRemoteTarget(Documents::Document const& document)
+        {
+            auto const* const current = std::get_if<Documents::RemoteOrigin>(&document.origin);
+            if (current == nullptr || inputDialog == nullptr)
+                return;
+            inputDialog->open({
+                .whatFor = "documentSaveAs",
+                .prompt = language->get("documentEditor", "saveAsPrompt"),
+                .headerText = language->get("documentEditor", "saveAsTitle"),
+                .initialValue = current->path.value(),
+                .onConfirm = lifetime.guarded(
+                    [this, origin = *current](std::optional<std::string> const& entered)
+                    {
+                        if (!entered || entered->empty())
+                            return;
+                        auto path = origin.path.resolveLink(*entered);
+                        if (!path)
+                        {
+                            return showSaveAsFailure(
+                                *entered,
+                                Documents::SaveFailure{.message = language->get("documentEditor", "saveAsNoPath")}
+                            );
+                        }
+                        auto target = origin;
+                        target.path = *path;
+                        target.savedTo = *std::move(path);
+                        saveAsTo(std::move(target), Documents::ExistingFile::Refuse);
+                    }
+                ),
+            });
+        }
+
+        /**
+         * @brief Asks before Save as replaces the file at @p target, which is there, and saves on Yes.
+         */
+        void askReplace(Documents::Origin target)
+        {
+            const auto name = Documents::fileNameOf(target);
+            confirmDialog->open({
+                .headerText = fmt::format(fmt::runtime(language->get("documentEditor", "replaceHeader")), name),
+                .text = fmt::format(fmt::runtime(language->get("documentEditor", "replaceText")), name),
+                .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
+                // The document may be gone by the answer.
+                .onClose = lifetime.guarded(
+                    [this, target = std::move(target)](std::optional<ConfirmDialog::Button> button) mutable
+                    {
+                        if (button == ConfirmDialog::Button::Yes)
+                            saveAsTo(std::move(target), Documents::ExistingFile::Replace);
+                    }
+                ),
+            });
+        }
+
+        /**
+         * @brief Saves the document to the file of @p target, asking before it replaces one that is there and telling
+         *        a failure in a dialog.
          */
         void saveAsTo(Documents::Origin target, Documents::ExistingFile existing)
         {
-            auto name = Documents::fileNameOf(target);
             store->saveAs(
                 id,
-                std::move(target),
+                target,
                 existing,
                 lifetime.guarded(
-                    [this, name = std::move(name)](std::expected<void, Documents::SaveFailure> const& saved)
+                    [this, target](std::expected<void, Documents::SaveFailure> const& saved) mutable
                     {
                         if (saved)
                             return focusShown();
-                        showSaveAsFailure(name, saved.error());
+                        if (saved.error().failure == SharedData::DocumentSaveFailure::TargetExists)
+                            return askReplace(std::move(target));
+                        showSaveAsFailure(Documents::fileNameOf(target), saved.error());
                     }
                 )
             );
@@ -1020,8 +1087,13 @@ namespace Components
         }
     };
 
-    DocumentEditor::DocumentEditor(Documents::DocumentStore* store, ConfirmDialog* confirmDialog, Ids::DocumentId id)
-        : impl_{std::make_unique<Implementation>(store, confirmDialog, std::move(id))}
+    DocumentEditor::DocumentEditor(
+        Documents::DocumentStore* store,
+        ConfirmDialog* confirmDialog,
+        InputDialog* inputDialog,
+        Ids::DocumentId id
+    )
+        : impl_{std::make_unique<Implementation>(store, confirmDialog, inputDialog, std::move(id))}
     {
         impl_->onSaveKey = [this]()
         {
@@ -1119,8 +1191,10 @@ namespace Components
     void DocumentEditor::saveAs()
     {
         auto const* const document = impl_->store->find(impl_->id);
-        if (document == nullptr || document->readOnly || busy(*document) || Documents::isRemote(document->origin))
+        if (document == nullptr || document->readOnly || busy(*document))
             return;
+        if (Documents::isRemote(document->origin))
+            return impl_->chooseRemoteTarget(*document);
         impl_->chooseLocalTarget(*document);
     }
 
