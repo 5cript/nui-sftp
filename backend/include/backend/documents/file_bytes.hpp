@@ -18,4 +18,9 @@ namespace Documents
      * @brief Creates @p path, readable by its owner alone (POSIX), and writes @p bytes to it, up to the disk.
      */
     std::expected<void, std::error_code> writeOwnerOnly(std::filesystem::path const& path, std::string_view bytes);
+
+    /**
+     * @brief Creates the empty file @p path with the usual permissions of a new file, refused when something is there.
+     */
+    std::expected<void, std::error_code> createNewFile(std::filesystem::path const& path);
 }

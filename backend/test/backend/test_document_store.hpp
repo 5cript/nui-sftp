@@ -15,6 +15,7 @@
 #endif
 
 #include <chrono>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -22,6 +23,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 extern std::filesystem::path temporaryRoot;
@@ -502,6 +504,157 @@ namespace Test
     }
 #endif
 
+    TEST_F(DocumentStoreTests, SaveAsWritesANewFileAndSavesGoThereFromThenOn)
+    {
+        const auto old = write("notes", "before");
+        const auto opened = store_.openLocal(local(old));
+        ASSERT_TRUE(opened.has_value());
+        const auto path = root_.path() / "deploy.sh";
+
+        const auto saved = store_.saveAs(opened->id, local(path), "#!/bin/sh\n");
+        ASSERT_TRUE(saved.has_value()) << saved.error().message;
+        EXPECT_EQ(read(path), "#!/bin/sh\n");
+        EXPECT_EQ(read(old), "before");
+        EXPECT_EQ(entriesInRoot(), 2u) << "no temporary file is left";
+#ifndef _WIN32
+        const auto mask = ::umask(0);
+        ::umask(mask);
+        const auto usual = static_cast<std::filesystem::perms>(0666 & ~mask);
+        EXPECT_EQ(std::filesystem::status(path).permissions(), usual) << "the permissions of a new file";
+#endif
+
+        write("notes", "changed elsewhere");
+        ASSERT_TRUE(store_.save(opened->id, "echo hi\n").has_value()) << "the old file is no longer checked";
+        EXPECT_EQ(read(path), "echo hi\n");
+        EXPECT_EQ(read(old), "changed elsewhere");
+        write("deploy.sh", "changed there");
+        const auto conflict = store_.save(opened->id, "mine");
+        ASSERT_FALSE(conflict.has_value());
+        EXPECT_EQ(conflict.error().failure, DocumentSaveFailure::Conflict) << "the new file is checked";
+    }
+
+    TEST_F(DocumentStoreTests, SaveAsReplacesAnExistingFileOnlyWhenAsked)
+    {
+        const auto old = write("notes", "before");
+        const auto path = write("deploy.sh", "other");
+#ifndef _WIN32
+        using enum std::filesystem::perms;
+        std::filesystem::permissions(path, owner_all | group_read | group_exec);
+#endif
+        const auto opened = store_.openLocal(local(old));
+        ASSERT_TRUE(opened.has_value());
+
+        const auto refused = store_.saveAs(opened->id, local(path), "mine");
+        ASSERT_FALSE(refused.has_value());
+        EXPECT_EQ(refused.error().failure, DocumentSaveFailure::TargetExists);
+        EXPECT_EQ(read(path), "other");
+        ASSERT_TRUE(store_.save(opened->id, "still notes").has_value()) << "the document stays where it was";
+        EXPECT_EQ(read(old), "still notes");
+
+        const auto replaced = store_.saveAs(opened->id, local(path), "mine", Documents::ExistingFile::Replace);
+        ASSERT_TRUE(replaced.has_value()) << replaced.error().message;
+        EXPECT_EQ(read(path), "mine");
+#ifndef _WIN32
+        EXPECT_EQ(std::filesystem::status(path).permissions(), owner_all | group_read | group_exec)
+            << "a replaced file keeps its permissions";
+#endif
+        EXPECT_EQ(entriesInRoot(), 2u);
+    }
+
+    TEST_F(DocumentStoreTests, SaveAsRefusesFoldersAndReadOnlyFiles)
+    {
+        const auto opened = store_.openLocal(local(write("notes", "before")));
+        ASSERT_TRUE(opened.has_value());
+        std::filesystem::create_directory(root_.path() / "folder");
+        const auto protectedFile = write("protected.txt", "protected");
+        removeWriteAccess(protectedFile);
+
+        const auto folder =
+            store_.saveAs(opened->id, local(root_.path() / "folder"), "mine", Documents::ExistingFile::Replace);
+        ASSERT_FALSE(folder.has_value());
+        EXPECT_EQ(folder.error().failure, DocumentSaveFailure::NotAFile);
+        const auto readOnly = store_.saveAs(opened->id, local(protectedFile), "mine", Documents::ExistingFile::Replace);
+        ASSERT_FALSE(readOnly.has_value());
+        EXPECT_EQ(readOnly.error().failure, DocumentSaveFailure::ReadOnly);
+        EXPECT_EQ(read(protectedFile), "protected");
+
+        const auto missingFolder = store_.saveAs(opened->id, local(root_.path() / "missing" / "file.txt"), "mine");
+        ASSERT_FALSE(missingFolder.has_value());
+        EXPECT_EQ(missingFolder.error().failure, DocumentSaveFailure::WriteFailed);
+        EXPECT_FALSE(missingFolder.error().message.empty());
+
+        const auto unknown = store_.saveAs(Ids::makeDocumentId("unknown"), local(root_.path() / "new.txt"), "mine");
+        ASSERT_FALSE(unknown.has_value());
+        EXPECT_EQ(unknown.error().failure, DocumentSaveFailure::UnknownDocument);
+        EXPECT_EQ(entriesInRoot(), 3u) << "no file was made";
+    }
+
+    TEST_F(DocumentStoreTests, AReadOnlyDocumentIsEditableAfterSaveAs)
+    {
+        const auto old = write("notes", "before");
+        removeWriteAccess(old);
+        const auto opened = store_.openLocal(local(old));
+        ASSERT_TRUE(opened.has_value());
+        ASSERT_TRUE(opened->readOnly.has_value());
+        const auto path = root_.path() / "copy.txt";
+
+        ASSERT_TRUE(store_.saveAs(opened->id, local(path), "copy").has_value());
+        const auto saved = store_.save(opened->id, "edited copy");
+        ASSERT_TRUE(saved.has_value()) << saved.error().message;
+        EXPECT_EQ(read(path), "edited copy");
+        EXPECT_EQ(read(old), "before");
+    }
+
+    // Calls of the stat: 1 opens, 2 looks at the new path, 3 checks before the write, 4 before the rename.
+    TEST_F(DocumentStoreTests, AFailedSaveAsKeepsTheDocumentAndWhatOthersWroteToTheNewFile)
+    {
+        const auto old = write("notes", "before");
+        const auto path = root_.path() / "deploy.sh";
+        auto store = storeActingOnStat(
+            4u,
+            [&path]()
+            {
+                std::ofstream{path, std::ios::binary} << "written elsewhere";
+            }
+        );
+        const auto opened = store.openLocal(local(old));
+        ASSERT_TRUE(opened.has_value());
+
+        const auto saved = store.saveAs(opened->id, local(path), "mine");
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::Conflict);
+        EXPECT_EQ(read(path), "written elsewhere");
+        EXPECT_EQ(entriesInRoot(), 2u) << "no temporary file is left";
+        ASSERT_TRUE(store.save(opened->id, "still notes").has_value());
+        EXPECT_EQ(read(old), "still notes");
+    }
+
+    // Calls of the stat: 1 opens, 2 looks at the new path, 3 checks before the write.
+    TEST_F(DocumentStoreTests, AFailedSaveAsRemovesTheNewFileItMade)
+    {
+        const auto old = write("notes", "before");
+        const auto path = root_.path() / "deploy.sh";
+        Documents::DocumentStore store{
+            sizeLimit,
+            [calls = std::make_shared<std::size_t>(0u)](
+                std::filesystem::path const& path
+            ) -> std::expected<Documents::LocalFileFacts, std::error_code>
+            {
+                if (++*calls == 3u)
+                    return std::unexpected(std::make_error_code(std::errc::io_error));
+                return Documents::statLocalFile(path);
+            }
+        };
+        const auto opened = store.openLocal(local(old));
+        ASSERT_TRUE(opened.has_value());
+
+        const auto saved = store.saveAs(opened->id, local(path), "mine");
+        ASSERT_FALSE(saved.has_value());
+        EXPECT_EQ(saved.error().failure, DocumentSaveFailure::WriteFailed);
+        EXPECT_FALSE(std::filesystem::exists(path));
+        EXPECT_EQ(entriesInRoot(), 1u);
+    }
+
     TEST_F(DocumentStoreTests, ClosedAndResetDocumentsAreUnknown)
     {
         const auto first = store_.openLocal(local(write("first.txt", "first")));
@@ -566,6 +719,30 @@ namespace Test
             Documents::answerSave(store_, {{"documentId", opened.at("documentId")}, {"data", data}}),
             (nlohmann::json{{"success", true}})
         );
+    }
+
+    TEST_F(DocumentStoreTests, AnswersSaveAsWithReplace)
+    {
+        const auto opened = Documents::answerOpen(store_, {{"path", Paths::nativeToUtf8(write("notes", "before"))}});
+        ASSERT_TRUE(opened.at("success").get<bool>()) << opened.dump();
+        const auto path = write("deploy.sh", "other");
+        const auto parameters = nlohmann::json{
+            {"documentId", opened.at("documentId")},
+            {"path", Paths::nativeToUtf8(path)},
+            {"data", Nui::base64Encode(std::string{"mine"})},
+        };
+
+        const auto refused = Documents::answerSaveAs(store_, parameters);
+        EXPECT_FALSE(refused.at("success").get<bool>());
+        EXPECT_EQ(refused.at("failure"), "TargetExists");
+        auto replace = parameters;
+        replace["replace"] = true;
+        EXPECT_EQ(Documents::answerSaveAs(store_, replace), (nlohmann::json{{"success", true}}));
+        EXPECT_EQ(read(path), "mine");
+
+        auto relative = parameters;
+        relative["path"] = "relative/path";
+        EXPECT_THROW(Documents::answerSaveAs(store_, relative), std::invalid_argument);
     }
 
     TEST_F(DocumentStoreTests, FailedAnswersNameTheFailure)

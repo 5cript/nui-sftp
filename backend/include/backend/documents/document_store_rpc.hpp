@@ -24,6 +24,12 @@ namespace Documents
     nlohmann::json answerSave(DocumentStore& store, nlohmann::json const& parameters);
 
     /**
+     * @brief The answer to "DocumentStore::saveAs" with {documentId, path, data (base64), replace (optional, writes
+     *        over a file at path)}: {success}, or {success: false, failure (a DocumentSaveFailure), error}.
+     */
+    nlohmann::json answerSaveAs(DocumentStore& store, nlohmann::json const& parameters);
+
+    /**
      * @brief The answer to "DocumentStore::reload" with {documentId}: {success, data (base64), revision}, or
      *        {success: false, failure (a DocumentOpenFailure), error, size}.
      */
