@@ -322,6 +322,16 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
         });
     },
 
+    /** Runs callback on Ctrl+Shift+S (Cmd+Shift+S on macOS) in this editor alone, like onSaveKey. */
+    onSaveAsKey(editor: monaco.editor.IStandaloneCodeEditor, callback: () => void): monaco.IDisposable {
+        return editor.addAction({
+            id: "nui-sftp.save-as",
+            label: "Save As",
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS],
+            run: () => callback(),
+        });
+    },
+
     getLanguages() {
         return monaco.languages.getLanguages();
     },

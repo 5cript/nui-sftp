@@ -575,10 +575,29 @@
 .script-nui-button[data-class="document-editor-save"] {
     height: 22px;
     padding: 0 0.6em;
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
 
     &>svg {
         width: 14px;
         height: 14px;
+    }
+}
+
+.document-editor-save-split {
+    display: flex;
+}
+
+.script-nui-button[data-class="document-editor-save-more"] {
+    height: 22px;
+    margin-left: 1px;
+    padding: 0 0.3em;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+
+    &>svg {
+        width: 10px;
+        height: 10px;
     }
 }
 

@@ -145,6 +145,7 @@ namespace Components
         Documents::DocumentStore* store;
         Ids::DocumentId id;
         std::function<void()> onSave;
+        std::function<void()> onSaveAs;
         /** @brief The scrolling element, undefined until it is on the page. */
         Nui::val view{Nui::val::undefined()};
         /** @brief Measures a character and a row in the view's font. */
@@ -207,10 +208,16 @@ namespace Components
         HexFind find;
         HexGoTo goTo;
 
-        Implementation(Documents::DocumentStore* store, Ids::DocumentId id, std::function<void()> onSave)
+        Implementation(
+            Documents::DocumentStore* store,
+            Ids::DocumentId id,
+            std::function<void()> onSave,
+            std::function<void()> onSaveAs
+        )
             : store{store}
             , id{std::move(id)}
             , onSave{std::move(onSave)}
+            , onSaveAs{std::move(onSaveAs)}
             , find{
                   store,
                   this->id,
@@ -663,16 +670,18 @@ namespace Components
         }
 
         /**
-         * @brief Handles the editor's keys, in the view and in the fields of its widgets: Ctrl+S, Ctrl+F, Ctrl+G, F3
-         *        and Shift+F3. False for other keys.
+         * @brief Handles the editor's keys, in the view and in the fields of its widgets: Ctrl+S, Ctrl+Shift+S, Ctrl+F,
+         *        Ctrl+G, F3 and Shift+F3. False for other keys.
          */
         bool editorKey(Nui::WebApi::KeyboardEvent const& event)
         {
             const auto key = event.key();
             const auto control = event.ctrlKey() || event.metaKey();
             const auto plainControl = control && !event.shiftKey() && !event.altKey();
-            if (control && (key == "s" || key == "S"))
+            if (plainControl && (key == "s" || key == "S"))
                 onSave();
+            else if (control && event.shiftKey() && !event.altKey() && (key == "s" || key == "S"))
+                onSaveAs();
             else if (plainControl && (key == "f" || key == "F"))
                 openFind();
             else if (plainControl && (key == "g" || key == "G"))
@@ -995,8 +1004,13 @@ namespace Components
         }
     };
 
-    HexView::HexView(Documents::DocumentStore* store, Ids::DocumentId id, std::function<void()> onSave)
-        : impl_{std::make_unique<Implementation>(store, std::move(id), std::move(onSave))}
+    HexView::HexView(
+        Documents::DocumentStore* store,
+        Ids::DocumentId id,
+        std::function<void()> onSave,
+        std::function<void()> onSaveAs
+    )
+        : impl_{std::make_unique<Implementation>(store, std::move(id), std::move(onSave), std::move(onSaveAs))}
     {}
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(HexView);

@@ -82,6 +82,8 @@ namespace Documents
             case SharedData::DocumentSaveFailure::ReadOnly:
             case SharedData::DocumentSaveFailure::Vanished:
             case SharedData::DocumentSaveFailure::Conflict:
+            case SharedData::DocumentSaveFailure::TargetExists:
+            case SharedData::DocumentSaveFailure::NotAFile:
                 break;
         }
         return failure.message;

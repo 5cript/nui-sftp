@@ -7,12 +7,14 @@
 #include <frontend/documents/languages.hpp>
 #include <frontend/monaco_glue.hpp>
 #include <frontend/test_injections.hpp>
+#include <log/log.hpp>
 #include <text_document/raw_text_markers.hpp>
 #include <utility/language.hpp>
 #include <utility/lifetime_token.hpp>
 
 #include <script-nui-components/button.hpp>
 #include <script-nui-components/message_strip.hpp>
+#include <script-nui-components/popover.hpp>
 #include <script-nui-components/spinner.hpp>
 #include <ui5-sap-icons/icons/accept.hpp>
 #include <ui5-sap-icons/icons/alert.hpp>
@@ -20,6 +22,7 @@
 #include <ui5-sap-icons/icons/disconnected.hpp>
 #include <ui5-sap-icons/icons/locked.hpp>
 #include <ui5-sap-icons/icons/save.hpp>
+#include <ui5-sap-icons/icons/slim-arrow-down.hpp>
 #include <ui5-sap-icons/icons/sys-monitor.hpp>
 
 #include <fmt/chrono.h>
@@ -28,16 +31,20 @@
 #include <nui/event_system/listen.hpp>
 #include <nui/frontend/attributes.hpp>
 #include <nui/frontend/elements.hpp>
+#include <nui/frontend/filesystem/file_dialog.hpp>
 #include <nui/frontend/utility/functions.hpp>
 #include <nui/frontend/val.hpp>
 
 #include <chrono>
 #include <cstddef>
 #include <ctime>
+#include <expected>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace Components
@@ -59,6 +66,20 @@ namespace Components
                     return language->get("documentEditor", "readOnlyWriteProtected");
             }
             return {};
+        }
+
+        /**
+         * @brief Why Save as failed: the reason, with the system's message as a second line where it has one.
+         */
+        std::string saveAsFailureText(Documents::SaveFailure const& failure)
+        {
+            using SharedData::DocumentSaveFailure;
+            if (failure.failure == DocumentSaveFailure::NotAFile)
+                return language->get("documentEditor", "saveAsNotAFile");
+            if (failure.failure == DocumentSaveFailure::ReadOnly)
+                return language->get("documentEditor", "saveAsReadOnly");
+            const auto text = language->get("documentEditor", "saveAsFailed");
+            return failure.message.empty() ? text : fmt::format("{}\n{}", text, failure.message);
         }
 
         /**
@@ -218,8 +239,14 @@ namespace Components
         std::unique_ptr<RawTextDecorations> rawTextDecorations{};
         /** @brief Where the Monaco editor goes, undefined until it is on the page. */
         Nui::val textHost{Nui::val::undefined()};
+        /** @brief Ctrl+Shift+S of this editor, disposed before it. */
+        Nui::val saveAsAction{Nui::val::undefined()};
         /** @brief What Ctrl+S calls, in the text and in Hex. */
         std::function<void()> onSaveKey{};
+        /** @brief What Ctrl+Shift+S and the Save as choice call. */
+        std::function<void()> onSaveAsKey{};
+        /** @brief The menu of the arrow beside Save. */
+        Snc::Popover saveMenu;
         HexView hexView;
         DocumentBottomBar bottomBar;
         /** @brief Applies changed editor settings to the editor. */
@@ -230,6 +257,7 @@ namespace Components
             : store{store}
             , confirmDialog{confirmDialog}
             , id{std::move(id)}
+            , saveMenu{{.id = fmt::format("document-save-menu-{}", this->id.value())}, saveMenuBody()}
             , hexView{
                   store,
                   this->id,
@@ -237,6 +265,11 @@ namespace Components
                   {
                       if (onSaveKey)
                           onSaveKey();
+                  },
+                  [this]()
+                  {
+                      if (onSaveAsKey)
+                          onSaveAsKey();
                   }
               }
             , bottomBar{
@@ -268,6 +301,8 @@ namespace Components
             bottomBar.detach();
             if (isSet(saveAction))
                 saveAction.call<void>("dispose");
+            if (isSet(saveAsAction))
+                saveAsAction.call<void>("dispose");
             if (isSet(editor))
                 codeEditorUtility().call<void>("dispose", editor);
         }
@@ -302,6 +337,17 @@ namespace Components
                     {
                         if (onSaveKey)
                             onSaveKey();
+                    }
+                )
+            );
+            saveAsAction = codeEditorUtility().call<Nui::val>(
+                "onSaveAsKey",
+                editor,
+                Nui::bind(
+                    [this]()
+                    {
+                        if (onSaveAsKey)
+                            onSaveAsKey();
                     }
                 )
             );
@@ -426,6 +472,130 @@ namespace Components
         }
 
         /**
+         * @brief The arrow beside Save that opens its menu.
+         */
+        Nui::ElementRenderer saveMoreButton(Documents::Document const& document)
+        {
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+
+            const auto tooltip = language->get("documentEditor", "saveMoreTooltip");
+            // clang-format off
+            return Snc::button({
+                .icon = Ui5Icons::slim_arrow_down(),
+                .attributes = {
+                    TEST_ID("document-save-more")
+                    "data-class"_attr = "document-editor-save-more",
+                    type = "button",
+                    title = tooltip,
+                    "aria-label"_attr = tooltip,
+                    "aria-haspopup"_attr = "menu",
+                    saveMenu.target(),
+                    saveMenu.anchor(),
+                    disabled = observe(document.saveState).generate([&document]() {
+                        return busy(document);
+                    }),
+                },
+            });
+            // clang-format on
+        }
+
+        /**
+         * @brief The menu of the arrow beside Save: Save as.
+         */
+        Nui::ElementRenderer saveMenuBody()
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Elements::div;
+            using Nui::Elements::span;
+
+            const auto title = language->get("documentEditor", "saveMenu");
+            // clang-format off
+            return div{class_ = "document-editor-menu", role = "menu", "aria-label"_attr = title}(
+                button{
+                    class_ = "document-editor-menu-choice",
+                    TEST_ID("document-save-as")
+                    type = "button",
+                    role = "menuitem",
+                    "aria-keyshortcuts"_attr = "Control+Shift+S",
+                    onClick = [this]() {
+                        saveMenu.close();
+                        if (onSaveAsKey)
+                            onSaveAsKey();
+                    },
+                }(
+                    span{}(language->get("documentEditor", "saveAs")),
+                    span{class_ = "document-editor-menu-hint"}(language->get("documentEditor", "saveAsHint"))
+                )
+            );
+            // clang-format on
+        }
+
+        /**
+         * @brief Asks the system's save dialog where to save the local document @p document, then saves it there.
+         */
+        void chooseLocalTarget(Documents::Document const& document)
+        {
+            auto const* const current = std::get_if<Paths::LocalPath>(&document.origin);
+            if (current == nullptr)
+                return;
+            Nui::FileDialog::showSaveDialog(
+                Nui::FileDialog::SaveDialogOptions{
+                    .title = language->get("documentEditor", "saveAsTitle"),
+                    .defaultPath = current->toUtf8(),
+                    .filters = {},
+                    .forcePath = false,
+                    .forceOverwrite = false,
+                },
+                lifetime.guarded(
+                    [this](std::optional<std::filesystem::path> const& chosen)
+                    {
+                        if (!chosen)
+                            return;
+                        auto path = Paths::LocalPath::fromUtf8(chosen->string());
+                        if (!path)
+                            return Log::error("Save as chose a path that is not absolute or not UTF-8");
+                        // The system's dialog asked before it chose a file that is there.
+                        saveAsTo(*std::move(path), Documents::ExistingFile::Replace);
+                    }
+                )
+            );
+        }
+
+        /**
+         * @brief Saves the document to the file of @p target, telling a failure in a dialog.
+         */
+        void saveAsTo(Documents::Origin target, Documents::ExistingFile existing)
+        {
+            auto name = Documents::fileNameOf(target);
+            store->saveAs(
+                id,
+                std::move(target),
+                existing,
+                lifetime.guarded(
+                    [this, name = std::move(name)](std::expected<void, Documents::SaveFailure> const& saved)
+                    {
+                        if (saved)
+                            return focusShown();
+                        showSaveAsFailure(name, saved.error());
+                    }
+                )
+            );
+            Nui::globalEventContext.executeActiveEventsImmediately();
+        }
+
+        void showSaveAsFailure(std::string const& name, Documents::SaveFailure const& failure)
+        {
+            confirmDialog->open({
+                .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+                .headerText = fmt::format(fmt::runtime(language->get("documentEditor", "saveAsFailedHeader")), name),
+                .text = saveAsFailureText(failure),
+                .buttons = ConfirmDialog::Button::Ok,
+            });
+        }
+
+        /**
          * @brief The warning beside Save of a document whose saves cannot check for changes made elsewhere.
          */
         Nui::ElementRenderer uncheckedMark()
@@ -477,9 +647,6 @@ namespace Components
             using Nui::Elements::div;
             using Nui::Elements::span;
 
-            const auto path = Documents::pathTextOf(document.origin);
-            const auto name = Documents::fileNameOf(document.origin);
-            const auto directories = path.substr(0, path.size() - name.size());
             const auto remote = Documents::isRemote(document.origin);
 
             // clang-format off
@@ -500,22 +667,34 @@ namespace Components
                         document.byteOrderMark,
                         document.language,
                         document.saveState,
-                        document.rawTextFacts
+                        document.rawTextFacts,
+                        document.moves
                     ).generate(
                         [&document]() {
                             return pathTooltip(document);
                         }
                     ),
                 }(
-                    span{class_ = "document-editor-directories"}(directories),
-                    span{class_ = "document-editor-file-name"}(name)
+                    observe(document.moves),
+                    [&document]() -> Nui::ElementRenderer {
+                        const auto path = Documents::pathTextOf(document.origin);
+                        const auto name = Documents::fileNameOf(document.origin);
+                        return Nui::Elements::fragment(
+                            span{class_ = "document-editor-directories"}(path.substr(0, path.size() - name.size())),
+                            span{class_ = "document-editor-file-name"}(name)
+                        );
+                    }
                 ),
                 document.readOnly
                     ? readOnlyMark(*document.readOnly)
                     : span{class_ = "document-editor-save-area"}(
                         saveStateMark(document),
                         document.unchecked ? uncheckedMark() : Nui::nil(),
-                        saveButton(document, onSave)
+                        span{class_ = "document-editor-save-split"}(
+                            saveButton(document, onSave),
+                            saveMoreButton(document)
+                        ),
+                        saveMenu()
                     )
             );
             // clang-format on
@@ -848,6 +1027,10 @@ namespace Components
         {
             save();
         };
+        impl_->onSaveAsKey = [this]()
+        {
+            saveAs();
+        };
     }
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(DocumentEditor);
@@ -880,7 +1063,9 @@ namespace Components
             class_ = "document-editor",
             TEST_ID("document-editor")
             TEST_ATTRIBUTE("document-id", impl_->id.value())
-            TEST_ATTRIBUTE("path", Documents::pathTextOf(document->origin))
+            TEST_ATTRIBUTE("path", observe(document->moves).generate([document]() {
+                return Documents::pathTextOf(document->origin);
+            }))
             TEST_ATTRIBUTE("origin", Documents::originText(document->origin))
             TEST_ATTRIBUTE("dirty", document->dirty)
             TEST_ATTRIBUTE("mode", observe(document->mode).generate([](TextDocument::DocumentMode mode) {
@@ -929,6 +1114,14 @@ namespace Components
         // The header follows the document's save state, nothing else waits for the result.
         impl_->store->save(impl_->id, [](std::expected<void, Documents::SaveFailure> const&) {});
         Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
+    void DocumentEditor::saveAs()
+    {
+        auto const* const document = impl_->store->find(impl_->id);
+        if (document == nullptr || document->readOnly || busy(*document) || Documents::isRemote(document->origin))
+            return;
+        impl_->chooseLocalTarget(*document);
     }
 
     void DocumentEditor::overwrite()

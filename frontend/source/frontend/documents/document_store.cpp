@@ -249,6 +249,16 @@ namespace Documents
                 document.saveProblem = problem;
         }
 
+        SaveFailure saveFailureOf(Nui::val const& reply)
+        {
+            return SaveFailure{
+                .failure = enumeratorOf<SharedData::DocumentSaveFailure>(reply, "failure"),
+                .message = shownErrorOf(reply),
+                .uploadFailure = enumeratorOf<SharedData::UploadFailureReason>(reply, "uploadFailure"),
+                .operationError = enumeratorOf<SharedData::OperationErrorType>(reply, "operationError"),
+            };
+        }
+
         OpenFailure openFailureOf(Nui::val const& reply)
         {
             return OpenFailure{
@@ -854,12 +864,7 @@ namespace Documents
                     TEST_ONLY(if (saved != nullptr) saved->answeredSaves = saved->answeredSaves.value() + 1u;)
                     if (!succeeded(reply))
                     {
-                        auto failure = SaveFailure{
-                            .failure = enumeratorOf<SharedData::DocumentSaveFailure>(reply, "failure"),
-                            .message = shownErrorOf(reply),
-                            .uploadFailure = enumeratorOf<SharedData::UploadFailureReason>(reply, "uploadFailure"),
-                            .operationError = enumeratorOf<SharedData::OperationErrorType>(reply, "operationError"),
-                        };
+                        auto failure = saveFailureOf(reply);
                         if (saved != nullptr)
                         {
                             saved->lastSaveFailure = failure;
@@ -903,6 +908,89 @@ namespace Documents
             ),
             parameters
         );
+    }
+
+    void DocumentStore::saveAs(
+        Ids::DocumentId const& id,
+        Origin target,
+        ExistingFile existing,
+        std::function<void(std::expected<void, SaveFailure>)> onSaved
+    )
+    {
+        auto* const document = mutableDocument(id);
+        auto* const model = document == nullptr ? nullptr : monacoModelOf(*document);
+        auto const* const path = std::get_if<Paths::LocalPath>(&target);
+        if (model == nullptr || path == nullptr || isRemote(document->origin))
+            return onSaved(
+                std::unexpected(SaveFailure{.message = "Only the text of a local document saves as a file"})
+            );
+        if (document->saveState.value() == SaveState::Reloading || document->saveState.value() == SaveState::Saving)
+            return onSaved(std::unexpected(SaveFailure{.message = "The document is being saved or reloaded"}));
+        const auto byteOrderMark = document->byteOrderMark.value();
+        auto bytes = bytesOf(*document);
+        if (!bytes)
+        {
+            showLinesLost(*document);
+            return onSaved(std::unexpected(document->lastSaveFailure));
+        }
+        const auto stateBefore = document->saveState.value();
+        setSaveState(*document, SaveState::Saving);
+        const auto version = model->version();
+        auto parameters = parametersOf(id);
+        parameters.set("path", path->toUtf8());
+        parameters.set("data", Nui::base64Encode(*bytes));
+        parameters.set("replace", existing == ExistingFile::Replace);
+        Nui::RpcClient::callWithBackChannel(
+            "DocumentStore::saveAs",
+            lifetime_.guarded(
+                [this,
+                    id,
+                    target = std::move(target),
+                    bytes = std::move(*bytes),
+                    byteOrderMark,
+                    version,
+                    model,
+                    stateBefore,
+                    onSaved = std::move(onSaved)](Nui::val reply) mutable
+                {
+                    auto* const saved = mutableDocument(id);
+                    TEST_ONLY(if (saved != nullptr) saved->answeredSaves = saved->answeredSaves.value() + 1u;)
+                    if (!succeeded(reply))
+                    {
+                        if (saved != nullptr)
+                            setSaveState(*saved, stateBefore);
+                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        onSaved(std::unexpected(saveFailureOf(reply)));
+                        tellSaveFollower(id);
+                        return tellIdle(id);
+                    }
+                    // A document closed or given another model meanwhile keeps its own state.
+                    if (saved != nullptr && monacoModelOf(*saved) == model)
+                        takeSaveAs(*saved, std::move(target), std::move(bytes), byteOrderMark, version);
+                    Nui::globalEventContext.executeActiveEventsImmediately();
+                    onSaved({});
+                    tellSaveFollower(id);
+                    tellIdle(id);
+                }
+            ),
+            parameters
+        );
+    }
+
+    void
+    DocumentStore::takeSaveAs(Document& document, Origin target, std::string bytes, bool byteOrderMark, int version)
+    {
+        auto* const model = monacoModelOf(document);
+        document.origin = std::move(target);
+        document.readOnly.reset();
+        setSaveState(document, SaveState::Idle);
+        setLanguage(document.id, languageAfterSaveAs(document.language.value(), document.origin, model->text()));
+        document.savedBytes = std::move(bytes);
+        document.savedByteOrderMark = byteOrderMark;
+        model->markSaved(version);
+        updateDirty(document);
+        showSaved(document);
+        document.moves = document.moves.value() + 1u;
     }
 
     void
