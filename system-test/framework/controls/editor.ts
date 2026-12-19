@@ -913,6 +913,14 @@ export class DocumentEditor {
         return this.owner.page.evaluate<string>(`document.querySelector(${JSON.stringify(`dialog[open] ${saveAsInputSelector}`)}).value`);
     }
 
+    /** The label above the path field of a remote document's Save as, once it is open. */
+    async saveAsPathLabel(options: WaitOptions = {}): Promise<string> {
+        await this.owner.page.element(`dialog[open] ${saveAsInputSelector}`).waitForCount(1, options);
+        return this.owner.page.evaluate<string>(
+            `document.querySelector(${JSON.stringify(`dialog[open] ${saveAsInputSelector}`)}).closest(".input-dialog").querySelector(".input-dialog-label").textContent`,
+        );
+    }
+
     /** Puts path into the path field of a remote document's Save as and confirms it with Enter. */
     async enterSaveAsPath(path: string, options: WaitOptions = {}): Promise<void> {
         const page = this.owner.page;

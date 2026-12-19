@@ -397,6 +397,7 @@ new Suite("Remote editor").define((suite) => {
 
         await document.pressSaveAs();
         assert.equal(await document.saveAsPathField(), fixture.pathOf("deploy.sh"));
+        assert.equal(await document.saveAsPathLabel(), "The path on the server, or a name in the same folder:");
         await document.enterSaveAsPath("copy.sh");
 
         const moved = document.movedTo(fixture.pathOf("copy.sh"), fixture.captionOf("copy.sh"));
