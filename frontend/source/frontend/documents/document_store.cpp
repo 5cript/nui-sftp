@@ -1087,6 +1087,9 @@ namespace Documents
             );
         }
         document.savedBytes = std::move(*bytes);
+        // Reload takes the server's text over a restored local copy; the backend removes the copy as it adopts.
+        const auto restored = document.restoredFrom.value().has_value();
+        document.restoredFrom = std::nullopt;
         updateDirty(document);
         // Other bytes: the offsets of Hex's selection mean nothing on them.
         document.hexAnchor = std::nullopt;
@@ -1102,11 +1105,17 @@ namespace Documents
         parameters.set("revision", reply["revision"]);
         Nui::RpcClient::callWithBackChannel(
             "DocumentStore::adoptReload",
-            [](Nui::val const& adopted)
-            {
-                if (!succeeded(adopted))
-                    Log::error("DocumentStore::adoptReload was refused, the next save will meet the conflict again");
-            },
+            lifetime_.guarded(
+                [this, restored](Nui::val const& adopted)
+                {
+                    if (!succeeded(adopted))
+                        Log::error(
+                            "DocumentStore::adoptReload was refused, the next save will meet the conflict again"
+                        );
+                    if (restored)
+                        refreshBackups();
+                }
+            ),
             parameters
         );
         return {};
