@@ -589,6 +589,26 @@ namespace Test
         EXPECT_EQ(entriesInRoot(), 3u) << "no file was made";
     }
 
+#ifndef _WIN32
+    TEST_F(DocumentStoreTests, SaveAsOntoALinkWithoutTargetMakesTheTarget)
+    {
+        const auto opened = store_.openLocal(local(write("notes", "before")));
+        ASSERT_TRUE(opened.has_value());
+        const auto link = root_.path() / "deploy";
+        const auto target = root_.path() / "deploy.sh";
+        std::filesystem::create_symlink(target, link);
+
+        for (const auto existing : {Documents::ExistingFile::Refuse, Documents::ExistingFile::Replace})
+        {
+            std::filesystem::remove(target);
+            const auto saved = store_.saveAs(opened->id, local(link), "mine", existing);
+            ASSERT_TRUE(saved.has_value()) << saved.error().message;
+            EXPECT_TRUE(std::filesystem::is_symlink(link));
+            EXPECT_EQ(read(target), "mine");
+        }
+    }
+#endif
+
     TEST_F(DocumentStoreTests, AReadOnlyDocumentIsEditableAfterSaveAs)
     {
         const auto old = write("notes", "before");
@@ -742,7 +762,9 @@ namespace Test
 
         auto relative = parameters;
         relative["path"] = "relative/path";
-        EXPECT_THROW(Documents::answerSaveAs(store_, relative), std::invalid_argument);
+        const auto notAPath = Documents::answerSaveAs(store_, relative);
+        EXPECT_FALSE(notAPath.contains("success"));
+        EXPECT_FALSE(notAPath.at("error").get<std::string>().empty());
     }
 
     TEST_F(DocumentStoreTests, FailedAnswersNameTheFailure)
@@ -762,7 +784,9 @@ namespace Test
         EXPECT_FALSE(reloadUnknown.at("success").get<bool>());
         EXPECT_EQ(reloadUnknown.at("failure"), "UnknownDocument");
 
-        EXPECT_THROW(Documents::answerOpen(store_, {{"path", "relative/path"}}), std::invalid_argument);
+        const auto notAPath = Documents::answerOpen(store_, {{"path", "relative/path"}});
+        EXPECT_FALSE(notAPath.contains("success"));
+        EXPECT_FALSE(notAPath.at("error").get<std::string>().empty());
         EXPECT_THROW(
             Documents::answerSave(store_, {{"documentId", "unknown"}, {"data", "not base64!"}}), std::invalid_argument
         );

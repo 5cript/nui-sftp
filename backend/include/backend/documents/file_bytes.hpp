@@ -21,6 +21,7 @@ namespace Documents
 
     /**
      * @brief Creates the empty file @p path with the usual permissions of a new file, refused when something is there.
+     *        A link whose target is missing gets the target made.
      */
     std::expected<void, std::error_code> createNewFile(std::filesystem::path const& path);
 }

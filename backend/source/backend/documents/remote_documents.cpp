@@ -426,7 +426,7 @@ namespace Documents
         if (!side)
             return onSaved(saveRefused(DocumentSaveFailure::NotConnected));
         // A document saved unchecked has a server that cannot tell, also of the new file.
-        const bool unchecked = !found->second.expected.has_value();
+        const auto unchecked = !found->second.expected.has_value();
         side->fileSystem->perform(
             [fileSystem = std::weak_ptr{side->fileSystem}, path, existing]() -> std::expected<SaveAsLook, SaveError>
             {
@@ -483,15 +483,23 @@ namespace Documents
         entry.pendingReload.reset();
         if (const auto registered = registerWith(id, entry, *side->tracker); !registered)
         {
-            moveBack(id, std::move(former));
-            return onSaved(saveRefused(DocumentSaveFailure::WriteFailed, registered.error()));
+            return moveBackAfter(
+                id,
+                std::move(former),
+                SaveError{.failure = DocumentSaveFailure::WriteFailed, .message = registered.error()},
+                onSaved
+            );
         }
         const auto saved =
             side->tracker->saveDocument(id, std::move(content), FileTracking::DocumentSaveCheck::Unchanged);
         if (!saved)
         {
-            moveBack(id, std::move(former));
-            return onSaved(saveRefused(DocumentSaveFailure::WriteFailed, saved.error()));
+            return moveBackAfter(
+                id,
+                std::move(former),
+                SaveError{.failure = DocumentSaveFailure::WriteFailed, .message = saved.error()},
+                onSaved
+            );
         }
         Log::info("DocumentStore: {} saves as '{}'", id.value(), target.path.value());
         entry.saves.emplace(
@@ -504,37 +512,58 @@ namespace Documents
             {
                 if (result)
                     return onSaved(std::move(path));
+                const auto self = weak.lock();
+                if (!self)
+                    return onSaved(std::unexpected(std::move(result.error())));
                 // Not within the tracker's call that told the outcome, before anything that comes later.
-                if (const auto self = weak.lock())
-                {
-                    boost::asio::post(
-                        self->strand_,
-                        [weak, id, former = std::move(former)]() mutable
-                        {
-                            if (const auto self = weak.lock())
-                                self->moveBack(id, std::move(former));
-                        }
-                    );
-                }
-                onSaved(std::unexpected(std::move(result.error())));
+                boost::asio::post(
+                    self->strand_,
+                    [weak,
+                        id,
+                        former = std::move(former),
+                        error = std::move(result.error()),
+                        onSaved = std::move(onSaved)]() mutable
+                    {
+                        const auto self = weak.lock();
+                        if (!self)
+                            return onSaved(std::unexpected(std::move(error)));
+                        self->moveBackAfter(id, std::move(former), std::move(error), onSaved);
+                    }
+                );
             }
         );
     }
 
-    void RemoteDocuments::moveBack(Ids::DocumentId const& id, FormerFile former)
+    std::expected<void, std::string> RemoteDocuments::moveBack(Ids::DocumentId const& id, FormerFile former)
     {
         const auto found = entries_.find(id);
         if (found == entries_.end())
-            return;
+            return {};
         auto& entry = found->second;
         const auto side = sideOf(entry);
         if (side)
             side->tracker->unregisterDocument(id);
         entry.path = std::move(former.path);
         entry.expected = std::move(former.expected);
-        if (side && !registerWith(id, entry, *side->tracker))
-            entry.sessionId.reset();
         Log::info("DocumentStore: {} stays at '{}'", id.value(), entry.path.value());
+        if (!side)
+            return {};
+        auto registered = registerWith(id, entry, *side->tracker);
+        if (!registered)
+            entry.sessionId.reset();
+        return registered;
+    }
+
+    void RemoteDocuments::moveBackAfter(
+        Ids::DocumentId const& id,
+        FormerFile former,
+        SaveError error,
+        OnSavedAs const& onSaved
+    )
+    {
+        if (auto back = moveBack(id, std::move(former)); !back)
+            error.unbound = std::move(back.error());
+        onSaved(std::unexpected(std::move(error)));
     }
 
     void RemoteDocuments::reload(Ids::DocumentId const& id, OnReloaded onReloaded)

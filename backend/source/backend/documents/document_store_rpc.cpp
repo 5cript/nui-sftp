@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <string>
 
 namespace Documents
@@ -65,6 +64,8 @@ namespace Documents
                 answer["uploadFailure"] = Utility::enumToString(*saved.error().uploadFailure);
             if (saved.error().operationError)
                 answer["operationError"] = Utility::enumToString(*saved.error().operationError);
+            if (saved.error().unbound)
+                answer["unbound"] = *saved.error().unbound;
             return answer;
         }
 
@@ -102,7 +103,7 @@ namespace Documents
     {
         const auto path = RpcHelper::parseLocalPath(parameters.at("path").get<std::string>());
         if (!path)
-            throw std::invalid_argument{path.error()};
+            return {{"error", path.error()}};
         return answerOpened(store.openLocal(*path, sizeLimitOf(parameters)));
     }
 
@@ -118,7 +119,7 @@ namespace Documents
     {
         const auto path = RpcHelper::parseLocalPath(parameters.at("path").get<std::string>());
         if (!path)
-            throw std::invalid_argument{path.error()};
+            return {{"error", path.error()}};
         const auto existing = parameters.value("replace", false) ? ExistingFile::Replace : ExistingFile::Refuse;
         return answerSaved(store.saveAs(
             parameters.at("documentId").get<Ids::DocumentId>(),

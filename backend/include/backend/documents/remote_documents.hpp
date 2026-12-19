@@ -275,8 +275,14 @@ namespace Documents
         );
         /**
          * @brief Moves the document back to @p former after a failed Save as, unbound when its session refuses it.
+         * @return Why its session refused it, then.
          */
-        void moveBack(Ids::DocumentId const& id, FormerFile former);
+        std::expected<void, std::string> moveBack(Ids::DocumentId const& id, FormerFile former);
+        /**
+         * @brief Moves the document back to @p former and answers @p onSaved with @p error, and with why its session
+         *        refused it back where it did.
+         */
+        void moveBackAfter(Ids::DocumentId const& id, FormerFile former, SaveError error, OnSavedAs const& onSaved);
         void waitForSaves(std::shared_ptr<Opening> opening);
         void read(std::shared_ptr<Opening> opening);
         void finishOpen(std::shared_ptr<Opening> opening, RemoteRead read);

@@ -74,6 +74,8 @@ namespace Documents
         std::optional<SharedData::UploadFailureReason> uploadFailure{};
         /** @brief WriteFailed of a remote document: the upload operation's error, where it told one. */
         std::optional<SharedData::OperationErrorType> operationError{};
+        /** @brief A failed Save as of a remote document: why its session refused it back on its old file. */
+        std::optional<std::string> unbound{};
     };
 
     /**

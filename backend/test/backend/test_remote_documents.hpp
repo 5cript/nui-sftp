@@ -358,6 +358,29 @@ namespace Test
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, examined());
     }
 
+    TEST_F(RemoteDocumentsTest, AFailedSaveAsTellsWhenTheOldFileWasClaimedMeanwhile)
+    {
+        const auto id = openedId();
+        startSaveAs(id, "/srv/new.sh", "echo new\n");
+        ASSERT_TRUE(
+            tracker_->uploadAndWatch(local(root_ / "local" / "notes.txt"), remote("/srv/deploy.sh")).has_value()
+        );
+
+        const auto failed = endSaveAs(
+            {.reason = SharedData::OperationCompletionReason::Failed,
+                .failure = FileTracking::failureInfoOf(
+                    SharedData::OperationError{.type = SharedData::OperationErrorType::NotAFile}
+                )}
+        );
+
+        ASSERT_FALSE(failed.has_value());
+        EXPECT_EQ(failed.error().failure, SaveFailure::WriteFailed);
+        ASSERT_TRUE(failed.error().unbound.has_value());
+        EXPECT_EQ(
+            Utility::parseLocalizedMessage(*failed.error().unbound).key, "backend.fileTracking.documentOverlapsWatch"
+        );
+    }
+
     TEST_F(RemoteDocumentsTest, SaveAsOntoAFileAWatchUploadsToIsRefusedAndTheDocumentStays)
     {
         fileSystem_->addFile(remote("/srv/watched.sh"), "watched\n");
