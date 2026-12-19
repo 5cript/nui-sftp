@@ -198,7 +198,8 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("run");
         await document.waitForEditorLanguage("python");
 
-        await document.chooseSaveAs();
+        await document.openSaveMenu();
+        await document.element.byTestId("document-save-as").click();
         await dialogs.waitForHeld(1);
         await dialogs.answer(0, fixture.pathOf("notes.txt"));
 
@@ -207,6 +208,27 @@ new Suite("Editor").define((suite) => {
         assert.equal(fixture.read("notes.txt"), pythonScript);
         assert.equal(fixture.read("run"), pythonScript);
         await saved.waitForEditorLanguage("python");
+    });
+
+    suite.test(OpenLocalShell, "Save as onto a file open in another tab tells so, the file keeps its one tab", async (fixture) => {
+        const dialogs = await fixture.application.page.holdBackendCalls("Nui::showSaveDialog");
+        const before = fixture.read("notes.txt");
+        const notes = await fixture.open("notes.txt");
+        const document = await fixture.open("deploy.sh");
+        await document.typeAtEnd("# typed");
+        await document.waitForDirty(true);
+
+        await document.pressSaveAs();
+        await dialogs.waitForHeld(1);
+        await dialogs.answer(0, fixture.pathOf("notes.txt"));
+
+        await fixture.dialog.waitUntilOpen();
+        assert.match(await fixture.dialog.text(), /'notes\.txt' is open in another editor tab/);
+        await fixture.dialog.press("ok");
+        assert.equal(await document.shownPath(), fixture.pathOf("deploy.sh"));
+        assert.equal(await document.isDirty(), true);
+        assert.equal(fixture.read("notes.txt"), before);
+        await notes.tab().waitForCount(1);
     });
 
     suite.test(OpenLocalShell, "Save as onto a folder tells why and keeps the document, a cancelled dialog changes nothing", async (fixture) => {
@@ -231,12 +253,19 @@ new Suite("Editor").define((suite) => {
         assert.equal(fixture.read("deploy.sh"), script);
     });
 
-    suite.test(OpenLocalShell, "Ctrl+Shift+S in Hex starts Save as, a read-only document offers none", async (fixture) => {
+    suite.test(OpenLocalShell, "Ctrl+Shift+S in Hex starts Save as, a read-only document and a binary file offer none", async (fixture) => {
         const dialogs = await fixture.application.page.holdBackendCalls("Nui::showSaveDialog");
         const locked = await fixture.open("locked.txt");
         assert.equal(await locked.isReadOnly(), true);
         assert.equal(await locked.element.byTestId("document-save-more").exists(), false);
         await locked.pressInText("Control+Shift+S");
+
+        const binaryDocument = await fixture.open("data.bin");
+        await binaryDocument.waitForMode("hex");
+        await binaryDocument.clickHexByte(0);
+        await binaryDocument.waitForHexFocused();
+        assert.notEqual(await binaryDocument.element.byTestId("document-save-more").attribute("disabled"), null);
+        await binaryDocument.pressSaveAs();
 
         const document = await fixture.open("deploy.sh");
         await document.chooseMode("hex");
@@ -244,7 +273,7 @@ new Suite("Editor").define((suite) => {
         await document.waitForHexFocused();
         await document.pressSaveAs();
         await dialogs.waitForHeld(1);
-        // The read-only document's press came first: the one call is the Hex view's.
+        // The presses of the read-only document and the binary file came first: the one call is the Hex view's.
         const held = await dialogs.heldArguments();
         assert.equal(held.length, 1);
         assert.equal((held[0][0] as {defaultPath: string}).defaultPath, fixture.pathOf("deploy.sh"));

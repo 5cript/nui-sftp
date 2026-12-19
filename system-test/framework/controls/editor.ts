@@ -890,6 +890,17 @@ export class DocumentEditor {
         return this.owner.page.press("Control+Shift+S");
     }
 
+    /** Opens the menu of the arrow beside Save, once its first choice has the focus. */
+    async openSaveMenu(options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId("document-save-more").click(options);
+        const choice = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId("document-save-as")}`;
+        await this.owner.page.waitFor<boolean>(
+            `document.activeElement === document.querySelector(${JSON.stringify(choice)}) ? true : null`,
+            "the focus on Save As",
+            options,
+        );
+    }
+
     /** Starts Save as through the menu of the arrow beside Save. */
     async chooseSaveAs(options: WaitOptions = {}): Promise<void> {
         await this.element.byTestId("document-save-more").click(options);
