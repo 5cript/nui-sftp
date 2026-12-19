@@ -251,6 +251,18 @@ Main::Main(ProgramOptions options, ForkPool* forkPool)
     , ftpEngine_{std::make_unique<FtpEngineContext>(
           static_cast<std::size_t>(Persistence::ftpEngineThreadsOf(stateHolder_.stateCache()))
       )}
+    , appClose_{{
+          .askFrontend =
+              [this]()
+          {
+              RpcHelper::callRemoteSafely(hub_, "AppClose::closeRequested");
+          },
+          .terminate =
+              [this]()
+          {
+              window_.terminate();
+          },
+      }}
     , window_{
           Nui::WindowOptions{
               .title = "NuiSftp"s,
@@ -284,6 +296,12 @@ Main::Main(ProgramOptions options, ForkPool* forkPool)
     sshSessionManager_->setTrustProvider(&trustPrompter_);
     sshSessionManager_->setTrustStore(trustStore_);
     sshSessionManager_->setHostKeyProvider(&hostKeyPrompter_);
+    window_.onCloseRequested(
+        [this]()
+        {
+            return appClose_.closeRequested();
+        }
+    );
 }
 Main::~Main()
 {
@@ -327,6 +345,7 @@ void Main::registerRpc()
     registerInitialWarningGetter();
     registerVersionGetter();
     registerDevToolsGetter();
+    registerAppClose();
     registerCommandStore();
 
     defaultPlacesProvider_ = std::make_unique<NuiFileExplorer::DefaultPlacesProvider>(hub_);
@@ -363,6 +382,7 @@ void Main::registerRpc()
                         window_, state.uiOptions.reducedMotion.value_or(Persistence::ReducedMotion::System)
                     );
                     sshSessionManager_->fileTrackingDefaults(state.fileTrackingOptions);
+                    sshSessionManager_->editorOptions(state.editorOptions);
                 }
             );
 
@@ -374,6 +394,7 @@ void Main::registerRpc()
                 ));
             sshSessionManager_->startFileTracking(temporaryDownloadsDirectory);
             sshSessionManager_->fileTrackingDefaults(holder.stateCache().fileTrackingOptions);
+            sshSessionManager_->editorOptions(holder.stateCache().editorOptions);
 
             if (error)
             {
@@ -501,6 +522,32 @@ void Main::registerDevToolsGetter()
         [this](std::string responseId)
         {
             RpcHelper::callRemoteSafely(hub_, responseId, nlohmann::json{{"enabled", devToolsEnabled_}});
+        }
+    );
+}
+
+void Main::registerAppClose()
+{
+    hub_.registerFunction(
+        "AppClose::attach",
+        [this]()
+        {
+            appClose_.attach();
+        }
+    );
+    hub_.registerFunction(
+        "AppClose::asking",
+        [this]()
+        {
+            appClose_.asking();
+        }
+    );
+    hub_.registerFunction(
+        "AppClose::close",
+        [this]()
+        {
+            Log::info("The frontend's documents are answered, the app closes");
+            appClose_.close();
         }
     );
 }

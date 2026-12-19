@@ -1,4 +1,5 @@
 #include <frontend/components/code_editor.hpp>
+#include <frontend/monaco_glue.hpp>
 
 #include <nui/frontend/attributes.hpp>
 #include <nui/frontend/elements.hpp>
@@ -11,15 +12,8 @@ namespace Components
 {
     namespace
     {
-        Nui::val codeEditorUtility()
-        {
-            return Nui::val::global("codeEditor");
-        }
-
-        bool isSet(Nui::val const& value)
-        {
-            return !value.isUndefined() && !value.isNull();
-        }
+        using MonacoGlue::codeEditorUtility;
+        using MonacoGlue::isSet;
     }
 
     struct CodeEditor::Implementation
@@ -55,7 +49,10 @@ namespace Components
             if (isSet(editor))
             {
                 settings.initialValue = editor.call<std::string>("getValue");
+                const auto model = editor.call<Nui::val>("getModel");
                 codeEditorUtility().call<void>("dispose", editor);
+                if (isSet(model))
+                    model.call<void>("dispose");
                 editor = Nui::val::undefined();
             }
         }

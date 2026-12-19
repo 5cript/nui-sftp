@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -543,6 +544,37 @@ auto OperationQueue::makeDeleteProgressCallback(Ids::OperationId operationId)
     };
 }
 
+auto OperationQueue::makeUploadProgressCallback(Ids::OperationId operationId)
+    -> decltype(UploadOperation::UploadOperationOptions::progressCallback)
+{
+    return [weak = weak_from_this(),
+               operationId,
+               name = rpcName("onUploadProgress")](auto min, auto max, auto current, auto bytesPerSecond)
+    {
+        auto self = weak.lock();
+        if (!self)
+            return;
+        deliverProgress(
+            *self,
+            [weak, name, operationId, min, max, current, bytesPerSecond]()
+            {
+                auto self = weak.lock();
+                if (!self)
+                    return;
+                const SharedData::TransferProgress progress{
+                    .operationId = operationId,
+                    .min = min,
+                    .max = max,
+                    .current = current,
+                    .bytesPerSecond = bytesPerSecond,
+                };
+                RpcHelper::callRemoteSafely(*self->hub_, name, progress);
+                tellObserver(self->progressObservers_, progress);
+            }
+        );
+    };
+}
+
 auto OperationQueue::makeBulkProgressCallback(std::string_view eventName, Ids::OperationId operationId)
     -> BulkProgressCallback
 {
@@ -570,15 +602,76 @@ auto OperationQueue::makeBulkProgressCallback(std::string_view eventName, Ids::O
 
 void OperationQueue::cancelAll(PartialFilesOnCancel partialFiles)
 {
+    cancelEvery(
+        partialFiles,
+        [](Operation const&)
+        {
+            return true;
+        },
+        {}
+    );
+}
+
+void OperationQueue::cancelAllButSaves(PartialFilesOnCancel partialFiles, std::function<void()> onCancelled)
+{
+    cancelEvery(
+        partialFiles,
+        [](Operation const& operation)
+        {
+            return !operation.queuesFirst();
+        },
+        std::move(onCancelled)
+    );
+}
+
+std::size_t OperationQueue::operationsButSaves() const
+{
+    const auto isNoSave = [](QueuedOperations::value_type const& queued)
+    {
+        return !queued.second->queuesFirst();
+    };
+    auto count = std::ranges::count_if(priorityOperations_, isNoSave) + std::ranges::count_if(operations_, isNoSave);
+    // The processing thread works the operations of the batch, it never changes the deque or what they upload.
+    if (batch_)
+        count += std::ranges::count_if(batch_->operations, isNoSave);
+    return static_cast<std::size_t>(count);
+}
+
+void OperationQueue::cancelEvery(
+    PartialFilesOnCancel partialFiles,
+    std::function<bool(Operation const&)> cancels,
+    std::function<void()> onCancelled
+)
+{
     const WakeOnReturn wakeOnReturn{*this};
     onStrand(
-        [partialFiles](OperationQueue& self)
+        [partialFiles, cancels = std::move(cancels), onCancelled = std::move(onCancelled)](OperationQueue& self) mutable
         {
             // Taken out first: an owner hearing of its cancel may queue anew.
-            auto cancelled = std::exchange(self.priorityOperations_, {});
-            std::ranges::move(std::exchange(self.operations_, {}), std::back_inserter(cancelled));
+            QueuedOperations cancelled;
+            for (auto* queue : {&self.priorityOperations_, &self.operations_})
+            {
+                for (auto iter = queue->begin(); iter != queue->end();)
+                {
+                    if (!cancels(*iter->second))
+                    {
+                        ++iter;
+                        continue;
+                    }
+                    cancelled.push_back(std::move(*iter));
+                    iter = queue->erase(iter);
+                }
+            }
             // Those in the batch out are cancelled once they are back, what is queued after this stays.
-            const auto batched = self.batchOperationIds();
+            std::vector<Ids::OperationId> batched;
+            if (self.batch_)
+            {
+                for (auto const& [id, operation] : self.batch_->operations)
+                {
+                    if (cancels(*operation))
+                        batched.push_back(id);
+                }
+            }
             std::vector<decltype(self.syncScanCallbacks_)::mapped_type> waiting;
             for (auto iter = self.syncScanCallbacks_.begin(); iter != self.syncScanCallbacks_.end();)
             {
@@ -610,7 +703,12 @@ void OperationQueue::cancelAll(PartialFilesOnCancel partialFiles)
                     }
                 );
             }
-            Log::info("All operations in the queue have been canceled.");
+            Log::info("The operations in the queue have been canceled.");
+            if (!onCancelled)
+                return;
+            if (batched.empty())
+                return onCancelled();
+            self.afterBatch(std::move(onCancelled));
         }
     );
 }
@@ -1320,17 +1418,8 @@ bool OperationQueue::finishBatch(std::shared_ptr<Batch> const& batch)
 {
     if (batch_ != batch)
         return false;
-    batch_.reset();
-
-    // In front of what was queued meanwhile, in the order they left.
-    auto& queue = batch->priority ? priorityOperations_ : operations_;
     const auto count = batch->operations.size();
-    queue.insert(
-        queue.begin(),
-        std::make_move_iterator(batch->operations.begin()),
-        std::make_move_iterator(batch->operations.end())
-    );
-    batch->operations.clear();
+    auto& queue = putBatchBack(*batch);
 
     std::vector<WorkResult> results;
     if (!batch->ran)
@@ -1365,6 +1454,9 @@ bool OperationQueue::finishBatch(std::shared_ptr<Batch> const& batch)
 
     const bool asked = std::exchange(workAskedDuringBatch_, false);
     const bool moreWork = applyResults(queue, results, batch->heldProgress) || asked;
+    // The batch's operations went back in front of those queued first meanwhile.
+    if (std::exchange(queuedFirstDuringBatch_, false))
+        moveFirstQueuedAhead(queue);
     for (auto& request : std::exchange(afterBatch_, {}))
         request();
     if (moreWork)
@@ -1467,6 +1559,33 @@ bool OperationQueue::drainBatch()
     const auto batch = batch_;
     batch->waitUntilReturned();
     return finishBatch(batch);
+}
+
+void OperationQueue::takeBackBatch()
+{
+    if (!batch_)
+        return;
+    const auto batch = batch_;
+    batch->waitUntilReturned();
+    if (batch_ != batch)
+        return;
+    putBatchBack(*batch);
+    for (auto& request : std::exchange(afterBatch_, {}))
+        request();
+}
+
+OperationQueue::QueuedOperations& OperationQueue::putBatchBack(Batch& batch)
+{
+    batch_.reset();
+    // In front of what was queued meanwhile, in the order they left.
+    auto& queue = batch.priority ? priorityOperations_ : operations_;
+    queue.insert(
+        queue.begin(),
+        std::make_move_iterator(batch.operations.begin()),
+        std::make_move_iterator(batch.operations.end())
+    );
+    batch.operations.clear();
+    return queue;
 }
 
 void OperationQueue::cancelSiblingScan(Ids::OperationId const& id)
@@ -1707,6 +1826,41 @@ auto OperationQueue::queueFor(SharedData::OperationMode mode)
     -> std::deque<std::pair<Ids::OperationId, std::unique_ptr<Operation>>>&
 {
     return mode == SharedData::OperationMode::PriorityQueued ? priorityOperations_ : operations_;
+}
+
+void OperationQueue::enqueue(
+    SharedData::OperationMode mode,
+    Ids::OperationId operationId,
+    std::unique_ptr<Operation> operation
+)
+{
+    auto& queue = queueFor(mode);
+    if (mode != SharedData::OperationMode::PriorityQueued || !operation->queuesFirst())
+    {
+        queue.emplace_back(std::move(operationId), std::move(operation));
+        return;
+    }
+    const auto behind = std::ranges::find_if_not(
+        queue,
+        [](auto const& queued)
+        {
+            return queued.second->queuesFirst();
+        }
+    );
+    queue.emplace(behind, std::move(operationId), std::move(operation));
+    if (batch_ && (&queue == &priorityOperations_) == batch_->priority)
+        queuedFirstDuringBatch_ = true;
+}
+
+void OperationQueue::moveFirstQueuedAhead(QueuedOperations& queue)
+{
+    std::ranges::stable_partition(
+        queue,
+        [](auto const& queued)
+        {
+            return queued.second->queuesFirst();
+        }
+    );
 }
 
 template <typename RequestT, typename QueueDirectoryT, typename QueueFilesT>
@@ -2334,32 +2488,7 @@ std::expected<void, Operation::Error> OperationQueue::addUploadOperation(
         opts.unsafeFastMode = unsafeFastModeFor(opts.onSent);
         opts.adoptPartialOf = std::move(adoptPartialOf);
         opts.failureToast = failureToast;
-        opts.progressCallback = [weak = weak_from_this(), operationId, name = rpcName("onUploadProgress")](
-                                    auto min, auto max, auto current, auto bytesPerSecond
-                                )
-        {
-            auto self = weak.lock();
-            if (!self)
-                return;
-            deliverProgress(
-                *self,
-                [weak, name, operationId, min, max, current, bytesPerSecond]()
-                {
-                    auto self = weak.lock();
-                    if (!self)
-                        return;
-                    const SharedData::TransferProgress progress{
-                        .operationId = operationId,
-                        .min = min,
-                        .max = max,
-                        .current = current,
-                        .bytesPerSecond = bytesPerSecond,
-                    };
-                    RpcHelper::callRemoteSafely(*self->hub_, name, progress);
-                    tellObserver(self->progressObservers_, progress);
-                }
-            );
-        };
+        opts.progressCallback = makeUploadProgressCallback(operationId);
 
         auto& targetQueue = queueFor(mode);
         targetQueue.emplace_back(operationId, std::make_unique<UploadOperation>(fileSystem, std::move(opts)));
@@ -2446,6 +2575,52 @@ std::expected<void, Operation::Error> OperationQueue::addUploadOperation(
         );
         return std::unexpected(Operation::Error{.type = Operation::ErrorType::OperationNotPossibleOnFileType});
     }
+}
+
+std::expected<void, Operation::Error> OperationQueue::addContentUploadOperation(
+    std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+    Ids::OperationId operationId,
+    UploadSource::Content content,
+    Paths::RemotePath const& remotePath,
+    SharedData::OperationMode mode,
+    std::optional<SharedData::ComparedState> comparedDestination,
+    Log::Toast failureToast,
+    std::function<void(RemoteIo::FileInformation const& written)> onReplacing
+)
+{
+    const WakeOnReturn wakeOnReturn{*this};
+    // Assumed in strand
+    assert(content);
+    auto opts = resolveUploadOptions(
+        sftpOpts_.uploadOptions.value_or(Persistence::UploadOptions{}),
+        sftpOpts_.operationTimeout.value_or(defaultFutureTimeout)
+    );
+    const auto size = content->size();
+    opts.progressCallback = makeUploadProgressCallback(operationId);
+    opts.remotePath = remotePath;
+    opts.bigFileOptimized = takesAsynchronousPath(fileSystem->capabilities(), size);
+    opts.content = std::move(content);
+    opts.mayOverwrite = true;
+    opts.comparedDestination = std::move(comparedDestination);
+    opts.failureToast = failureToast;
+    opts.onReplacing = std::move(onReplacing);
+    enqueue(mode, operationId, std::make_unique<UploadOperation>(fileSystem, std::move(opts)));
+    rememberFailureToast(operationId, failureToast);
+    // No local file to show or to continue from.
+    RpcHelper::callRemoteSafely(
+        *hub_,
+        rpcName("onOperationAdded"),
+        SharedData::OperationAdded{
+            .operationId = operationId,
+            .type = SharedData::OperationType::Upload,
+            .mode = mode,
+            .totalBytes = size,
+            .remotePath = remotePath,
+            .allowOverwrite = true,
+            .queuedFirst = mode == SharedData::OperationMode::PriorityQueued,
+        }
+    );
+    return {};
 }
 
 std::size_t OperationQueue::addBulkUploadOperation(

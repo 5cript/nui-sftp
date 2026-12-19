@@ -103,7 +103,7 @@ namespace Test
             {
                 queued.push_back({
                     .kind = "upload",
-                    .source = request.source.toUtf8(),
+                    .source = sourceTextOf(request),
                     .destination = request.destination.value(),
                     .upload = request,
                     .onEnded = {},
@@ -131,6 +131,11 @@ namespace Test
                 cancels.emplace_back(destination.value(), partial);
             }
 
+            void cancelOperation(Ids::OperationId const& operationId) override
+            {
+                cancelledOperations.push_back(operationId);
+            }
+
             std::expected<void, std::string>
             discardPartialUpload(Paths::RemotePath const& destination, OnEnded onEnded) override
             {
@@ -154,6 +159,16 @@ namespace Test
                     .onEnded = std::move(onEnded),
                 });
                 return {};
+            }
+
+            /**
+             * @brief The local path an upload sends, or the content itself.
+             */
+            static std::string sourceTextOf(FileTracking::UploadRequest const& request)
+            {
+                if (const auto* path = FileTracking::localSourceOf(request))
+                    return path->toUtf8();
+                return *std::get<FileTracking::UploadContent>(request.source).bytes;
             }
 
             std::vector<Queued*> of(std::string const& kind)
@@ -181,6 +196,7 @@ namespace Test
             std::size_t stats{0};
             /** @brief The uploads the tracker stopped, by destination, in order. */
             std::vector<std::pair<std::string, FileTracking::PartialFile>> cancels{};
+            std::vector<Ids::OperationId> cancelledOperations{};
         };
 
         class FakeView : public FileTracking::TrackerView
@@ -332,6 +348,14 @@ namespace Test
             write(root_ / "local" / "project" / "src" / "main.cpp", "int main() {}");
             instances_ = std::make_unique<FileTracking::TempDirInstanceManager>(strand_, root_ / "downloads");
             localWatches_ = std::make_unique<FileTracking::LocalWatchManager>(strand_, root_ / "downloads");
+            makeTracker();
+        }
+
+        /**
+         * @brief Makes tracker_ anew with its own fake remote and view, as a new session would.
+         */
+        void makeTracker()
+        {
             auto remote = std::make_unique<FakeRemote>();
             auto view = std::make_unique<FakeView>();
             remote_ = remote.get();
@@ -2306,7 +2330,8 @@ namespace Test
         EXPECT_FALSE(entry.stop->wouldGoTo.has_value());
         EXPECT_FALSE(entry.uploading);
         EXPECT_FALSE(entry.isDirectory);
-        EXPECT_EQ(entry.localPath.native(), notes);
+        ASSERT_TRUE(entry.localPath.has_value());
+        EXPECT_EQ(entry.localPath->native(), notes);
         EXPECT_EQ(entry.remotePath.value(), "/srv/notes.txt");
         const auto last = *lastProgressOf(watchId);
         EXPECT_EQ(countsOf(last), ProgressCounts{.synced = 1u});
@@ -2378,7 +2403,8 @@ namespace Test
         EXPECT_EQ(stop.wouldGoTo, std::optional{remote("/srv/R5/f1.txt")});
         auto const& stoppedEntry = view_->entries.at(secondId.value());
         EXPECT_EQ(stoppedEntry.remotePath.value(), "/srv/R5/g.txt");
-        EXPECT_EQ(stoppedEntry.localPath.native(), second);
+        ASSERT_TRUE(stoppedEntry.localPath.has_value());
+        EXPECT_EQ(stoppedEntry.localPath->native(), second);
         EXPECT_EQ(stoppedEntry.name, "g.txt");
         ASSERT_EQ(view_->ended.size(), 1u);
         EXPECT_EQ(view_->ended.front().reason, SharedData::WatchEndReason::Overlap);

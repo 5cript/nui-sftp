@@ -16,6 +16,10 @@ namespace SecureShell
      * several round trips, so a window that the latency limits grows with every sample until the
      * link is the limit. A request is a fraction of the window, so waiting for the oldest one
      * takes a fraction of the target duration once the link is full.
+     *
+     * The initial and the smallest window hold at most requestsPerWindow requests of the largest size. A server
+     * that takes small requests gets fewer bytes in flight, not more requests: each one waits for those before it,
+     * and so does every other call of the session.
      */
     class RequestWindow
     {
@@ -24,6 +28,15 @@ namespace SecureShell
         static constexpr std::int64_t maximumWindow = 16 * 1024 * 1024;
         static constexpr std::int64_t initialWindow = 256 * 1024;
         static constexpr std::int64_t requestsPerWindow = 8;
+
+        /**
+         * @param largestRequest The buffer size or the server limit, no request is larger.
+         */
+        explicit RequestWindow(std::int64_t largestRequest) noexcept
+            : largestRequest_{std::max<std::int64_t>(1, largestRequest)}
+            , smallestWindow_{std::min(minimumWindow, requestsPerWindow * largestRequest_)}
+            , windowBytes_{std::min(initialWindow, requestsPerWindow * largestRequest_)}
+        {}
 
         /**
          * @brief Feeds bytes a completed request moved, sampling the rate every half target duration.
@@ -52,7 +65,7 @@ namespace SecureShell
                 std::max<std::int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count());
             const auto targetNanos = std::chrono::duration_cast<std::chrono::nanoseconds>(target).count();
             const auto ideal = std::min(maximumWindow, sampleBytes_ * targetNanos / elapsedNanos);
-            windowBytes_ = std::clamp((windowBytes_ + ideal + 1) / 2, minimumWindow, maximumWindow);
+            windowBytes_ = std::clamp((windowBytes_ + ideal + 1) / 2, smallestWindow_, maximumWindow);
             sampleStart_ = now;
             sampleBytes_ = 0;
         }
@@ -77,17 +90,19 @@ namespace SecureShell
 
         /**
          * @brief Bytes one request should ask for.
-         *
-         * @param upperBound Buffer size or server limit the result must not exceed.
          */
-        std::int64_t requestBytes(std::int64_t upperBound) const noexcept
+        std::int64_t requestBytes() const noexcept
         {
-            const auto lowerBound = std::min(TransferChunkController::minimumChunk, upperBound);
-            return std::clamp(windowBytes_ / requestsPerWindow, lowerBound, std::max(lowerBound, upperBound));
+            const auto lowerBound = std::min(TransferChunkController::minimumChunk, largestRequest_);
+            return std::clamp(windowBytes_ / requestsPerWindow, lowerBound, largestRequest_);
         }
 
       private:
-        std::int64_t windowBytes_{initialWindow};
+        /** @brief No request asks for more. */
+        std::int64_t largestRequest_;
+        /** @brief The window never shrinks below this. */
+        std::int64_t smallestWindow_;
+        std::int64_t windowBytes_;
         std::chrono::steady_clock::time_point sampleStart_{};
         std::int64_t sampleBytes_{0};
     };

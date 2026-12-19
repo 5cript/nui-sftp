@@ -24,6 +24,10 @@
 
 class ProtoSession;
 class TerminalEngine;
+namespace Documents
+{
+    class DocumentStore;
+}
 
 #include <nui/frontend/element_renderer.hpp>
 #include <nui/frontend/utility/stabilize.hpp>
@@ -56,6 +60,8 @@ class Session
         SnippetPresetsDialog* snippetPresetsDialog = nullptr;
         /** @brief The process global command store; commands executed in this session are recorded there. */
         CommandStoreClient* commandStoreClient = nullptr;
+        /** @brief The documents open in the editor, which the session shows those of its slot of. */
+        Documents::DocumentStore* documentStore = nullptr;
 
         /* Configuration captured at add-time */
         Persistence::SessionOptions sessionOptions{};
@@ -68,6 +74,10 @@ class Session
         /* Callbacks into the owning SessionArea */
         /** @brief Called to remove this Session from its owner. */
         std::function<void(Session const*)> closeSelf{};
+        /** @brief The user wants the session closed: the owner asks about its unsaved documents, then removes it. */
+        std::function<void(Session const*)> requestClose{};
+        /** @brief Whether a tab close may ask about its document now, see DocumentTabs::Params::mayAsk. */
+        std::function<bool()> mayAsk{};
         /** @brief Resolves a desired tab title against sibling sessions' titles. */
         std::function<std::string(Session const* ptr, std::string const&)> disambiguateTitle{};
         /** @brief Locked-terminal R / overlay Reconnect: SessionArea builds a fresh Session from the snapshot. */
@@ -111,6 +121,10 @@ class Session
     std::string name() const;
     std::string layoutId() const;
     std::weak_ptr<Nui::Observed<std::string>> tabTitle() const;
+    /**
+     * @brief The id of its connection in the backend, nothing before it is connected.
+     */
+    std::optional<Ids::SessionId> remoteSessionId() const;
     void visible(bool value);
     bool visible() const;
 
@@ -139,11 +153,19 @@ class Session
      */
     void openLocalShellChannel(std::string const& shellName);
 
+    /**
+     * @brief The layout as the user saves it, without documents.
+     */
     std::optional<nlohmann::json> getLayout() const;
     int tabId() const;
 
     /** @brief True while the remote connection is lost and no reconnect has succeeded yet. */
     bool isInLostConnectionState() const;
+
+    /**
+     * @brief Brings the tab of the document @p id to the front.
+     */
+    void showDocument(Ids::DocumentId const& id);
 
     /** @brief Captures a snapshot and hands off to SessionArea via requestReconnect. */
     void reconnect();
@@ -225,6 +247,10 @@ class Session
 
     void openLocalFilesystem();
     void closeSelf();
+    /**
+     * @brief The user wants the session closed, see Params::requestClose.
+     */
+    void requestClose();
 
     void setupFileGrid();
 

@@ -11,6 +11,18 @@
 
 using namespace std::string_literals;
 
+namespace
+{
+    /**
+     * @brief Ends the process @p processId, which an engine started but is gone before it could take it.
+     */
+    void exitOrphanedProcess(std::string const& processId)
+    {
+        Log::info("ExecutingTerminalEngine: ending the process '{}' of a gone engine.", processId);
+        Nui::RpcClient::callWithBackChannel("ProcessStore::exit", [](Nui::val) {}, processId);
+    }
+}
+
 struct ExecutingTerminalEngine::Implementation
 {
     ExecutingTerminalEngine::Settings settings;
@@ -189,6 +201,7 @@ void ExecutingTerminalEngine::createChannel(
     Nui::RpcClient::callWithBackChannel(
         "ProcessStore::spawn",
         [this,
+            alive = lifetime_.watch(),
             localId,
             stdoutReceptacle,
             stderrReceptacle,
@@ -197,6 +210,13 @@ void ExecutingTerminalEngine::createChannel(
             onCreated = std::move(onCreated),
             onChannelLoss = std::move(onChannelLoss)](Nui::val val)
         {
+            // The engine went while the process started: nobody reads it any more.
+            if (alive.expired())
+            {
+                if (val.hasOwnProperty("id"))
+                    exitOrphanedProcess(val["id"].as<std::string>());
+                return;
+            }
             Log::info("ExecutingTerminalEngine: ProcessStore::spawn response received for localId={}", localId);
             if (!val.hasOwnProperty("id"))
             {
@@ -258,13 +278,13 @@ void ExecutingTerminalEngine::closeChannel(Ids::ChannelId const& channelId, std:
         return;
     }
 
-    iter->second.dispose(
+    iter->second.dispose(lifetime_.guarded(
         [this, channelId, onClose = std::move(onClose)]()
         {
             impl_->channels.erase(channelId);
             onClose();
         }
-    );
+    ));
 }
 
 ChannelInterface* ExecutingTerminalEngine::channel(Ids::ChannelId const& channelId)

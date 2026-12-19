@@ -10,6 +10,7 @@
 #include <fmt/format.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -17,6 +18,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -403,6 +405,49 @@ namespace Test
         EXPECT_EQ(fake_->openStreams(), 0u) << "the download ended with its batch";
     }
 
+    TEST_F(OperationQueueBatchTests, ABatchTakenBackLeavesOutTheFailureOfItsOperationWhichStaysQueued)
+    {
+        const auto held = std::make_shared<HeldOpen>();
+        heldOpens_.push_back(held);
+        fake_->failWhen<RemoteIo::OpenFile>(
+            [held, first = std::make_shared<std::atomic_bool>(true)](RemoteIo::OpenFile const&)
+            {
+                if (!first->exchange(false))
+                    return false;
+                held->entering.set_value();
+                held->released.wait(false);
+                return true;
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::Failure, .message = "cut off"}
+        );
+        auto queue = makeQueue();
+        setPaused(false);
+        const auto operationId = addDownload(*queue, "file.txt");
+
+        postToStrand(
+            [&queue]()
+            {
+                queue->work();
+            }
+        );
+        ASSERT_EQ(held->hasEntered.wait_for(waitLimit), std::future_status::ready);
+        auto takenBack = postToStrand(
+            [&queue]()
+            {
+                queue->takeBackBatch();
+            }
+        );
+        held->release();
+        ASSERT_EQ(takenBack.wait_for(waitLimit), std::future_status::ready);
+        EXPECT_TRUE(completions().empty()) << "the failure of the batch reached the owner";
+
+        // Still queued: worked again, it reports what it kept.
+        workUntilCompletions(1);
+        ASSERT_EQ(completions().size(), 1u);
+        EXPECT_EQ(completions().front().operationId, operationId);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Failed);
+    }
+
     TEST_F(OperationQueueBatchTests, OperationsThatEndInOneBatchCompleteOnePerCycle)
     {
         auto queue = makeQueue();
@@ -534,6 +579,95 @@ namespace Test
         EXPECT_EQ(completions().front().operationId, cancelled);
         EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
         EXPECT_EQ(completions().back().operationId, later);
+        EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Completed);
+    }
+
+    TEST_F(OperationQueueBatchTests, ACancelOfAllButSavesLeavesTheQueuedSaveAndReportsAtOnce)
+    {
+        auto queue = makeQueue();
+        setPaused(true);
+        const auto save = Ids::generateOperationId();
+        ASSERT_TRUE(
+            addContentUpload(fake_, save, "saved", "/home/test/saved.txt", SharedData::OperationMode::PriorityQueued)
+                .has_value()
+        );
+        const auto download = addDownload(*queue, "file.txt");
+
+        bool reported = false;
+        const auto counted = runOnStrand(
+            [&]()
+            {
+                const auto count = queue->operationsButSaves();
+                queue->cancelAllButSaves(
+                    SharedData::PartialFilesOnCancel::Deleted,
+                    [&reported]()
+                    {
+                        reported = true;
+                    }
+                );
+                return count;
+            }
+        );
+        EXPECT_EQ(counted, 1u);
+        EXPECT_TRUE(reported);
+        setPaused(false);
+
+        workUntilCompletions(2);
+        ASSERT_EQ(completions().size(), 2u);
+        EXPECT_EQ(completions().front().operationId, download);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_EQ(completions().back().operationId, save);
+        EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Completed);
+        EXPECT_EQ(
+            runOnStrand(
+                [&queue]()
+                {
+                    return queue->operationsButSaves();
+                }
+            ),
+            0u
+        );
+    }
+
+    TEST_F(OperationQueueBatchTests, ACancelOfAllButSavesReportsOnceTheOperationInTheBatchOutEnded)
+    {
+        const auto held = holdFirstOpen();
+        auto queue = makeQueue();
+        setPaused(false);
+        const auto download = addDownload(*queue, "file.txt");
+        workUntilHeld(*queue, *held);
+        const auto save = Ids::generateOperationId();
+        ASSERT_TRUE(
+            addContentUpload(fake_, save, "saved", "/home/test/saved.txt", SharedData::OperationMode::PriorityQueued)
+                .has_value()
+        );
+
+        std::optional<std::vector<std::string>> endedAtReport{};
+        const auto counted = runOnStrandWhileHeld(
+            [&]()
+            {
+                const auto count = queue->operationsButSaves();
+                queue->cancelAllButSaves(
+                    SharedData::PartialFilesOnCancel::Deleted,
+                    [this, &endedAtReport]()
+                    {
+                        endedAtReport = completedIds();
+                    }
+                );
+                return count;
+            }
+        );
+        EXPECT_EQ(counted, 1u);
+        EXPECT_FALSE(endedAtReport.has_value());
+        held->release();
+
+        workUntilCompletions(2);
+        ASSERT_TRUE(endedAtReport.has_value());
+        EXPECT_TRUE(std::ranges::contains(*endedAtReport, download.value()));
+        ASSERT_EQ(completions().size(), 2u);
+        EXPECT_EQ(completions().front().operationId, download);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_EQ(completions().back().operationId, save);
         EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Completed);
     }
 

@@ -192,3 +192,178 @@
         display: contents;
     }
 }
+/* A notice row of a setting: the strip spans the row, an empty one takes no row. */
+.settings-notice {
+    &:empty {
+        display: none;
+    }
+
+    &>.script-nui-message-strip {
+        grid-column: 1 / -1;
+    }
+}
+
+.document-placement-sentence {
+    grid-column: 3;
+    color: var(--color);
+}
+
+.document-placement-picker {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 4px 0 6px;
+}
+
+.document-placement-dock {
+    display: flex;
+    gap: 3px;
+    height: 180px;
+    padding: 6px;
+    border: 1px solid color-mix(in srgb, var(--color) 12%, transparent);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--color) 3%, transparent);
+}
+
+.document-placement-column {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.document-placement-area {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid color-mix(in srgb, var(--color) 12%, transparent);
+    background: color-mix(in srgb, var(--color) 4%, transparent);
+
+    &.anchor {
+        border-color: var(--theme-color);
+    }
+}
+
+.document-placement-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 2px 2px 0;
+    overflow: hidden;
+}
+
+.document-placement-tab {
+    all: unset;
+    cursor: pointer;
+    font-size: 11px;
+    padding: 3px 7px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--color);
+    opacity: 0.6;
+    border-top: 2px solid transparent;
+    background: color-mix(in srgb, var(--color) 6%, transparent);
+
+    &.current {
+        opacity: 1;
+        border-top-color: var(--theme-color);
+    }
+
+    &:focus-visible {
+        outline: 1px solid var(--theme-color);
+    }
+}
+
+.document-placement-body {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    color: var(--color);
+    opacity: 0.45;
+}
+
+.document-placement-zones {
+    position: absolute;
+    inset: 24px 4px 4px 4px;
+    display: none;
+}
+
+.document-placement-area:hover,
+.document-placement-area.anchor,
+.document-placement-area:focus-within {
+    & .document-placement-zones {
+        display: block;
+    }
+
+    & .document-placement-body {
+        visibility: hidden;
+    }
+}
+
+.document-placement-zone {
+    all: unset;
+    position: absolute;
+    cursor: pointer;
+    border: 1px dashed color-mix(in srgb, var(--theme-color) 55%, transparent);
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--theme-color) 10%, transparent);
+
+    &:hover,
+    &:focus-visible {
+        background: color-mix(in srgb, var(--theme-color) 35%, transparent);
+    }
+
+    &.chosen {
+        border-style: solid;
+        border-color: var(--theme-color);
+        background: color-mix(in srgb, var(--theme-color) 55%, transparent);
+    }
+
+    &.SplitAbove {
+        left: 25%;
+        right: 25%;
+        top: 0;
+        height: 22%;
+    }
+
+    &.SplitBelow {
+        left: 25%;
+        right: 25%;
+        bottom: 0;
+        height: 22%;
+    }
+
+    &.SplitLeft {
+        top: 25%;
+        bottom: 25%;
+        left: 0;
+        width: 22%;
+    }
+
+    &.SplitRight {
+        top: 25%;
+        bottom: 25%;
+        right: 0;
+        width: 22%;
+    }
+
+    &.Tab {
+        left: 28%;
+        right: 28%;
+        top: 30%;
+        bottom: 30%;
+    }
+}
+
+.document-placement-hint {
+    font-size: 12px;
+    color: var(--color);
+    opacity: 0.6;
+}

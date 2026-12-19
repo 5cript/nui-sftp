@@ -1,8 +1,14 @@
 #include <backend/session_manager.hpp>
+#include <backend/documents/document_store_rpc.hpp>
+#include <constants/persistence.hpp>
+#include <nui/backend/filesystem/special_paths.hpp>
 #include <backend/ftp/ftp_connect.hpp>
 #include <utility/algorithm/case_convert.hpp>
 #include <utility/error_message.hpp>
 #include <backend/rpc_helper.hpp>
+#include <backend/cancels_at_close.hpp>
+#include <shared_data/error_or_success.hpp>
+#include <shared_data/file_operations/operations_at_close.hpp>
 #include <log/log.hpp>
 
 #include <nui/utility/scope_exit.hpp>
@@ -24,6 +30,8 @@
 #include <cstring>
 #include <ranges>
 #include <string_view>
+#include <cstdint>
+#include <vector>
 
 using namespace Detail;
 
@@ -157,6 +165,26 @@ SessionManager::SessionManager(
     , stateHolder_{&stateHolder}
     , ftpEngine_{&ftpEngine}
     , localOperationQueue_{std::make_shared<LocalOperationQueue>(executor_, strand_, wnd, hub, localDeletionPrevented_)}
+    , remoteDocuments_{std::make_shared<Documents::RemoteDocuments>(
+          *strand_,
+          Persistence::editorSizeLimitOf(Persistence::EditorOptions{}),
+          [this](Ids::SessionId const& sessionId) -> std::optional<Documents::RemoteSide>
+          {
+              const auto session = sessions_.find(sessionId);
+              if (session == sessions_.end())
+                  return std::nullopt;
+              return session->second->documentSide();
+          },
+          [&hub](Ids::DocumentId const& id, FileTracking::DocumentSaveProgress const& progress)
+          {
+              RpcHelper::callRemoteSafely(
+                  hub,
+                  "DocumentStore::onSaveProgress",
+                  {{"documentId", id.value()}, {"bytesSent", progress.bytesSent}, {"bytesTotal", progress.bytesTotal}}
+              );
+          }
+      )}
+    , documentBackups_{Nui::resolvePath(std::filesystem::path{Constants::documentBackupsPath})}
 {}
 
 void SessionManager::preventLocalDeletion(bool prevent)
@@ -207,6 +235,17 @@ void SessionManager::fileTrackingDefaults(Persistence::FileTrackingOptions const
     );
 }
 
+void SessionManager::editorOptions(Persistence::EditorOptions const& options)
+{
+    within_strand_do(
+        [this, limit = Persistence::editorSizeLimitOf(options)]()
+        {
+            documents_.sizeLimit(limit);
+            remoteDocuments_->sizeLimit(limit);
+        }
+    );
+}
+
 SessionManager::~SessionManager()
 {
     for (auto& [id, session] : sessions_)
@@ -228,6 +267,10 @@ void SessionManager::shutdown()
         Log::error("SessionManager::shutdown called from within the strand, not waiting for queued work.");
         return;
     }
+
+    // Work on the strand may wait for a server that does not answer, an aborted transfer's cancel for one: cut off,
+    // what waits fails at once and the strand gets to the teardown.
+    connectionCuts_->cutAll();
 
     std::promise<void> strandDrained;
     within_strand_do_no_recurse(
@@ -618,6 +661,7 @@ void SessionManager::addSession(
                     &bulkResumeRegistry_,
                     keptTransferRegistry_,
                     localOperationQueue_,
+                    connectionCuts_,
                     FileTracking::TrackerServices{
                         .instances = temporaryInstances_.get(),
                         .localWatches = localWatches_.get(),
@@ -646,12 +690,21 @@ void SessionManager::addSession(
     );
 }
 
-void SessionManager::removeSession(Ids::SessionId sessionId)
+void SessionManager::removeSession(Ids::SessionId sessionId, RpcHelper::RpcOnce reply)
 {
+    connectionCuts_->cut(sessionId);
     within_strand_do(
-        [this, sessionId]()
+        [this, sessionId, reply = std::move(reply)]()
         {
-            eraseSession(sessionId, /*connectionLost=*/false);
+            RpcHelper::answeringExceptions(
+                reply,
+                "Removing a session",
+                [this, &sessionId, &reply]()
+                {
+                    eraseSession(sessionId, /*connectionLost=*/false);
+                    reply({{"success", true}});
+                }
+            );
         }
     );
 }
@@ -669,6 +722,7 @@ bool SessionManager::eraseSession(Ids::SessionId const& sessionId, bool connecti
         iter->second->onConnectionLost();
     iter->second->stop();
     sessions_.erase(iter);
+    remoteDocuments_->unbindSession(sessionId);
     return true;
 }
 
@@ -704,7 +758,10 @@ void SessionManager::registerRpc()
     registerRpcDiscardBulkResume();
     registerRpcForgetKeptTransfers();
     registerRpcDiscardKeptTransfers();
+    registerRpcOperationsAtClose();
+    registerRpcAbortOperationsAtClose();
     registerRpcStopFileTracking();
+    Documents::registerDocumentStoreRpc(*this, documents_, *remoteDocuments_, documentBackups_);
     localOperationQueue_->registerRpc();
 }
 
@@ -824,8 +881,9 @@ void SessionManager::registerRpcSessionConnect()
 
 void SessionManager::registerRpcSessionDisconnect()
 {
+    // Off the strand: work on it may wait for the server of the session, which the cut of the removal ends.
     on("SessionManager::disconnect")
-        .perform(
+        .performOffStrand(
             [this](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
             {
                 if (!RpcHelper::ParameterVerifyView{reply, "SessionManager::disconnect", parameters}.hasValueDeep(
@@ -833,16 +891,9 @@ void SessionManager::registerRpcSessionDisconnect()
                     ))
                     return;
 
-                try
-                {
-                    removeSession(Ids::makeSessionId(parameters["sessionId"].get<std::string>()));
-                    return reply({{"success", true}});
-                }
-                catch (std::exception const& e)
-                {
-                    Log::error("Error disconnecting to ssh server: {}", Utility::errorMessage(e));
-                    return reply({{"error", Utility::errorMessage(e)}});
-                }
+                // Before the reply moves: an exception from here on is answered through it.
+                const auto sessionId = Ids::makeSessionId(parameters["sessionId"].get<std::string>());
+                removeSession(sessionId, std::move(reply));
             }
         );
 }
@@ -943,6 +994,65 @@ void SessionManager::registerRpcForgetKeptTransfers()
                 {
                     Log::error("Error in forgetKeptTransfers: {}", Utility::errorMessage(e));
                     return reply({{"error", Utility::errorMessage(e)}});
+                }
+            }
+        );
+}
+
+void SessionManager::registerRpcOperationsAtClose()
+{
+    on("SessionManager::operationsAtClose")
+        .perform(
+            [this](RpcHelper::RpcOnce&& reply)
+            {
+                SharedData::OperationsAtClose operations{
+                    .local = static_cast<std::uint32_t>(localOperationQueue_->operationCount()),
+                };
+                for (auto const& [sessionId, session] : sessions_)
+                {
+                    if (const auto count = session->operationsButSaves(); count > 0u)
+                    {
+                        operations.sessions.push_back({
+                            .sessionId = sessionId,
+                            .operations = static_cast<std::uint32_t>(count),
+                        });
+                    }
+                }
+                reply(SharedData::ErrorOrSuccess{std::move(operations)});
+            }
+        );
+}
+
+void SessionManager::registerRpcAbortOperationsAtClose()
+{
+    on("SessionManager::abortOperationsAtClose")
+        .perform(
+            [this](RpcHelper::RpcOnce&& reply, SharedData::PartialFilesOnCancel partialFiles)
+            {
+                Log::info("The app's close aborts the operations of every queue");
+                const auto sessions = sessions_ | std::views::values | std::ranges::to<std::vector>();
+                // The limit runs on the thread pool, off the strand: a cancel waiting for a stalled channel blocks it.
+                const auto waiting = CancelsAtClose::start(
+                    executor_,
+                    sessions.size(),
+                    CancelsAtClose::limit,
+                    [reply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply))](bool allReported)
+                    {
+                        if (!allReported)
+                            Log::warn("The app's close goes on before every queue reported its cancels done");
+                        (*reply)(SharedData::success());
+                    }
+                );
+                localOperationQueue_->cancelAll();
+                for (auto const& session : sessions)
+                {
+                    session->cancelAllButSaves(
+                        partialFiles,
+                        [waiting]()
+                        {
+                            waiting->reported();
+                        }
+                    );
                 }
             }
         );

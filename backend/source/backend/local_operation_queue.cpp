@@ -423,6 +423,22 @@ void LocalOperationQueue::cancel(Ids::OperationId const& operationId)
     operations_.erase(found);
 }
 
+void LocalOperationQueue::cancelAll()
+{
+    // Taken out first: an owner hearing of its cancel may queue anew.
+    auto cancelled = std::exchange(operations_, {});
+    for (auto const& queued : cancelled)
+    {
+        std::ignore = queued.base().cancel(true);
+        complete(queued, SharedData::OperationCompletionReason::Canceled, std::nullopt);
+    }
+}
+
+std::size_t LocalOperationQueue::operationCount() const
+{
+    return operations_.size();
+}
+
 bool LocalOperationQueue::work()
 {
     const auto runnable = [](QueuedOperation const& queued)

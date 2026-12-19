@@ -76,7 +76,8 @@ namespace SecureShell
          *
          * @param onStdout Called on the processing thread with output. An exception of it ends the session.
          * @param onStderr Called on the processing thread with error output. An exception of it ends the session.
-         * @param onExit Called on the processing thread when the channel or the connection ends, unless closed.
+         * @param onExit Called on the processing thread when the channel or the connection ends, unless closed or cut
+         *        off.
          * @return Why nothing is read: the task that reads was refused, as after the close of the channel or the end
          *         of the thread of the session.
          */

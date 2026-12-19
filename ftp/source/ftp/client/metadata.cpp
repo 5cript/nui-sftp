@@ -1008,6 +1008,22 @@ namespace FileTransferProtocol
         co_return std::unexpected(noSetter());
     }
 
+    asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
+    setPermissions(MetadataSession session, std::string path, std::filesystem::perms permissions)
+    {
+        const auto mode = static_cast<unsigned>(permissions & std::filesystem::perms::mask);
+        const Command command{.verb = Verb::Site, .argument = fmt::format("CHMOD {:04o} {}", mode, path)};
+        const auto reply = co_await session.transfer.control->execute(command);
+        if (!reply)
+            co_return std::unexpected(reply.error());
+        if (succeeded(*reply) && reply->code != 202)
+            co_return std::expected<void, RemoteIo::RemoteError>{};
+        auto error = setterError(*reply, command.verb);
+        if (!untold(error) || classifyReply(reply->code) == ReplyClass::TransientNegative)
+            co_return std::unexpected(std::move(error));
+        co_return std::unexpected(co_await explain(std::move(session), std::move(path), std::move(error), denied));
+    }
+
     namespace
     {
         /**

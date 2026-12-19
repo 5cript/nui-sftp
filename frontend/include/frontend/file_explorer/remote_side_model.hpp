@@ -1,6 +1,7 @@
 #pragma once
 
 #include <frontend/file_explorer/side_model.hpp>
+#include <frontend/session_components/editor_opening.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/dialog/file_property_dialog.hpp>
 #include <frontend/dialog/input_dialog.hpp>
@@ -23,6 +24,7 @@
 #include <string>
 #include <vector>
 
+class DocumentTabs;
 class FileTrackingPanel;
 class LocalSideModel;
 
@@ -92,6 +94,7 @@ class RemoteSideModel
      */
     std::expected<Paths::RemotePath, Paths::PathError> currentRemotePath() const;
     void setFileTracking(FileTrackingPanel* fileTracking);
+    void setDocumentTabs(DocumentTabs* documentTabs);
     bool isComplete() const override;
 
     void generatePathBoxSuggestions(
@@ -131,6 +134,12 @@ class RemoteSideModel
      *        tracker also uploads it again when it changes.
      */
     void onDownloadAndOpen(NuiFileExplorer::Item const& item, bool openWith, bool watch);
+    void onOpenInEditor(NuiFileExplorer::Item const& item);
+    /**
+     * @brief Opens @p item in a document tab of the session. A file too large for it goes through @p openExternally
+     *        after a question, one the editor does not take on a double click without one.
+     */
+    void openInEditor(NuiFileExplorer::Item const& item, EditorOpening opening, std::function<void()> openExternally);
     /**
      * @brief What happens when the user decides not to open the download @p localPath of the instance
      *        @p instanceId: the download is removed and its watch ends, see FileTrackingPanel::discard.
@@ -159,5 +168,6 @@ class RemoteSideModel
     std::vector<std::function<void(std::vector<PlaceEntry>)>> pendingPlacesRequests_;
     LocalSideModel* localModel_{nullptr};
     FileTrackingPanel* fileTracking_{nullptr};
+    DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;
 };

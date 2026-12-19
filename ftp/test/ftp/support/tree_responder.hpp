@@ -140,6 +140,13 @@ namespace FileTransferProtocol::Test
         bool makeDirectory(std::string_view path);
 
         /**
+         * @brief Creates a link at @p path to @p target in an existing directory.
+         *
+         * @return False where @p path exists or its directory does not.
+         */
+        bool makeLink(std::string_view path, std::string target);
+
+        /**
          * @brief Moves @p from to @p to like rename(2): neither last segment is followed, a file replaces a file and
          *        a directory an empty directory.
          *
@@ -159,6 +166,13 @@ namespace FileTransferProtocol::Test
          * @brief The time MDTM tells of the file @p path leads to, nothing for no file.
          */
         std::optional<std::string> modifiedOf(std::string_view path);
+
+        /**
+         * @brief Sets the permissions LIST shows for the entry @p path leads to, like "rwxr-xr-x".
+         *
+         * @return False where nothing is.
+         */
+        bool setPermissions(std::string_view path, std::string permissions);
 
         /**
          * @brief Downloads that start from now on send at most @p bytes, then stall until the client goes away and
@@ -233,6 +247,8 @@ namespace FileTransferProtocol::Test
         Script upload(std::string_view verb, std::string_view argument);
         Script renameTo(std::optional<std::string> from, std::string_view argument);
         Script setModified(std::string_view argument);
+        /** @brief SITE CHMOD, the only SITE command it takes. */
+        Script site(std::string_view argument);
 
         std::shared_ptr<ServedTree> tree_;
         ServedFeatures features_;

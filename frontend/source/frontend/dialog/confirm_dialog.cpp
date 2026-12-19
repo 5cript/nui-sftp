@@ -1,5 +1,6 @@
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
+#include <frontend/test_injections.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
 #include <persistence/state_holder.hpp>
@@ -39,6 +40,10 @@ struct ConfirmDialog::Implementation
     std::string currentNeverShowAgainId;
     /** @brief The onClose of the dialog on screen, empty once it ran. */
     std::function<void(std::optional<Button>)> pendingOnClose;
+    /** @brief Alternates between "a" and "b", each change starts the pulse of drawAttention() anew. */
+    Nui::Observed<std::string> attentionPulse{};
+    /** @brief Counts the questions asked, for tests to tell a question from the next one with the same text. */
+    TEST_ONLY(Nui::Observed<std::size_t> question{0u};)
 
     Implementation(std::string id, Persistence::StateHolder& stateHolder)
         : id{std::move(id)}
@@ -103,6 +108,7 @@ void ConfirmDialog::open(OpenOptions const& options)
     if (totalRows > shownRows)
         impl_->table.addRow({fmt::format(fmt::runtime(language->get("confirmDialog", "andMore")), totalRows - shownRows)});
     impl_->text = options.text;
+    TEST_ONLY(impl_->question = impl_->question.value() + 1u;)
     impl_->dialog->setButtonLabels(options.buttonLabels.value_or(localizedButtonLabels()));
     impl_->pendingOnClose = options.onClose;
     impl_->dialog->open(
@@ -122,6 +128,28 @@ void ConfirmDialog::open(OpenOptions const& options)
     );
 }
 
+bool ConfirmDialog::isOpen() const
+{
+    return static_cast<bool>(impl_->pendingOnClose);
+}
+
+void ConfirmDialog::drawAttention()
+{
+    if (!isOpen())
+        return;
+    impl_->attentionPulse = impl_->attentionPulse.value() == "a" ? "b" : "a";
+    Nui::globalEventContext.executeActiveEventsImmediately();
+}
+
+void ConfirmDialog::close()
+{
+    auto onClose = std::exchange(impl_->pendingOnClose, {});
+    if (!onClose)
+        return;
+    impl_->dialog->close();
+    onClose(std::nullopt);
+}
+
 Nui::ElementRenderer ConfirmDialog::dialogBody()
 {
     using namespace Nui::Elements;
@@ -130,7 +158,10 @@ Nui::ElementRenderer ConfirmDialog::dialogBody()
 
     // clang-format off
     return section{
-        class_ = "confirm-dialog",
+        TEST_ATTRIBUTE("question", impl_->question)
+        TEST_ATTRIBUTE("attention", impl_->attentionPulse)
+        class_ = "confirm-dialog dialog-attention",
+        "data-attention-pulse"_attr = impl_->attentionPulse,
     }(
         textarea{
             class_ = "confirm-dialog-text",

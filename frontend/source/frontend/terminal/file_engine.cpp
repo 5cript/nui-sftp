@@ -71,6 +71,8 @@ struct FileEngine::Implementation
     RemoteSessionEngine* engine;
     std::optional<Ids::ChannelId> sftpChannelId{std::nullopt};
     std::vector<std::function<void(std::optional<Ids::ChannelId> const&, std::string const& info)>> pendingOpens{};
+    /** @brief Those of whenOpen() until the channel opened. */
+    std::vector<std::function<void(bool opened)>> openListeners{};
 
     explicit Implementation(RemoteSessionEngine* engine)
         : engine{engine}
@@ -123,8 +125,19 @@ void FileEngine::lazyOpen(
             impl_->sftpChannelId = id;
             for (auto const& pendingOpen : std::exchange(impl_->pendingOpens, {}))
                 pendingOpen(id, info);
+            auto listeners = id ? std::exchange(impl_->openListeners, {}) : impl_->openListeners;
+            for (auto const& listener : listeners)
+                listener(id.has_value());
         }
     ));
+}
+
+void FileEngine::whenOpen(std::function<void(bool opened)> onOpen)
+{
+    if (impl_->sftpChannelId)
+        return onOpen(true);
+    impl_->openListeners.push_back(std::move(onOpen));
+    lazyOpen([](std::optional<Ids::ChannelId> const&, std::string const&) {});
 }
 
 void FileEngine::capabilities(

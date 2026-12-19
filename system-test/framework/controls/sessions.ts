@@ -30,6 +30,8 @@ const stateAttribute = "data-test-state";
 const connectionLostAttribute = "data-test-connection-lost";
 /** How many sessions were asked for and are not in the page yet: the frontend loads the settings first. */
 const onTheirWayAttribute = "data-test-sessions-on-their-way";
+/** How many documents the editor holds, in all sessions. */
+const documentCountAttribute = "data-test-documents";
 /** The frontend sets it on a terminal once its channel exists. */
 const channelIdAttribute = "data-channelid";
 const openState = "open";
@@ -95,6 +97,11 @@ export class Sessions {
         return new Session(this.owner, added.id, added.name);
     }
 
+    /** Waits until the editor holds that many documents, in all sessions together. */
+    waitForDocumentCount(count: number, options: WaitOptions = {}): Promise<void> {
+        return this.owner.page.byTestId(sessionAreaId).waitForAttribute(documentCountAttribute, String(count), options);
+    }
+
     /**
      * The ids of all sessions, read once none is on its way any more, such as one that opens with the start. A
      * session that appears after this look was asked for after it.
@@ -120,7 +127,8 @@ export class Session {
     readonly id: string;
     /** The name of the session configuration it was opened from. */
     readonly name: string;
-    private readonly owner: PageOwner;
+    /** The application the session is in. */
+    readonly owner: PageOwner;
 
     constructor(owner: PageOwner, id: string, name: string) {
         this.owner = owner;
@@ -181,9 +189,30 @@ export class Session {
 
     /** Ends the session with the button of the toolbar and resolves once it is gone. */
     async end(options: WaitOptions = {}): Promise<void> {
+        await this.requestEnd(options);
+        await this.waitUntilGone(options);
+    }
+
+    /** Clicks the button of the toolbar that ends the session, which asks first about unsaved documents. */
+    async requestEnd(options: WaitOptions = {}): Promise<void> {
         await this.select(options);
-        await this.owner.page.byTestId(endSessionButtonId).click(options);
-        await this.element.waitForCount(0, {timeoutMilliseconds: options.timeoutMilliseconds ?? defaultEndTimeoutMilliseconds});
+        await this.endButton.click(options);
+    }
+
+    /** Closes the session with the × of its tab, which asks first about unsaved documents like requestEnd(). */
+    async requestCloseWithTab(options: WaitOptions = {}): Promise<void> {
+        await this.select(options);
+        await this.owner.page.byTestId(sessionTabsId).element(`${tabSelector}.${selectedTabClass} button`).click(options);
+    }
+
+    /** The button of the toolbar that ends the session shown, this one once select() brought it to the front. */
+    get endButton(): PageElement {
+        return this.owner.page.byTestId(endSessionButtonId);
+    }
+
+    /** Waits until the session is gone. */
+    waitUntilGone(options: WaitOptions = {}): Promise<void> {
+        return this.element.waitForCount(0, {timeoutMilliseconds: options.timeoutMilliseconds ?? defaultEndTimeoutMilliseconds});
     }
 
     /** Whether the session lost the connection to its server. A reconnect that comes through replaces the session. */

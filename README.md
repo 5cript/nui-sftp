@@ -138,6 +138,7 @@ You can download and upload files and folders directly as tar archives, no manua
 - Download & Upload to tar archives streamingly, no manual packing required.
 - Folder Synchronization.
 - File Tracking: Open a remote file or upload a local one, and every change you save is uploaded again.
+- Edit remote files in the app's editor, saved straight to the server.
 - Continue interrupted downloads and uploads.
 - Delete file.
 - Rename file.

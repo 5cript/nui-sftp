@@ -60,6 +60,15 @@ namespace SecureShell
         }
 
         /**
+         * @brief The largest request of a transfer: the buffer size, or the server's limit when that is smaller.
+         */
+        IFileStream::SignedSizeType largestRequest(IFileStream::SignedSizeType bufferSize, std::size_t serverLimit)
+        {
+            const auto limit = static_cast<IFileStream::SignedSizeType>(serverLimit);
+            return std::max(IFileStream::SignedSizeType{1}, limit > 0 ? std::min(bufferSize, limit) : bufferSize);
+        }
+
+        /**
          * @brief A request that was sent but whose answer was not taken yet.
          */
         struct PendingRequest
@@ -91,6 +100,13 @@ namespace SecureShell
         {
           public:
             using SignedSizeType = IFileStream::SignedSizeType;
+
+            /**
+             * @param largestRequest The buffer size or the server limit, no request is larger.
+             */
+            explicit RequestPipeline(SignedSizeType largestRequest) noexcept
+                : window_{largestRequest}
+            {}
 
             bool empty() const noexcept
             {
@@ -143,12 +159,11 @@ namespace SecureShell
              *
              * @param left Bytes of the file no request carries yet.
              */
-            SignedSizeType
-            permittedRequest(SignedSizeType left, SignedSizeType upperBound, RemoteIo::TransferThrottle& throttle)
+            SignedSizeType permittedRequest(SignedSizeType left, RemoteIo::TransferThrottle& throttle)
             {
                 if (left <= 0 || inFlightBytes() >= window().windowBytes())
                     return 0;
-                const auto wanted = std::min<SignedSizeType>(left, window().requestBytes(upperBound));
+                const auto wanted = std::min<SignedSizeType>(left, window().requestBytes());
                 return static_cast<SignedSizeType>(
                     throttle.permit(static_cast<std::size_t>(wanted), std::chrono::steady_clock::now())
                 );
@@ -187,7 +202,7 @@ namespace SecureShell
           private:
             std::deque<PendingRequest> pending_{};
             SignedSizeType inFlightBytes_{0};
-            RequestWindow window_{};
+            RequestWindow window_;
             bool fileClosed_{false};
         };
 
@@ -197,19 +212,19 @@ namespace SecureShell
         class ReadPipeline : public RequestPipeline
         {
           public:
+            using RequestPipeline::RequestPipeline;
+
             /**
              * @brief Sends requests until the window is full, everything is requested, or the transfer rate limit
              *        permits no more.
              *
              * @param unrequested Bytes of the file no request asks for yet.
-             * @param upperBound Largest request, the buffer size or the server limit.
              * @param throttle The turn of this download at the transfer rate limit.
              */
             std::expected<void, RemoteIo::RemoteError> fill(
                 SftpSession& sftp,
                 sftp_file file,
                 SignedSizeType unrequested,
-                SignedSizeType upperBound,
                 RemoteIo::TransferThrottle& throttle
             )
             {
@@ -217,7 +232,7 @@ namespace SecureShell
                     nextOffset_ = sftp_tell64(file);
                 const auto permitted = [&]()
                 {
-                    return permittedRequest(unrequested, upperBound, throttle);
+                    return permittedRequest(unrequested, throttle);
                 };
                 for (auto length = permitted(); length > 0; length = permitted())
                 {
@@ -315,11 +330,12 @@ namespace SecureShell
         class WritePipeline : public RequestPipeline
         {
           public:
+            using RequestPipeline::RequestPipeline;
+
             /**
              * @brief Reads local data and sends it until the window is full or everything is sent.
              *
              * @param unsent Bytes of the file no request carries yet.
-             * @param upperBound Largest request, the buffer size or the server limit.
              * @param doRead Reads up to the given bytes into the buffer, returns how many it read.
              * @param throttle The turn of this upload at the transfer rate limit.
              */
@@ -327,7 +343,6 @@ namespace SecureShell
                 SftpSession& sftp,
                 sftp_file file,
                 SignedSizeType unsent,
-                SignedSizeType upperBound,
                 char const* buffer,
                 std::function<SignedSizeType(SignedSizeType)> const& doRead,
                 RemoteIo::TransferThrottle& throttle
@@ -335,7 +350,7 @@ namespace SecureShell
             {
                 const auto permitted = [&]()
                 {
-                    return permittedRequest(unsent, upperBound, throttle);
+                    return permittedRequest(unsent, throttle);
                 };
                 for (auto permittedLength = permitted(); permittedLength > 0; permittedLength = permitted())
                 {
@@ -932,7 +947,7 @@ namespace SecureShell
         if (auto sftp = sftp_.lock(); sftp)
             assert(sftp->strand_->withinProcessingThread());
         auto context = makeTransferContext();
-        auto pipeline = std::make_shared<ReadPipeline>();
+        auto pipeline = std::make_shared<ReadPipeline>(largestRequest(bufferSize, readLengthLimit()));
         watchInFlight(pipeline);
         // Made by the task, which has the session and its limiter.
         auto throttle = std::make_shared<std::optional<RemoteIo::TransferThrottle>>();
@@ -992,13 +1007,10 @@ namespace SecureShell
                 auto* const file = stream->file_.get();
                 if (file == nullptr || pipeline->fileClosed())
                     return failWith(closedError());
-                const auto lengthLimit = static_cast<SignedSizeType>(stream->readLengthLimit());
-                const auto upperBound =
-                    std::max(SignedSizeType{1}, lengthLimit > 0 ? std::min(bufferSize, lengthLimit) : bufferSize);
                 const auto fillPipeline = [&]() -> std::expected<void, RemoteIo::RemoteError>
                 {
                     const auto unrequested = totalFileSize - context->bytesTransferred() - pipeline->inFlightBytes();
-                    return pipeline->fill(*sftp, file, unrequested, upperBound, **throttle);
+                    return pipeline->fill(*sftp, file, unrequested, **throttle);
                 };
 
                 if (auto filled = fillPipeline(); !filled)
@@ -1101,14 +1113,13 @@ namespace SecureShell
         if (auto sftp = sftp_.lock(); sftp)
             assert(sftp->strand_->withinProcessingThread());
         auto context = makeTransferContext();
-        auto pipeline = std::make_shared<WritePipeline>();
+        auto pipeline = std::make_shared<WritePipeline>(largestRequest(bufferSize, writeLengthLimit()));
         watchInFlight(pipeline);
         // Made by the task, which has the session and its limiter.
         auto throttle = std::make_shared<std::optional<RemoteIo::TransferThrottle>>();
         const bool pushed = strand()->pushPermanentTask(
             [weakStream = weak_from_this(),
              buffer,
-             bufferSize,
              doRead = std::move(doRead),
              context,
              totalFileSize,
@@ -1161,13 +1172,10 @@ namespace SecureShell
                 auto* const file = stream->file_.get();
                 if (file == nullptr || pipeline->fileClosed())
                     return failWith(closedError());
-                const auto lengthLimit = static_cast<SignedSizeType>(stream->writeLengthLimit());
-                const auto upperBound =
-                    std::max(SignedSizeType{1}, lengthLimit > 0 ? std::min(bufferSize, lengthLimit) : bufferSize);
                 const auto fillPipeline = [&]() -> std::expected<void, RemoteIo::RemoteError>
                 {
                     const auto unsent = totalFileSize - context->bytesTransferred() - pipeline->inFlightBytes();
-                    return pipeline->fill(*sftp, file, unsent, upperBound, buffer, doRead, **throttle);
+                    return pipeline->fill(*sftp, file, unsent, buffer, doRead, **throttle);
                 };
 
                 if (auto filled = fillPipeline(); !filled)

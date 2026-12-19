@@ -1,18 +1,23 @@
 #pragma once
 
 #include <backend/session.hpp>
+#include <backend/documents/document_backups.hpp>
+#include <backend/documents/document_store.hpp>
+#include <backend/documents/remote_documents.hpp>
 #include <backend/file_tracking/local_watch_manager.hpp>
 #include <backend/ftp/certificate_trust.hpp>
 #include <backend/ftp/certificate_trust_store.hpp>
 #include <backend/ftp/ftp_engine_context.hpp>
 #include <backend/file_tracking/temp_dir_instance_manager.hpp>
 #include <backend/local_operation_queue.hpp>
+#include <backend/connection_cuts.hpp>
 #include <backend/password/password_provider.hpp>
 #include <backend/password/password_request.hpp>
 #include <backend/sftp/bulk_resume_registry.hpp>
 #include <backend/sftp/kept_transfer_registry.hpp>
 #include <backend/ssh/host_key_provider.hpp>
 #include <log/toast.hpp>
+#include <persistence/state/editor_options.hpp>
 #include <persistence/state/file_tracking_options.hpp>
 #include <persistence/state/session_options.hpp>
 #include <persistence/state_holder.hpp>
@@ -82,6 +87,12 @@ class SessionManager
      * @brief The options a new watch starts with from now on. Safe to call from any thread.
      */
     void fileTrackingDefaults(Persistence::FileTrackingOptions const& options);
+
+    /**
+     * @brief Refuses larger files from the next local or remote open of a document on. Safe to call from any
+     *        thread.
+     */
+    void editorOptions(Persistence::EditorOptions const& options);
 
     void addPasswordProvider(int priority, PasswordProvider* provider);
 
@@ -271,9 +282,10 @@ class SessionManager
     void registerRpcSessionDisconnect();
 
     /**
-     * @brief Removes a session and closes all its channels. Safe to call from any thread.
+     * @brief Removes a session and closes all its channels, then answers @p reply. From any thread: the session's
+     *        connection is cut off at once, what waits on the strand for its server ends.
      */
-    void removeSession(Ids::SessionId sessionId);
+    void removeSession(Ids::SessionId sessionId, RpcHelper::RpcOnce reply);
 
     /**
      * @brief Stops the session and removes it. On the strand.
@@ -319,6 +331,20 @@ class SessionManager
     void registerRpcDiscardKeptTransfers();
 
     /**
+     * @brief Handles "SessionManager::operationsAtClose": replies with SharedData::OperationsAtClose, how many
+     *        operations each session's queue holds but the document saves, sessions without any left out, and how
+     *        many the local operation queue holds. For the question of the app's close.
+     */
+    void registerRpcOperationsAtClose();
+
+    /**
+     * @brief Handles "SessionManager::abortOperationsAtClose" (partial files on cancel): cancels the operations of
+     *        every queue but the document saves and replies once each session's queue reported its cancels done, at
+     *        most after CancelsAtClose::limit, which runs off the strand.
+     */
+    void registerRpcAbortOperationsAtClose();
+
+    /**
      * @brief Handles "FileTracking::countOrphaned" with {count} and "FileTracking::forceCleanup" with {removed}: the
      *        instance directories no live process holds, which the latter removes.
      */
@@ -360,6 +386,8 @@ class SessionManager
     std::shared_ptr<std::atomic_bool> localDeletionPrevented_{std::make_shared<std::atomic_bool>(true)};
     /** @brief Shared with every session, outlives them all, so a local delete never ends with its session. */
     std::shared_ptr<LocalOperationQueue> localOperationQueue_;
+    /** @brief The connections of the sessions, which shutdown() cuts off before it waits for the strand. */
+    std::shared_ptr<ConnectionCuts> connectionCuts_{std::make_shared<ConnectionCuts>()};
 
     std::map<int, PasswordProvider*> passwordProviders_{};
     /** @brief On the strand. */
@@ -390,6 +418,12 @@ class SessionManager
     BulkResumeRegistry bulkResumeRegistry_{};
     /** @brief Shared with the queue of every session, so a kept transfer outlives a reconnect. */
     std::shared_ptr<KeptTransferRegistry> keptTransferRegistry_{std::make_shared<KeptTransferRegistry>()};
+    /** @brief Outlives the sessions, on the strand. */
+    Documents::DocumentStore documents_{Persistence::editorSizeLimitOf(Persistence::EditorOptions{})};
+    /** @brief Outlives the sessions, on the strand. */
+    std::shared_ptr<Documents::RemoteDocuments> remoteDocuments_;
+    /** @brief On the strand. */
+    Documents::DocumentBackups documentBackups_;
 };
 
 /**

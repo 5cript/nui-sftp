@@ -1,0 +1,42 @@
+.save-progress-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 420px;
+    max-width: 640px;
+    padding: 4px;
+    border-radius: 4px;
+}
+
+.save-progress-dialog-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.save-progress-dialog-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.save-progress-dialog-name {
+    font-weight: bold;
+}
+
+.save-progress-dialog-origin,
+.save-progress-dialog-status {
+    font-size: 0.9em;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.save-progress-dialog-text:empty {
+    display: none;
+}
+
+.save-progress-dialog-aborting {
+    font-style: italic;
+}

@@ -1,10 +1,12 @@
 #pragma once
 
 #include <backend/file_tracking/tracking_state.hpp>
+#include <backend/sftp/upload_source.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
 #include <shared_data/file_operations/operation_completed.hpp>
 #include <shared_data/file_tracking/upload_failure.hpp>
 #include <shared_data/file_tracking/watch_progress.hpp>
+#include <ids/ids.hpp>
 #include <paths/paths.hpp>
 
 #include <cstdint>
@@ -12,6 +14,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace FileTracking
@@ -23,11 +26,15 @@ namespace FileTracking
     {
         /** @brief The file the server had there, nothing when it had none. */
         std::optional<ServerState> file{};
+        /**
+         * @brief A file the server lost is written again. A document holds all of its file, a watch asks first.
+         */
+        bool recreateWhenGone{false};
     };
 
     /**
      * @brief What an upload must find at its destination to replace it, from what the tracker expects there. A file
-     *        the server lost counts as changed, the tracker asks before it recreates it.
+     *        the server lost counts as changed unless @p expected allows recreating it.
      */
     inline std::optional<SharedData::ComparedState> comparedStateOf(std::optional<ExpectedDestination> const& expected)
     {
@@ -41,16 +48,25 @@ namespace FileTracking
             .size = expected->file->size,
             .mtime = expected->file->mtime,
             .mtimePrecision = expected->file->mtimePrecision,
-            .mustStillExist = true,
+            .mustStillExist = !expected->recreateWhenGone,
         };
     }
+
+    /**
+     * @brief Bytes an upload sends instead of a local file.
+     */
+    struct UploadContent
+    {
+        UploadSource::Content bytes;
+    };
 
     /**
      * @brief An upload a Tracker queues, it replaces what the server has at the destination.
      */
     struct UploadRequest
     {
-        Paths::LocalPath source;
+        /** @brief A local file, link or directory, or content, which is never batched with others or continued. */
+        std::variant<Paths::LocalPath, UploadContent> source;
         Paths::RemotePath destination;
         /** @brief Refresh the remote listing once it is done. */
         bool refreshListing{false};
@@ -66,7 +82,17 @@ namespace FileTracking
          *        partial file it kept, see TrackerRemote::cancelUpload().
          */
         std::optional<Paths::RemotePath> continuesPartialOf{};
+        /** @brief The id of its operation, see TrackerRemote::cancelOperation(). A new one when unset. */
+        std::optional<Ids::OperationId> operationId{};
     };
+
+    /**
+     * @brief The local file, link or directory @p request uploads, nothing for content.
+     */
+    inline Paths::LocalPath const* localSourceOf(UploadRequest const& request)
+    {
+        return std::get_if<Paths::LocalPath>(&request.source);
+    }
 
     /**
      * @brief What becomes of the partial file of an upload that is stopped, see TrackerRemote::cancelUpload().
@@ -96,6 +122,8 @@ namespace FileTracking
         SharedData::UploadFailureReason reason{SharedData::UploadFailureReason::Unknown};
         /** @brief The server's or the system's message, untranslated. */
         std::optional<std::string> detail{};
+        /** @brief The error of the upload operation, where one told it (NotAFile, CannotSetFilePermissions, ...). */
+        std::optional<SharedData::OperationErrorType> operationError{};
     };
 
     /**
@@ -212,6 +240,12 @@ namespace FileTracking
          *        be stopped.
          */
         virtual void cancelUpload(Paths::RemotePath const& destination, PartialFile partial) = 0;
+
+        /**
+         * @brief Stops the upload queued as @p operationId, see UploadRequest::operationId, its partial file goes. It
+         *        still ends once, never before this call returned: as cancelled unless it ended first.
+         */
+        virtual void cancelOperation(Ids::OperationId const& operationId) = 0;
 
         /**
          * @brief Removes the partial file a stopped upload to @p destination kept, see cancelUpload(), @p onEnded

@@ -62,6 +62,21 @@ class ConfirmDialog
      */
     void open(OpenOptions const& options);
 
+    /**
+     * @brief Whether a question is on screen.
+     */
+    bool isOpen() const;
+
+    /**
+     * @brief Takes the question on screen away, its onClose runs without a button.
+     */
+    void close();
+
+    /**
+     * @brief Draws the user's eye to the question on screen with a pulse.
+     */
+    void drawAttention();
+
   private:
     Nui::ElementRenderer dialogBody();
 

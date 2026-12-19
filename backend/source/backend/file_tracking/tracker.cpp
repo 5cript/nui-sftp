@@ -22,6 +22,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <expected>
 #include <filesystem>
@@ -159,6 +160,55 @@ namespace FileTracking
              *        one continues, see UploadRequest::continuesPartialOf.
              */
             std::optional<Paths::RemotePath> continuesPartialOf{};
+        };
+
+        /**
+         * @brief A save of a document with what it sends.
+         */
+        struct DocumentSaveRequest
+        {
+            /** @brief The registration of the document it belongs to, see Document::watchId. */
+            Ids::WatchId registration;
+            std::uint64_t save{0};
+            UploadSource::Content content{};
+            DocumentSaveCheck check{DocumentSaveCheck::Unchanged};
+        };
+
+        /**
+         * @brief A save of a document on its way, from its start until its upload ended.
+         */
+        struct SendingSave
+        {
+            /** @brief Replaced in place while it waits for its turn, the turn stays. */
+            DocumentSaveRequest request;
+            /** @brief What the server must still have, nothing replaces whatever it has. */
+            std::optional<ExpectedDestination> expected;
+            /** @brief Its queued upload, nothing while it waits for its turn on the path. */
+            std::optional<Ids::OperationId> operation{};
+        };
+
+        /**
+         * @brief A document whose saves go to the server, see Tracker::registerDocument().
+         */
+        struct Document
+        {
+            Ids::DocumentId documentId;
+            /** @brief Its id in the view and in its conflict, new for each registration. */
+            Ids::WatchId watchId;
+            Paths::RemotePath remotePath;
+            /**
+             * @brief What the server had after the last save, or when the document was read. Nothing for a server that
+             *        cannot tell, every save replaces whatever it has.
+             */
+            std::optional<ExpectedDestination> expected;
+            Tracker::OnDocumentSave onSave;
+            Tracker::OnDocumentSaveProgress onProgress{};
+            std::uint64_t nextSave{1};
+            std::optional<SendingSave> sending{};
+            /** @brief The save that goes once the one on its way ended, see Tracker::saveDocument(). */
+            std::optional<DocumentSaveRequest> waiting{};
+            /** @brief Unregistered, its last saves still go unheard and unshown, see closingDocuments. */
+            bool closed{false};
         };
 
         /**
@@ -322,7 +372,23 @@ namespace FileTracking
             std::optional<Ids::WatchId> watchId{};
             /** @brief The name of its item, nothing for a watch that starts. */
             std::optional<std::string> watchName{};
+            /** @brief A document open in the editor saves there. */
+            bool document{false};
         };
+
+        /**
+         * @brief What refuses a watch or a document (@p forDocument) at a path that overlaps @p overlap.
+         */
+        static char const* overlapMessageKey(RemoteOverlap const& overlap, bool forDocument)
+        {
+            if (forDocument)
+            {
+                return overlap.document ? "backend.fileTracking.documentOverlapsDocument"
+                                        : "backend.fileTracking.documentOverlapsWatch";
+            }
+            return overlap.document ? "backend.fileTracking.remoteOverlapsDocument"
+                                    : "backend.fileTracking.remoteOverlaps";
+        }
 
         /**
          * @brief Whether @p option may be on for a downloaded copy: removing or renaming a temporary copy never touches
@@ -363,6 +429,30 @@ namespace FileTracking
                 .stop = std::nullopt,
                 .instanceId = entry.downloadedCopy() ? std::optional{entry.downloadedCopy()->instanceId} : std::nullopt,
                 .sizeBytes = entry.downloadedCopy() ? entry.downloadedCopy()->sizeBytes : 0u,
+            };
+        }
+
+        std::string shownNameOf(Paths::RemotePath const& path)
+        {
+            return path.filename() ? std::string{path.filename()->view()} : path.value();
+        }
+
+        SharedData::TrackedEntry shownDocumentOf(Document const& document)
+        {
+            return SharedData::TrackedEntry{
+                .watchId = document.watchId,
+                .name = shownNameOf(document.remotePath),
+                .remotePath = document.remotePath,
+                // A save only replaces what it expects, nothing else of the server's file follows it.
+                .options =
+                    SharedData::WatchOptions{
+                        .autoReupload = false,
+                        .moveRemoteOnLocalMove = false,
+                        .deleteRemoteOnLocalDelete = false,
+                        .checkRemoteChanges = true,
+                    },
+                .uploading = document.sending.has_value(),
+                .documentId = document.documentId,
             };
         }
 
@@ -540,6 +630,13 @@ namespace FileTracking
         std::uint64_t nextClaimId{0};
         /** @brief The conflicts waiting for the user's answer, each with the upload that waits for it. */
         ConflictList<Upload> conflicts{};
+        std::map<Ids::DocumentId, Document> documents{};
+        /** @brief Unregistered documents with a save still to go, by registration, forgotten once it ended. */
+        std::map<Ids::WatchId, Document> closingDocuments{};
+        /** @brief The turns saves of documents wait for in the server order, kept through stopAll(). */
+        std::set<ServerOperationOrder::Ticket> documentTurns{};
+        /** @brief Called once no closed document saves to their path any more, see Tracker::whenSavedTo(). */
+        std::vector<std::pair<Paths::RemotePath, std::function<void()>>> savedWaiters{};
         /** @brief The failed uploads waiting for Retry or Dismiss. */
         FailureList failures{};
         /** @brief Shows the progress that changed, see showDueProgress(). */
@@ -598,12 +695,15 @@ namespace FileTracking
          * @brief Runs @p start once the server operations decided before it on @p paths ended, see
          *        ServerOperationOrder. It gets its ticket, leaveOrder() ends it.
          */
-        void inOrder(std::vector<Paths::RemotePath> paths, std::function<void(ServerOperationOrder::Ticket)> start)
+        ServerOperationOrder::Ticket
+        inOrder(std::vector<Paths::RemotePath> paths, std::function<void(ServerOperationOrder::Ticket)> start)
         {
             const auto [ticket, startsNow] = serverOrder.enter(std::move(paths));
             if (startsNow)
-                return start(ticket);
-            waitingOperations.emplace(ticket, std::move(start));
+                start(ticket);
+            else
+                waitingOperations.emplace(ticket, std::move(start));
+            return ticket;
         }
 
         void leaveOrder(ServerOperationOrder::Ticket ticket)
@@ -836,19 +936,21 @@ namespace FileTracking
         }
 
         /**
-         * @brief Refuses @p remotePath when it overlaps the remote path of a watch other than @p ignoredWatchId or of
-         *        a claim: it is the same, lies below it or holds it.
+         * @brief Refuses @p remotePath when it overlaps the remote path of a watch other than @p ignoredWatchId, of a
+         *        document or of a claim: it is the same, lies below it or holds it. @p forDocument words it for a
+         *        document that would save there.
          */
         std::expected<void, std::string> refuseRemoteOverlap(
             Paths::RemotePath const& remotePath,
-            std::optional<Ids::WatchId> const& ignoredWatchId = std::nullopt
+            std::optional<Ids::WatchId> const& ignoredWatchId = std::nullopt,
+            bool forDocument = false
         ) const
         {
             const auto overlap = remoteOverlapOf(remotePath, ignoredWatchId);
             if (!overlap)
                 return {};
             return std::unexpected{Utility::localizedMessage(
-                "backend.fileTracking.remoteOverlaps", remotePath.value(), overlap->remotePath.value()
+                overlapMessageKey(*overlap, forDocument), remotePath.value(), overlap->remotePath.value()
             )};
         }
 
@@ -870,6 +972,14 @@ namespace FileTracking
                         .remotePath = entry.remotePath,
                         .watchId = entry.watchId,
                         .watchName = shownNameOf(entry.localPath),
+                    };
+            for (auto const& document : std::views::values(documents))
+                if (document.watchId != ignoredWatchId && overlaps(document.remotePath))
+                    return RemoteOverlap{
+                        .remotePath = document.remotePath,
+                        .watchId = document.watchId,
+                        .watchName = shownNameOf(document.remotePath),
+                        .document = true,
                     };
             for (auto const& claimed : std::views::values(claims))
                 if (overlaps(claimed))
@@ -1104,6 +1214,385 @@ namespace FileTracking
                 );
         }
 
+        std::expected<void, std::string> registerDocument(
+            Ids::DocumentId const& documentId,
+            Paths::RemotePath const& remotePath,
+            std::optional<ExpectedDestination> expected,
+            OnDocumentSave onSave,
+            OnDocumentSaveProgress onProgress
+        )
+        {
+            if (documents.contains(documentId))
+                return std::unexpected{fmt::format("The document {} is registered already", documentId.value())};
+            if (isSavingTo(remotePath))
+                return std::unexpected{
+                    Utility::localizedMessage("backend.fileTracking.stillSaving", remotePath.value())
+                };
+            return refuseRemoteOverlap(remotePath, std::nullopt, /*forDocument=*/true)
+                .transform(
+                    [&, this]()
+                    {
+                        Log::info("FileTracking: document {} saves to {}", documentId.value(), remotePath.value());
+                        track(
+                            Document{
+                                .documentId = documentId,
+                                .watchId = Ids::generateWatchId(),
+                                .remotePath = remotePath,
+                                .expected = std::move(expected),
+                                .onSave = std::move(onSave),
+                                .onProgress = std::move(onProgress),
+                            }
+                        );
+                    }
+                );
+        }
+
+        /**
+         * @brief Shows @p document and sends its saves from now on.
+         */
+        void track(Document document)
+        {
+            view->showEntry(shownDocumentOf(document));
+            const auto documentId = document.documentId;
+            documents.emplace(documentId, std::move(document));
+        }
+
+        Document* findDocument(Ids::DocumentId const& documentId)
+        {
+            const auto found = documents.find(documentId);
+            return found == documents.end() ? nullptr : &found->second;
+        }
+
+        /**
+         * @brief The registration @p registration of @p documentId, open or closing, null once it is forgotten.
+         */
+        Document* documentOf(Ids::DocumentId const& documentId, Ids::WatchId const& registration)
+        {
+            if (auto* document = findDocument(documentId); document && document->watchId == registration)
+                return document;
+            const auto closing = closingDocuments.find(registration);
+            return closing == closingDocuments.end() ? nullptr : &closing->second;
+        }
+
+        std::expected<std::uint64_t, std::string>
+        saveDocument(Ids::DocumentId const& documentId, UploadSource::Content content, DocumentSaveCheck check)
+        {
+            auto* document = findDocument(documentId);
+            if (!document)
+                return std::unexpected{fmt::format("The document {} is not registered", documentId.value())};
+            DocumentSaveRequest request{
+                .registration = document->watchId,
+                .save = document->nextSave++,
+                .content = std::move(content),
+                .check = check,
+            };
+            if (document->waiting)
+                tell(*document, {.save = document->waiting->save, .outcome = DocumentSaveOutcome::Stopped});
+            const auto save = request.save;
+            if (document->sending && document->sending->operation)
+            {
+                Log::info(
+                    "FileTracking: stopping save {} of document {}, save {} follows",
+                    document->sending->request.save,
+                    documentId.value(),
+                    save
+                );
+                // A save that waited already asked for the stop.
+                if (!std::exchange(document->waiting, std::move(request)))
+                    remote->cancelOperation(*document->sending->operation);
+                return save;
+            }
+            // One still waiting for its turn never reaches the server: this one takes its place and its turn.
+            if (document->sending)
+            {
+                tell(*document, {.save = document->sending->request.save, .outcome = DocumentSaveOutcome::Stopped});
+                document->sending->request = std::move(request);
+                return save;
+            }
+            sendDocument(*document, std::move(request), document->expected);
+            return save;
+        }
+
+        void unregisterDocument(Ids::DocumentId const& documentId)
+        {
+            auto node = documents.extract(documentId);
+            if (node.empty())
+            {
+                Log::warn("FileTracking: there is no document {} to unregister", documentId.value());
+                return;
+            }
+            auto& document = node.mapped();
+            Log::info("FileTracking: document {} no longer saves here", documentId.value());
+            view->removeEntry(document.watchId);
+            if (!document.sending)
+                return;
+            Log::info("FileTracking: the last save of document {} still goes", documentId.value());
+            document.closed = true;
+            document.onSave = {};
+            const auto registration = document.watchId;
+            closingDocuments.emplace(registration, std::move(document));
+        }
+
+        /**
+         * @brief Hands @p save to the document's listener once the current handler ended, which may change the
+         *        documents.
+         */
+        void tell(Document const& document, DocumentSave save)
+        {
+            Log::info(
+                "FileTracking: save {} of document {}: {}",
+                save.save,
+                document.documentId.value(),
+                Utility::enumToString(save.outcome)
+            );
+            if (!document.onSave)
+                return;
+            boost::asio::post(
+                strand,
+                [onSave = document.onSave, save = std::move(save)]()
+                {
+                    onSave(save);
+                }
+            );
+        }
+
+        void expectDocument(Ids::DocumentId const& documentId, ExpectedDestination expected)
+        {
+            if (auto* document = findDocument(documentId); document && document->expected)
+                document->expected = std::move(expected);
+        }
+
+        bool isSavingTo(Paths::RemotePath const& remotePath) const
+        {
+            return std::ranges::any_of(
+                std::views::values(closingDocuments),
+                [&remotePath](Document const& document)
+                {
+                    return document.remotePath == remotePath;
+                }
+            );
+        }
+
+        void whenSavedTo(Paths::RemotePath const& remotePath, std::function<void()> onSaved)
+        {
+            savedWaiters.emplace_back(remotePath, std::move(onSaved));
+            callSavedWaiters();
+        }
+
+        /**
+         * @brief Posts the waiters of whenSavedTo() whose path no closed document saves to any more.
+         */
+        void callSavedWaiters()
+        {
+            const auto saved = std::ranges::partition(
+                savedWaiters,
+                [this](auto const& waiter)
+                {
+                    return isSavingTo(waiter.first);
+                }
+            );
+            for (auto& waiter : saved)
+                boost::asio::post(strand, std::move(waiter.second));
+            savedWaiters.erase(saved.begin(), saved.end());
+        }
+
+        /**
+         * @brief Takes one turn on the document's path for @p request, a save replacing it while it waits keeps it.
+         * @param expected What the server must still have, nothing replaces whatever it has. An overwriting save and a
+         *        document without checks ignore it.
+         */
+        void sendDocument(Document& document, DocumentSaveRequest request, std::optional<ExpectedDestination> expected)
+        {
+            if (request.check == DocumentSaveCheck::Overwrite || !document.expected)
+                expected.reset();
+            const auto registration = request.registration;
+            document.sending = SendingSave{.request = std::move(request), .expected = std::move(expected)};
+            if (!document.closed)
+                view->showEntry(shownDocumentOf(document));
+            const auto documentId = document.documentId;
+            const auto ticket = inOrder(
+                {document.remotePath},
+                [weak = weak_from_this(), documentId, registration](ServerOperationOrder::Ticket ticket)
+                {
+                    if (const auto self = weak.lock())
+                        self->uploadDocument(documentId, registration, ticket);
+                }
+            );
+            if (waitingOperations.contains(ticket))
+                documentTurns.insert(ticket);
+        }
+
+        void uploadDocument(
+            Ids::DocumentId const& documentId,
+            Ids::WatchId const& registration,
+            ServerOperationOrder::Ticket ticket
+        )
+        {
+            documentTurns.erase(ticket);
+            auto* document = documentOf(documentId, registration);
+            // A lost connection forgot it.
+            if (!document || !document->sending)
+                return leaveOrder(ticket);
+            const auto operationId = Ids::generateOperationId();
+            document->sending->operation = operationId;
+            const auto save = document->sending->request.save;
+            auto expected = document->sending->expected;
+            if (expected)
+                expected->recreateWhenGone = true;
+            const auto queued = remote->upload(
+                UploadRequest{
+                    .source = UploadContent{.bytes = document->sending->request.content},
+                    .destination = document->remotePath,
+                    .expectedDestination = std::move(expected),
+                    .operationId = operationId,
+                },
+                [weak = weak_from_this(), documentId, registration, save, ticket](UploadEnd const& ended)
+                {
+                    if (const auto self = weak.lock())
+                        self->onDocumentUploaded(documentId, registration, save, ticket, ended);
+                },
+                [weak = weak_from_this(), documentId, registration, save](UploadProgress const& progress)
+                {
+                    if (const auto self = weak.lock())
+                        self->onDocumentUploading(documentId, registration, save, progress);
+                }
+            );
+            if (queued)
+                return;
+            Log::warn("FileTracking: did not save document {}: {}", documentId.value(), queued.error());
+            onDocumentUploaded(
+                documentId,
+                registration,
+                save,
+                ticket,
+                {
+                    .reason = SharedData::OperationCompletionReason::Failed,
+                    .failure = UploadFailureInfo{
+                        .reason = SharedData::UploadFailureReason::NotQueued, .detail = queued.error()
+                    },
+                }
+            );
+        }
+
+        /**
+         * @brief Tells the document how far the upload of its save @p save is, while that is the one on its way.
+         */
+        void onDocumentUploading(
+            Ids::DocumentId const& documentId,
+            Ids::WatchId const& registration,
+            std::uint64_t save,
+            UploadProgress const& progress
+        )
+        {
+            auto const* const document = documentOf(documentId, registration);
+            if (!document || document->closed || !document->onProgress || !document->sending ||
+                document->sending->request.save != save)
+                return;
+            document->onProgress({.bytesSent = progress.bytesSent, .bytesTotal = progress.bytesTotal});
+        }
+
+        /**
+         * @brief The upload of the save @p request ended: the server's state is what the next save expects, a
+         *        changed server file is listed as a conflict, and the save that waited goes.
+         */
+        void onDocumentUploaded(
+            Ids::DocumentId const& documentId,
+            Ids::WatchId const& registration,
+            std::uint64_t save,
+            ServerOperationOrder::Ticket ticket,
+            UploadEnd const& ended
+        )
+        {
+            leaveOrder(ticket);
+            auto* document = documentOf(documentId, registration);
+            // Stop all or a lost connection told it already.
+            if (!document || !document->sending || document->sending->request.save != save)
+                return;
+            const auto sent = *std::exchange(document->sending, std::nullopt);
+            auto const& request = sent.request;
+            auto const& expected = sent.expected;
+            const bool replaced =
+                ended.reason == SharedData::OperationCompletionReason::Completed && !ended.changedOnServer;
+            if (replaced)
+            {
+                // Without the server's answer the old state stays expected: the next save asks rather than replaces.
+                if (ended.destinationState && document->expected)
+                    document->expected = ExpectedDestination{.file = ended.destinationState};
+                tell(
+                    *document,
+                    {.save = request.save, .outcome = DocumentSaveOutcome::Saved, .serverState = ended.destinationState}
+                );
+            }
+            // A save that waits finds the conflict anew, a closed document has nobody to answer it.
+            else if (ended.changedOnServer && !document->waiting && !document->closed)
+            {
+                Log::info("FileTracking: '{}' changed on the server, not saved", document->remotePath.value());
+                tell(
+                    *document,
+                    {
+                        .save = request.save,
+                        .outcome = DocumentSaveOutcome::Conflict,
+                        .serverState = ended.destinationState,
+                    }
+                );
+            }
+            // A save that failed after a newer one came was stopped for it.
+            else if (
+                ended.reason == SharedData::OperationCompletionReason::Failed && !ended.changedOnServer &&
+                !document->waiting
+            )
+            {
+                assert(ended.failure && "a failed upload tells why");
+                tell(
+                    *document, {.save = request.save, .outcome = DocumentSaveOutcome::Failed, .failure = *ended.failure}
+                );
+            }
+            else
+                tell(*document, {.save = request.save, .outcome = DocumentSaveOutcome::Stopped});
+            // Where the stopped save did not replace the file, the next goes as it went: a stopped "Replace on
+            // server" still replaces.
+            if (auto next = std::exchange(document->waiting, std::nullopt))
+                return sendDocument(*document, *std::move(next), replaced ? document->expected : expected);
+            if (document->closed)
+            {
+                Log::info("FileTracking: document {} closed with its last save", documentId.value());
+                closingDocuments.erase(registration);
+                callSavedWaiters();
+                return;
+            }
+            view->showEntry(shownDocumentOf(*document));
+        }
+
+        /**
+         * @brief Ends every save of the documents as Stopped, stops their uploads and forgets them, without telling
+         *        the view.
+         */
+        void endDocuments()
+        {
+            std::vector<Ids::OperationId> uploading{};
+            for (auto const& document : std::views::values(closingDocuments))
+                if (document.sending && document.sending->operation)
+                    uploading.push_back(*document.sending->operation);
+            for (auto const& document : std::views::values(documents))
+            {
+                if (document.sending)
+                {
+                    tell(document, {.save = document.sending->request.save, .outcome = DocumentSaveOutcome::Stopped});
+                    if (document.sending->operation)
+                        uploading.push_back(*document.sending->operation);
+                }
+                if (document.waiting)
+                    tell(document, {.save = document.waiting->save, .outcome = DocumentSaveOutcome::Stopped});
+            }
+            // Forgotten first: an upload may end within its cancel.
+            documents.clear();
+            closingDocuments.clear();
+            documentTurns.clear();
+            callSavedWaiters();
+            for (auto const& operationId : uploading)
+                remote->cancelOperation(operationId);
+        }
+
         void stop(Ids::WatchId const& watchId)
         {
             if (retire(watchId, watchStopOf(SharedData::WatchStopReason::StoppedByUser)))
@@ -1246,15 +1735,21 @@ namespace FileTracking
 
         void stopAll()
         {
-            endEverything();
+            endEverything(/*withDocuments=*/false);
+            stopped.clear();
+        }
+
+        void shutDown()
+        {
+            endEverything(/*withDocuments=*/true);
             stopped.clear();
         }
 
         /**
          * @brief Ends every watch, opened copy and download without telling the view, see Tracker::stopAll(). The
-         *        stopped watches stay.
+         *        stopped watches stay. @p withDocuments ends the documents too, else their saves keep their turns.
          */
-        void endEverything()
+        void endEverything(bool withDocuments)
         {
             auto copies = std::exchange(openedCopies, {});
             copies.merge(std::exchange(downloading, {}));
@@ -1265,9 +1760,15 @@ namespace FileTracking
             for (auto const& instanceId : copies)
                 releaseInstance(instanceId);
             claims.clear();
+            if (withDocuments)
+                endDocuments();
             const auto dropped = conflicts.removeAll();
             failures.removeAll();
-            const auto waiting = std::exchange(waitingOperations, {});
+            auto waiting = std::exchange(waitingOperations, {});
+            if (!withDocuments)
+                for (auto const& ticket : documentTurns)
+                    if (auto turn = waiting.extract(ticket); !turn.empty())
+                        waitingOperations.insert(std::move(turn));
             for (auto const& listed : dropped)
                 leaveOrder(listed.context);
             for (auto const& ticket : std::views::keys(waiting))
@@ -1286,7 +1787,9 @@ namespace FileTracking
             for (auto const& watchId : std::views::keys(entries) | std::ranges::to<std::vector>())
                 if (auto retired = retire(watchId, stop))
                     ended.entries.push_back(*std::move(retired));
-            endEverything();
+            for (auto const& document : std::views::values(documents))
+                view->removeEntry(document.watchId);
+            endEverything(/*withDocuments=*/true);
             for (auto const& ticket : std::views::keys(waiting))
                 leaveOrder(ticket);
             if (!ended.entries.empty())
@@ -2927,6 +3430,50 @@ namespace FileTracking
     Tracker::uploadAndWatch(Paths::LocalPath const& item, Paths::RemotePath const& destination)
     {
         return impl_->uploadAndWatch(item, destination);
+    }
+
+    std::expected<void, std::string> Tracker::registerDocument(
+        Ids::DocumentId const& documentId,
+        Paths::RemotePath const& remotePath,
+        std::optional<ExpectedDestination> expected,
+        OnDocumentSave onSave,
+        OnDocumentSaveProgress onProgress
+    )
+    {
+        return impl_->registerDocument(
+            documentId, remotePath, std::move(expected), std::move(onSave), std::move(onProgress)
+        );
+    }
+
+    std::expected<std::uint64_t, std::string>
+    Tracker::saveDocument(Ids::DocumentId const& documentId, UploadSource::Content content, DocumentSaveCheck check)
+    {
+        return impl_->saveDocument(documentId, std::move(content), check);
+    }
+
+    void Tracker::expectDocument(Ids::DocumentId const& documentId, ExpectedDestination expected)
+    {
+        impl_->expectDocument(documentId, std::move(expected));
+    }
+
+    void Tracker::unregisterDocument(Ids::DocumentId const& documentId)
+    {
+        impl_->unregisterDocument(documentId);
+    }
+
+    bool Tracker::isSavingTo(Paths::RemotePath const& remotePath) const
+    {
+        return impl_->isSavingTo(remotePath);
+    }
+
+    void Tracker::whenSavedTo(Paths::RemotePath const& remotePath, std::function<void()> onSaved)
+    {
+        impl_->whenSavedTo(remotePath, std::move(onSaved));
+    }
+
+    void Tracker::shutDown()
+    {
+        impl_->shutDown();
     }
 
     void Tracker::stop(Ids::WatchId const& watchId)

@@ -46,6 +46,12 @@ class FileEngine
     std::optional<Ids::ChannelId> release();
 
     /**
+     * @brief Opens the file system channel unless it is open. Calls @p onOpen with false for every attempt to open it
+     *        that fails, this one or a later one, and with true once it is open.
+     */
+    void whenOpen(std::function<void(bool opened)> onOpen);
+
+    /**
      * @brief Asks the backend what the server of the session can do.
      *
      * @param onComplete Receives the capabilities, or std::nullopt and the reason on failure.

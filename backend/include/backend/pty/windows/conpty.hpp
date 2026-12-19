@@ -27,6 +27,12 @@ namespace ConPTY
 
         void stopReading();
 
+        /**
+         * @brief Closes the console, which ends the programs attached to it. Keep reading meanwhile: the close waits
+         *        for its last output to be read. Does nothing the second time.
+         */
+        void close();
+
         bool write(std::string_view data);
 
       private:

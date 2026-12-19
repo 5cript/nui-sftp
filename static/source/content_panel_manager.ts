@@ -1,9 +1,12 @@
-import { ContentPanel, PanelFactories } from './content_panel';
+import { ContentPanel, DocumentPlacement, LayoutPurpose, PanelFactories } from './content_panel';
+import { DocumentTitle } from './content_panels/document_tab';
 import {
     DockPanel,
     Widget,
-    TabBar
+    TabBar,
+    Title
 } from '@lumino/widgets';
+import { NuiWidget } from './content_panels/nui_widget';
 import { ChannelId } from './ids.ts';
 import { PanelTitleKey, panelTitles } from './content_panels/panel_titles';
 import { FileTrackingAttention } from './content_panels/file_tracking';
@@ -31,7 +34,23 @@ interface addPanelArguments {
     commandHistoryDelete: () => any;
     commandSnippetsFactory: () => HTMLElement;
     commandSnippetsDelete: () => any;
+    documentFactory: (documentId: string) => { node: HTMLElement; title: DocumentTitle } | undefined;
+    documentDelete: (documentId: string) => any;
+    documentCloseRequest: (documentId: string) => any;
     openAddContextMenu: (id: string | undefined) => void;
+}
+
+/** A tab area of a panel's dock. */
+interface TabArea {
+    panelId: string;
+    tabBar: TabBar<Widget>;
+}
+
+/** The current tab of a dock, for the close tab shortcut. */
+interface CurrentTab {
+    layoutId: string;
+    /** Whether the tab has a ×. */
+    closable: boolean;
 }
 
 /**
@@ -50,6 +69,14 @@ class ContentPanelManager {
     private lastAddRequest: { panelId: string; widget: TabBar<Widget> } | undefined;
     /** File Tracking attention sent before its panel was added, applied by addPanel. */
     private pendingFileTrackingAttention: Map<string, FileTrackingAttention> = new Map();
+    /** The tab area the user last worked in, see currentTab. */
+    private lastTabArea: TabArea | undefined;
+
+    constructor() {
+        const note = (event: Event) => this.noteTabAreaOf(event.target);
+        document.addEventListener('pointerdown', note, true);
+        document.addEventListener('focusin', note, true);
+    }
 
     addPanel(args: addPanelArguments): boolean {
         if (!args) {
@@ -72,6 +99,7 @@ class ContentPanelManager {
             !args.fileTrackingFactory || !args.fileTrackingDelete ||
             !args.commandHistoryFactory || !args.commandHistoryDelete ||
             !args.commandSnippetsFactory || !args.commandSnippetsDelete ||
+            !args.documentFactory || !args.documentDelete || !args.documentCloseRequest ||
             !args.openAddContextMenu) {
             console.error("Missing one function argument to addPanel");
             return false;
@@ -95,6 +123,9 @@ class ContentPanelManager {
             commandHistoryDelete: args.commandHistoryDelete,
             commandSnippetsFactory: args.commandSnippetsFactory,
             commandSnippetsDelete: args.commandSnippetsDelete,
+            documentFactory: args.documentFactory,
+            documentDelete: args.documentDelete,
+            documentCloseRequest: args.documentCloseRequest,
         };
 
         const panelId = args.id;
@@ -155,6 +186,8 @@ class ContentPanelManager {
             throw e;
         }
         this.panels.delete(id);
+        if (this.lastTabArea?.panelId === id)
+            this.lastTabArea = undefined;
         if (this.lastAddRequest && this.lastAddRequest.panelId === id) {
             this.lastAddRequest = undefined;
         }
@@ -173,9 +206,53 @@ class ContentPanelManager {
         return this.panels.get(id)?.dock;
     }
 
-    getPanelLayout(id: string): any | undefined {
-        return this.panels.get(id)?.saveLayout();
+    getPanelLayout(id: string, purpose: LayoutPurpose): any | undefined {
+        return this.panels.get(id)?.saveLayout(purpose);
     }
+
+    addDocumentTab = (panelId: string, documentId: string, placement: DocumentPlacement): boolean => {
+        const panel = this.panels.get(panelId);
+        if (!panel?.addDocumentTab(documentId, placement))
+            return false;
+        if (placement.front)
+            this.noteTabAreaOf(panel.documentNode(documentId));
+        return true;
+    }
+
+    closeDocumentTab = (panelId: string, documentId: string): boolean =>
+        this.panels.get(panelId)?.closeDocumentTab(documentId) ?? false;
+
+    activateDocumentTab = (panelId: string, documentId: string): boolean => {
+        const panel = this.panels.get(panelId);
+        if (!panel?.activateDocumentTab(documentId))
+            return false;
+        this.noteTabAreaOf(panel.documentNode(documentId));
+        return true;
+    }
+
+    /**
+     * The current tab of the tab area the user last worked in, when that area is in the panel's dock. That area is the
+     * last one that got a pointer press, the focus or typing (noteTypingIn), in its tab bar or its widgets, or that
+     * shows a document the application opened or brought to the front. A press or focus outside every dock forgets it.
+     */
+    currentTab = (panelId: string): CurrentTab | undefined => {
+        const title = this.currentTitle(panelId);
+        if (title === undefined || !(title.owner instanceof NuiWidget))
+            return undefined;
+        return { layoutId: title.owner.layoutId, closable: title.closable };
+    }
+
+    /** Closes the current tab of currentTab as its × does. Returns false when there is none. */
+    closeCurrentTab = (panelId: string): boolean => {
+        const title = this.currentTitle(panelId);
+        if (title === undefined)
+            return false;
+        title.owner.close();
+        return true;
+    }
+
+    setDocumentTitle = (panelId: string, documentId: string, title: DocumentTitle): boolean =>
+        this.panels.get(panelId)?.setDocumentTitle(documentId, title) ?? false;
 
     /**
      * Completes a pending "+ click → context menu" request by fabricating the
@@ -228,6 +305,47 @@ class ContentPanelManager {
 
     /** Brings the File Explorer tab of a panel to the front, for Reveal on Server. */
     activateFileExplorer = (panelId: string): boolean => this.panels.get(panelId)?.activateFileExplorer() ?? false;
+
+    /** Takes the tab area that holds node, where the user typed, as the one the user works in. */
+    noteTypingIn = (node: EventTarget | null) => {
+        if (!(node instanceof Node))
+            return;
+        for (const panel of this.panels.values()) {
+            const tabBar = panel.tabAreaOf(node);
+            if (tabBar !== undefined) {
+                this.lastTabArea = { panelId: panel.id, tabBar };
+                panel.noteUsed(node);
+                return;
+            }
+        }
+    }
+
+    private currentTitle(panelId: string): Title<Widget> | undefined {
+        const area = this.lastTabArea;
+        if (area === undefined || area.panelId !== panelId)
+            return undefined;
+        return this.panels.get(panelId)?.currentTitleIn(area.tabBar);
+    }
+
+    /**
+     * Takes the tab area that holds node as the one the user works in. A node outside every dock forgets it, a node
+     * of a dock outside its tab areas (a split handle) keeps it.
+     */
+    private noteTabAreaOf(node: EventTarget | null | undefined) {
+        if (!(node instanceof Node))
+            return;
+        for (const panel of this.panels.values()) {
+            if (!panel.dock.node.contains(node))
+                continue;
+            const tabBar = panel.tabAreaOf(node);
+            if (tabBar !== undefined) {
+                this.lastTabArea = { panelId: panel.id, tabBar };
+                panel.noteUsed(node);
+            }
+            return;
+        }
+        this.lastTabArea = undefined;
+    }
 
     renameTerminalById = (panelId: string, channelId: ChannelId, title: string) => {
         const panel = this.panels.get(panelId);

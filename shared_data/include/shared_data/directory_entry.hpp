@@ -292,6 +292,9 @@ namespace SharedData
                 perms::none == (permissions & perms::others_write) ? '-' : 'w',
                 perms::none == (permissions & perms::others_exec) ? '-' : 'x',
             };
+            // A mode the server did not tell is no mode at all.
+            if (permissions == perms::unknown)
+                cryptics.replace(1, 9, 9, '?');
 
             return fmt::format("{} {} {}", cryptics, owner, group);
         }

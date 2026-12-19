@@ -773,6 +773,43 @@ namespace Test
         EXPECT_NE(it, listResult.value().end());
     }
 
+    TEST_F(UploadOperationTests, AnUploadWhoseWriteTheServerLeftUnansweredEndsAtOnceOnceTheConnectionIsCutOff)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(serverStartResult->command("stallWritesAfter", {{"bytes", 16384}}));
+        auto made = makePasswordTestSession(serverStartResult->port);
+        ASSERT_TRUE(made.has_value()) << made.error();
+        auto session = std::move(made).value();
+        // Far beyond what the test waits: an end before it is the cut's doing.
+        ASSERT_EQ(session->setCallTimeout(60s), SSH_OK);
+        session->start();
+        auto sftpFuture = session->createSftpSession();
+        ASSERT_EQ(sftpFuture.wait_for(10s), std::future_status::ready);
+        const auto sftp = sftpFuture.get().value().lock();
+        {
+            std::ofstream largeFile{temporaryRoot / "unanswered.bin", std::ios_base::binary};
+            largeFile << std::string(1024u * 1024u, 'x');
+        }
+        auto operation = std::make_unique<UploadOperation>(
+            sftp,
+            UploadOperation::UploadOperationOptions{
+                .remotePath = remote("/home/test/unanswered.bin"),
+                .localPath = toLocal(temporaryRoot / "unanswered.bin"),
+                .bigFileOptimized = true,
+            }
+        );
+        const auto started = operation->work();
+        ASSERT_TRUE(started.has_value()) << started.error().toString();
+        const auto unanswered = serverStartResult->query("waitForUnansweredWrite", {{"timeoutMs", 5000}});
+        ASSERT_GT(unanswered.value_or(0), 0) << "the server answered every write";
+
+        session->cutOff();
+        // Without the cut the operation waits until libssh gives up on the write.
+        const auto start = std::chrono::steady_clock::now();
+        operation.reset();
+        EXPECT_LT(std::chrono::steady_clock::now() - start, 3s);
+    }
+
     // ---- Symlink handling --------------------------------------------------
     //
     // These tests exercise the paths that caused issues during sync development:

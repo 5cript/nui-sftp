@@ -124,6 +124,20 @@ namespace Test
             ASSERT_TRUE(sftpServer_->command("createDirectory", {{"path", path}})) << path;
         }
 
+        /**
+         * @brief Puts a symbolic link at @p relative to @p target, which may be relative to its directory.
+         */
+        void putRemoteLink(std::string_view relative, std::string const& target)
+        {
+            const auto path = remoteAt(relative).value();
+            if (tree_)
+            {
+                ASSERT_TRUE(tree_->makeLink(path, target)) << path;
+                return;
+            }
+            ASSERT_TRUE(sftpServer_->command("createSymlink", {{"path", path}, {"target", target}})) << path;
+        }
+
         void putRemoteFile(std::string_view relative, std::string const& content)
         {
             const auto path = remoteAt(relative).value();
@@ -295,6 +309,57 @@ namespace Test
                 ));
             }
             return count;
+        }
+
+        /**
+         * @brief Puts a file like putRemoteFile, with the mode @p mode.
+         */
+        void putRemoteFile(std::string_view relative, std::string const& content, std::filesystem::perms mode)
+        {
+            const auto path = remoteAt(relative).value();
+            const auto bits = static_cast<unsigned>(mode & std::filesystem::perms::mask);
+            if (!tree_)
+            {
+                ASSERT_TRUE(sftpServer_->command("createFile", {{"path", path}, {"content", content}, {"mode", bits}}))
+                    << path;
+                return;
+            }
+            ASSERT_TRUE(tree_->putFile(path, content)) << path;
+            std::string permissions{};
+            for (unsigned bit = 0u; bit < 9u; ++bit)
+                permissions += (bits & (0400u >> bit)) != 0u ? "rwx"[bit % 3u] : '-';
+            ASSERT_TRUE(tree_->setPermissions(path, std::move(permissions))) << path;
+        }
+
+        /**
+         * @brief Lets the SFTP server cut @p umask from the mode of every file it creates. The FTP server creates
+         *        every file as rw-r--r-- already.
+         */
+        void useServerUmask(unsigned umask)
+        {
+            if (!tree_)
+                ASSERT_TRUE(sftpServer_->command("umask", {{"value", umask}}));
+        }
+
+        /**
+         * @brief The mode of the file at @p relative once the queued work ran.
+         */
+        std::filesystem::perms remoteModeOf(std::string_view relative)
+        {
+            awaitQueuedWork();
+            auto looking = fileSystem()->later(RemoteIo::Lstat{.path = remoteAt(relative)});
+            if (looking.wait_for(lookLimit) != std::future_status::ready)
+            {
+                ADD_FAILURE() << "No answer to the lookup of " << relative;
+                return std::filesystem::perms::unknown;
+            }
+            const auto information = looking.get();
+            if (!information)
+            {
+                ADD_FAILURE() << "The lookup of " << relative << " failed: " << information.error().toString();
+                return std::filesystem::perms::unknown;
+            }
+            return information->permissions & std::filesystem::perms::mask;
         }
 
         /**

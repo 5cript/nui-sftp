@@ -102,27 +102,242 @@ new MutationObserver((mutations) => {
 
 let themeApplied = false;
 
+const ensureTheme = () => {
+    if (themeApplied)
+        return;
+    applyTheme();
+    themeApplied = true;
+};
+
+/**
+ * The editor settings of the app, see Documents::monacoSettingsOf. tabSize and insertSpaces are global in Monaco: every
+ * model takes them, where it does not detect its own indentation.
+ */
+interface EditorSettings {
+    fontFamily: string;
+    fontSize: number;
+    tabSize: number;
+    insertSpaces: boolean;
+    wordWrap: "on" | "off";
+    renderWhitespace: "none" | "boundary" | "selection" | "trailing" | "all";
+}
+
+const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstructionOptions => ({
+    readOnly,
+    theme: themeName,
+    automaticLayout: true,
+    minimap: { enabled: false },
+    scrollBeyondLastLine: false,
+    // Overflow widgets on <body> would sit below a modal <dialog> in the top layer.
+    fixedOverflowWidgets: false,
+    formatOnPaste: true,
+    // The default prompt offers to delete U+2028 and U+2029, which would change the bytes of a Text file.
+    unusualLineTerminators: "off",
+});
+
 (globalThis as any).codeEditor = {
     /**
-     * Creates an editor inside host.
+     * Creates an editor inside host, with a model of its own.
      */
     create(host: HTMLElement, options: { value?: string; language?: string; readOnly?: boolean }) {
-        if (!themeApplied) {
-            applyTheme();
-            themeApplied = true;
-        }
+        ensureTheme();
         return monaco.editor.create(host, {
+            ...editorOptions(options.readOnly ?? false),
             value: options.value ?? "",
             language: options.language ?? "plaintext",
-            readOnly: options.readOnly ?? false,
-            theme: themeName,
-            automaticLayout: true,
-            minimap: { enabled: false },
-            scrollBeyondLastLine: false,
-            // Overflow widgets on <body> would sit below a modal <dialog> in the top layer.
-            fixedOverflowWidgets: false,
-            formatOnPaste: true,
         });
+    },
+
+    /**
+     * Creates a model that outlives the editors showing it, with "\n" or "\r\n" for new lines.
+     */
+    createModel(value: string, language: string, endOfLine: string) {
+        const model = monaco.editor.createModel(value, language);
+        model.setEOL(endOfLine === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+        return model;
+    },
+
+    /**
+     * Replaces the text of model and its line ending for new lines. Clears the undo history: the old text is gone.
+     */
+    replaceText(model: monaco.editor.ITextModel, value: string, endOfLine: string) {
+        model.setValue(value);
+        model.setEOL(endOfLine === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+    },
+
+    /**
+     * Switches the line ending of model as one step of its undo history, so an undo brings the old one back.
+     */
+    pushEndOfLine(model: monaco.editor.ITextModel, endOfLine: string) {
+        model.pushStackElement();
+        model.pushEOL(endOfLine === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+        model.pushStackElement();
+    },
+
+    /**
+     * Calls callback with the operations of each edit before model applies them: its change event merges a thousand
+     * or more into one change. Every edit but undo, redo, setValue and setEOL goes through applyEdits, also
+     * pushEditOperations. An edit that changes nothing (only no-ops) or throws gets no change event: callback then
+     * gets null after it, so that its operations never go to the next edit's event.
+     */
+    onEditOperations(model: monaco.editor.ITextModel, callback: (operations: monaco.editor.IIdentifiedSingleEditOperation[] | null) => void): monaco.IDisposable {
+        const applyEdits = model.applyEdits;
+        (model as any).applyEdits = function (this: monaco.editor.ITextModel, operations: monaco.editor.IIdentifiedSingleEditOperation[], ...rest: unknown[]) {
+            const versionBefore = this.getVersionId();
+            callback(operations);
+            try {
+                return (applyEdits as any).call(this, operations, ...rest);
+            } finally {
+                if (this.getVersionId() === versionBefore)
+                    callback(null);
+            }
+        };
+        return { dispose() { delete (model as any).applyEdits; } };
+    },
+
+    /**
+     * Calls callback whenever editor shows other lines or columns: with true when it only scrolled, with false when
+     * what it shows may differ at the same scroll position (its size, folds, font or model changed).
+     */
+    onShownLinesChange(editor: monaco.editor.IStandaloneCodeEditor, callback: (scrolled: boolean) => void): monaco.IDisposable {
+        const subscriptions = [
+            editor.onDidScrollChange((event) => {
+                if (event.scrollTopChanged || event.scrollLeftChanged)
+                    callback(true);
+            }),
+            editor.onDidLayoutChange(() => callback(false)),
+            editor.onDidChangeHiddenAreas(() => callback(false)),
+            editor.onDidChangeConfiguration(() => callback(false)),
+            editor.onDidChangeModel(() => callback(false)),
+        ];
+        return { dispose() { subscriptions.forEach((subscription) => subscription.dispose()); } };
+    },
+
+    /**
+     * What decides which columns of editor are on screen: the horizontal scroll position and the text area's width in
+     * pixels, the width of a typical character, and how many columns of a line it draws at most (-1 for all).
+     */
+    viewMetrics(editor: monaco.editor.IStandaloneCodeEditor) {
+        return {
+            scrollLeft: editor.getScrollLeft(),
+            width: editor.getLayoutInfo().contentWidth,
+            characterWidth: editor.getOption(monaco.editor.EditorOption.fontInfo).typicalHalfwidthCharacterWidth,
+            renderedColumns: editor.getOption(monaco.editor.EditorOption.stopRenderingLineAfter),
+        };
+    },
+
+    /**
+     * Sets the Raw text markers of editor in collection: a label after the end of each line in endings, a box with
+     * the byte in place of each escape in escapes.
+     */
+    setRawTextMarkers(
+        editor: monaco.editor.IStandaloneCodeEditor,
+        collection: monaco.editor.IEditorDecorationsCollection,
+        endings: { line: number; label: string; className: string; hover: string }[],
+        escapes: { line: number; column: number; label: string; hover: string }[],
+    ) {
+        const model = editor.getModel();
+        if (!model)
+            return collection.clear();
+        const none = monaco.editor.InjectedTextCursorStops.None;
+        const decorations: monaco.editor.IModelDeltaDecoration[] = [];
+        for (const ending of endings) {
+            const column = model.getLineMaxColumn(ending.line);
+            decorations.push({
+                range: new monaco.Range(ending.line, column, ending.line, column),
+                options: {
+                    showIfCollapsed: true,
+                    hoverMessage: { value: ending.hover },
+                    after: { content: ending.label, inlineClassName: ending.className, cursorStops: none },
+                },
+            });
+        }
+        for (const escape of escapes) {
+            decorations.push({
+                range: new monaco.Range(escape.line, escape.column, escape.line, escape.column + 1),
+                options: {
+                    inlineClassName: "raw-text-escape",
+                    inlineClassNameAffectsLetterSpacing: true,
+                    hoverMessage: { value: escape.hover },
+                    before: { content: escape.label, inlineClassName: "raw-text-escape-label", cursorStops: none },
+                },
+            });
+        }
+        collection.set(decorations);
+    },
+
+    /**
+     * Calls callback with the line and the column of the cursor whenever it moves.
+     */
+    onCursorChange(editor: monaco.editor.IStandaloneCodeEditor, callback: (line: number, column: number) => void): monaco.IDisposable {
+        return editor.onDidChangeCursorPosition((event) => callback(event.position.lineNumber, event.position.column));
+    },
+
+    /**
+     * Opens Monaco's find widget, as Ctrl+F does.
+     */
+    find(editor: monaco.editor.IStandaloneCodeEditor) {
+        editor.focus();
+        editor.getAction("actions.find")?.run();
+    },
+
+    /**
+     * Calls callback whenever the find widget opens or closes.
+     */
+    onFindChange(editor: monaco.editor.IStandaloneCodeEditor, callback: (open: boolean) => void): monaco.IDisposable {
+        const state = (editor.getContribution("editor.contrib.findController") as any)?.getState();
+        if (!state)
+            return { dispose() {} };
+        return state.onFindReplaceStateChange((event: { isRevealed: boolean }) => {
+            if (event.isRevealed)
+                callback(state.isRevealed);
+        });
+    },
+
+    /**
+     * Creates an editor inside host that shows model.
+     */
+    attach(host: HTMLElement, model: monaco.editor.ITextModel, options: { readOnly?: boolean; settings?: EditorSettings }) {
+        ensureTheme();
+        return monaco.editor.create(host, { ...editorOptions(options.readOnly ?? false), ...options.settings, model });
+    },
+
+    /**
+     * Applies changed editor settings to editor.
+     */
+    applySettings(editor: monaco.editor.IStandaloneCodeEditor, settings: EditorSettings) {
+        editor.updateOptions(settings);
+    },
+
+    /**
+     * Runs callback on Ctrl+S (Cmd+S on macOS) in this editor alone, instead of the browser's save. addCommand would
+     * bind the key for every editor. Dispose the returned action before the editor: the editor does not own it.
+     */
+    onSaveKey(editor: monaco.editor.IStandaloneCodeEditor, callback: () => void): monaco.IDisposable {
+        return editor.addAction({
+            id: "nui-sftp.save",
+            label: "Save",
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+            run: () => callback(),
+        });
+    },
+
+    /** Runs callback on Ctrl+Shift+S (Cmd+Shift+S on macOS) in this editor alone, like onSaveKey. */
+    onSaveAsKey(editor: monaco.editor.IStandaloneCodeEditor, callback: () => void): monaco.IDisposable {
+        return editor.addAction({
+            id: "nui-sftp.save-as",
+            label: "Save As",
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS],
+            run: () => callback(),
+        });
+    },
+
+    getLanguages() {
+        return monaco.languages.getLanguages();
+    },
+
+    setModelLanguage(model: monaco.editor.ITextModel, language: string) {
+        monaco.editor.setModelLanguage(model, language);
     },
 
     setLanguage(editor: monaco.editor.IStandaloneCodeEditor, language: string) {
@@ -132,12 +347,10 @@ let themeApplied = false;
     },
 
     /**
-     * Disposes the editor and its model.
+     * Disposes the editor; its model stays.
      */
     dispose(editor: monaco.editor.IStandaloneCodeEditor) {
-        const model = editor.getModel();
         editor.dispose();
-        model?.dispose();
     },
 
     applyTheme,

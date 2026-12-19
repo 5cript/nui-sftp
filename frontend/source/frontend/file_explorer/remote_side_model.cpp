@@ -3,8 +3,10 @@
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/place_names.hpp>
+#include <frontend/session_components/document_tabs.hpp>
 #include <frontend/session_components/file_tracking.hpp>
 
+#include <ui5-sap-icons/icons/document-text.hpp>
 #include <ui5-sap-icons/icons/download.hpp>
 #include <ui5-sap-icons/icons/open-folder.hpp>
 #include <ui5-sap-icons/icons/open-command-field.hpp>
@@ -107,6 +109,8 @@ RemoteSideModel::contextMenuItems(
     // the LocalSideModel probes at startup.
     const bool canOpen = localModel_ ? localModel_->openerCapabilities().canOpenFile : true;
 
+    const auto singleFile =
+        singleItem && !selectedItems.front().isParentLink && !selectedItems.front().isDirectoryLike();
     const std::vector<NuiFileExplorer::ContextMenuItem> baseItems = {
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "download"),
@@ -127,6 +131,15 @@ RemoteSideModel::contextMenuItems(
             !hasItems || archiveTransferDialog_ == nullptr
         ),
         Snc::PopupMenu::separator(),
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "openInEditor"),
+            Ui5Icons::document_text(),
+            [this, selectedItems]()
+            {
+                onOpenInEditor(selectedItems.front());
+            },
+            !singleFile || documentTabs_ == nullptr || !documentTabs_->canOpenRemote()
+        ),
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "open"),
             Ui5Icons::open_folder(),
@@ -211,6 +224,38 @@ void RemoteSideModel::setFileTracking(FileTrackingPanel* fileTracking)
     fileTracking_ = fileTracking;
 }
 
+void RemoteSideModel::setDocumentTabs(DocumentTabs* documentTabs)
+{
+    documentTabs_ = documentTabs;
+}
+
+void RemoteSideModel::onOpenInEditor(NuiFileExplorer::Item const& item)
+{
+    // Too large for the editor: offered to open externally, as Open does.
+    openInEditor(
+        item,
+        EditorOpening::OpenInEditor,
+        lifetime_.guarded(
+            [this, item]()
+            {
+                onDownloadAndOpen(item, false, false);
+            }
+        )
+    );
+}
+
+void RemoteSideModel::openInEditor(
+    NuiFileExplorer::Item const& item,
+    EditorOpening opening,
+    std::function<void()> openExternally
+)
+{
+    const auto remotePath = remotePathOf(item);
+    if (!remotePath)
+        return showPathRefused(language->get("remoteSideModel", "openInEditorFailedTitle"), remotePath.error());
+    documentTabs_->openRemote(*remotePath, std::move(openExternally), opening);
+}
+
 std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::currentRemotePath() const
 {
     return Paths::RemotePath::make(listedPath_.generic_string());
@@ -255,10 +300,15 @@ void RemoteSideModel::onActivateItem(NuiFileExplorer::Item const& item)
 
     if (!item.isDirectoryLike())
     {
-        const bool canOpen = localModel_ ? localModel_->openerCapabilities().canOpenFile : true;
-        if (fileTracking_ != nullptr && canOpen)
-            onDownloadAndOpen(item, false, false);
-        return;
+        auto openExternally = [this, item]()
+        {
+            const bool canOpen = localModel_ ? localModel_->openerCapabilities().canOpenFile : true;
+            if (fileTracking_ != nullptr && canOpen)
+                onDownloadAndOpen(item, false, false);
+        };
+        if (documentTabs_ != nullptr && documentTabs_->canOpenRemote() && documentTabs_->doubleClickTriesEditor(item))
+            return openInEditor(item, EditorOpening::DoubleClick, lifetime_.guarded(std::move(openExternally)));
+        return openExternally();
     }
 
     Log::debug("Remote onActivateItem: {}.", item.displayName());

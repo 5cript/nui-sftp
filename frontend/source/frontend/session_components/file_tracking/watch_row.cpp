@@ -128,6 +128,7 @@ namespace FileTracking
             },
             .attributes = {
                 "data-ft-watch-id"_attr = item->watchId.value(),
+                "data-ft-document"_attr = item->entry.value().documentId.has_value(),
                 "data-ft-name"_attr = item->name,
                 "data-ft-state"_attr = Nui::observe(item->status).generate([item]() {
                     return Utility::enumToString(item->status.value());

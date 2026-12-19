@@ -123,6 +123,23 @@ namespace FileTransferProtocol::Test
             );
         }
 
+        std::expected<void, RemoteIo::RemoteError> setModeIn(
+            std::shared_ptr<ControlConnection> const& connection,
+            std::string path,
+            std::filesystem::perms permissions
+        )
+        {
+            return run(
+                connection,
+                [session = sessionOf(connection),
+                    path = std::move(path),
+                    permissions]() -> asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
+                {
+                    co_return co_await setPermissions(session, path, permissions);
+                }
+            );
+        }
+
         /**
          * @brief Cancels @p operation once the server reached the checkpoint @p received, then lets the server go on
          *        with @p answer.
@@ -818,6 +835,56 @@ namespace FileTransferProtocol::Test
         }
         EXPECT_EQ(dialect_->modificationTimeSetter(), ModificationTimeSetter::None);
         expectReply(execute(connection, command(Verb::Noop)), 200);
+    }
+
+    TEST_F(MetadataTests, SiteChmodSetsTheModeInOctal)
+    {
+        using std::filesystem::perms;
+        Script script{};
+        script.reply("220 Ready")
+            .expect("SITE", "CHMOD 0775 /dir/a b.sh")
+            .reply("200 SITE CHMOD command ok.")
+            .expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        const auto set = setModeIn(
+            connection, "/dir/a b.sh", perms::owner_all | perms::group_all | perms::others_read | perms::others_exec
+        );
+
+        ASSERT_TRUE(set) << set.error().toString();
+    }
+
+    TEST_F(MetadataTests, AServerWithoutSiteChmodTellsUnsupported)
+    {
+        Script script{};
+        script.reply("220 Ready").expect("SITE", "CHMOD 0644 /a").reply("500 Unknown SITE command.").expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        const auto set = setModeIn(connection, "/a", std::filesystem::perms{0644});
+
+        ASSERT_FALSE(set);
+        EXPECT_EQ(set.error().kind, RemoteIo::RemoteErrorKind::Unsupported) << set.error().toString();
+    }
+
+    TEST_F(MetadataTests, ARefusedSiteChmodOfAMissingPathTellsNoSuchFile)
+    {
+        // vsftpd's 550 tells nothing, the lookup does.
+        Script script{};
+        script.reply("220 Ready")
+            .expect("SITE", "CHMOD 0644 /a")
+            .reply("550 SITE CHMOD command failed.")
+            .expect("STAT", "/a")
+            .replyRaw("213-Status follows:\r\n213 End of status\r\n");
+        const auto other = "-rw-r--r--    1 0        0               5 Jan 02 03:04 other\r\n";
+        listingOf(enters(script, "/"), "LIST", "", other);
+        listingOf(script, "LIST", "-a", other);
+        script.expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        const auto set = setModeIn(connection, "/a", std::filesystem::perms{0644});
+
+        ASSERT_FALSE(set);
+        EXPECT_EQ(set.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << set.error().toString();
     }
 
     TEST_F(MetadataTests, ARefusedMdtmOfAFileThatExistsKeepsTheSetter)

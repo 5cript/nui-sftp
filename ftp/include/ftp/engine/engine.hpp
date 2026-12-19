@@ -247,6 +247,12 @@ namespace FileTransferProtocol
          */
         bool close(TeardownOptions options = {});
 
+        /**
+         * @brief Ends the operations running now and refuses later ones but the QUIT of close(), from any thread, so a
+         *        close does not wait for a server that does not answer. close() still ends the session.
+         */
+        void cutOff() noexcept;
+
       private:
         /**
          * @brief @p function as a handler that holds the engine, counts as work and fails the session when it throws.
@@ -387,7 +393,7 @@ namespace FileTransferProtocol
          */
         bool beginCall(std::shared_ptr<Detail::CallState> const& pending, CallRole role);
         /**
-         * @brief The session is stopping or failed, or closing and @p role is not its QUIT. Thread-safe.
+         * @brief The session is stopping or failed, or closing or cut off and @p role is not its QUIT. Thread-safe.
          */
         bool refusesCalls(CallRole role) const;
         void armCallTimer(std::shared_ptr<Detail::CallState> const& pending, std::chrono::milliseconds duration);
@@ -443,5 +449,6 @@ namespace FileTransferProtocol
         /** @brief Held through close(), so a second close returns only after the first. */
         std::mutex closeMutex_{};
         std::atomic<bool> closing_{false};
+        std::atomic<bool> cutOff_{false};
     };
 }

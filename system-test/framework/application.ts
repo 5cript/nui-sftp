@@ -164,6 +164,29 @@ export class Application {
         await this.start();
     }
 
+    /**
+     * Closes the window through CDP Page.close, which asks about unsaved documents first. Unlike the close button, the
+     * page's beforeunload and pagehide already ran then. Resolves once the request was made; waitForExit() tells whether
+     * the application ended.
+     */
+    requestClose(): Promise<void> {
+        return this.page.requestClose();
+    }
+
+    /**
+     * Runs an action that ends the application and resolves how the process ended. The page can go away before it
+     * answered the action's last command, a closed connection is no failure of the action then.
+     */
+    async exitThrough(action: () => Promise<unknown>): Promise<ExitStatus> {
+        try {
+            await action();
+        } catch (error) {
+            if (!this.page.disconnected)
+                throw error;
+        }
+        return this.waitForExit();
+    }
+
     /** Kills the process group at once. */
     kill(): void {
         if (this.process?.pid === undefined)
@@ -244,14 +267,15 @@ export class Application {
         return this.output().trimEnd().split("\n").slice(-lines).join("\n");
     }
 
-    /** Waits until the process wrote the text since its last start, its log goes there. */
-    async waitForOutput(text: string, options: WaitOptions = {}): Promise<void> {
+    /** Waits until the process wrote the text, or something the pattern matches, since its last start. */
+    async waitForOutput(text: string | RegExp, options: WaitOptions = {}): Promise<void> {
         const timeoutMilliseconds = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
         const deadline = Date.now() + timeoutMilliseconds;
-        let written = this.output().includes(text);
+        const isWritten = () => (typeof text === "string" ? this.output().includes(text) : text.test(this.output()));
+        let written = isWritten();
         while (!written && Date.now() < deadline) {
             await sleep(outputPollMilliseconds);
-            written = this.output().includes(text);
+            written = isWritten();
         }
         if (!written)
             throw new TimeoutError(`${this.name} did not write "${text}" within ${timeoutMilliseconds} ms`);

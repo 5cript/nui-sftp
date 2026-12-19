@@ -1,4 +1,5 @@
 #include <frontend/session_components/file_tracking/outliner.hpp>
+#include <frontend/session_components/file_tracking/backup_row.hpp>
 #include <frontend/session_components/file_tracking/orphan_row.hpp>
 #include <frontend/session_components/file_tracking/watch_row.hpp>
 #include <utility/enum_string_convert.hpp>
@@ -45,6 +46,8 @@ namespace FileTracking
                     return language->get("fileTracking", "groupStopped");
                 case OutlinerGroup::Orphaned:
                     return language->get("fileTracking", "groupOrphaned");
+                case OutlinerGroup::Backups:
+                    return language->get("fileTracking", "groupBackups");
             }
             return {};
         }
@@ -120,6 +123,7 @@ namespace FileTracking
                 case OutlinerGroup::NeedsYou:
                 case OutlinerGroup::Syncing:
                 case OutlinerGroup::Watching:
+                case OutlinerGroup::Backups:
                     break;
             }
             return Nui::nil();
@@ -159,6 +163,15 @@ namespace FileTracking
                     Nui::range(store.orphanMembers()),
                     [&store, &actions](long long, std::shared_ptr<OrphanItem> const& item) -> Nui::ElementRenderer {
                         return orphanRow(store, actions, item);
+                    }
+                );
+            }
+            if (group == OutlinerGroup::Backups)
+            {
+                return div{class_ = "file-tracking-group-rows"}(
+                    Nui::range(store.backupMembers()),
+                    [&store, &actions](long long, std::shared_ptr<BackupItem> const& item) -> Nui::ElementRenderer {
+                        return backupRow(store, actions, item);
                     }
                 );
             }

@@ -178,7 +178,7 @@ namespace FileTracking
 
     /**
      * @brief How a file of a watch is shown in its lists: its path below @p watched with '/' separators, or its file
-     *        name when @p path is @p watched itself or not below it.
+     *        name when @p path is @p watched itself, not below it or there is nothing watched locally (a document).
      */
-    std::string pathWithin(Paths::LocalPath const& watched, Paths::LocalPath const& path);
+    std::string pathWithin(std::optional<Paths::LocalPath> const& watched, Paths::LocalPath const& path);
 }

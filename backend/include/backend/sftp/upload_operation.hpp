@@ -2,6 +2,7 @@
 
 #include <backend/sftp/operation.hpp>
 #include <backend/sftp/unsafe_fast_mode.hpp>
+#include <backend/sftp/upload_source.hpp>
 #include <log/toast.hpp>
 #include <remote_io/async/buffer_provider.hpp>
 #include <remote_io/remote_file_system.hpp>
@@ -10,7 +11,6 @@
 #include <paths/remote_path.hpp>
 #include <persistence/state/sftp_options.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
-#include <utility/shared_input_file_stream.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -62,6 +62,20 @@ class UploadOperation : public Operation
             progressCallback = [](auto, auto, auto, auto) {};
         Paths::RemotePath remotePath{};
         Paths::LocalPath localPath{};
+        /**
+         * @brief Uploaded instead of a local file, localPath stays empty then. Always the safe mode, never continued
+         *        (tryContinue, adoptPartialOf and unsafeFastMode are ignored, a cancel or a failure keeps no partial
+         *        file), never skipped as vanished (sourceMayVanish), no state told (onSent), and the server's own
+         *        modification time. It replaces a regular file only, never a link. It keeps the file's group, and its
+         *        mode where the part would be open to more users, or fails; the owner where the server lets it. A new
+         *        file gets filePermissions (inheritPermissions is ignored). Its part is <file>.save<tempFileSuffix>.
+         */
+        UploadSource::Content content{};
+        /**
+         * @brief Content only: hears what the part is, right before it replaces the destination, which keeps its size
+         *        and modification time. Called on the file system's strand.
+         */
+        std::function<void(RemoteIo::FileInformation const& written)> onReplacing{};
         std::string tempFileSuffix{".filepart"};
         bool mayOverwrite{false};
         /**
@@ -127,6 +141,14 @@ class UploadOperation : public Operation
     bool isBarrier() const noexcept override
     {
         return false;
+    }
+
+    /**
+     * @brief Content is a document's save.
+     */
+    bool queuesFirst() const noexcept override
+    {
+        return options_.content != nullptr;
     }
 
     /**
@@ -324,12 +346,38 @@ class UploadOperation : public Operation
     void applyModificationTimeInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
 
     /**
+     * @brief Looks up what content replaces, see replacedFile_, and the mode it leaves in contentPermissions_: that of
+     *        the file where the server tells it, else filePermissions or 0660. Fails for a link, a directory or another
+     *        kind of entry, where the lookup fails other than for a missing file, and for a part name that is too long.
+     */
+    std::expected<void, Error> lookUpContentDestinationInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
+
+    /**
+     * @brief Gives the just opened, still empty part of content the owner and group of the file it replaces. Fails
+     *        where the server refuses and the group differs, before any content is written.
+     */
+    std::expected<void, Error> keepContentOwnerInStrand(RemoteIo::IRemoteFileSystem& fileSystem) const;
+
+    /**
+     * @brief Gives the part of content exactly the mode of lookUpContentDestinationInStrand and tells
+     *        UploadOperationOptions::onReplacing. Fails where the part's group is not the replaced file's, and where
+     *        the mode cannot be set and the part would leave a file whose mode is known open to more users.
+     */
+    std::expected<void, Error> finishContentPartInStrand(RemoteIo::IRemoteFileSystem& fileSystem) const;
+
+    /** @brief The error of content whose part cannot have the replaced file's group, logged. */
+    std::expected<void, Error> groupNotKept() const;
+
+    /**
      * @brief Tells UploadOperationOptions::onSent of the source once it replaced the destination, with its state
      *        unless it changed since it was opened.
      */
     void reportSent() const;
 
     void cleanup();
+
+    /** @brief What the upload sends, for the log: the local path, or how many bytes of content. */
+    std::string sourceText() const;
 
     /**
      * @brief What cancel() does, on the processing thread unless the session is gone: the transfer reads the local
@@ -366,8 +414,12 @@ class UploadOperation : public Operation
     std::filesystem::path localNativePath_{};
     /** @brief Where the upload is written before it replaces remotePath_. */
     Paths::RemotePath tempPath_{};
-    /** @brief Lets others rename or delete the file while it uploads, which a std::ifstream refuses on Windows. */
-    Utility::SharedInputFileStream localFile_;
+    /** @brief Lets others rename or delete a local file while it uploads, which a std::ifstream refuses on Windows. */
+    UploadSource source_;
+    /** @brief See lookUpContentDestinationInStrand, only for content. */
+    std::filesystem::perms contentPermissions_{std::filesystem::perms::none};
+    /** @brief The file content replaces, nothing for a new file. */
+    std::optional<RemoteIo::FileInformation> replacedFile_{};
     bool isSymlink_{false};
     /** @brief Why the transfer could not read the local file, the error its next work step fails with. */
     std::optional<Error> readFailure_{};

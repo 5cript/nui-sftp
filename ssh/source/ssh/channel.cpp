@@ -163,7 +163,7 @@ namespace SecureShell
         if (ended)
         {
             removeCallbacks();
-            if (!closing_)
+            if (!closing_ && !owner_->cutOff_)
                 onExit_();
             return Done;
         }

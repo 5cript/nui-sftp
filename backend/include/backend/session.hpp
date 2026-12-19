@@ -6,15 +6,19 @@
 #include <ids/ids.hpp>
 #include <backend/sftp/operation_queue.hpp>
 #include <backend/local_operation_queue.hpp>
+#include <backend/connection_cuts.hpp>
 #include <backend/sftp/bulk_resume_registry.hpp>
 #include <backend/sftp/kept_transfer_registry.hpp>
+#include <backend/documents/remote_documents.hpp>
 #include <backend/file_tracking/tracker.hpp>
 #include <backend/rpc_helper.hpp>
 #include <persistence/state_holder.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <exception>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -48,6 +52,7 @@ struct SessionConnection
  */
 class Session
     : public RpcHelper::StrandRpc
+    , public ConnectionCuts::Target
     , public std::enable_shared_from_this<Session>
 {
   public:
@@ -64,6 +69,7 @@ class Session
         BulkResumeRegistry* bulkResumeRegistry,
         std::shared_ptr<KeptTransferRegistry> keptTransferRegistry,
         std::shared_ptr<LocalOperationQueue> localOperationQueue,
+        std::shared_ptr<ConnectionCuts> connectionCuts,
         FileTracking::TrackerServices fileTracking = {}
     );
 
@@ -75,6 +81,13 @@ class Session
 
     void start();
     void stop();
+
+    /**
+     * @brief Stops the work of the session and cuts its connection off, so what waits for the server fails at once.
+     *        From any thread while the session is in its ConnectionCuts. The operations the cut fails go back to the
+     *        queue in stop(), but a queue step under way at the cut ends with its error.
+     */
+    void cutOff() noexcept override;
 
     /**
      * @brief Adopts previously-saved bulk operations into this session's
@@ -96,6 +109,24 @@ class Session
      *        FileTracking::Tracker::connectionLost(). Must be called from the strand, before stop().
      */
     void onConnectionLost();
+
+    /**
+     * @brief What the editor's remote documents of this session use, nothing before the tracker and a file system
+     *        channel are there. On the strand.
+     */
+    std::optional<Documents::RemoteSide> documentSide() const;
+
+    /**
+     * @brief How many operations its queue holds, the document saves left out, see
+     *        OperationQueue::operationsButSaves. On the strand.
+     */
+    std::size_t operationsButSaves() const;
+
+    /**
+     * @brief Cancels the operations of its queue but the document saves, see OperationQueue::cancelAllButSaves.
+     *        @p onCancelled runs at once without a queue. On the strand.
+     */
+    void cancelAllButSaves(SharedData::PartialFilesOnCancel partialFiles, std::function<void()> onCancelled);
 
   private:
     /**
@@ -445,8 +476,11 @@ class Session
 
   private:
     Ids::SessionId id_;
-    /// Has nothing to do with pause/unpause - this is used for shutdown of the session.
-    std::atomic_bool running_;
+    /**
+     * @brief Between start() and stop() or cutOff(), not about pausing. Read by the channel exit callbacks on the
+     *        processing thread.
+     */
+    std::atomic_bool running_{false};
     /** @brief A doOperationQueueWork is posted and not yet run. On the strand. */
     bool operationQueueWorkScheduled_{false};
     std::unique_ptr<RemoteIo::IConnection> connection_{};
@@ -462,6 +496,8 @@ class Session
     std::string remoteTempFileSuffix_;
     /** @brief Runs the local deletes of this session, which go on when it ends. */
     std::shared_ptr<LocalOperationQueue> localOperationQueue_;
+    /** @brief Holds this session for the cuts of its close and the shutdown until connection_ goes. */
+    std::shared_ptr<ConnectionCuts> connectionCuts_;
     FileTracking::TrackerServices fileTrackingServices_;
     /** @brief Suffix of this session's downloads in progress, the file tracker ignores them. */
     std::string downloadTempFileSuffix_;

@@ -7,6 +7,7 @@
 #include <frontend/session_components/session_options.hpp>
 #include <frontend/session_components/command_history_panel.hpp>
 #include <frontend/session_components/command_snippets_panel.hpp>
+#include <frontend/session_components/document_tabs.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/terminal/frontend_session_manager.hpp>
 #include <frontend/icon_from_name.hpp>
@@ -57,6 +58,7 @@ struct SessionLayoutInitializer::Implementation
     SessionOptions* sessionOptions;
     CommandHistoryPanel* commandHistoryPanel;
     CommandSnippetsPanel* commandSnippetsPanel;
+    DocumentTabs* documentTabs;
     std::vector<LocalShellAdoption>* pendingLocalShellAdoptions;
     std::function<std::optional<nlohmann::json>()> takeResumeLayout;
     std::function<void()> onLayoutCreationFailed;
@@ -97,6 +99,7 @@ struct SessionLayoutInitializer::Implementation
         , sessionOptions{params.sessionOptions}
         , commandHistoryPanel{params.commandHistoryPanel}
         , commandSnippetsPanel{params.commandSnippetsPanel}
+        , documentTabs{params.documentTabs}
         , pendingLocalShellAdoptions{params.pendingLocalShellAdoptions}
         , takeResumeLayout{std::move(params.takeResumeLayout)}
         , onLayoutCreationFailed{std::move(params.onLayoutCreationFailed)}
@@ -674,6 +677,42 @@ void SessionLayoutInitializer::initialize()
         )
     );
     addPanelArgument.set(
+        "documentFactory",
+        Nui::bind(
+            [this](Nui::val documentId) -> Nui::val
+            {
+                if (!documentId.isString())
+                    return Nui::val::undefined();
+                return impl_->documentTabs->makeView(documentId.as<std::string>());
+            },
+            std::placeholders::_1
+        )
+    );
+    addPanelArgument.set(
+        "documentDelete",
+        Nui::bind(
+            [this](Nui::val documentId) -> Nui::val
+            {
+                if (documentId.isString())
+                    impl_->documentTabs->dropView(documentId.as<std::string>());
+                return Nui::val::undefined();
+            },
+            std::placeholders::_1
+        )
+    );
+    addPanelArgument.set(
+        "documentCloseRequest",
+        Nui::bind(
+            [this](Nui::val documentId) -> Nui::val
+            {
+                if (documentId.isString())
+                    impl_->documentTabs->requestClose(documentId.as<std::string>());
+                return Nui::val::undefined();
+            },
+            std::placeholders::_1
+        )
+    );
+    addPanelArgument.set(
         "localShellFactory",
         Nui::bind(
             [this](Nui::val shellNameVal) -> Nui::val
@@ -808,11 +847,13 @@ void SessionLayoutInitializer::initialize()
     TEST_ONLY(Nui::globalEventContext.executeActiveEventsImmediately();)
 }
 
-std::optional<nlohmann::json> SessionLayoutInitializer::getLayout() const
+std::optional<nlohmann::json> SessionLayoutInitializer::getLayout(LayoutPurpose purpose) const
 {
     // session layout id is not the name in the setting, but the id for the lumino datastructure in the
     // contentPanelManager where this session lives in.
-    auto layout = Nui::val::global("contentPanelManager").call<Nui::val>("getPanelLayout", impl_->sessionLayoutId);
+    auto layout = Nui::val::global("contentPanelManager").call<Nui::val>(
+        "getPanelLayout", impl_->sessionLayoutId, std::string{purpose == LayoutPurpose::Saved ? "saved" : "snapshot"}
+    );
     if (layout.isUndefined())
         return std::nullopt;
     auto layoutObject = nlohmann::json::parse(Nui::JSON::stringify(layout));

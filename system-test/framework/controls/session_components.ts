@@ -1,6 +1,8 @@
 // The panels of a session. A session has those its layout contains, the accessors of Session resolve null for the
 // others. So far they say little more than that the panel is there, they are the places for what tests need next.
 import type {PageElement, WaitOptions} from "../page.ts";
+import {documentEditor} from "./editor.ts";
+import type {DocumentEditor} from "./editor.ts";
 import type {Session} from "./sessions.ts";
 
 const transferLimitId = "transfer-limit";
@@ -9,6 +11,16 @@ const transferLimitSwitchId = "transfer-limit-switch";
 const enabledAttribute = "data-test-enabled";
 /** On the file explorer once its remote side shows a listing, the first one arrives a moment after the session opened. */
 const remoteListedAttribute = "data-test-remote-listed";
+/** The file explorer component renders the local side first, its items carry their index. */
+const sideSelector = ".nui-file-grid-side";
+const itemSelector = "[data-index]";
+/** The popup menu component renders the entries of a context menu with this class. */
+const menuItemSelector = ".script-nui-popup-menu__item";
+const openInEditorLabel = "Open in Editor";
+/** Lumino renders the label of a dock tab with this class; documents open in front of the file explorer's tab. */
+const dockTabLabelSelector = ".lm-TabBar-tabLabel";
+const fileExplorerTabLabel = "File Explorer";
+const fileTrackingTabLabel = "File Tracking";
 
 export class SessionComponent {
     readonly session: Session;
@@ -37,6 +49,85 @@ export class FileGrid extends SessionComponent {
     /** Waits until the remote side shows a listing: its first one, of the home directory, unless a test went on. */
     waitForRemoteListing(options: WaitOptions = {}): Promise<void> {
         return this.element.waitForAttribute(remoteListedAttribute, true, options);
+    }
+
+    /** An item of the local side's listing by its name. */
+    localItem(name: string): PageElement {
+        return this.element.element(sideSelector).at(0).element(itemSelector, name);
+    }
+
+    /** Opens the context menu of a local item, after bringing the file explorer's tab to the front. */
+    async openLocalMenu(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
+        const item = this.localItem(name);
+        await item.click(options);
+        await item.rightClick(options);
+    }
+
+    /**
+     * Double clicks a local item, after bringing the file explorer's tab to the front. A small text file opens in the
+     * editor, as documentEditor(directory/name) shows, other files open externally.
+     */
+    async doubleClickLocal(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
+        await this.localItem(name).doubleClick(options);
+    }
+
+    /** An item of the remote side's listing by its name. */
+    remoteItem(name: string): PageElement {
+        return this.element.element(sideSelector).at(1).element(itemSelector, name);
+    }
+
+    /** Double clicks a remote item, after bringing the file explorer's tab to the front. */
+    async doubleClickRemote(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
+        await this.remoteItem(name).doubleClick(options);
+    }
+
+    /** Opens the context menu of a remote item, after bringing the file explorer's tab to the front. */
+    async openRemoteMenu(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
+        const item = this.remoteItem(name);
+        await item.click(options);
+        await item.rightClick(options);
+    }
+
+    /** The labels of the context menu that is open. */
+    menuLabels(): Promise<string[]> {
+        return this.session.owner.page.element(menuItemSelector).texts();
+    }
+
+    /** Clicks the entry of the context menu that is open. */
+    chooseMenuEntry(label: string, options: WaitOptions = {}): Promise<void> {
+        return this.session.owner.page.element(menuItemSelector, label).click(options);
+    }
+
+    /**
+     * Opens a file of the remote side with "Open in Editor", like openInEditor().
+     *
+     * @param directory The directory the remote side lists, the file's path is made from it.
+     * @param caption What the document's tab tooltip says: user@host:/path.
+     */
+    async openRemoteInEditor(directory: string, name: string, caption: string, options: WaitOptions = {}): Promise<DocumentEditor> {
+        await this.openRemoteMenu(name, options);
+        await this.chooseMenuEntry(openInEditorLabel, options);
+        return documentEditor(this.session.owner, `${directory}/${name}`, caption);
+    }
+
+    /**
+     * Opens a local file with "Open in Editor" from its context menu, after bringing the file explorer's tab to the
+     * front. Resolves its document, which is open once the file was read; a file that cannot be opened shows a dialog
+     * instead.
+     *
+     * @param directory The directory the local side lists, the file's path is made from it.
+     */
+    async openInEditor(directory: string, name: string, options: WaitOptions = {}): Promise<DocumentEditor> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
+        const item = this.localItem(name);
+        await item.click(options);
+        await item.rightClick(options);
+        await this.session.owner.page.element(menuItemSelector, openInEditorLabel).click(options);
+        return documentEditor(this.session.owner, `${directory}/${name}`);
     }
 }
 
@@ -83,7 +174,34 @@ export class OperationQueue extends SessionComponent {
 }
 
 /** The File Tracking panel. */
-export class FileTracking extends SessionComponent {}
+export class FileTracking extends SessionComponent {
+    /** The outliner row of a document open in the editor, by its file name. */
+    documentRow(name: string): PageElement {
+        return this.element.element(`[data-ft-document][data-ft-name=${JSON.stringify(name)}]`);
+    }
+
+    /** Selects the row of a document and clicks an action of its detail: "show-in-editor", "close-document". */
+    async documentAction(name: string, action: "show-in-editor" | "reveal-on-server" | "close-document", options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileTrackingTabLabel).click(options);
+        await this.documentRow(name).click(options);
+        await this.element.element(`[data-ft-detail="watch"][data-ft-document] [data-ft-action="${action}"]`).click(options);
+    }
+
+    /** The outliner row of a local copy of a document, by its file name. */
+    backupRow(name: string): PageElement {
+        return this.element.element(`[data-ft-backup-id][data-ft-name=${JSON.stringify(name)}]`);
+    }
+
+    /** Selects the row of a local copy of a document and clicks an action of its detail. */
+    async backupAction(name: string, action: BackupAction, options: WaitOptions = {}): Promise<void> {
+        await this.session.owner.page.element(dockTabLabelSelector, fileTrackingTabLabel).click(options);
+        await this.backupRow(name).click(options);
+        await this.element.element(`[data-ft-detail="backup"] [data-ft-action="${action}"]`).click(options);
+    }
+}
+
+/** The File Tracking actions of a local copy of a document. */
+export type BackupAction = "open-backup" | "show-folder" | "delete-backup";
 
 /** The command history. */
 export class CommandHistory extends SessionComponent {}

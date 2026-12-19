@@ -101,6 +101,8 @@ target_sources(
         sidebar.cpp
         toolbar.cpp
         session_area.cpp
+        close_tab_rules.cpp
+        close_tab_shortcut.cpp
         session.cpp
         proto_session.cpp
         settings.cpp
@@ -118,6 +120,7 @@ target_sources(
         dialog/host_key_prompter.cpp
         dialog/password_prompter.cpp
         dialog/confirm_dialog.cpp
+        dialog/save_progress_dialog.cpp
         dialog/new_session_dialog.cpp
         dialog/file_property_dialog.cpp
         dialog/direct_connect_dialog.cpp
@@ -125,6 +128,8 @@ target_sources(
         dialog/snippet_import_dialog.cpp
         dialog/snippet_presets_dialog.cpp
         settings/general_settings.cpp
+        settings/setting_notice.cpp
+        settings/document_placement_setting.cpp
         settings/addressable_setting.cpp
         settings/optional_converters.cpp
         settings/sftp_options.cpp
@@ -154,7 +159,10 @@ target_sources(
         session_components/command_panel_helpers.cpp
         session_components/command_history_panel.cpp
         session_components/command_snippets_panel.cpp
+        session_components/document_tabs.cpp
         session_components/file_tracking.cpp
+        session_components/file_tracking/backup_detail.cpp
+        session_components/file_tracking/backup_row.cpp
         session_components/file_tracking/conflicts_tab.cpp
         session_components/file_tracking/detail_tabs.cpp
         session_components/file_tracking/dock_tab_attention.cpp
@@ -197,6 +205,19 @@ target_sources(
         terminal/ssh_engine.cpp
         terminal/ssh_channel.cpp
         components/code_editor.cpp
+        components/document_bottom_bar.cpp
+        components/raw_text_decorations.cpp
+        components/document_editor.cpp
+        components/hex_find.cpp
+        components/hex_go_to.cpp
+        components/hex_view.cpp
+        documents/document_origin.cpp
+        documents/document_store.cpp
+        documents/languages.cpp
+        documents/monaco_model.cpp
+        documents/raw_text_model.cpp
+        documents/save_failure.cpp
+        documents/unsaved_sequence.cpp
         onboarding/onboarding.cpp
         file_explorer/side_model.cpp
         file_explorer/remote_side_model.cpp
@@ -210,11 +231,6 @@ target_sources(
 
 target_include_directories(${PROJECT_NAME} PRIVATE "${NUI_SFTP_LICENSES_GEN_DIR}")
 add_dependencies(${PROJECT_NAME} nui-sftp-licenses-data)
-# Nui's inline preprocessor compiles every .cpp into a .i before the WASM
-# target builds, so it also needs the generated header to exist first.
-if (TARGET nui-inline-${PROJECT_NAME})
-    add_dependencies(nui-inline-${PROJECT_NAME} nui-sftp-licenses-data)
-endif()
 
 function(set_memory64_flags)
     cmake_parse_arguments(
@@ -251,6 +267,10 @@ else()
     set(DEPENDANT_LINK_OPTIONS "-O2")
     set(DEPENDANT_COMPILE_OPTIONS "-O2")
     set(PARCEL_ARGS "--no-source-maps")
+endif()
+if (NUI_SFTP_TEST_INJECTIONS)
+    # Embind checks the argument count of bound functors only with assertions.
+    list(APPEND DEPENDANT_LINK_OPTIONS "-sASSERTIONS=1")
 endif()
 
 nui_prepare_emscripten_target(
@@ -300,6 +320,8 @@ nui_prepare_emscripten_target(
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/certificate_trust_prompter.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/host_key_prompter.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/confirm_dialog.css"
+        "${CMAKE_SOURCE_DIR}/static/styles/dialog/save_progress_dialog.css"
+        "${CMAKE_SOURCE_DIR}/static/styles/dialog/dialog_attention.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/input_dialog.css"
         "${CMAKE_SOURCE_DIR}/static/styles/dialog/archive_transfer_dialog.css"
         "${CMAKE_SOURCE_DIR}/static/styles/operation_queue.css"
@@ -323,6 +345,7 @@ nui_prepare_emscripten_target(
         "${CMAKE_SOURCE_DIR}/static/styles/command_history_panel.css"
         "${CMAKE_SOURCE_DIR}/static/styles/command_snippets_panel.css"
         "${CMAKE_SOURCE_DIR}/static/styles/code_editor.css"
+        "${CMAKE_SOURCE_DIR}/static/styles/document_editor.css"
         "${CMAKE_SOURCE_DIR}/static/styles/images/caretdown.png"
         "${CMAKE_SOURCE_DIR}/static/styles/images/caretleft.png"
         "${CMAKE_SOURCE_DIR}/static/styles/images/caretright.png"
@@ -382,6 +405,15 @@ nui_prepare_emscripten_target(
         "${CMAKE_SOURCE_DIR}/static/source/code_editor.ts"
 )
 
+# Nui's inline preprocessor compiles every .cpp into a .i before the WASM
+# target builds, so it also needs the generated header to exist first. The
+# inline target exists only after nui_prepare_emscripten_target.
+if (TARGET nui-inline-${PROJECT_NAME})
+    add_dependencies(nui-inline-${PROJECT_NAME} nui-sftp-licenses-data)
+else()
+    message(FATAL_ERROR "nui-inline-${PROJECT_NAME} is missing, its sources would not wait for licenses_data.hpp")
+endif()
+
 add_custom_command(
     TARGET ${PROJECT_NAME}-parcel
     POST_BUILD
@@ -417,6 +449,7 @@ target_link_libraries(
         nui-file-explorer
         roar-include-only
         shared-data
+        text-document
         utility
         log
         persistence

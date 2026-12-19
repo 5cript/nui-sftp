@@ -12,8 +12,38 @@ export const defaultPageTimeoutMilliseconds = 5_000;
 export const testAttributePrefix = "data-test-";
 const testIdAttribute = `${testAttributePrefix}id`;
 const rendererCrash = "the renderer process of the page crashed";
-const leftButton = "left";
-const leftButtonBit = 1;
+/** The buttons of a mouse a test clicks with, and their bit in the buttons that are held. */
+const mouseButtonBits = {left: 1, right: 2} as const;
+export type MouseButton = keyof typeof mouseButtonBits;
+
+/** The bits of the modifiers of a key press. */
+const modifierBits: Record<string, number> = {Alt: 1, Control: 2, Meta: 4, Shift: 8};
+/** The keys a test presses that are no character: their code and their Windows virtual key code. */
+const namedKeys: Record<string, {code: string; keyCode: number}> = {
+    Backspace: {code: "Backspace", keyCode: 8},
+    Tab: {code: "Tab", keyCode: 9},
+    Enter: {code: "Enter", keyCode: 13},
+    Escape: {code: "Escape", keyCode: 27},
+    End: {code: "End", keyCode: 35},
+    Home: {code: "Home", keyCode: 36},
+    PageUp: {code: "PageUp", keyCode: 33},
+    PageDown: {code: "PageDown", keyCode: 34},
+    ArrowLeft: {code: "ArrowLeft", keyCode: 37},
+    ArrowUp: {code: "ArrowUp", keyCode: 38},
+    ArrowRight: {code: "ArrowRight", keyCode: 39},
+    ArrowDown: {code: "ArrowDown", keyCode: 40},
+    F1: {code: "F1", keyCode: 112},
+    F3: {code: "F3", keyCode: 114},
+};
+
+/** The bits of the modifiers held, by their names: ["Control", "Shift"]. */
+function modifierBitsOf(held: string[]): number {
+    return held.reduce((bits, modifier) => {
+        if (modifierBits[modifier] === undefined)
+            throw new Error(`no such modifier: ${modifier}`);
+        return bits | modifierBits[modifier];
+    }, 0);
+}
 
 const toolkitSource = fs.readFileSync(path.join(import.meta.dirname, "page_toolkit.js"), "utf8");
 
@@ -27,6 +57,21 @@ export class PageError extends Error {
 
 export interface WaitOptions {
     timeoutMilliseconds?: number;
+}
+
+/** Calls of a backend function the page holds back, see Page.holdBackendCalls(). */
+export interface HeldBackendCalls {
+    /** Waits until the page made at least that many calls. */
+    waitForHeld(count: number, options?: WaitOptions): Promise<void>;
+    /** The arguments of the calls held so far, as JSON: callbacks are left out. */
+    heldArguments(): Promise<unknown[][]>;
+    /** Lets the calls held so far and every later one through. */
+    release(): Promise<void>;
+    /**
+     * Answers the held call of that index, counted from 0, without the backend: calls the page's function its first
+     * argument names as callbackId, as the backend's answer would. For calls like Nui::showSaveDialog.
+     */
+    answer(index: number, value: unknown): Promise<void>;
 }
 
 /** How the toolkit in the page finds elements. */
@@ -99,8 +144,21 @@ export class Page {
         return this.rendererCrashed;
     }
 
+    /** Whether the connection to the page closed, as it does when the application exits. */
+    get disconnected(): boolean {
+        return this.connection.closed;
+    }
+
     close(): void {
         this.connection.close();
+    }
+
+    /**
+     * Asks the window to close through CDP Page.close, which asks the application first, after the page's beforeunload
+     * and pagehide. Resolves once the request was made, not when the window closed.
+     */
+    async requestClose(): Promise<void> {
+        await this.connection.send("Page.close");
     }
 
     /**
@@ -149,13 +207,141 @@ export class Page {
         return this.element(byTestId(id, attributes));
     }
 
-    /** A click with the real mouse at a place of the viewport. */
-    async clickAt(x: number, y: number): Promise<void> {
+    /** A click with the real mouse at a place of the viewport, with modifiers held: ["Shift"]. */
+    async clickAt(x: number, y: number, button: MouseButton = "left", held: string[] = []): Promise<void> {
+        const modifiers = modifierBitsOf(held);
         const mouse = (type: string, buttons: number): Promise<unknown> =>
-            this.connection.send("Input.dispatchMouseEvent", {type, x, y, button: leftButton, buttons, clickCount: 1});
+            this.connection.send("Input.dispatchMouseEvent", {type, x, y, button, buttons, clickCount: 1, modifiers});
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
-        await mouse("mousePressed", leftButtonBit);
+        await mouse("mousePressed", mouseButtonBits[button]);
         await mouse("mouseReleased", 0);
+    }
+
+    /** A double click with the real mouse at a place of the viewport. */
+    async doubleClickAt(x: number, y: number): Promise<void> {
+        const mouse = (type: string, buttons: number, clickCount: number): Promise<unknown> =>
+            this.connection.send("Input.dispatchMouseEvent", {type, x, y, button: "left", buttons, clickCount});
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
+        for (const clickCount of [1, 2]) {
+            await mouse("mousePressed", mouseButtonBits.left, clickCount);
+            await mouse("mouseReleased", 0, clickCount);
+        }
+    }
+
+    /** Moves the real mouse to a place of the viewport, without a click. */
+    async moveMouseTo(x: number, y: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
+    }
+
+    /** Drags with the left mouse button from one place of the viewport to another, in steps. */
+    async drag(fromX: number, fromY: number, toX: number, toY: number, steps = 10): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x: fromX, y: fromY});
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mousePressed", x: fromX, y: fromY, button: "left", buttons: 1, clickCount: 1});
+        for (let step = 1; step <= steps; ++step) {
+            const x = fromX + ((toX - fromX) * step) / steps;
+            const y = fromY + ((toY - fromY) * step) / steps;
+            await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y, button: "left", buttons: 1});
+        }
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseReleased", x: toX, y: toY, button: "left", buttons: 0, clickCount: 1});
+    }
+
+    /** Presses the left mouse button at a place of the viewport and holds it, until mouseUpAt. */
+    async mouseDownAt(x: number, y: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1});
+    }
+
+    /** Moves the real mouse with the left button held. */
+    async moveHeldMouseTo(x: number, y: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y, button: "left", buttons: 1});
+    }
+
+    /** Releases the left mouse button held since mouseDownAt. */
+    async mouseUpAt(x: number, y: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1});
+    }
+
+    /**
+     * Sends one mouse event at a place of the viewport with these buttons held after it: a press or release of
+     * button, or a move. For chords: press the right button while the left one is held.
+     */
+    async mouseEventAt(type: "mousePressed" | "mouseReleased" | "mouseMoved", x: number, y: number, button: MouseButton | "none", held: MouseButton[]): Promise<void> {
+        const buttons = held.reduce((bits, name) => bits | mouseButtonBits[name], 0);
+        await this.connection.send("Input.dispatchMouseEvent", {type, x, y, button, buttons, clickCount: type === "mouseMoved" ? 0 : 1});
+    }
+
+    /** Resolves after two frames of the page: what a frame started has been drawn. */
+    async nextFrames(): Promise<void> {
+        await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    }
+
+    /** The text in the clipboard. */
+    async clipboardText(): Promise<string> {
+        // The grant replaces all others, writing stays allowed.
+        await this.connection.send("Browser.grantPermissions", {permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"]});
+        return this.evaluate<string>("navigator.clipboard.readText()");
+    }
+
+    /** Puts text where the focus is, the way an input method inserts it: no key events. */
+    async insertText(text: string): Promise<void> {
+        await this.connection.send("Input.insertText", {text});
+    }
+
+    /**
+     * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
+     * key is a letter or one of Backspace, Tab, Enter, Escape, End, Home, PageUp, PageDown, the arrows, F1
+     * and F3.
+     */
+    async press(chord: string): Promise<void> {
+        const parts = chord.split("+");
+        const key = parts.pop()!;
+        const modifiers = modifierBitsOf(parts);
+        const named = namedKeys[key];
+        if (named === undefined && !/^[A-Za-z]$/.test(key))
+            throw new Error(`no such key: ${key}`);
+        const {code, keyCode} = named ?? {code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0)};
+        const event = {key, code, windowsVirtualKeyCode: keyCode, modifiers};
+        await this.connection.send("Input.dispatchKeyEvent", {...event, type: "rawKeyDown"});
+        await this.connection.send("Input.dispatchKeyEvent", {...event, type: "keyUp"});
+    }
+
+    /**
+     * Holds back the page's calls of a backend function: the backend gets them, in their order, once the test
+     * releases them. Its answers come later than the page can tell, a point in time between a click and its answer.
+     */
+    async holdBackendCalls(name: string): Promise<HeldBackendCalls> {
+        const key = JSON.stringify(name);
+        await this.evaluate(`(() => {
+            const backend = globalThis.nui_rpc.backend;
+            const call = backend[${key}];
+            const held = [];
+            globalThis.__heldBackendCalls ??= {};
+            globalThis.__heldBackendCalls[${key}] = {
+                held,
+                release() {
+                    backend[${key}] = call;
+                    for (const args of held.splice(0))
+                        call(...args);
+                },
+            };
+            backend[${key}] = (...args) => held.push(args);
+        })()`);
+        const calls = `globalThis.__heldBackendCalls[${key}]`;
+        return {
+            waitForHeld: async (count: number, options: WaitOptions = {}) => {
+                await this.waitFor(`${calls}.held.length >= ${count}`, `${count} held calls of ${name}`, options);
+            },
+            heldArguments: () => this.evaluate<unknown[][]>(`JSON.parse(JSON.stringify(${calls}.held))`),
+            release: async () => {
+                await this.evaluate(`${calls}.release()`);
+            },
+            answer: async (index: number, value: unknown) => {
+                await this.evaluate(`(() => {
+                    const {callbackId} = ${calls}.held[${index}][0];
+                    globalThis.nui_rpc.frontend[callbackId](${JSON.stringify(value)});
+                })()`);
+            },
+        };
     }
 
     /** The open dialogs as a part of an error message: they usually explain why something did not happen. */
@@ -195,12 +381,49 @@ export class PageElement {
     }
 
     /** Clicks with the real mouse once the element is visible, enabled, not covered and no longer moving. */
-    async click(options: WaitOptions = {}): Promise<void> {
+    async click(options: WaitOptions = {}, button: MouseButton = "left"): Promise<void> {
         const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
         const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
         if (!point.ok)
             throw new TimeoutError(`waited ${timeout} ms to click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
-        await this.page.clickAt(point.x, point.y);
+        await this.page.clickAt(point.x, point.y, button);
+    }
+
+    /** Double clicks with the real mouse once the element can be clicked, see click(). */
+    async doubleClick(options: WaitOptions = {}): Promise<void> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
+        if (!point.ok)
+            throw new TimeoutError(`waited ${timeout} ms to double click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        await this.page.doubleClickAt(point.x, point.y);
+    }
+
+    /**
+     * Clicks this element and then `next` in one task of the page, with DOM clicks: nothing the first click starts can
+     * get on before the second, which the real mouse would allow. Both have to be in the page.
+     */
+    async clickTogetherWith(next: PageElement): Promise<void> {
+        await this.page.evaluate(`(() => {
+            const elements = [${this.specText()}, ${next.specText()}].map((spec) => __systemTest.resolveAll(spec)[0]);
+            if (elements.some((element) => element === undefined))
+                throw new Error("an element to click is not in the page");
+            for (const element of elements)
+                element.click();
+        })()`);
+    }
+
+    /** Moves the real mouse onto the element's center once it is visible, not covered and no longer moving. */
+    async hover(options: WaitOptions = {}): Promise<void> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
+        if (!point.ok)
+            throw new TimeoutError(`waited ${timeout} ms to hover ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        await this.page.moveMouseTo(point.x, point.y);
+    }
+
+    /** Clicks with the right mouse button, see click(). */
+    rightClick(options: WaitOptions = {}): Promise<void> {
+        return this.click(options, "right");
     }
 
     /** Whether the element is in the page right now, shown or not. */
@@ -251,6 +474,17 @@ export class PageElement {
         const found = result.exists ? `it is ${JSON.stringify(result.actual)}` : "no element matches";
         const wanted = typeof expected === "boolean" ? `${name} to be ${expected ? "set" : "gone"}` : `${name}="${expected}"`;
         throw new TimeoutError(`waited ${timeout} ms for ${wanted} on ${this}, ${found}${await this.page.openDialogsNote()}`);
+    }
+
+    /** Waits until the computed style of the element has the value for the property. */
+    async waitForStyle(property: string, expected: string, options: WaitOptions = {}): Promise<void> {
+        await this.page.waitFor<boolean>(
+            `(() => { const element = __systemTest.resolveAll(${this.specText()})[0];
+                return element && getComputedStyle(element).getPropertyValue(${JSON.stringify(property)}) === ${JSON.stringify(expected)}
+                    ? true : null; })()`,
+            `${property}: ${expected} on ${this}`,
+            options,
+        );
     }
 
     /** Waits until the element has the class, whatever other classes it has. */

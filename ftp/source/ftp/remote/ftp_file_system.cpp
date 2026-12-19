@@ -289,6 +289,11 @@ namespace FileTransferProtocol
         return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "FTP has no command to create a symbolic link"));
     }
 
+    RemoteIo::OperationResult<RemoteIo::CopyOwner> FtpFileSystem::answer(RemoteIo::CopyOwner const&) const
+    {
+        return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "FTP has no command to set an owner"));
+    }
+
     RemoteIo::RemoteError FtpFileSystem::closedError()
     {
         return errorOf(RemoteErrorKind::ConnectionLost, "The FTP file system was closed");

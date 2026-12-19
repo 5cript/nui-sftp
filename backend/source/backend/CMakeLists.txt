@@ -15,6 +15,9 @@ add_library(
         dropped_entry.cpp
         opener_risk.cpp
         program_options.cpp
+        app_close.cpp
+        cancels_at_close.cpp
+        connection_cuts.cpp
         ftp/certificate_trust.cpp
         ftp/certificate_trust_prompter.cpp
         ftp/certificate_trust_store.cpp
@@ -28,6 +31,13 @@ add_library(
         process/process.cpp
         process/process_store.cpp
         process/environment.cpp
+        documents/document_backup_rpc.cpp
+        documents/document_backups.cpp
+        documents/document_store.cpp
+        documents/document_store_rpc.cpp
+        documents/file_bytes.cpp
+        documents/local_file_facts.cpp
+        documents/remote_documents.cpp
         file_tracking/batching_remote.cpp
         file_tracking/bulk_entry_progress.cpp
         file_tracking/change_filter.cpp
@@ -52,6 +62,7 @@ add_library(
         sftp/operation_queue.cpp
         sftp/download_operation.cpp
         sftp/upload_operation.cpp
+        sftp/upload_source.cpp
         sftp/resume_check.cpp
         sftp/scan_operation.cpp
         sftp/local_scan_operation.cpp

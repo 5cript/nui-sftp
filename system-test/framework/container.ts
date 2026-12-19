@@ -1,6 +1,6 @@
 // A docker container that runs for as long as one test needs it, with one of its ports published on the loopback
-// interface.
-import {execFile, spawnSync} from "node:child_process";
+// interface or reached at the container's own address.
+import {execFile, spawn, spawnSync} from "node:child_process";
 import {randomUUID} from "node:crypto";
 import {promisify} from "node:util";
 import {atProcessExit} from "./process_exit.ts";
@@ -22,8 +22,15 @@ export interface ContainerOptions {
     image: string;
     /** Directory with the Dockerfile the image is built from. */
     imageDirectory: string;
-    /** The port inside the container that gets published on a free port of the loopback interface. */
+    /** The port the server listens on inside the container, published on a free port of the loopback interface. */
     port: number;
+    /**
+     * Reaches the port at the container's own address instead of publishing it, along with every other port of the
+     * container: an FTP server's passive data connections go to ports it picks itself.
+     */
+    ownAddress?: boolean;
+    /** Runs an init process as PID 1, for a server that does not reap the processes it starts. */
+    init?: boolean;
     environment?: Record<string, string>;
 }
 
@@ -76,18 +83,9 @@ function buildImage(image: string, directory: string): Promise<string> {
 
 function runArguments(options: ContainerOptions, name: string): string[] {
     const environment = Object.entries(options.environment ?? {}).flatMap(([name, value]) => ["--env", `${name}=${value}`]);
-    return [
-        "run",
-        "--detach",
-        "--name",
-        name,
-        "--label",
-        containerLabel,
-        "--publish",
-        `${loopbackAddress}::${options.port}`,
-        ...environment,
-        options.image,
-    ];
+    const publish = options.ownAddress ? [] : ["--publish", `${loopbackAddress}::${options.port}`];
+    const init = options.init ? ["--init"] : [];
+    return ["run", "--detach", "--name", name, "--label", containerLabel, ...publish, ...init, ...environment, options.image];
 }
 
 async function hostPortOf(name: string, port: number): Promise<number> {
@@ -98,12 +96,40 @@ async function hostPortOf(name: string, port: number): Promise<number> {
     return Number(match[1]);
 }
 
+async function ownAddressOf(name: string): Promise<string> {
+    const address = await docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name);
+    const first = address.split(" ")[0];
+    if (!first)
+        throw new Error(`docker names no address of the container ${name}`);
+    return first;
+}
+
+/** What the container wrote to stdout and stderr, or why docker could not tell. */
+async function outputOf(name: string): Promise<string> {
+    try {
+        const {stdout, stderr} = await execute(dockerCommand, ["logs", name]);
+        return `${stdout}${stderr}`;
+    } catch (error) {
+        return `docker logs failed: ${(error as Error).message}`;
+    }
+}
+
+/** Where the port of the container is reached from the host. */
+async function addressOf(name: string, options: ContainerOptions): Promise<{host: string; port: number}> {
+    if (options.ownAddress)
+        return {host: await ownAddressOf(name), port: options.port};
+    return {host: loopbackAddress, port: await hostPortOf(name, options.port)};
+}
+
 export class Container {
     /** Names the container for docker, unique on the machine. */
     readonly name: string;
-    readonly host: string = loopbackAddress;
-    /** The port on the loopback interface that leads to the container's port. */
+    /** The loopback interface, or the container's own address. */
+    readonly host: string;
+    /** The port on the host that leads to the container's port. */
     readonly port: number;
+    /** Whether host is the container's own address, which the host reaches only where it reaches the docker bridge. */
+    readonly ownAddress: boolean;
 
     /** Builds the image when needed and starts a new container from it. */
     static async start(options: ContainerOptions): Promise<Container> {
@@ -112,13 +138,20 @@ export class Container {
         // Before the run: the process may end while docker still starts the container.
         runningContainers.add(name);
         startingContainers.add(name);
+        let created = false;
         try {
             await docker(...runArguments(options, name));
+            created = true;
             startingContainers.delete(name);
-            return new Container(name, await hostPortOf(name, options.port));
+            const {host, port} = await addressOf(name, options);
+            return new Container(name, host, port, options.ownAddress ?? false);
         } catch (error) {
+            // A container that ended at once tells why in its output, which goes with it.
+            const output = created ? await outputOf(name) : "";
             await Container.remove(name);
-            throw error;
+            if (!created)
+                throw error;
+            throw new Error(`${(error as Error).message}, the container's output:\n${output}`);
         }
     }
 
@@ -129,19 +162,48 @@ export class Container {
         startingContainers.delete(name);
     }
 
-    private constructor(name: string, port: number) {
+    private constructor(name: string, host: string, port: number, ownAddress: boolean) {
         this.name = name;
+        this.host = host;
         this.port = port;
+        this.ownAddress = ownAddress;
     }
 
     get running(): boolean {
         return runningContainers.has(this.name);
     }
 
+    /**
+     * Runs a command in the container and resolves the bytes it printed. Rejects when it fails, with what it wrote to
+     * stderr.
+     *
+     * @param user The user the command runs as, root without one.
+     * @param input What the command reads from stdin.
+     */
+    run(commandLine: string[], {user, input}: {user?: string; input?: string | Buffer} = {}): Promise<Buffer> {
+        const userOption = user === undefined ? [] : ["--user", user];
+        const child = spawn(dockerCommand, ["exec", "--interactive", ...userOption, this.name, ...commandLine], {
+            signal: processEnd.signal,
+        });
+        const stdout: Buffer[] = [];
+        const stderr: Buffer[] = [];
+        child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+        child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+        child.stdin.end(input ?? "");
+        return new Promise((resolve, reject) => {
+            child.once("error", reject);
+            child.once("close", (code) => {
+                if (code === 0)
+                    return resolve(Buffer.concat(stdout));
+                const reason = Buffer.concat(stderr).toString("utf8").trim() || `exit code ${code}`;
+                reject(new Error(`${commandLine.join(" ")} failed in the container: ${reason}`));
+            });
+        });
+    }
+
     /** What the container wrote to stdout and stderr. */
-    async output(): Promise<string> {
-        const {stdout, stderr} = await execute(dockerCommand, ["logs", this.name]);
-        return `${stdout}${stderr}`;
+    output(): Promise<string> {
+        return outputOf(this.name);
     }
 
     /** Ends the container at once and removes it. */

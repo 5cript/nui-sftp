@@ -7,6 +7,7 @@
 #include <script-nui-components/badge.hpp>
 #include <script-nui-components/button.hpp>
 #include <script-nui-components/style_variant.hpp>
+#include <ui5-sap-icons/icons/document-text.hpp>
 #include <ui5-sap-icons/icons/synchronize.hpp>
 #include <ui5-sap-icons/icons/upload.hpp>
 
@@ -78,6 +79,54 @@ namespace FileTracking
         }
 
         /**
+         * @brief Show in Editor, Reveal on Server and Close for a document open in the editor.
+         */
+        Nui::ElementRenderer documentButtons(
+            TrackingActions const* actions,
+            std::shared_ptr<WatchItem> const& item,
+            Ids::DocumentId const& documentId
+        )
+        {
+            using namespace Nui::Attributes;
+            using Nui::Elements::div;
+
+            // clang-format off
+            return div{class_ = "file-tracking-detail-buttons"}(
+                actionButton(
+                    language->get("fileTracking", "showInEditor"),
+                    "show-in-editor",
+                    ScriptNuiComponents::StyleVariant::Regular,
+                    [actions, documentId]()
+                    {
+                        if (actions->showDocument)
+                            actions->showDocument(documentId);
+                    }
+                ),
+                actionButton(
+                    language->get("fileTracking", "revealOnServer"),
+                    "reveal-on-server",
+                    ScriptNuiComponents::StyleVariant::Regular,
+                    [actions, item]()
+                    {
+                        if (actions->revealOnServer)
+                            actions->revealOnServer(item->entry.value().remotePath);
+                    }
+                ),
+                actionButton(
+                    language->get("fileTracking", "closeDocument"),
+                    "close-document",
+                    ScriptNuiComponents::StyleVariant::Regular,
+                    [actions, documentId]()
+                    {
+                        if (actions->closeDocument)
+                            actions->closeDocument(documentId);
+                    }
+                )
+            );
+            // clang-format on
+        }
+
+        /**
          * @brief Open Local Item, Reveal on Server and Stop for a running watch, Open Local Item and Remove for a
          *        stopped one, only Remove when the item left its local path.
          */
@@ -97,8 +146,9 @@ namespace FileTracking
                 ScriptNuiComponents::StyleVariant::Regular,
                 [actions, item]()
                 {
-                    if (actions->openLocally)
-                        actions->openLocally(item->entry.value().localPath);
+                    auto const& localPath = item->entry.value().localPath;
+                    if (actions->openLocally && localPath)
+                        actions->openLocally(*localPath);
                 }
             );
 
@@ -147,6 +197,59 @@ namespace FileTracking
             );
             // clang-format on
         }
+
+        /**
+         * @brief The header of a document open in the editor: it saves to its server path, "In editor" stands for the
+         *        local side.
+         */
+        Nui::ElementRenderer documentHeader(
+            TrackingActions const& actions,
+            std::shared_ptr<WatchItem> const& item,
+            Ids::DocumentId const& documentId
+        )
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Elements::div;
+            using Nui::Elements::span;
+
+            const auto name = item->name.value();
+            const auto remotePath = item->remotePath.value();
+            // clang-format off
+            return header{
+                class_ = "file-tracking-detail-header",
+                "data-ft-document-id"_attr = documentId.value(),
+            }(
+                div{class_ = "file-tracking-detail-title-row"}(
+                    div{class_ = "file-tracking-detail-identity"}(
+                        span{
+                            class_ = "file-tracking-detail-kind-icon",
+                            "aria-hidden"_attr = "true",
+                        }(
+                            Ui5Icons::document_text()
+                        ),
+                        span{
+                            class_ = "file-tracking-detail-name",
+                            Nui::Attributes::title = name,
+                        }(name),
+                        span{class_ = "file-tracking-detail-kind"}(
+                            language->get("fileExplorer", "contextMenu", "openInEditor")
+                        )
+                    ),
+                    div{class_ = "file-tracking-detail-actions"}(
+                        documentButtons(&actions, item, documentId)
+                    )
+                ),
+                div{class_ = "file-tracking-detail-paths"}(
+                    span{class_ = "file-tracking-detail-local"}(language->get("fileTracking", "inEditor")),
+                    span{
+                        class_ = "file-tracking-detail-remote",
+                        Nui::Attributes::title = remotePath,
+                    }(remotePath)
+                )
+            );
+            // clang-format on
+        }
     }
 
     Nui::ElementRenderer watchHeader(
@@ -164,6 +267,10 @@ namespace FileTracking
             return Nui::nil();
 
         TrackingActions const* actionsPointer = &actions;
+        // A document stays one: its entry goes when it closes.
+        if (const auto documentId = item->entry.value().documentId)
+            return documentHeader(actions, item, *documentId);
+
         const auto openAndWatch = language->get("fileExplorer", "contextMenu", "openAndWatch");
         const auto uploadAndWatch = language->get("fileExplorer", "contextMenu", "uploadAndWatch");
         const auto temporaryCopy = language->get("fileTracking", "temporaryCopy");

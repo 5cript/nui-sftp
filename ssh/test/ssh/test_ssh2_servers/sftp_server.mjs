@@ -158,6 +158,8 @@ class Handle {
 }
 
 let defaultPath = '/home/test';
+/** The umask new files get, none unless a test sets one. */
+let umask = 0;
 // 'conforming', 'relative', 'empty' or 'failure'. Emulates servers answering REALPATH "." incorrectly.
 let realpathDotMode = 'conforming';
 
@@ -207,6 +209,15 @@ const openSftpSessionsWatchers = new Set();
 const changeOpenSftpSessions = (change) => {
     openSftpSessions += change;
     for (const watcher of openSftpSessionsWatchers)
+        watcher();
+};
+// WRITEs left unanswered by stallWritesAfter.
+let unansweredWrites = 0;
+// Called after every WRITE left unanswered.
+const unansweredWritesWatchers = new Set();
+const leaveWriteUnanswered = () => {
+    ++unansweredWrites;
+    for (const watcher of unansweredWritesWatchers)
         watcher();
 };
 // The flags of the last OPEN as they came over the wire, null before the first.
@@ -426,7 +437,9 @@ const server = new Server({
                             }
 
                             const name = pathUtil.basename(filename);
-                            parent.insert(file(name, '', attrs));
+                            // Like open(2): the umask cuts the mode a new file is created with.
+                            const created = attrs && attrs.mode !== undefined ? { ...attrs, mode: attrs.mode & ~umask } : attrs;
+                            parent.insert(file(name, '', created));
                         }
                         else if (flags & OPEN_MODE.READ) {
                             logMessage('File not found');
@@ -469,7 +482,7 @@ const server = new Server({
                     // Before the offset check, which would answer the writes behind an unanswered one.
                     if (faults.stallWritesAfter !== null && faults.bytesWritten >= faults.stallWritesAfter) {
                         logMessage('Fault: leaving WRITE unanswered');
-                        return;
+                        return leaveWriteUnanswered();
                     }
 
                     // Fake the write operation
@@ -1122,6 +1135,21 @@ cli.on('waitForOpenSftpSessions', (command) => new Promise((resolve) => {
     openSftpSessionsWatchers.add(check);
     check();
 }));
+// Answers once a WRITE is left unanswered, or with the number left unanswered after timeoutMs.
+cli.on('waitForUnansweredWrite', (command) => new Promise((resolve) => {
+    const finish = () => {
+        unansweredWritesWatchers.delete(check);
+        clearTimeout(timer);
+        resolve(unansweredWrites);
+    };
+    const check = () => {
+        if (unansweredWrites > 0)
+            finish();
+    };
+    const timer = setTimeout(finish, command.timeoutMs ?? 5000);
+    unansweredWritesWatchers.add(check);
+    check();
+}));
 cli.on('lastOpenFlags', () => ({ flags: lastOpenFlags }));
 cli.on('advertise', (command) => {
     advertisedExtensions[command.name] = command.data ?? '1';
@@ -1177,6 +1205,9 @@ cli.on('createFile', (command) => {
         ? Buffer.alloc(Number(command.size), command.fill ?? 'x')
         : (command.content ?? '');
     parent.insert(file(name, content, command.mode === undefined ? undefined : { mode: Number(command.mode) }));
+});
+cli.on('umask', (command) => {
+    umask = Number(command.value);
 });
 cli.on('createDirectory', (command) => {
     const parent = fakeFilesystem.find(pathUtil.posix.dirname(command.path));

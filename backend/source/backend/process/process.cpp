@@ -6,6 +6,11 @@
 
 #include <boost/asio.hpp>
 
+#ifdef _WIN32
+#    include <windows.h>
+#endif
+
+#include <chrono>
 #include <mutex>
 #include <condition_variable>
 #include <iomanip>
@@ -13,9 +18,37 @@
 #include <map>
 #include <ranges>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace bp2 = boost::process::v2;
+
+namespace
+{
+    /**
+     * @brief Waits until @p child ended, at most @p timeout, without an executor.
+     *
+     * @return Whether the child ended.
+     */
+    bool waitForChildExit(bp2::process& child, std::chrono::milliseconds timeout)
+    {
+        boost::system::error_code error;
+#ifdef _WIN32
+        WaitForSingleObject(child.native_handle(), static_cast<DWORD>(timeout.count()));
+        return !child.running(error);
+#else
+        const auto pollInterval = std::chrono::milliseconds{10};
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        bool running = child.running(error);
+        while (running && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(pollInterval);
+            running = child.running(error);
+        }
+        return !running;
+#endif
+    }
+}
 
 struct Process::Implementation
 {
@@ -142,6 +175,26 @@ struct Process::Implementation
     }
 
     /**
+     * @brief Asks a running child to exit, unless that happened before, waits up to the exit timeout and terminates
+     *        it after that. Blocks instead of using the executor: the destructor runs when no handler can reach this
+     *        object anymore, possibly on the executor's own thread.
+     */
+    void endBeforeDestruction()
+    {
+        boost::system::error_code error;
+        if (!child || exitRequested || !child->running(error))
+            return;
+
+        exitRequested = true;
+        // The end of its input is the exit request a shell on pipes takes on Windows, where request_exit has no effect.
+        stdinPipe.close(error);
+        child->request_exit(error);
+        if (!waitForChildExit(*child, defaultExitWaitTimeout))
+            child->terminate(error);
+        exitCode = child->exit_code();
+    }
+
+    /**
      * @brief Starts @p executable with its standard streams on the pipes of this process.
      */
     std::unique_ptr<bp2::process> launchWithPipes(
@@ -184,7 +237,7 @@ Process::~Process()
     {
         if (moveDetector_.wasMoved())
             return;
-        exitSync(impl_->defaultExitWaitTimeout);
+        impl_->endBeforeDestruction();
         impl_->stateCache.clear();
     }
     catch (...)

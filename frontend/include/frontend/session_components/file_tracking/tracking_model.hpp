@@ -3,6 +3,7 @@
 #include <frontend/session_components/file_tracking/file_tracking_texts.hpp>
 #include <frontend/session_components/file_tracking/panel_state.hpp>
 #include <frontend/session_components/file_tracking/problem_list.hpp>
+#include <shared_data/documents/document_backup.hpp>
 #include <shared_data/file_tracking/orphaned_copy.hpp>
 #include <shared_data/file_tracking/tracked_entry.hpp>
 #include <shared_data/file_tracking/upload_failure.hpp>
@@ -20,6 +21,11 @@
 
 namespace FileTracking
 {
+    /**
+     * @return The file name of the server path of @p backup, the whole path when it names no file.
+     */
+    std::string backupNameOf(SharedData::DocumentBackup const& backup);
+
     /**
      * @brief Whether @p name passes the outliner filter: an empty filter passes everything, otherwise @p name has to
      *        contain @p filter, ASCII letters compared without case.
@@ -80,6 +86,11 @@ namespace FileTracking
         void showOrphanedCopies(SharedData::OrphanedCopies const& copies);
 
         /**
+         * @brief Replaces the list of local copies of documents. Kept by clear(), they belong to no session.
+         */
+        void showBackups(std::vector<SharedData::DocumentBackup> backups);
+
+        /**
          * @brief Forgets everything, the session ended.
          */
         void clear();
@@ -98,6 +109,11 @@ namespace FileTracking
          * @return The orphaned copy @p instanceId, nullptr when it is not known or an entry still holds its instance.
          */
         SharedData::OrphanedCopy const* orphanOf(Ids::InstanceId const& instanceId) const;
+
+        /**
+         * @return The local copy @p backupId, nullptr when it is not listed.
+         */
+        SharedData::DocumentBackup const* backupOf(Ids::DocumentBackupId const& backupId) const;
 
         /**
          * @return The watch the conflict @p conflictId belongs to, nothing when the conflict is not known.
@@ -156,8 +172,8 @@ namespace FileTracking
 
         /**
          * @return The members of @p group that pass @p filter, sorted by name without case, ties by id: watch ids for
-         *         the watch groups, instance ids for Orphaned. Orphans whose instance an entry still holds (a stopped
-         *         copy) are left out.
+         *         the watch groups, instance ids for Orphaned, backup ids for Backups. Orphans whose instance an entry
+         *         still holds (a stopped copy) are left out.
          */
         std::vector<Selection> members(OutlinerGroup group, std::string_view filter) const;
 
@@ -203,6 +219,7 @@ namespace FileTracking
         ProblemsByWatch<ConflictList, Ids::ConflictId> conflicts_{};
         ProblemsByWatch<FailureList, Ids::FailureId> failures_{};
         std::vector<SharedData::OrphanedCopy> orphans_{};
+        std::vector<SharedData::DocumentBackup> backups_{};
         /** @brief Orders every show of a conflict or failure, so the newest of different watches compare. */
         std::uint64_t sequence_{0u};
     };

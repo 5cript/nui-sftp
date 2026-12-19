@@ -130,6 +130,15 @@ namespace
         };
     }
 
+    /**
+     * @brief The local file, link or directory @p request uploads, empty for content.
+     */
+    Paths::LocalPath localPathOf(FileTracking::UploadRequest const& request)
+    {
+        const auto* source = FileTracking::localSourceOf(request);
+        return source ? *source : Paths::LocalPath{};
+    }
+
     bool isDirectoryLocally(Paths::LocalPath const& path)
     {
         std::error_code statusError;
@@ -145,9 +154,9 @@ namespace
     )
     {
         const auto directory = std::make_shared<FileTracking::BulkEntryProgress>(
-            FileTracking::BulkEntryProgress::ofDirectory(request.source, request.destination)
+            FileTracking::BulkEntryProgress::ofDirectory(localPathOf(request), request.destination)
         );
-        return [source = request.source,
+        return [source = localPathOf(request),
                    directory,
                    onProgress = std::move(onProgress)](OperationQueue::OperationProgress const& progress)
         {
@@ -214,9 +223,31 @@ namespace
             return std::exchange(files_, {});
         }
 
+        /**
+         * @brief Keeps what content's part is right before it replaces the destination, see takeWritten().
+         */
+        std::function<void(RemoteIo::FileInformation const&)> writtenRecorder()
+        {
+            return [self = shared_from_this()](RemoteIo::FileInformation const& written)
+            {
+                std::scoped_lock lock{self->mutex_};
+                self->written_ = FileTracking::serverStateOf(written);
+            };
+        }
+
+        /**
+         * @brief What content left on the server, nothing where its part could not be looked up.
+         */
+        std::optional<FileTracking::ServerState> takeWritten()
+        {
+            std::scoped_lock lock{mutex_};
+            return std::exchange(written_, std::nullopt);
+        }
+
       private:
         std::mutex mutex_{};
         std::vector<FileTracking::SentFile> files_{};
+        std::optional<FileTracking::ServerState> written_{};
     };
 }
 
@@ -269,23 +300,50 @@ class Session::FileTrackingRemote : public FileTracking::BulkTrackerRemote
     std::expected<void, std::string>
     upload(FileTracking::UploadRequest const& request, OnUploadEnded onEnded, OnUploadProgress onProgress) override
     {
-        const bool isDirectory = isDirectoryLocally(request.source);
+        const auto* localSource = FileTracking::localSourceOf(request);
+        const bool isDirectory = localSource && isDirectoryLocally(*localSource);
         const auto sent = std::make_shared<SentFiles>();
         // The queue drops the observer once the upload completed, before its end is handed on.
         auto observer =
             onProgress ? singleUploadProgress(request, std::move(onProgress)) : OperationQueue::ProgressObserver{};
         std::optional<Ids::OperationId> queuedAs{};
         auto queued = queue(
-            [&request, &sent, &queuedAs, &observer](
+            [&request, localSource, &sent, &queuedAs, &observer](
                 OperationQueue& queue,
                 std::shared_ptr<RemoteIo::IRemoteFileSystem> const& channel,
                 Ids::OperationId const& operationId
             )
             {
-                auto added = queue.addUploadOperation(
+                const auto followed = [&](std::expected<void, Operation::Error> added)
+                {
+                    // The tracker asks the user about a server copy that changed meanwhile.
+                    if (added)
+                    {
+                        queue.leaveChangedDestinationsToOwner(operationId);
+                        if (observer)
+                            queue.whenProgressing(operationId, std::move(observer));
+                        queuedAs = operationId;
+                    }
+                    return added;
+                };
+                if (!localSource)
+                {
+                    auto const& content = std::get<FileTracking::UploadContent>(request.source);
+                    return followed(queue.addContentUploadOperation(
+                        channel,
+                        operationId,
+                        content.bytes,
+                        request.destination,
+                        SharedData::OperationMode::PriorityQueued,
+                        FileTracking::comparedStateOf(request.expectedDestination),
+                        Log::Toast::Skip,
+                        sent->writtenRecorder()
+                    ));
+                }
+                return followed(queue.addUploadOperation(
                     channel,
                     operationId,
-                    request.source,
+                    *localSource,
                     request.destination,
                     /*allowOverwrite=*/true,
                     /*isBigFile=*/false,
@@ -298,22 +356,15 @@ class Session::FileTrackingRemote : public FileTracking::BulkTrackerRemote
                     request.continuesPartialOf,
                     // The File Tracking panel lists the failure.
                     Log::Toast::Skip
-                );
-                // The tracker asks the user about a server copy that changed meanwhile.
-                if (added)
-                {
-                    queue.leaveChangedDestinationsToOwner(operationId);
-                    if (observer)
-                        queue.whenProgressing(operationId, std::move(observer));
-                    queuedAs = operationId;
-                }
-                return added;
+                ));
             },
             forgettingSentUpload(
                 request.destination, endOfUpload(session_, request, isDirectory, sent, std::move(onEnded))
-            )
+            ),
+            request.operationId
         );
-        if (queued && queuedAs)
+        // A save is stopped by its operation id only, never by its path.
+        if (queued && queuedAs && localSource)
             sentUploads_->insert_or_assign(request.destination.value(), *queuedAs);
         return queued;
     }
@@ -335,6 +386,22 @@ class Session::FileTrackingRemote : public FileTracking::BulkTrackerRemote
             {
                 if (const auto locked = weak.lock(); locked && locked->operationQueue_)
                     locked->operationQueue_->cancelUpload(operationId, partialFile);
+            }
+        );
+    }
+
+    void cancelOperation(Ids::OperationId const& operationId) override
+    {
+        const auto session = session_.lock();
+        if (!session)
+            return;
+        // Ends after the tracker's call, like cancelUpload().
+        boost::asio::post(
+            *session->strand_,
+            [weak = session_, operationId]()
+            {
+                if (const auto locked = weak.lock(); locked && locked->operationQueue_)
+                    locked->operationQueue_->cancelUpload(operationId, UploadOperation::PartialFile::Discarded);
             }
         );
     }
@@ -421,17 +488,19 @@ class Session::FileTrackingRemote : public FileTracking::BulkTrackerRemote
                 files.reserve(requests.size());
                 for (auto const& request : requests)
                 {
+                    // Batching sends files in a bulk, never content.
+                    auto const& source = std::get<Paths::LocalPath>(request.source);
                     std::error_code sizeError;
-                    const auto size = std::filesystem::file_size(request.source.native(), sizeError);
+                    const auto size = std::filesystem::file_size(source.native(), sizeError);
                     const auto sizeBytes = sizeError ? 0u : static_cast<std::uint64_t>(size);
                     bulk.entries.push_back({
-                        .source = request.source,
+                        .source = source,
                         .destination = request.destination,
                         .sizeBytes = sizeBytes,
                         .mayOverwrite = true,
                         .comparedDestination = FileTracking::comparedStateOf(request.expectedDestination),
                     });
-                    files.push_back({.source = request.source, .sizeBytes = sizeBytes});
+                    files.push_back({.source = source, .sizeBytes = sizeBytes});
                 }
                 auto& queue = *session.operationQueue_;
                 const auto cardId = Ids::generateOperationId();
@@ -458,8 +527,7 @@ class Session::FileTrackingRemote : public FileTracking::BulkTrackerRemote
                     [session = session.weak_from_this(),
                         onEnded = std::move(onEnded),
                         sent,
-                        sources = requests | std::views::transform(&FileTracking::UploadRequest::source) |
-                            std::ranges::to<std::vector>(),
+                        sources = requests | std::views::transform(localPathOf) | std::ranges::to<std::vector>(),
                         destinations = requests | std::views::transform(&FileTracking::UploadRequest::destination) |
                             std::ranges::to<std::vector>()](SharedData::OperationCompleted const& completed)
                     {
@@ -532,7 +600,7 @@ class Session::FileTrackingRemote : public FileTracking::BulkTrackerRemote
         if (!onEnded)
             return {};
         return [session = std::move(session),
-                   source = request.source,
+                   source = localPathOf(request),
                    destination = request.destination,
                    isDirectory,
                    sent = std::move(sent),
@@ -541,6 +609,12 @@ class Session::FileTrackingRemote : public FileTracking::BulkTrackerRemote
             auto ended = FileTracking::uploadEndOf(completed, source, isDirectory);
             if (ended.reason == SharedData::OperationCompletionReason::Completed)
                 ended.sentFiles = sent->take();
+            // Content's state comes from its part: a state asked afterwards may be another writer's.
+            if (source.empty() && ended.reason == SharedData::OperationCompletionReason::Completed)
+            {
+                ended.destinationState = sent->takeWritten();
+                return onEnded(ended);
+            }
             if (!FileTracking::asksDestinationState(ended, isDirectory))
                 return onEnded(ended);
             askStatesThen(
@@ -684,26 +758,29 @@ class Session::FileTrackingRemote : public FileTracking::BulkTrackerRemote
     }
 
     /**
-     * @brief Queues an operation with @p add under a new id without a resume backup, @p onCompleted hears when it
-     *        ended.
+     * @brief Queues an operation with @p add under @p operationId, a new id when unset, without a resume backup,
+     *        @p onCompleted hears when it ended.
      */
     template <typename AddT>
-    std::expected<void, std::string>
-    queue(AddT&& add, std::function<void(SharedData::OperationCompleted const&)> onCompleted)
+    std::expected<void, std::string> queue(
+        AddT&& add,
+        std::function<void(SharedData::OperationCompleted const&)> onCompleted,
+        std::optional<Ids::OperationId> const& operationId = std::nullopt
+    )
     {
         return withChannel(
-            [&add, &onCompleted](
+            [&add, &onCompleted, &operationId](
                 Session& session, std::shared_ptr<RemoteIo::IRemoteFileSystem> const& channel
             ) -> std::expected<void, std::string>
             {
-                const auto operationId = Ids::generateOperationId();
-                const auto added = add(*session.operationQueue_, channel, operationId);
+                const auto queuedAs = operationId.value_or(Ids::generateOperationId());
+                const auto added = add(*session.operationQueue_, channel, queuedAs);
                 if (!added)
                     return std::unexpected{added.error().toString()};
                 // Like the bulks: the watches end with the connection, a reconnect queues nothing of theirs again.
-                session.operationQueue_->discardResumeBackup(operationId);
+                session.operationQueue_->discardResumeBackup(queuedAs);
                 if (onCompleted)
-                    session.operationQueue_->whenCompleted(operationId, std::move(onCompleted));
+                    session.operationQueue_->whenCompleted(queuedAs, std::move(onCompleted));
                 session.wakeOperationQueue();
                 return {};
             }
@@ -784,6 +861,14 @@ namespace
         values["success"] = true;
         reply(std::move(values));
     }
+}
+
+std::optional<Documents::RemoteSide> Session::documentSide() const
+{
+    auto fileSystem = anySftpChannel();
+    if (!fileSystem || !tracker_)
+        return std::nullopt;
+    return Documents::RemoteSide{.fileSystem = std::move(fileSystem), .tracker = tracker_.get()};
 }
 
 void Session::registerRpcFileTracker()

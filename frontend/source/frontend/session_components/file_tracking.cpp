@@ -1,5 +1,6 @@
 #include <frontend/session_components/file_tracking.hpp>
 #include <frontend/test_injections.hpp>
+#include <frontend/session_components/file_tracking/backup_detail.hpp>
 #include <frontend/session_components/file_tracking/dock_tab_attention.hpp>
 #include <frontend/session_components/file_tracking/orphan_detail.hpp>
 #include <frontend/session_components/file_tracking/outliner.hpp>
@@ -64,6 +65,9 @@ struct FileTrackingPanel::Implementation
     FileTracking::TrackerClient client;
     FileTracking::TrackingActions actions{};
     std::function<void(Paths::RemotePath const& path)> revealOnServer{};
+    std::function<void(Ids::DocumentId const& documentId)> showDocument{};
+    std::function<void(Ids::DocumentId const& documentId)> closeDocument{};
+    BackupActions backupActions{};
     Utility::LifetimeToken lifetime{};
 
     /**
@@ -168,6 +172,51 @@ struct FileTrackingPanel::Implementation
                                 Notifications::error(fmt::format(
                                     fmt::runtime(language->get("fileTracking", "deleteOrphanFailed")), name, error
                                 ));
+                            }
+                        )
+                    );
+                }
+            ),
+        });
+    }
+
+    void openBackup(Ids::DocumentBackupId const& backupId)
+    {
+        auto const* const backup = store.model().backupOf(backupId);
+        if (backup == nullptr || !backupActions.canOpen || !backupActions.open || !backupActions.canOpen(*backup))
+            return;
+        backupActions.open(*backup);
+    }
+
+    void deleteBackup(Ids::DocumentBackupId const& backupId)
+    {
+        auto const* const backup = store.model().backupOf(backupId);
+        if (backup == nullptr || !backupActions.remove)
+            return;
+        const auto name = FileTracking::backupNameOf(*backup);
+        confirmDialog->open({
+            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+            .headerText = language->get("fileTracking", "confirmDeleteBackupHeader"),
+            .text = fmt::format(fmt::runtime(language->get("fileTracking", "confirmDeleteBackupText")), name),
+            .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
+            .focusButton = ConfirmDialog::Button::No,
+            .onClose = lifetime.guarded(
+                [this, backupId, name](std::optional<ConfirmDialog::Button> button)
+                {
+                    if (button != ConfirmDialog::Button::Yes)
+                        return;
+                    backupActions.remove(
+                        backupId,
+                        lifetime.guarded(
+                            [name](std::optional<std::string> const& error)
+                            {
+                                if (!error)
+                                    return;
+                                Notifications::error(
+                                    fmt::format(
+                                        fmt::runtime(language->get("fileTracking", "deleteBackupFailed")), name, *error
+                                    )
+                                );
                             }
                         )
                     );
@@ -291,6 +340,16 @@ struct FileTrackingPanel::Implementation
             {
                 deleteAllOrphanedCopies();
             },
+            .openBackup =
+                [this](Ids::DocumentBackupId const& backupId)
+            {
+                openBackup(backupId);
+            },
+            .deleteBackup =
+                [this](Ids::DocumentBackupId const& backupId)
+            {
+                deleteBackup(backupId);
+            },
             .openLocally =
                 [this](Paths::LocalPath const& path)
             {
@@ -301,6 +360,18 @@ struct FileTrackingPanel::Implementation
             {
                 if (revealOnServer)
                     revealOnServer(path);
+            },
+            .showDocument =
+                [this](Ids::DocumentId const& documentId)
+            {
+                if (showDocument)
+                    showDocument(documentId);
+            },
+            .closeDocument =
+                [this](Ids::DocumentId const& documentId)
+            {
+                if (closeDocument)
+                    closeDocument(documentId);
             },
             .select =
                 [this](FileTracking::Selection const& selection)
@@ -362,6 +433,7 @@ struct FileTrackingPanel::Implementation
                 store.countOf(OutlinerGroup::Watching),
                 store.countOf(OutlinerGroup::Stopped),
                 store.countOf(OutlinerGroup::Orphaned),
+                store.countOf(OutlinerGroup::Backups),
                 store.filter()
             ).generate([this]() -> Nui::ElementRenderer {
                 return Nui::Elements::text{
@@ -387,6 +459,11 @@ struct FileTrackingPanel::Implementation
         {
             if (const auto item = store.orphanItem(*instanceId); item)
                 return FileTracking::orphanDetail(store, actions, item);
+        }
+        if (auto const* const backupId = std::get_if<Ids::DocumentBackupId>(&selection); backupId != nullptr)
+        {
+            if (const auto item = store.backupItem(*backupId); item)
+                return FileTracking::backupDetail(actions, item);
         }
         return renderPlaceholder();
     }
@@ -448,6 +525,32 @@ void FileTrackingPanel::discard(Ids::InstanceId const& instanceId, Paths::LocalP
 void FileTrackingPanel::setRevealOnServer(std::function<void(Paths::RemotePath const& path)> revealOnServer)
 {
     impl_->revealOnServer = std::move(revealOnServer);
+}
+
+void FileTrackingPanel::setDocumentActions(
+    std::function<void(Ids::DocumentId const& documentId)> showDocument,
+    std::function<void(Ids::DocumentId const& documentId)> closeDocument
+)
+{
+    impl_->showDocument = std::move(showDocument);
+    impl_->closeDocument = std::move(closeDocument);
+}
+
+void FileTrackingPanel::setBackupActions(BackupActions actions)
+{
+    impl_->backupActions = std::move(actions);
+}
+
+void FileTrackingPanel::showBackups(std::vector<SharedData::DocumentBackup> backups)
+{
+    auto const& canOpen = impl_->backupActions.canOpen;
+    impl_->store.showBackups(
+        std::move(backups),
+        [&canOpen](SharedData::DocumentBackup const& backup)
+        {
+            return canOpen && canOpen(backup);
+        }
+    );
 }
 
 void FileTrackingPanel::onTabActivated()

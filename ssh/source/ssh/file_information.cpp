@@ -24,7 +24,10 @@ namespace SecureShell
                 .gid = attributes->gid,
                 .owner = serverText(attributes->owner),
                 .group = serverText(attributes->group),
-                .permissions = static_cast<std::filesystem::perms>(attributes->permissions),
+                // A server may leave the mode out, which is not mode 0000.
+                .permissions = (attributes->flags & SSH_FILEXFER_ATTR_PERMISSIONS) != 0u
+                    ? static_cast<std::filesystem::perms>(attributes->permissions)
+                    : std::filesystem::perms::unknown,
                 .atime = attributes->atime,
                 .atimeNsec = attributes->atime_nseconds,
                 .createTime = attributes->createtime,

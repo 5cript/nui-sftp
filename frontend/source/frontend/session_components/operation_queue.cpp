@@ -97,6 +97,24 @@ struct OperationQueue::Implementation
     ObservedRandomAccessMap<Ids::OperationId, DisplayedOperation, std::map> priorityOperations;
     ObservedRandomAccessMap<Ids::OperationId, DisplayedOperation, std::map> operations;
 
+    /**
+     * @brief Where a priority card that queued first goes: in front of the first live card that did not, like the
+     *        backend's queue. Local operations run in a queue of their own and are not overtaken.
+     */
+    std::size_t firstQueuedPlace() const
+    {
+        auto const& cards = priorityOperations.observedValues().value();
+        const auto place = std::ranges::find_if(
+            cards,
+            [](auto const& card)
+            {
+                return !card->queuedFirst() && !card->isCompletedState() &&
+                    !SharedData::isLocalOperation(card->type());
+            }
+        );
+        return static_cast<std::size_t>(place - cards.begin());
+    }
+
     // History tier: live-queue elements evicted after the live page overflows.
     // Shared ownership lets the same card also appear in `failed` without
     // risking dangling raw pointers when one container drops it.
@@ -836,11 +854,11 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         }
         else if (added.type == SharedData::OperationType::Upload)
         {
-            if (!added.localPath || !added.remotePath)
+            // An editor's save has no local file.
+            if (!added.remotePath)
             {
                 Log::error(
-                    "Received OperationAdded for operation id: {} without localPath or remotePath",
-                    added.operationId.value()
+                    "Received OperationAdded for operation id: {} without remotePath", added.operationId.value()
                 );
                 return {};
             }
@@ -849,7 +867,7 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 SharedData::OperationType::Upload,
                 *impl_->confirmDialog,
                 0,
-                *added.localPath,
+                added.localPath.value_or(Paths::LocalPath{}),
                 *added.remotePath,
                 [this](OperationCard<DisplayedTransferOperation> const& operation)
                 {
@@ -1166,9 +1184,13 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
     try
     {
         if (added.mode == SharedData::OperationMode::PriorityQueued)
-            impl_->priorityOperations.insert(
-                added.operationId, DisplayedOperation{added.operationId, added.type, std::move(card), added}
-            );
+        {
+            auto displayed = DisplayedOperation{added.operationId, added.type, std::move(card), added};
+            if (added.queuedFirst)
+                impl_->priorityOperations.insert(added.operationId, std::move(displayed), impl_->firstQueuedPlace());
+            else
+                impl_->priorityOperations.insert(added.operationId, std::move(displayed));
+        }
         else
         {
             impl_->operations.insert(

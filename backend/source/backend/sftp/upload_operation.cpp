@@ -11,6 +11,8 @@
 #include <utility/error_message.hpp>
 #include <utility/permissions.hpp>
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -18,6 +20,7 @@
 #include <future>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <system_error>
 #include <tuple>
@@ -25,6 +28,9 @@
 
 namespace
 {
+    /** @brief The longest file name most servers take, NAME_MAX. */
+    constexpr std::size_t maxFileNameBytes{255u};
+
     /**
      * @brief What the regular file at @p path is like now, nothing when that cannot be read.
      */
@@ -71,9 +77,19 @@ UploadOperation::UploadOperation(std::weak_ptr<RemoteIo::IRemoteFileSystem> file
     , fileSystem_{std::move(fileSystem)}
     , fileStream_{}
     , options_{std::move(options)}
-    , localFile_{}
+    , source_{}
 {
     options_.tempFileSuffix = Persistence::effectiveTempFileSuffix(options_.tempFileSuffix);
+    if (options_.content)
+    {
+        options_.tryContinue = false;
+        options_.adoptPartialOf.reset();
+        options_.unsafeFastMode = {};
+        options_.onSent = {};
+        options_.inheritPermissions = false;
+        options_.sourceMayVanish = false;
+        options_.tempFileSuffix = ".save" + options_.tempFileSuffix;
+    }
     remotePath_ = options_.remotePath;
     if (!options_.localPath.empty())
         localNativePath_ = options_.localPath.native();
@@ -277,7 +293,7 @@ std::expected<UploadOperation::WorkStatus, UploadOperation::Error> UploadOperati
         }
         case (Finalizing):
         {
-            localFile_.close();
+            source_.close();
             const auto finalizeResult = finalizeInStrand(*fileSystem);
             if (!finalizeResult.has_value())
             {
@@ -325,17 +341,16 @@ std::expected<UploadOperation::WorkStatus, UploadOperation::Error> UploadOperati
 RemoteIo::IRemoteFileStream::SignedSizeType
 UploadOperation::commitFileToBuffer(RemoteIo::IRemoteFileStream::SignedSizeType bytes)
 {
-    localFile_.read(
-        buffer_.data(), std::min(static_cast<std::streamsize>(buffer_.size()), static_cast<std::streamsize>(bytes))
-    );
-    if (!localFile_.good())
+    const auto wanted = std::min(buffer_.size(), static_cast<std::size_t>(std::max<decltype(bytes)>(bytes, 0)));
+    const auto readCount = source_.read(std::span{buffer_.data(), wanted});
+    if (readCount != wanted)
     {
-        Log::error(options_.failureToast, "UploadOperation write cycle stopped: localFile_.good() == false");
+        Log::error(options_.failureToast, "UploadOperation write cycle stopped: the source ended early.");
         // Ends the transfer, the next work step fails with it. An error state entered here would not reach the owner.
-        readFailure_ = localFileError(ErrorType::SourceFileNotGood, localFile_.lastError());
+        readFailure_ = localFileError(ErrorType::SourceFileNotGood, source_.lastError());
         return -1;
     }
-    return localFile_.gcount();
+    return static_cast<RemoteIo::IRemoteFileStream::SignedSizeType>(readCount);
 }
 
 std::expected<void, UploadOperation::Error> UploadOperation::handleSymlink()
@@ -463,7 +478,7 @@ std::expected<bool, UploadOperation::Error> UploadOperation::writeOnceInStrand(s
         return enterErrorState<bool>({.type = ErrorType::OperationNotPrepared});
     }
 
-    if (!localFile_.is_open())
+    if (!source_.isOpen())
     {
         Log::error(options_.failureToast, "UploadOperation: File is not open.");
         return enterErrorState<bool>({.type = ErrorType::OpenFailure});
@@ -476,8 +491,7 @@ std::expected<bool, UploadOperation::Error> UploadOperation::writeOnceInStrand(s
         return enterErrorState<bool>({.type = ErrorType::FileStreamExpired});
     }
 
-    localFile_.read(buffer_.data(), static_cast<std::streamsize>(std::min(bytes, nextWriteBytes())));
-    const auto readCount = static_cast<std::size_t>(localFile_.gcount());
+    const auto readCount = source_.read(std::span{buffer_.data(), std::min(bytes, nextWriteBytes())});
     if (readCount > leftToUpload_)
     {
         Log::error(options_.failureToast, "UploadOperation: Read more data than expected.");
@@ -486,7 +500,7 @@ std::expected<bool, UploadOperation::Error> UploadOperation::writeOnceInStrand(s
     if (readCount == 0 && leftToUpload_ > 0)
     {
         Log::error(options_.failureToast, "UploadOperation: The local file ended before its expected size was read.");
-        return enterErrorState<bool>(localFileError(ErrorType::SourceFileNotGood, localFile_.lastError()));
+        return enterErrorState<bool>(localFileError(ErrorType::SourceFileNotGood, source_.lastError()));
     }
     leftToUpload_ -= readCount;
 
@@ -651,6 +665,9 @@ UploadOperation::Error UploadOperation::destinationExists() const
 
 std::filesystem::perms UploadOperation::remoteFilePerms() const
 {
+    // The part never has more than the file it replaces.
+    if (options_.content)
+        return contentPermissions_;
     // Permissions of what is uploaded: the target of a followed symlink, not the link.
     std::error_code statusError{};
     const auto status = std::filesystem::status(localNativePath_, statusError);
@@ -716,7 +733,7 @@ std::expected<void, UploadOperation::Error> UploadOperation::continueTemporaryFi
     // Success! Continue upload from position.
     continued_ = true;
     leftToUpload_ -= static_cast<std::size_t>(tempSize);
-    localFile_.seekg(static_cast<std::streamoff>(tempSize));
+    source_.seek(tempSize);
     return {};
 }
 
@@ -824,6 +841,13 @@ bool UploadOperation::sourceIsGone() const
 
 std::expected<void, UploadOperation::Error> UploadOperation::openLocalSource()
 {
+    if (options_.content)
+    {
+        source_.openContent(options_.content);
+        leftToUpload_ = options_.content->size();
+        totalSize_ = leftToUpload_;
+        return {};
+    }
     if (options_.localPath.empty())
     {
         Log::error(options_.failureToast, "UploadOperation: Invalid local path.");
@@ -891,34 +915,32 @@ std::expected<void, UploadOperation::Error> UploadOperation::openLocalSource()
 
     // Taken before the file is opened, so a change while it is read differs from it.
     sourceBeforeOpening_ = sourceStateOf(localNativePath_);
-    localFile_.open(localNativePath_);
-    if (!localFile_.is_open())
+    if (!source_.openFile(localNativePath_))
     {
         Log::error(
             options_.failureToast,
             "UploadOperation: Failed to open local file '{}': {}",
             options_.localPath.toUtf8(),
-            Utility::errorMessage(localFile_.lastError())
+            Utility::errorMessage(source_.lastError())
         );
-        return std::unexpected(localFileError(ErrorType::OpenFailure, localFile_.lastError()));
+        return std::unexpected(localFileError(ErrorType::OpenFailure, source_.lastError()));
     }
-    localFile_.seekg(0, std::ios::end);
-    leftToUpload_ = static_cast<std::size_t>(localFile_.tellg());
-    totalSize_ = leftToUpload_;
-    localFile_.seekg(0, std::ios::beg);
-    if (!localFile_.good())
+    const auto size = source_.size();
+    if (!size)
     {
         Log::error(
             options_.failureToast, "UploadOperation: Failed to seek in local file: {}", options_.localPath.toUtf8()
         );
         return std::unexpected(Error{.type = ErrorType::FileSeekFailure});
     }
+    leftToUpload_ = static_cast<std::size_t>(*size);
+    totalSize_ = leftToUpload_;
     return {};
 }
 
 std::expected<void, Operation::Error> UploadOperation::prepare()
 {
-    if (options_.localPath.empty())
+    if (options_.localPath.empty() && !options_.content)
     {
         Log::error(options_.failureToast, "UploadOperation: Invalid local path.");
         return enterErrorState({.type = ErrorType::InvalidPath});
@@ -957,16 +979,27 @@ std::expected<void, Operation::Error> UploadOperation::prepare()
         return enterErrorState(std::move(openResult).error());
     }
 
-    Log::debug(
-        "UploadOperation: Prepared upload of '{}' to '{}'.", options_.localPath.toUtf8(), options_.remotePath.value()
-    );
+    Log::debug("UploadOperation: Prepared upload of '{}' to '{}'.", sourceText(), options_.remotePath.value());
 
     return {};
 }
 
 std::expected<void, UploadOperation::Error> UploadOperation::prepareInStrand(RemoteIo::IRemoteFileSystem& fileSystem)
 {
-    const auto path = uploadPathOf(options_.unsafeFastMode, totalSize_, fileSystem.capabilities().probeEntries);
+    if (options_.content)
+    {
+        if (const auto looked = lookUpContentDestinationInStrand(fileSystem); !looked)
+            return looked;
+        // Without a lookup of one path content still goes, as part and rename, but replaces unchecked.
+        if (!fileSystem.capabilities().probeEntries && options_.comparedDestination)
+        {
+            Log::warn("UploadOperation: The server cannot check '{}', the content replaces it.", remotePath_.value());
+            options_.comparedDestination.reset();
+        }
+    }
+    const auto path = options_.content
+        ? UploadPath::Safe
+        : uploadPathOf(options_.unsafeFastMode, totalSize_, fileSystem.capabilities().probeEntries);
     if (path == UploadPath::Refused)
         return std::unexpected(uncheckableDestination(remotePath_, options_.failureToast));
     unsafeFast_ = path == UploadPath::UnsafeFast;
@@ -990,6 +1023,8 @@ std::expected<void, UploadOperation::Error> UploadOperation::prepareInStrand(Rem
 
     if (auto result = openOrAdoptFileInStrand(fileSystem); !result.has_value())
         return std::unexpected(result.error());
+    if (const auto kept = keepContentOwnerInStrand(fileSystem); !kept)
+        return kept;
 
     auto stream = fileStream_.lock();
     if (!stream)
@@ -1024,11 +1059,7 @@ std::expected<void, UploadOperation::Error> UploadOperation::cancel(bool adoptCa
 {
     if (adoptCancelState)
     {
-        Log::info(
-            "UploadOperation: Upload of '{}' to '{}' canceled.",
-            options_.localPath.toUtf8(),
-            options_.remotePath.value()
-        );
+        Log::info("UploadOperation: Upload of '{}' to '{}' canceled.", sourceText(), options_.remotePath.value());
     }
 
     // A transfer reads the local file on the processing thread, closing it from elsewhere cuts a read short.
@@ -1059,7 +1090,9 @@ void UploadOperation::cancelInStrand(bool adoptCancelState)
         state_ = OperationState::Canceled;
     cleanup();
     const bool openedTemporaryFile = std::exchange(openedTemporaryFile_, false);
-    if (adoptCancelState && partialFileOnCancel_ == PartialFile::Discarded && openedTemporaryFile)
+    // Nothing continues the partial file of content, a failed one leaves none either.
+    const bool removesPart = adoptCancelState || (options_.content && state_ == OperationState::Failed);
+    if (removesPart && partialFileOnCancel_ == PartialFile::Discarded && openedTemporaryFile)
         removeRemoteFile(tempPath_);
     // Nothing continues a partial destination, so a stopped or failed upload leaves none.
     if (std::exchange(openedDestination_, false) && (adoptCancelState || state_ == OperationState::Failed))
@@ -1068,12 +1101,13 @@ void UploadOperation::cancelInStrand(bool adoptCancelState)
 
 void UploadOperation::partialFileOnCancel(PartialFile partial)
 {
-    partialFileOnCancel_ = partial;
+    // Nothing continues the partial file of content.
+    partialFileOnCancel_ = options_.content ? PartialFile::Discarded : partial;
 }
 
 void UploadOperation::keepPartialFiles()
 {
-    partialFileOnCancel_ = PartialFile::Kept;
+    partialFileOnCancel(PartialFile::Kept);
 }
 
 void UploadOperation::deletePartialFiles()
@@ -1109,12 +1143,19 @@ void UploadOperation::removeRemoteFile(Paths::RemotePath const& path)
     );
 }
 
+std::string UploadOperation::sourceText() const
+{
+    if (options_.content)
+        return fmt::format("{} bytes of content", options_.content->size());
+    return options_.localPath.toUtf8();
+}
+
 void UploadOperation::cleanup()
 {
     if (asyncTransferContext_)
         asyncTransferContext_->cancel();
 
-    localFile_.close();
+    source_.close();
 
     if (auto stream = fileStream_.lock(); stream)
         stream->close();
@@ -1128,7 +1169,7 @@ std::expected<void, UploadOperation::Error> UploadOperation::finalize()
         return std::unexpected(Error{.type = ErrorType::CannotFinalizeDuringRead});
     }
 
-    localFile_.close();
+    source_.close();
 
     const auto fileSystem = openSession(fileSystem_);
     if (!fileSystem)
@@ -1153,9 +1194,7 @@ std::expected<void, UploadOperation::Error> UploadOperation::finalize()
     if (!result.has_value())
         return result;
 
-    Log::debug(
-        "UploadOperation: Finalized upload of '{}' to '{}'.", options_.localPath.toUtf8(), options_.remotePath.value()
-    );
+    Log::debug("UploadOperation: Finalized upload of '{}' to '{}'.", sourceText(), options_.remotePath.value());
     return {};
 }
 
@@ -1168,15 +1207,17 @@ std::expected<void, UploadOperation::Error> UploadOperation::finalizeInStrand(Re
         return std::unexpected(
             Error{
                 .type = ErrorType::SizeMismatch,
-                .extraInfo = fmt::format(
-                    "Sent {} of {} bytes for {}", totalSize_ - leftToUpload_, totalSize_, options_.localPath.toUtf8()
-                ),
+                .extraInfo =
+                    fmt::format("Sent {} of {} bytes for {}", totalSize_ - leftToUpload_, totalSize_, sourceText()),
             }
         );
     }
 
+    // Content's part goes with its failure, see cancelInStrand.
     const auto removeTempFile = [this, &fileSystem]()
     {
+        if (options_.content)
+            return;
         if (const auto removed = fileSystem.inStrand(RemoteIo::RemoveFile{.path = tempPath_}); !removed.has_value())
             Log::warn("UploadOperation: Cannot remove '{}': {}", tempPath_.value(), removed.error().message);
     };
@@ -1198,6 +1239,8 @@ std::expected<void, UploadOperation::Error> UploadOperation::finalizeInStrand(Re
 
     // The modification time goes on the temp file, so nothing can fail once the destination is replaced.
     applyModificationTimeInStrand(fileSystem);
+    if (const auto finished = finishContentPartInStrand(fileSystem); !finished)
+        return finished;
     if (unsafeFast_)
     {
         openedDestination_ = false;
@@ -1242,6 +1285,9 @@ void UploadOperation::reportSent() const
 
 void UploadOperation::applyModificationTimeInStrand(RemoteIo::IRemoteFileSystem& fileSystem)
 {
+    // Content is new now, the server's time of the write says so.
+    if (options_.content)
+        return;
     // As it was when the source was opened: renamed or deleted since, its path has none.
     std::error_code timeError{};
     const auto localTime = sourceBeforeOpening_ ? sourceBeforeOpening_->modified
@@ -1262,6 +1308,126 @@ void UploadOperation::applyModificationTimeInStrand(RemoteIo::IRemoteFileSystem&
         );
         !applied.has_value())
         Log::warn("UploadOperation: Failed to set mtime on '{}': {}.", writtenPath().value(), applied.error().message);
+}
+
+std::expected<void, UploadOperation::Error>
+UploadOperation::lookUpContentDestinationInStrand(RemoteIo::IRemoteFileSystem& fileSystem)
+{
+    contentPermissions_ = determinePerms(std::filesystem::perms::unknown) & std::filesystem::perms::mask;
+    if (const auto part = tempPath_.filename(); !part || part->view().size() > maxFileNameBytes)
+    {
+        Log::error(
+            options_.failureToast,
+            "UploadOperation: The name '{}' is too long to save through a part.",
+            remotePath_.value()
+        );
+        return std::unexpected(Error{.type = ErrorType::InvalidPath, .extraInfo = "The name is too long to save it"});
+    }
+    // Not a probe: one may find the file without its mode.
+    auto existing = fileSystem.inStrand(RemoteIo::Lstat{.path = remotePath_});
+    if (!existing)
+    {
+        if (RemoteIo::isMissing(existing.error()))
+            return {};
+        Log::error(
+            options_.failureToast,
+            "UploadOperation: Cannot look up '{}': {}",
+            remotePath_.value(),
+            existing.error().message
+        );
+        return std::unexpected(Error{.type = ErrorType::SftpError, .remoteError = existing.error()});
+    }
+    // A link is resolved when its file is opened: what is a link now is not the file that was read.
+    if (existing->type != SharedData::FileType::Regular && existing->type != SharedData::FileType::Unknown)
+    {
+        Log::error(
+            options_.failureToast, "UploadOperation: '{}' is not a file, it is not replaced.", remotePath_.value()
+        );
+        return std::unexpected(Error{.type = ErrorType::NotAFile, .extraInfo = remotePath_.value()});
+    }
+    if (existing->permissions != std::filesystem::perms::unknown)
+        contentPermissions_ = existing->permissions & std::filesystem::perms::mask;
+    replacedFile_ = *std::move(existing);
+    return {};
+}
+
+namespace
+{
+    bool sameGroup(RemoteIo::FileInformation const& one, RemoteIo::FileInformation const& other)
+    {
+        return one.gid == other.gid && one.group == other.group;
+    }
+}
+
+std::expected<void, UploadOperation::Error> UploadOperation::groupNotKept() const
+{
+    Log::error(
+        options_.failureToast, "UploadOperation: '{}' cannot keep its group, it is not replaced.", remotePath_.value()
+    );
+    return std::unexpected(
+        Error{
+            .type = ErrorType::CannotSetFilePermissions, .extraInfo = "The server does not let the file keep its group"
+        }
+    );
+}
+
+std::expected<void, UploadOperation::Error>
+UploadOperation::keepContentOwnerInStrand(RemoteIo::IRemoteFileSystem& fileSystem) const
+{
+    if (!options_.content || !replacedFile_)
+        return {};
+    const auto copied = fileSystem.inStrand(RemoteIo::CopyOwner{.source = remotePath_, .destination = tempPath_});
+    // A server without the command is checked before the rename, once the part exists there.
+    if (copied || copied.error().kind == RemoteIo::RemoteErrorKind::Unsupported)
+        return {};
+    const auto part = fileSystem.inStrand(RemoteIo::Lstat{.path = tempPath_});
+    if (part && sameGroup(*part, *replacedFile_))
+        return {};
+    return groupNotKept();
+}
+
+std::expected<void, UploadOperation::Error>
+UploadOperation::finishContentPartInStrand(RemoteIo::IRemoteFileSystem& fileSystem) const
+{
+    if (!options_.content)
+        return {};
+    // Set apart from the open, after the owner whose change clears setuid and setgid: the server's umask cuts the
+    // mode a file is created with.
+    const auto applied =
+        fileSystem.inStrand(RemoteIo::SetPermissions{.path = tempPath_, .permissions = contentPermissions_});
+    if (!applied)
+        Log::warn("UploadOperation: Failed to set the mode of '{}': {}.", tempPath_.value(), applied.error().message);
+    const auto part = fileSystem.inStrand(RemoteIo::Lstat{.path = tempPath_});
+    if (!part)
+    {
+        Log::warn("UploadOperation: Cannot look up '{}': {}", tempPath_.value(), part.error().message);
+        if (!replacedFile_)
+            return {};
+        return std::unexpected(Error{.type = ErrorType::SftpError, .remoteError = part.error()});
+    }
+    if (replacedFile_)
+    {
+        if (!sameGroup(*part, *replacedFile_))
+            return groupNotKept();
+        if (part->uid != replacedFile_->uid || part->owner != replacedFile_->owner)
+            Log::warn("UploadOperation: '{}' keeps its group, not its owner.", remotePath_.value());
+        const bool modeKnown = replacedFile_->permissions != std::filesystem::perms::unknown;
+        const bool wider = part->permissions == std::filesystem::perms::unknown ||
+            (part->permissions & std::filesystem::perms::mask & ~contentPermissions_) != std::filesystem::perms::none;
+        if (!applied && modeKnown && wider)
+        {
+            Log::error(
+                options_.failureToast,
+                "UploadOperation: Cannot keep the mode of '{}', it is not replaced: {}",
+                remotePath_.value(),
+                applied.error().message
+            );
+            return std::unexpected(Error{.type = ErrorType::CannotSetFilePermissions, .remoteError = applied.error()});
+        }
+    }
+    if (options_.onReplacing)
+        options_.onReplacing(*part);
+    return {};
 }
 
 std::filesystem::perms UploadOperation::determinePerms(std::filesystem::perms localPerms) const

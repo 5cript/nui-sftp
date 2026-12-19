@@ -136,6 +136,25 @@ namespace FileTracking
         }
 
         /**
+         * @brief Why the operation that failed with @p error failed, without its error type.
+         */
+        UploadFailureInfo reasonOf(SharedData::OperationError const& error)
+        {
+            if (error.localProblem)
+                return {.reason = localReasonOf(*error.localProblem), .detail = textOf(error)};
+            if (isConnectionLoss(error.type))
+                return {.reason = UploadFailureReason::ConnectionProblem, .detail = textOf(error)};
+            if (error.remoteError)
+            {
+                if (const auto unsent = unsentReasonOf(error.remoteError->wrapperError))
+                    return {.reason = *unsent, .detail = textOf(error)};
+                if (const auto remote = remoteReasonOf(error.remoteError->kind))
+                    return {.reason = *remote, .detail = remoteTextOf(*error.remoteError)};
+            }
+            return {.reason = UploadFailureReason::Unknown, .detail = error.toString()};
+        }
+
+        /**
          * @brief Why the operation that ended as @p completed failed, unknown when it did not tell.
          */
         UploadFailureInfo failureOfOperation(SharedData::OperationCompleted const& completed)
@@ -148,18 +167,9 @@ namespace FileTracking
 
     UploadFailureInfo failureInfoOf(SharedData::OperationError const& error)
     {
-        if (error.localProblem)
-            return {.reason = localReasonOf(*error.localProblem), .detail = textOf(error)};
-        if (isConnectionLoss(error.type))
-            return {.reason = UploadFailureReason::ConnectionProblem, .detail = textOf(error)};
-        if (error.remoteError)
-        {
-            if (const auto unsent = unsentReasonOf(error.remoteError->wrapperError))
-                return {.reason = *unsent, .detail = textOf(error)};
-            if (const auto remote = remoteReasonOf(error.remoteError->kind))
-                return {.reason = *remote, .detail = remoteTextOf(*error.remoteError)};
-        }
-        return {.reason = UploadFailureReason::Unknown, .detail = error.toString()};
+        auto info = reasonOf(error);
+        info.operationError = error.type;
+        return info;
     }
 
     UploadFailureInfo failureInfoOf(SharedData::IndexedFailure const& failure)

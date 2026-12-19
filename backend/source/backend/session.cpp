@@ -19,6 +19,7 @@
 
 #include <nui/utility/scope_exit.hpp>
 
+#include <cassert>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -88,6 +89,7 @@ Session::Session(
     BulkResumeRegistry* bulkResumeRegistry,
     std::shared_ptr<KeptTransferRegistry> keptTransferRegistry,
     std::shared_ptr<LocalOperationQueue> localOperationQueue,
+    std::shared_ptr<ConnectionCuts> connectionCuts,
     FileTracking::TrackerServices fileTracking
 )
     : RpcHelper::StrandRpc{executor, std::move(strand), wnd, hub}
@@ -109,15 +111,31 @@ Session::Session(
           sftpOptions.uploadOptions ? sftpOptions.uploadOptions->tempFileSuffix : std::nullopt
       )}
     , localOperationQueue_{std::move(localOperationQueue)}
+    , connectionCuts_{std::move(connectionCuts)}
     , fileTrackingServices_{std::move(fileTracking)}
     , downloadTempFileSuffix_{Persistence::effectiveTempFileSuffix(
           sftpOptions.downloadOptions ? sftpOptions.downloadOptions->tempFileSuffix : std::nullopt
       )}
-{}
+{
+    assert(connectionCuts_ && "a session is made with the connection cuts of its manager");
+    if (connection_)
+        connectionCuts_->add(id_, *this);
+}
 
 Session::~Session()
 {
     stop();
+    if (connection_)
+        connectionCuts_->forget(*this);
+}
+
+void Session::cutOff() noexcept
+{
+    // Before the cut: no later queue step finishes the operations it fails, stop() puts them back. A step already
+    // under way on the strand ends with the cut's error.
+    running_ = false;
+    if (connection_)
+        connection_->cutOff();
 }
 
 void Session::start()
@@ -218,12 +236,18 @@ void Session::stop()
 
             Log::info("Stopping session '{}'", self->id_.value());
 
-            // Every operation back in its queue, so the teardown below reaches all of them.
-            self->operationQueue_->drainBatch();
+            // Before anything below waits for a processing thread, which may be stuck on a server that does not
+            // answer, and every session shares this strand.
+            self->cutOff();
+
+            // Every operation back in its queue, so the teardown below reaches all of them. What they did since is the
+            // cut's doing and goes nowhere.
+            self->operationQueue_->takeBackBatch();
 
             // Before the queue goes, whose cancellations would otherwise reach the tracker. The copies of the session
             // count as orphaned from now on.
-            self->stopFileTracking();
+            if (self->tracker_)
+                self->tracker_->shutDown();
             self->tracker_.reset();
 
             // Backup any in-flight or queued bulk operations before
@@ -264,6 +288,7 @@ void Session::stop()
             {
                 Log::info("Closing the connection of session '{}'", self->id_.value());
                 self->terminalHost_ = nullptr;
+                self->connectionCuts_->forget(*self);
                 self->connection_.reset();
             }
         }
@@ -329,6 +354,20 @@ std::shared_ptr<RemoteIo::IRemoteFileSystem> Session::anySftpChannel() const
             return locked;
     }
     return nullptr;
+}
+
+std::size_t Session::operationsButSaves() const
+{
+    if (!operationQueue_)
+        return 0u;
+    return operationQueue_->operationsButSaves();
+}
+
+void Session::cancelAllButSaves(SharedData::PartialFilesOnCancel partialFiles, std::function<void()> onCancelled)
+{
+    if (!operationQueue_)
+        return onCancelled();
+    operationQueue_->cancelAllButSaves(partialFiles, std::move(onCancelled));
 }
 
 void Session::doOperationQueueWork()
@@ -580,7 +619,9 @@ void Session::registerRpcStartChannelRead()
                     {
                         Log::info("Channel for session '{}' lost with id: {}.", sessionId.value(), channelId.value());
                         auto self = weak.lock();
-                        if (!self)
+                        // A stopping session closes its channels itself, the frontend closes them with the session: an
+                        // exit reported now reaches a channel that is gone.
+                        if (!self || !self->running_)
                             return;
                         self->hub_->call(fmt::format("sshTerminalOnExit_{}", channelId.value()));
                         self->removeChannel(channelId);

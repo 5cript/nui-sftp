@@ -3,6 +3,7 @@
 #include <frontend/events/frontend_events.hpp>
 #include <frontend/dialog/multi_input_dialog.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
+#include <frontend/settings/document_placement_setting.hpp>
 #include <frontend/settings/layout_setting.hpp>
 #include <frontend/settings/log_options.hpp>
 #include <frontend/settings/search/setting_factory.hpp>
@@ -53,6 +54,11 @@ struct GeneralSettings
      */
     SettingFactory connectionsFactory_;
 
+    /**
+     * @brief Creates the identities of the editor settings.
+     */
+    SettingFactory editorFactory_;
+
   public:
     struct Collapsibles
     {
@@ -63,6 +69,7 @@ struct GeneralSettings
         Nui::Observed<bool> fileTrackingOptions{true};
         Nui::Observed<bool> layouts{true};
         Nui::Observed<bool> connections{true};
+        Nui::Observed<bool> editor{true};
     } collapsibleStates;
 
     struct Localization
@@ -122,6 +129,23 @@ struct GeneralSettings
          */
         NumberSetting<int, true> ftpEngineThreads;
     } connections;
+
+    struct Editor
+    {
+        TextSetting<> fontFamily;
+        NumberSetting<int, true> fontSize;
+        NumberSetting<int, true> tabSize;
+        BoolSetting<> insertSpaces;
+        BoolSetting<> wordWrap;
+        ComboSetting<Persistence::EditorWhitespace, std::string> renderWhitespace;
+        NumberSetting<int, true> sizeLimitMebibytes;
+        ComboSetting<Persistence::EditorLineEnding, std::string> defaultLineEnding;
+        ComboSetting<Persistence::HexBytesPerRow, std::string> hexBytesPerRow;
+        DocumentPlacementSetting documentPlacement;
+        BoolSetting<> nextToLastDocument;
+        BoolSetting<> documentsToFront;
+        BoolSetting<> doubleClickOpensText;
+    } editor;
 
     LogOptions logOptions;
     Nui::ListenRemover<decltype(AppWideEvents::availableThemes)> availableThemesListener;

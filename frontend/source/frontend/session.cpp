@@ -19,6 +19,8 @@
 #include <frontend/session_components/connection_loss_overlay.hpp>
 #include <frontend/session_components/session_layout_initializer.hpp>
 #include <frontend/session_components/session_snapshot_manager.hpp>
+#include <frontend/session_components/document_tabs.hpp>
+#include <frontend/documents/document_store.hpp>
 #include <frontend/file_explorer/remote_side_model.hpp>
 #include <frontend/notifications.hpp>
 #include <persistence/state/session_options.hpp>
@@ -37,7 +39,9 @@
 #include <nui/frontend/elements/nil.hpp>
 #include <nui/frontend/attributes.hpp>
 
+#include <filesystem>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace Nui;
@@ -65,6 +69,43 @@ namespace
         if (!name || name->empty())
             return "anonymous";
         return *name;
+    }
+
+    /**
+     * @brief The server remote documents of the session are opened through, as @p user, nothing for a session
+     *        without one.
+     */
+    std::optional<DocumentTabs::RemoteBinding> remoteBindingOf(
+        Persistence::SessionOptions const& options,
+        Ids::SessionId const& sessionId,
+        std::string const& user
+    )
+    {
+        if (auto const* ssh = std::get_if<Persistence::SshSessionOptions>(&options.engine))
+        {
+            return DocumentTabs::RemoteBinding{
+                .sessionId = sessionId,
+                .server = {
+                    .protocol = Documents::RemoteProtocol::Sftp,
+                    .host = ssh->host,
+                    .port = ssh->port.value_or(22),
+                    .user = user
+                },
+            };
+        }
+        if (auto const* ftp = std::get_if<Persistence::FtpSessionOptions>(&options.engine))
+        {
+            return DocumentTabs::RemoteBinding{
+                .sessionId = sessionId,
+                .server = {
+                    .protocol = Documents::RemoteProtocol::Ftp,
+                    .host = ftp->host,
+                    .port = ftp->effectivePort(),
+                    .user = user
+                },
+            };
+        }
+        return std::nullopt;
     }
 
     /**
@@ -105,6 +146,7 @@ struct Session::Implementation
     std::shared_ptr<Nui::Observed<std::string>> tabTitle;
     std::string sessionLayoutId;
     std::function<void(Session const*)> closeSelf;
+    std::function<void(Session const*)> requestClose;
     Nui::Observed<bool> isVisible;
     // "opening" until the engine opened and the layout is there, then "open". A session that fails to open is removed.
     TEST_ONLY(Nui::Observed<std::string> openState{"opening"};)
@@ -123,12 +165,15 @@ struct Session::Implementation
     Nui::Observed<bool> isInLostConnectionState{false};
 
     // Widgets
+    DocumentTabs documentTabs;
     FileExplorerPanel fileExplorerPanel;
     OperationQueue operationQueue;
     Nui::Observed<std::unique_ptr<FrontendSessionManager>> frontendSessionManager;
     std::unique_ptr<TerminalPanel> terminalPanel;
     SessionOptions sessionOptions;
     FileTrackingPanel fileTrackingPanel;
+    /** @brief Lists the local copies of documents in fileTrackingPanel whenever the store lists them again. */
+    std::optional<Nui::ListenRemover<Nui::Observed<std::vector<SharedData::DocumentBackup>>>> backupsListener{};
     CommandHistoryPanel commandHistoryPanel;
     CommandSnippetsPanel commandSnippetsPanel;
     std::unique_ptr<SessionLayoutInitializer> layoutInitializer;
@@ -180,11 +225,25 @@ struct Session::Implementation
         , tabTitle{std::make_shared<Nui::Observed<std::string>>(this->initialName)}
         , sessionLayoutId{Nui::val::global("generateId")().as<std::string>()}
         , closeSelf{std::move(params.closeSelf)}
+        , requestClose{std::move(params.requestClose)}
         , isVisible{params.visible}
         , tabId{params.tabId}
         , uiOptions{params.uiOptions}
         , engineOptions{std::move(params.sessionOptions)}
         , layoutName{std::move(params.layoutName)}
+        , documentTabs{DocumentTabs::Params{
+              .store = params.documentStore,
+              .confirmDialog = params.confirmDialog,
+              .inputDialog = params.newItemAskDialog,
+              .sessionLayoutId = this->sessionLayoutId,
+              .owner = params.tabId,
+              .mayAsk = params.mayAsk,
+              .onMoved =
+                  [this](Documents::Origin const& origin)
+                  {
+                      showSavedAs(origin);
+                  },
+          }}
         , fileExplorerPanel{FileExplorerPanel::Params{
             .stateHolder = params.stateHolder,
             .events = params.events,
@@ -249,6 +308,7 @@ struct Session::Implementation
         );
 
         fileExplorerPanel.dropLayoutMetadata(sessionLayoutId);
+        fileExplorerPanel.localSideModel().setDocumentTabs(&documentTabs);
 
         fileTrackingPanel.setRevealOnServer(
             [this](Paths::RemotePath const& path)
@@ -264,6 +324,80 @@ struct Session::Implementation
                 side->navigateAndSelect(parent->value(), name->value());
             }
         );
+        fileTrackingPanel.setDocumentActions(
+            [this](Ids::DocumentId const& documentId)
+            {
+                documentTabs.show(documentId);
+            },
+            [this](Ids::DocumentId const& documentId)
+            {
+                documentTabs.requestClose(documentId.value());
+            }
+        );
+        if (params.documentStore != nullptr)
+            wireBackups(*params.documentStore);
+    }
+
+    /**
+     * @brief Lists the folder of a file Save as wrote again on the side that shows it.
+     */
+    void showSavedAs(Documents::Origin const& origin)
+    {
+        if (auto const* const local = std::get_if<Paths::LocalPath>(&origin))
+        {
+            if (const auto folder = local->parent())
+                fileExplorerPanel.localSideModel().refreshIfShowing(std::filesystem::path{folder->toUtf8()});
+            return;
+        }
+        auto* const remoteSide = fileExplorerPanel.remoteSideModel();
+        auto const& remote = std::get<Documents::RemoteOrigin>(origin);
+        if (remoteSide == nullptr)
+            return;
+        const auto folder = remote.path.parent();
+        if (folder)
+            remoteSide->refreshIfShowing(std::filesystem::path{folder->value()});
+        // A link may end in another folder.
+        if (const auto targetFolder = remote.savedTo.parent(); targetFolder && targetFolder != folder)
+            remoteSide->refreshIfShowing(std::filesystem::path{targetFolder->value()});
+    }
+
+    /**
+     * @brief Lists the local copies of documents in the File Tracking panel, which opens them in this session's
+     *        editor and deletes them through @p store.
+     */
+    void wireBackups(Documents::DocumentStore& store)
+    {
+        fileTrackingPanel.setBackupActions({
+            .canOpen =
+                [this](SharedData::DocumentBackup const& backup)
+            {
+                return documentTabs.canOpenBackup(backup);
+            },
+            .open =
+                [this](SharedData::DocumentBackup const& backup)
+            {
+                documentTabs.openBackup(backup);
+            },
+            .remove =
+                [&store](
+                    Ids::DocumentBackupId const& backupId,
+                    std::function<void(std::optional<std::string> const& error)> onRemoved
+                )
+            {
+                store.removeBackup(backupId, std::move(onRemoved));
+            },
+        });
+        backupsListener.emplace(
+            Nui::smartListen(
+                store.backups(),
+                [this](std::vector<SharedData::DocumentBackup> const& backups)
+                {
+                    fileTrackingPanel.showBackups(backups);
+                    Nui::globalEventContext.executeActiveEventsImmediately();
+                }
+            )
+        );
+        fileTrackingPanel.showBackups(store.backups().value());
     }
 
     /**
@@ -372,6 +506,18 @@ struct Session::Implementation
 int Session::tabId() const
 {
     return impl_->tabId;
+}
+
+void Session::showDocument(Ids::DocumentId const& id)
+{
+    impl_->documentTabs.show(id);
+}
+
+void Session::requestClose()
+{
+    if (!impl_->requestClose)
+        return closeSelf();
+    impl_->requestClose(this);
 }
 
 std::string Session::layoutId() const
@@ -485,7 +631,7 @@ Session::Session(Params params)
         .sessionLayoutId = impl_->sessionLayoutId,
         .isInLostConnectionState = [this]() { return impl_->isInLostConnectionState.value(); },
         .onReconnectRequested = [this]() { reconnect(); },
-        .onCloseSelfRequested = [this]() { closeSelf(); },
+        .onCloseSelfRequested = [this]() { requestClose(); },
         .onChannelOpened = [this](std::optional<Ids::ChannelId> channelId, std::string const& info) {
             onOpenChannel(channelId, info);
         },
@@ -517,6 +663,7 @@ Session::Session(Params params)
         .sessionOptions = &impl_->sessionOptions,
         .commandHistoryPanel = &impl_->commandHistoryPanel,
         .commandSnippetsPanel = &impl_->commandSnippetsPanel,
+        .documentTabs = &impl_->documentTabs,
         .pendingLocalShellAdoptions = impl_->snapshotManager->pendingLocalShellAdoptionsPtr(),
         .takeResumeLayout = [this]() -> std::optional<nlohmann::json> {
             return impl_->snapshotManager->takeResumeLayout();
@@ -584,7 +731,7 @@ Session::Session(Params params, std::unique_ptr<ProtoSession> proto)
         .sessionLayoutId = impl_->sessionLayoutId,
         .isInLostConnectionState = [this]() { return impl_->isInLostConnectionState.value(); },
         .onReconnectRequested = [this]() { reconnect(); },
-        .onCloseSelfRequested = [this]() { closeSelf(); },
+        .onCloseSelfRequested = [this]() { requestClose(); },
         .onChannelOpened = [this](std::optional<Ids::ChannelId> channelId, std::string const& info) {
             onOpenChannel(channelId, info);
         },
@@ -614,6 +761,7 @@ Session::Session(Params params, std::unique_ptr<ProtoSession> proto)
         .sessionOptions = &impl_->sessionOptions,
         .commandHistoryPanel = &impl_->commandHistoryPanel,
         .commandSnippetsPanel = &impl_->commandSnippetsPanel,
+        .documentTabs = &impl_->documentTabs,
         .pendingLocalShellAdoptions = impl_->snapshotManager->pendingLocalShellAdoptionsPtr(),
         .takeResumeLayout = [this]() -> std::optional<nlohmann::json> {
             return impl_->snapshotManager->takeResumeLayout();
@@ -661,7 +809,7 @@ std::optional<nlohmann::json> Session::getLayout() const
 {
     if (!impl_->layoutInitializer)
         return std::nullopt;
-    return impl_->layoutInitializer->getLayout();
+    return impl_->layoutInitializer->getLayout(LayoutPurpose::Saved);
 }
 
 void Session::setupFileGrid()
@@ -863,6 +1011,18 @@ void Session::openSftp(std::string const& username, bool forceOpen)
         impl_->checkUploadDestinations(*fileEngine, !isResumed);
     }
 
+    if (auto binding = remoteBindingOf(impl_->engineOptions, remoteSession->sessionId(), username))
+    {
+        // Documents read and save through the file system channel, the backend finds them none before it is open.
+        fileEngine->whenOpen(impl_->lifetime.guarded(
+            [this, binding = *std::move(binding)](bool opened)
+            {
+                if (opened)
+                    return impl_->documentTabs.bindRemote(binding);
+                impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
+            }
+        ));
+    }
     if (remoteSideModel())
         remoteSideModel()->engine(fileEngine);
     localSideModel().engine(std::move(fileEngine));
@@ -875,6 +1035,7 @@ void Session::openSftp(std::string const& username, bool forceOpen)
     {
         remoteSideModel()->operationQueue(&impl_->operationQueue);
         remoteSideModel()->setFileTracking(&impl_->fileTrackingPanel);
+        remoteSideModel()->setDocumentTabs(&impl_->documentTabs);
         if (transferOptions->defaultDirectory)
         {
             remoteFileGridSide()->path(
@@ -1058,6 +1219,7 @@ void Session::onConnectionLoss()
         return;
 
     impl_->isInLostConnectionState = true;
+    impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
     Nui::globalEventContext.executeActiveEventsImmediately();
 
     if (!impl_->frontendSessionManager.value())
@@ -1191,12 +1353,14 @@ void Session::startReconnectUi()
 {
     if (impl_->connectionLossOverlay)
         impl_->connectionLossOverlay->startReconnectUi();
+    impl_->documentTabs.showConnection(Documents::Connection::Reconnecting);
 }
 
 void Session::stopReconnectUi()
 {
     if (impl_->connectionLossOverlay)
         impl_->connectionLossOverlay->stopReconnectUi();
+    impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
 }
 
 void Session::setReconnectUiAttempt(int attempt)
@@ -1226,6 +1390,15 @@ std::string Session::name() const
 std::weak_ptr<Nui::Observed<std::string>> Session::tabTitle() const
 {
     return impl_->tabTitle;
+}
+
+std::optional<Ids::SessionId> Session::remoteSessionId() const
+{
+    auto* const manager = impl_->frontendSessionManager.value().get();
+    auto* const remoteSession = manager ? manager->engine().remoteSession() : nullptr;
+    if (remoteSession == nullptr)
+        return std::nullopt;
+    return remoteSession->sessionId();
 }
 
 bool Session::visible() const

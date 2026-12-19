@@ -115,6 +115,7 @@ namespace FileTracking
          *        remote. One in a bulk goes on.
          */
         void cancelUpload(Paths::RemotePath const& destination, PartialFile partial) override;
+        void cancelOperation(Ids::OperationId const& operationId) override;
 
         std::expected<void, std::string>
         discardPartialUpload(Paths::RemotePath const& destination, OnEnded onEnded) override;

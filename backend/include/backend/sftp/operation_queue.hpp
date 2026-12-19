@@ -33,6 +33,7 @@
 #include <shared_data/sync/sync_execution.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <deque>
 #include <expected>
 #include <filesystem>
@@ -87,6 +88,17 @@ class OperationQueue
      *        they are back, what is queued after this stays.
      */
     void cancelAll(PartialFilesOnCancel partialFiles = PartialFilesOnCancel::Deleted);
+
+    /**
+     * @brief Cancels every operation but the document saves, as cancelAll() does, for the app's close. @p onCancelled
+     *        runs on the strand once all of them completed, those in the batch out once it returned.
+     */
+    void cancelAllButSaves(PartialFilesOnCancel partialFiles, std::function<void()> onCancelled);
+
+    /**
+     * @brief How many operations are queued or out in a batch, the document saves left out. On the strand.
+     */
+    std::size_t operationsButSaves() const;
 
     /**
      * @brief Drops every queued operation without completing any, for a session that goes: a reconnect may adopt
@@ -177,6 +189,12 @@ class OperationQueue
     bool drainBatch();
 
     /**
+     * @brief Like drainBatch(), but leaves out what the operations of the batch did: for a teardown that cut the
+     *        connection off, whose failures are its own doing. On the strand.
+     */
+    void takeBackBatch();
+
+    /**
      * @brief Sets what is called, from any thread, once the queue has work after work returned false: an operation
      *        was added, cancelled, moved, paused or resumed, or a transfer progressed or ended.
      */
@@ -230,6 +248,26 @@ class OperationQueue
         UploadOperation::OnSent onSent = {},
         std::optional<Paths::RemotePath> adoptPartialOf = std::nullopt,
         Log::Toast failureToast = Log::Toast::Show
+    );
+
+    /**
+     * @brief Queues the upload of @p content to @p remotePath, which it may replace, see
+     *        UploadOperation::UploadOperationOptions::content. The frontend shows it without a local path and cannot
+     *        continue it; its owner hears of its end through whenCompleted(). A new file gets the mode of the upload
+     *        settings, a replaced one keeps its own.
+     * @param comparedDestination See addUploadOperation.
+     * @param failureToast See addUploadOperation.
+     * @param onReplacing See UploadOperation::UploadOperationOptions::onReplacing.
+     */
+    std::expected<void, Operation::Error> addContentUploadOperation(
+        std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+        Ids::OperationId operationId,
+        UploadSource::Content content,
+        Paths::RemotePath const& remotePath,
+        SharedData::OperationMode mode,
+        std::optional<SharedData::ComparedState> comparedDestination,
+        Log::Toast failureToast,
+        std::function<void(RemoteIo::FileInformation const& written)> onReplacing = {}
     );
 
     /**
@@ -538,6 +576,12 @@ class OperationQueue
     auto makeBulkProgressCallback(std::string_view eventName, Ids::OperationId operationId) -> BulkProgressCallback;
 
     /**
+     * @brief Sends the progress of the single upload @p operationId to the frontend and its observer.
+     */
+    auto makeUploadProgressCallback(Ids::OperationId operationId)
+        -> decltype(UploadOperation::UploadOperationOptions::progressCallback);
+
+    /**
      * @brief Remembers whether the failure of the queued operation @p operationId is logged with a toast.
      */
     void rememberFailureToast(Ids::OperationId const& operationId, Log::Toast failureToast);
@@ -577,6 +621,12 @@ class OperationQueue
     bool finishBatch(std::shared_ptr<Batch> const& batch);
 
     /**
+     * @brief Puts the operations of @p batch, the batch out, back at the head of their queue.
+     * @return That queue.
+     */
+    QueuedOperations& putBatchBack(Batch& batch);
+
+    /**
      * @brief Applies @p results of the operations at the head of @p queue: one that completed or failed leaves the
      *        queue after @p heldProgress went out, and its owner hears of it.
      * @return Whether the queue wants to be worked again right away.
@@ -613,6 +663,16 @@ class OperationQueue
     std::vector<Ids::OperationId> batchOperationIds() const;
 
     /**
+     * @brief Cancels every operation @p cancels picks as cancelAll() does. @p onCancelled runs on the strand once
+     *        they all completed, those in the batch out once it returned.
+     */
+    void cancelEvery(
+        PartialFilesOnCancel partialFiles,
+        std::function<bool(Operation const&)> cancels,
+        std::function<void()> onCancelled
+    );
+
+    /**
      * @brief Cancels the queued operation @p id as cancel() does, its sync scan fails. On the strand.
      */
     void cancelQueued(Ids::OperationId const& id, PartialFilesOnCancel partialFiles);
@@ -634,6 +694,18 @@ class OperationQueue
      */
     auto queueFor(SharedData::OperationMode mode)
         -> std::deque<std::pair<Ids::OperationId, std::unique_ptr<Operation>>>&;
+
+    /**
+     * @brief Queues @p operation to the queue of @p mode. In the priority queue an operation that queues first
+     *        (Operation::queuesFirst) goes to the front, behind the others that do. Moved ahead again after a batch
+     *        out returns, see finishBatch. The regular queue is reorderable and keeps the order operations came in.
+     */
+    void enqueue(SharedData::OperationMode mode, Ids::OperationId operationId, std::unique_ptr<Operation> operation);
+
+    /**
+     * @brief Moves the operations that queue first ahead of the others of @p queue, keeping the order within both.
+     */
+    static void moveFirstQueuedAhead(QueuedOperations& queue);
 
     /**
      * @brief Shared part of the bulk transfer requests: each directory with content goes to @p queueDirectory as
@@ -755,6 +827,8 @@ class OperationQueue
     std::vector<std::function<void()>> afterBatch_{};
     /** @brief work() was called while batch_ was out, so the queue is woken once it returned. */
     bool workAskedDuringBatch_{false};
+    /** @brief An operation that queues first was queued while batch_ was out, whose operations return in front. */
+    bool queuedFirstDuringBatch_{false};
     std::atomic_bool paused_{true};
     /** @brief Shared with the transfers, which read it on the processing thread when they open a file. */
     std::shared_ptr<std::atomic_bool> unsafeFast_{std::make_shared<std::atomic_bool>(false)};

@@ -6,6 +6,7 @@
 #include <persistence/state/history_options.hpp>
 #include <persistence/state/terminal_options.hpp>
 #include <ids/ids.hpp>
+#include <utility/lifetime_token.hpp>
 
 #include <nui/frontend/val.hpp>
 #include <nui/frontend/api/keyboard_event.hpp>
@@ -310,4 +311,8 @@ class FrontendSessionManager
   private:
     struct Implementation;
     std::unique_ptr<Implementation> impl_;
+    /**
+     * @brief Tells the replies and channel callbacks of this manager that it is gone.
+     */
+    Utility::LifetimeToken lifetime_{};
 };

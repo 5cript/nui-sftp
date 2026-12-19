@@ -149,6 +149,45 @@ namespace Test
         }
 
         /**
+         * @brief Adds the upload of @p content to @p path, whose end lands in @p ended when given.
+         */
+        std::expected<void, Operation::Error> addContentUpload(
+            std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+            Ids::OperationId const& operationId,
+            std::string content,
+            std::string_view path,
+            SharedData::OperationMode mode,
+            std::shared_ptr<std::optional<SharedData::OperationCompleted>> const& ended = nullptr
+        )
+        {
+            return runOnStrand(
+                [&]()
+                {
+                    auto added = queue_->addContentUploadOperation(
+                        fileSystem,
+                        operationId,
+                        std::make_shared<std::string const>(std::move(content)),
+                        remote(std::string{path}),
+                        mode,
+                        std::nullopt,
+                        Log::Toast::Skip
+                    );
+                    if (ended)
+                    {
+                        queue_->whenCompleted(
+                            operationId,
+                            [ended](SharedData::OperationCompleted const& completed)
+                            {
+                                *ended = completed;
+                            }
+                        );
+                    }
+                    return added;
+                }
+            );
+        }
+
+        /**
          * @brief Works the queue until @p expectedCompletions completions arrived.
          */
         void workUntilCompletions(std::size_t expectedCompletions)
@@ -235,23 +274,40 @@ namespace Test
         }
 
         /**
-         * @brief Queues the download of the remote big.bin to the local directory under @p operationId.
+         * @brief Queues the download of the remote /home/test/@p name to the local directory under @p operationId.
          */
         template <typename FileSystemT>
-        auto addBigDownload(FileSystemT const& sftp, Ids::OperationId const& operationId)
+        auto addBigDownload(
+            FileSystemT const& sftp,
+            Ids::OperationId const& operationId,
+            SharedData::OperationMode mode = SharedData::OperationMode::Queued,
+            std::string const& name = "big.bin"
+        )
         {
             return runOnStrand([&]() {
                 return queue_->addDownloadOperation(
                     sftp,
                     operationId,
-                    toLocal(localDirectory_.path() / "big.bin"),
-                    remote("/home/test/big.bin"),
+                    toLocal(localDirectory_.path() / name),
+                    remote("/home/test/" + name),
                     false,
                     false,
                     false,
-                    false
+                    false,
+                    mode
                 );
             });
+        }
+
+        /**
+         * @brief The ids of the completions so far, in the order they came.
+         */
+        std::vector<Ids::OperationId> completionOrder()
+        {
+            std::vector<Ids::OperationId> order{};
+            for (auto const& completed : completions())
+                order.push_back(completed.operationId);
+            return order;
         }
 
         /**
@@ -998,6 +1054,220 @@ namespace Test
         });
         // Queued behind the removal on the processing thread.
         EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
+    }
+
+    TEST_F(OperationQueueTests, AContentUploadReachesTheServerAndIsShownWithItsProgress)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        setPaused(false);
+        const std::string content(200u * 1024u, 'c');
+        const auto operationId = Ids::generateOperationId();
+        const auto ended = std::make_shared<std::optional<SharedData::OperationCompleted>>();
+        std::mutex progressMutex{};
+        std::optional<SharedData::TransferProgress> lastProgress{};
+
+        ASSERT_TRUE(addContentUpload(
+            sftp, operationId, content, "/home/test/content.txt", SharedData::OperationMode::PriorityQueued, ended
+        )
+                .has_value());
+        runOnStrand(
+            [&]()
+            {
+                queue->whenProgressing(
+                    operationId,
+                    [&](OperationQueue::OperationProgress const& progress)
+                    {
+                        if (auto const* transfer = std::get_if<SharedData::TransferProgress>(&progress))
+                        {
+                            const std::scoped_lock lock{progressMutex};
+                            lastProgress = *transfer;
+                        }
+                    }
+                );
+            }
+        );
+        workUntilCompletions(1);
+
+        // The frontend is told of its end like of any upload.
+        ASSERT_EQ(completions().size(), 1u);
+        EXPECT_EQ(completions().front().operationId, operationId);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Completed);
+        ASSERT_TRUE(runOnStrand(
+            [&]()
+            {
+                return ended->has_value();
+            }
+        ));
+        {
+            const std::scoped_lock lock{progressMutex};
+            ASSERT_TRUE(lastProgress.has_value());
+            EXPECT_EQ(lastProgress->max - lastProgress->min, content.size());
+        }
+        auto reading =
+            sftp->later(RemoteIo::ReadFile{.path = remote("/home/test/content.txt"), .maximumSize = 1u << 20u});
+        ASSERT_EQ(reading.wait_for(5s), std::future_status::ready);
+        EXPECT_EQ(reading.get(), content);
+    }
+
+    TEST_F(OperationQueueTests, ContentUploadsGoAheadOfPriorityWorkQueuedBeforeThemInTheirOwnOrder)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        for (auto const* path : {"/home/test/first.bin", "/home/test/second.bin"})
+            ASSERT_TRUE(serverStartResult->command("createFile", {{"path", path}, {"size", 64 * 1024}}));
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        queue->limitParallelism(1u);
+        const auto firstDownload = Ids::generateOperationId();
+        const auto secondDownload = Ids::generateOperationId();
+        const auto firstSave = Ids::generateOperationId();
+        const auto secondSave = Ids::generateOperationId();
+
+        ASSERT_TRUE(addBigDownload(sftp, firstDownload, SharedData::OperationMode::PriorityQueued, "first.bin").has_value());
+        ASSERT_TRUE(addBigDownload(sftp, secondDownload, SharedData::OperationMode::PriorityQueued, "second.bin").has_value());
+        ASSERT_TRUE(addContentUpload(
+            sftp, firstSave, "first", "/home/test/first.txt", SharedData::OperationMode::PriorityQueued
+        )
+                .has_value());
+        ASSERT_TRUE(addContentUpload(
+            sftp, secondSave, "second", "/home/test/second.txt", SharedData::OperationMode::PriorityQueued
+        )
+                .has_value());
+        workUntilCompletions(4u);
+
+        EXPECT_EQ(completionOrder(), (std::vector{firstSave, secondSave, firstDownload, secondDownload}));
+    }
+
+    TEST_F(OperationQueueTests, AContentUploadQueuedWhileABatchIsOutGoesAheadOfTheBatchOnceItReturns)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(
+            serverStartResult->command("createFile", {{"path", "/home/test/big.bin"}, {"size", 8 * 1024 * 1024}})
+        );
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        queue->limitParallelism(1u);
+        const auto download = Ids::generateOperationId();
+        const auto save = Ids::generateOperationId();
+
+        ASSERT_TRUE(addBigDownload(sftp, download, SharedData::OperationMode::PriorityQueued).has_value());
+        // The strand is held, so the batch the work hands out returns only after the save is queued.
+        ASSERT_TRUE(runOnStrand(
+            [&]()
+            {
+                queue->work();
+                return queue->addContentUploadOperation(
+                    sftp,
+                    save,
+                    std::make_shared<std::string const>("saved"),
+                    remote("/home/test/saved.txt"),
+                    SharedData::OperationMode::PriorityQueued,
+                    std::nullopt,
+                    Log::Toast::Skip
+                );
+            }
+        )
+                        .has_value());
+        workUntilCompletions(2u);
+
+        EXPECT_EQ(completionOrder(), (std::vector{save, download}));
+    }
+
+    TEST_F(OperationQueueTests, AContentUploadInTheRegularQueueWaitsForWorkQueuedBeforeIt)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/big.bin"}, {"size", 64 * 1024}}));
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        setPaused(false);
+        queue->limitParallelism(1u);
+        const auto download = Ids::generateOperationId();
+        const auto save = Ids::generateOperationId();
+
+        ASSERT_TRUE(addBigDownload(sftp, download).has_value());
+        ASSERT_TRUE(
+            addContentUpload(sftp, save, "saved", "/home/test/saved.txt", SharedData::OperationMode::Queued).has_value()
+        );
+        workUntilCompletions(2u);
+
+        EXPECT_EQ(completionOrder(), (std::vector{download, save}));
+    }
+
+    TEST_F(OperationQueueTests, AContentUploadToANewFileGetsTheModeOfTheUploadSettings)
+    {
+        using std::filesystem::perms;
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        Persistence::SftpOptions options{};
+        options.uploadOptions.emplace().customFilePermissions =
+            perms::owner_read | perms::owner_write | perms::group_read;
+        auto queue = makeQueue(std::move(options));
+        setPaused(false);
+        const auto ended = std::make_shared<std::optional<SharedData::OperationCompleted>>();
+
+        ASSERT_TRUE(addContentUpload(
+            sftp,
+            Ids::generateOperationId(),
+            "new\n",
+            "/home/test/settings-mode.txt",
+            SharedData::OperationMode::PriorityQueued,
+            ended
+        )
+                .has_value());
+        workUntilCompletions(1);
+
+        ASSERT_EQ(completions().size(), 1u);
+        EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Completed);
+        EXPECT_EQ(
+            remoteMode(*sftp, "/home/test/settings-mode.txt"),
+            perms::owner_read | perms::owner_write | perms::group_read
+        );
+    }
+
+    TEST_F(OperationQueueTests, AContentUploadCanceledKeepingPartialFilesLeavesNone)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        setPaused(false);
+        const auto operationId = Ids::generateOperationId();
+        const auto ended = std::make_shared<std::optional<SharedData::OperationCompleted>>();
+        ASSERT_TRUE(addContentUpload(
+            sftp,
+            operationId,
+            std::string(8u * 1024u * 1024u, 'x'),
+            "/home/test/big.bin",
+            SharedData::OperationMode::Queued,
+            ended
+        )
+                .has_value());
+        for (
+            int step = 0; step < 100 &&
+            runOnStrand(
+                [this]()
+                {
+                    return queue_->work() || queue_->drainBatch();
+                }
+            );
+            ++step
+        )
+        {}
+        ASSERT_TRUE(remoteNames(*sftp, "/home/test").contains("big.bin.save.filepart"));
+
+        runOnStrand(
+            [&]()
+            {
+                queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
+            }
+        );
+        workUntilCompletions(1);
+
+        ASSERT_TRUE(ended->has_value());
+        EXPECT_EQ((*ended)->reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_FALSE((*ended)->keptPartialFiles);
+        EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin.save.filepart"));
+        EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin"));
     }
 
     TEST_F(OperationQueueTests, ACanceledUploadDeletesItsPartialFileEvenWithTheCleanupOptionOfOlderVersionsOff)

@@ -12,6 +12,8 @@
 #include <roar/detail/pimpl_special_functions.hpp>
 
 #include <cctype>
+#include <string_view>
+#include <utility>
 
 // clang-format off
 #ifdef NUI_INLINE
@@ -151,11 +153,22 @@ globalThis.terminalUtility.dumpTerminal = (id) => {
         return undefined;
     return found.addons.serializeAddon.serialize();
 };
+// xterm throws once more output waits than it keeps. Caught here: an exception that unwinds through the WebAssembly
+// code calling write runs no destructors there, thousands of them corrupted the memory of the frontend.
+// Returns the message of what was thrown, nothing when the terminal took the text.
+globalThis.terminalUtility.write = (terminal, text) => {
+    try {
+        terminal.write(text);
+        return undefined;
+    } catch (error) {
+        return String(error?.message ?? error);
+    }
+};
 globalThis.terminalUtility.replayIntoTerminal = (id, text) => {
     const found = globalThis.terminalUtility.get(id);
     if (!found)
-        return;
-    found.terminal.write(text);
+        return undefined;
+    return globalThis.terminalUtility.write(found.terminal, text);
 };
 globalThis.terminalUtility.get = (id) => {
     if (!globalThis.terminalUtility.terminals.has(id))
@@ -224,6 +237,11 @@ namespace
      */
     constexpr int echoReleaseDelayMilliseconds = 100;
 
+    /**
+     * @brief What xterm throws when it drops output because more waits than it keeps.
+     */
+    constexpr std::string_view outputDiscardedMessage = "write data discarded";
+
     Nui::val terminalUtility()
     {
         return Nui::val::global("terminalUtility");
@@ -270,6 +288,10 @@ struct TerminalChannel::Implementation
     std::string termId{};
     std::string command{};
     std::vector<std::pair<std::string, bool>> writeCache{};
+    /** @brief The terminal dropped output once already, which the log tells only once. */
+    bool outputDropReported{false};
+    /** @brief A write to the terminal failed otherwise once already, which the log tells only once. */
+    bool writeFailureReported{false};
     std::function<void(std::string const&, bool)> doWrite{};
     bool isLocked{false};
     std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput;
@@ -330,6 +352,11 @@ struct TerminalChannel::Implementation
     }
 
     void writeRespectingCache(std::string const& data, bool isUserInput);
+    /**
+     * @brief Logs the first output the terminal dropped and the first other failure of a write. @p refusal is what
+     *        terminalUtility.write returned.
+     */
+    void reportRefusedWrite(Nui::val const& refusal);
     void writeAfterCache(std::string const& data, bool isUserInput);
     void writeToTerminal(std::string const& output);
 
@@ -450,7 +477,22 @@ void TerminalChannel::Implementation::writeToTerminal(std::string const& output)
         Log::error("Failed to get terminal with id to write to it: '{}", termId);
         return;
     }
-    term.call<void>("write", nlFixedData);
+    reportRefusedWrite(terminalUtility().call<Nui::val>("write", term, nlFixedData));
+}
+
+void TerminalChannel::Implementation::reportRefusedWrite(Nui::val const& refusal)
+{
+    if (refusal.isUndefined())
+        return;
+    const auto message = refusal.as<std::string>();
+    if (message.contains(outputDiscardedMessage))
+    {
+        if (!std::exchange(outputDropReported, true))
+            Log::warn("Terminal '{}' dropped output it could not keep up with: {}", termId, message);
+        return;
+    }
+    if (!std::exchange(writeFailureReported, true))
+        Log::error("Writing to terminal '{}' failed: {}", termId, message);
 }
 
 TerminalChannel::TerminalChannel(
@@ -491,7 +533,7 @@ void TerminalChannel::replayContent(std::string const& serializedDump)
     }
     if (serializedDump.empty())
         return;
-    terminalUtility().call<void>("replayIntoTerminal", impl_->termId, serializedDump);
+    impl_->reportRefusedWrite(terminalUtility().call<Nui::val>("replayIntoTerminal", impl_->termId, serializedDump));
 }
 
 std::string TerminalChannel::stealTerminal()

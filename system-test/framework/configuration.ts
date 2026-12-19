@@ -6,6 +6,7 @@
 //       configuration.sessions["workstation"] = shellSession();
 //   });
 import fs from "node:fs";
+import type {FtpServer} from "./ftp_server.ts";
 import type {Configuration, Home} from "./home.ts";
 import type {SshServer} from "./ssh_server.ts";
 
@@ -31,6 +32,18 @@ export type SessionLayout = Record<string, any>;
 export interface ShellSessionOptions {
     command?: string;
     arguments?: string[];
+}
+
+/** The engine options that sessions on a server share, connecting to the address without reconnects. */
+function commonServerEngineOptions(address: ServerAddress): Record<string, any> {
+    return {
+        host: address.host,
+        port: address.port,
+        remoteFavorites: [],
+        maxReconnectAttempts: 0,
+        maxReconnectBackoffMs: 16000,
+        sftpOptions: {},
+    };
 }
 
 function commonSessionOptions(): SessionConfiguration {
@@ -81,17 +94,12 @@ export function sshSession(home: Home, server: SshServer, address: ServerAddress
         ...commonSessionOptions(),
         type: "ssh",
         engine: {
-            host: address.host,
-            port: address.port,
+            ...commonServerEngineOptions(address),
             user: server.user,
             users: [{name: server.user, sshKeyPrivate: server.privateKeyFile, sshKeyPublic: server.publicKeyFile}],
             sshKeyPrivate: server.privateKeyFile,
             sshKeyPublic: server.publicKeyFile,
-            maxReconnectAttempts: 0,
-            maxReconnectBackoffMs: 16000,
             openSftpByDefault: true,
-            remoteFavorites: [],
-            sftpOptions: {},
             sshOptions: {
                 ...defaultOptionsReference,
                 bypassConfig: true,
@@ -100,6 +108,23 @@ export function sshSession(home: Home, server: SshServer, address: ServerAddress
                 usePasswordAuth: false,
                 usePublicKeyAutoAuth: false,
             },
+        },
+    };
+}
+
+/**
+ * A session on an FTP server of the test over plain FTP, logging in as its user. The application asks for the
+ * password at each connect, answerPasswordPrompt() gives it.
+ */
+export function ftpSession(server: FtpServer): SessionConfiguration {
+    return {
+        ...commonSessionOptions(),
+        type: "ftp",
+        engine: {
+            ...commonServerEngineOptions(server),
+            users: [{name: server.user}],
+            tlsMode: "Plain",
+            ftpOptions: {...defaultOptionsReference},
         },
     };
 }

@@ -10,6 +10,9 @@ import {defaultApplicationName} from "./application_options.ts";
 import type {ApplicationOptions} from "./application_options.ts";
 import {Home} from "./home.ts";
 import type {Configuration} from "./home.ts";
+import type {ContainerServer} from "./container_server.ts";
+import {defaultFtpServerName, FtpServer} from "./ftp_server.ts";
+import type {FtpServerOptions} from "./ftp_server.ts";
 import {fileNameOf} from "./paths.ts";
 import {defaultRelayName, Relay} from "./relay.ts";
 import type {RelayOptions, RelayTarget} from "./relay.ts";
@@ -40,6 +43,7 @@ export class Fixture<SuiteType extends Suite = Suite> {
     readonly directory: string;
     private readonly startedApplications: Application[] = [];
     private readonly startedSshServers: SshServer[] = [];
+    private readonly startedFtpServers: FtpServer[] = [];
     private readonly startedRelays: Relay[] = [];
     private finished = false;
 
@@ -120,14 +124,21 @@ export class Fixture<SuiteType extends Suite = Suite> {
      * Starts an OpenSSH server in a docker container of its own and resolves once it greets. What still runs after
      * the teardown is stopped then.
      */
-    async startSshServer(options: Partial<SshServerOptions> = {}): Promise<SshServer> {
-        this.refuseWhenFinished();
-        const name = this.unusedName(options.name ?? `${defaultSshServerName}-${this.startedSshServers.length + 1}`);
-        const directory = options.directory ?? path.join(this.directory, "ssh-servers", fileNameOf(name));
-        const server = new SshServer({...options, name, directory});
-        this.startedSshServers.push(server);
-        await server.start();
-        return server;
+    startSshServer(options: Partial<SshServerOptions> = {}): Promise<SshServer> {
+        const name = options.name ?? `${defaultSshServerName}-${this.startedSshServers.length + 1}`;
+        return this.startContainerServer(this.startedSshServers, name, (name) => {
+            const directory = options.directory ?? path.join(this.directory, "ssh-servers", fileNameOf(name));
+            return new SshServer({...options, name, directory});
+        });
+    }
+
+    /**
+     * Starts an FTP server of the kind in a docker container of its own and resolves once it greets. What still runs
+     * after the teardown is stopped then.
+     */
+    startFtpServer(options: FtpServerOptions): Promise<FtpServer> {
+        const name = options.name ?? `${defaultFtpServerName}-${this.startedFtpServers.length + 1}`;
+        return this.startContainerServer(this.startedFtpServers, name, (name) => new FtpServer({...options, name}));
     }
 
     /**
@@ -151,6 +162,11 @@ export class Fixture<SuiteType extends Suite = Suite> {
     /** Every SSH server the test started, running or not. */
     get sshServers(): readonly SshServer[] {
         return this.startedSshServers;
+    }
+
+    /** Every FTP server the test started, running or not. */
+    get ftpServers(): readonly FtpServer[] {
+        return this.startedFtpServers;
     }
 
     /** Every relay the test started, running or not. */
@@ -189,12 +205,25 @@ export class Fixture<SuiteType extends Suite = Suite> {
         await this.stopEach((started) => started.stopForGood());
     }
 
-    private async stopEach(stop: (started: Application | Relay | SshServer) => Promise<void>): Promise<void> {
+    private async stopEach(stop: (started: Application | Relay | SshServer | FtpServer) => Promise<void>): Promise<void> {
         await runEveryStep([
             () => runEveryStepAtOnce(this.startedApplications.map((application) => () => stop(application))),
             () => runEveryStepAtOnce(this.startedRelays.map((relay) => () => stop(relay))),
-            () => runEveryStepAtOnce(this.startedSshServers.map((server) => () => stop(server))),
+            () => runEveryStepAtOnce([...this.startedSshServers, ...this.startedFtpServers].map((server) => () => stop(server))),
         ]);
+    }
+
+    /** Creates the server under a name no other started thing has, keeps it in the list and starts it. */
+    private async startContainerServer<Server extends ContainerServer>(
+        started: Server[],
+        name: string,
+        create: (name: string) => Server,
+    ): Promise<Server> {
+        this.refuseWhenFinished();
+        const server = create(this.unusedName(name));
+        started.push(server);
+        await server.start();
+        return server;
     }
 
     private refuseWhenFinished(): void {
@@ -203,7 +232,7 @@ export class Fixture<SuiteType extends Suite = Suite> {
     }
 
     private unusedName(name: string): string {
-        const started = [...this.startedApplications, ...this.startedRelays, ...this.startedSshServers];
+        const started = [...this.startedApplications, ...this.startedRelays, ...this.startedSshServers, ...this.startedFtpServers];
         if (started.some((one) => one.name === name))
             throw new Error(`test "${this.testName}" has started something named "${name}" already`);
         return name;

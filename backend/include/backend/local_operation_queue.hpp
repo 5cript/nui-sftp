@@ -16,6 +16,7 @@
 #include <boost/asio/strand.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <deque>
 #include <expected>
 #include <functional>
@@ -135,6 +136,16 @@ class LocalOperationQueue
      * @brief Ends the operation @p operationId as canceled and tells the frontend. Assumed in strand.
      */
     void cancel(Ids::OperationId const& operationId);
+
+    /**
+     * @brief Ends every operation as canceled, see cancel(). Assumed in strand.
+     */
+    void cancelAll();
+
+    /**
+     * @brief How many operations are queued, held ones included. Assumed in strand.
+     */
+    std::size_t operationCount() const;
 
     /**
      * @brief Works the first operation that is not held for one step and tells the frontend when it ends. Assumed in

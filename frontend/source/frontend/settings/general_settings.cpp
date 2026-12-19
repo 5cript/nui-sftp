@@ -1,12 +1,21 @@
 #include <frontend/settings/general_settings.hpp>
 #include <frontend/settings/addressable_setting.hpp>
 #include <frontend/settings/nullopt_reset.hpp>
+#include <frontend/settings/setting_notice.hpp>
 #include <frontend/dialog/input_dialog.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 
 #include <nui-file-explorer/tile_size_name.hpp>
 
+#include <algorithm>
+
 using namespace std::string_literals;
+
+namespace
+{
+    /** @brief Above this size limit, in MiB, the settings warn that the editor gets slow. */
+    constexpr int slowEditorSizeMebibytes = 10;
+}
 
 GeneralSettings::GeneralSettings(
     SettingFactory const& factory,
@@ -23,6 +32,7 @@ GeneralSettings::GeneralSettings(
     , fileTrackingFactory_{factory.within({"fileTrackingOptionsGroupHeader"})}
     , layoutsFactory_{factory.within({"layoutsGroupHeader"})}
     , connectionsFactory_{factory.within({"connectionsGroupHeader"})}
+    , editorFactory_{factory.within({"editorGroupHeader"})}
     , localization{
         .language = {
             {"en_US", "de_DE"},
@@ -401,6 +411,133 @@ GeneralSettings::GeneralSettings(
             },
         },
     }
+    , editor{
+        .fontFamily = TextSetting<>{
+            editorFactory_.identity({"general", "editor", "fontFamily"}),
+            onChange,
+            valueReset(editor.fontFamily, onChange, Persistence::EditorOptions{}.fontFamily),
+        },
+        .fontSize = NumberSetting<int, true>{
+            editorFactory_.identity({"general", "editor", "fontSize"}),
+            onChange,
+            valueReset(editor.fontSize, onChange, Persistence::EditorOptions{}.fontSize),
+            NumberSetting<int, true>::ConstructionArgs{
+                .minValue = 6,
+                .maxValue = 72,
+            },
+        },
+        .tabSize = NumberSetting<int, true>{
+            editorFactory_.identity({"general", "editor", "tabSize"}),
+            onChange,
+            valueReset(editor.tabSize, onChange, Persistence::EditorOptions{}.tabSize),
+            NumberSetting<int, true>::ConstructionArgs{
+                .minValue = 1,
+                .maxValue = 16,
+            },
+        },
+        .insertSpaces = BoolSetting<>{
+            editorFactory_.identity({"general", "editor", "insertSpaces"}),
+            onChange,
+            valueReset(editor.insertSpaces, onChange, Persistence::EditorOptions{}.insertSpaces),
+        },
+        .wordWrap = BoolSetting<>{
+            editorFactory_.identity({"general", "editor", "wordWrap"}),
+            onChange,
+            valueReset(editor.wordWrap, onChange, Persistence::EditorOptions{}.wordWrap),
+        },
+        .renderWhitespace = ComboSetting<Persistence::EditorWhitespace, std::string>{
+            {Persistence::EditorWhitespace::None,
+                Persistence::EditorWhitespace::Boundary,
+                Persistence::EditorWhitespace::Selection,
+                Persistence::EditorWhitespace::Trailing,
+                Persistence::EditorWhitespace::All},
+            editorFactory_.identity({"general", "editor", "renderWhitespace"}),
+            onChange,
+            valueReset(editor.renderWhitespace, onChange, Persistence::EditorOptions{}.renderWhitespace),
+            [](Persistence::EditorWhitespace whitespace) -> std::string
+            {
+                switch (whitespace)
+                {
+                    case Persistence::EditorWhitespace::None:
+                        return language->get("settings", "general", "editor", "renderWhitespaceNone");
+                    case Persistence::EditorWhitespace::Boundary:
+                        return language->get("settings", "general", "editor", "renderWhitespaceBoundary");
+                    case Persistence::EditorWhitespace::Selection:
+                        return language->get("settings", "general", "editor", "renderWhitespaceSelection");
+                    case Persistence::EditorWhitespace::Trailing:
+                        return language->get("settings", "general", "editor", "renderWhitespaceTrailing");
+                    case Persistence::EditorWhitespace::All:
+                        return language->get("settings", "general", "editor", "renderWhitespaceAll");
+                }
+                return "???";
+            },
+        },
+        .sizeLimitMebibytes = NumberSetting<int, true>{
+            editorFactory_.identity({"general", "editor", "sizeLimitMebibytes"}),
+            onChange,
+            valueReset(editor.sizeLimitMebibytes, onChange, Persistence::EditorOptions{}.sizeLimitMebibytes),
+            NumberSetting<int, true>::ConstructionArgs{
+                .minValue = 1,
+                .maxValue = Persistence::maximumEditorSizeLimitMebibytes,
+            },
+        },
+        .defaultLineEnding = ComboSetting<Persistence::EditorLineEnding, std::string>{
+            {Persistence::EditorLineEnding::Lf, Persistence::EditorLineEnding::CrLf},
+            editorFactory_.identity({"general", "editor", "defaultLineEnding"}),
+            onChange,
+            valueReset(editor.defaultLineEnding, onChange, Persistence::EditorOptions{}.defaultLineEnding),
+            [](Persistence::EditorLineEnding ending) -> std::string
+            {
+                switch (ending)
+                {
+                    case Persistence::EditorLineEnding::Lf:
+                        return "LF";
+                    case Persistence::EditorLineEnding::CrLf:
+                        return "CRLF";
+                }
+                return "???";
+            },
+        },
+        .hexBytesPerRow = ComboSetting<Persistence::HexBytesPerRow, std::string>{
+            {Persistence::HexBytesPerRow::Automatic, Persistence::HexBytesPerRow::Eight, Persistence::HexBytesPerRow::Sixteen},
+            editorFactory_.identity({"general", "editor", "hexBytesPerRow"}),
+            onChange,
+            valueReset(editor.hexBytesPerRow, onChange, Persistence::EditorOptions{}.hexBytesPerRow),
+            [](Persistence::HexBytesPerRow perRow) -> std::string
+            {
+                switch (perRow)
+                {
+                    case Persistence::HexBytesPerRow::Automatic:
+                        return language->get("settings", "general", "editor", "hexBytesPerRowAutomatic");
+                    case Persistence::HexBytesPerRow::Eight:
+                        return "8";
+                    case Persistence::HexBytesPerRow::Sixteen:
+                        return "16";
+                }
+                return "???";
+            },
+        },
+        .documentPlacement = DocumentPlacementSetting{
+            editorFactory_.identity({"general", "editor", "documentPlacement"}),
+            onChange,
+            valueReset(editor.documentPlacement, onChange, Persistence::EditorOptions{}.documentPlacement),
+        },
+        .nextToLastDocument = BoolSetting<>{
+            editorFactory_.identity({"general", "editor", "nextToLastDocument"}),
+            onChange,
+            valueReset(editor.nextToLastDocument, onChange, Persistence::EditorOptions{}.nextToLastDocument),
+        },
+        .documentsToFront = BoolSetting<>{
+            editorFactory_.identity({"general", "editor", "documentsToFront"}),
+            onChange,
+            valueReset(editor.documentsToFront, onChange, Persistence::EditorOptions{}.documentsToFront),
+        },
+        .doubleClickOpensText = BoolSetting<>{
+            editorFactory_.identity({"general", "editor", "doubleClickOpensText"}),
+            onChange,
+            valueReset(editor.doubleClickOpensText, onChange, Persistence::EditorOptions{}.doubleClickOpensText),
+        },
+    }
     , logOptions(factory.within({"loggingAndErrorReportingGroupHeader"}), onChange)
     , availableThemesListener{
         Nui::smartListen(
@@ -495,6 +632,25 @@ void GeneralSettings::applyToState(Persistence::State& state) const
 
     if (connections.ftpEngineThreads.valueIsValid())
         state.ftpEngineThreads = connections.ftpEngineThreads.value();
+
+    const Persistence::EditorOptions editorDefaults{};
+    state.editorOptions.fontFamily = editor.fontFamily.value();
+    if (editor.fontSize.valueIsValid())
+        state.editorOptions.fontSize = editor.fontSize.value().value_or(editorDefaults.fontSize);
+    if (editor.tabSize.valueIsValid())
+        state.editorOptions.tabSize = editor.tabSize.value().value_or(editorDefaults.tabSize);
+    state.editorOptions.insertSpaces = editor.insertSpaces.value();
+    state.editorOptions.wordWrap = editor.wordWrap.value();
+    state.editorOptions.renderWhitespace = editor.renderWhitespace.value();
+    if (editor.sizeLimitMebibytes.valueIsValid())
+        state.editorOptions.sizeLimitMebibytes =
+            editor.sizeLimitMebibytes.value().value_or(editorDefaults.sizeLimitMebibytes);
+    state.editorOptions.defaultLineEnding = editor.defaultLineEnding.value();
+    state.editorOptions.hexBytesPerRow = editor.hexBytesPerRow.value();
+    state.editorOptions.documentPlacement = editor.documentPlacement.value();
+    state.editorOptions.nextToLastDocument = editor.nextToLastDocument.value();
+    state.editorOptions.documentsToFront = editor.documentsToFront.value();
+    state.editorOptions.doubleClickOpensText = editor.doubleClickOpensText.value();
 }
 void GeneralSettings::loadFromState(Persistence::State const& state)
 {
@@ -544,6 +700,23 @@ void GeneralSettings::loadFromState(Persistence::State const& state)
     layouts.ftp.value(sessionLayouts.ftp);
 
     connections.ftpEngineThreads.value(state.ftpEngineThreads);
+
+    editor.fontFamily.value(state.editorOptions.fontFamily);
+    editor.fontSize.value(state.editorOptions.fontSize);
+    editor.tabSize.value(state.editorOptions.tabSize);
+    editor.insertSpaces.value(state.editorOptions.insertSpaces);
+    editor.wordWrap.value(state.editorOptions.wordWrap);
+    editor.renderWhitespace.value(state.editorOptions.renderWhitespace);
+    // A limit saved by a build that allowed more shows as the one that applies.
+    editor.sizeLimitMebibytes.value(
+        std::clamp(state.editorOptions.sizeLimitMebibytes, 1, Persistence::maximumEditorSizeLimitMebibytes)
+    );
+    editor.defaultLineEnding.value(state.editorOptions.defaultLineEnding);
+    editor.hexBytesPerRow.value(state.editorOptions.hexBytesPerRow);
+    editor.documentPlacement.value(state.editorOptions.documentPlacement);
+    editor.nextToLastDocument.value(state.editorOptions.nextToLastDocument);
+    editor.documentsToFront.value(state.editorOptions.documentsToFront);
+    editor.doubleClickOpensText.value(state.editorOptions.doubleClickOpensText);
 }
 void GeneralSettings::assumeDefaultsFrom(Persistence::State const&)
 {
@@ -610,6 +783,29 @@ Nui::ElementRenderer GeneralSettings::render(
             fileTrackingOptions.checkRemoteChanges()
         );
 
+        auto editorUi = fragment(
+            editor.fontFamily(),
+            editor.fontSize(),
+            editor.tabSize(),
+            editor.insertSpaces(),
+            editor.wordWrap(),
+            editor.renderWhitespace(),
+            editor.sizeLimitMebibytes(),
+            settingNotice(editor.sizeLimitMebibytes.state(), {
+                {
+                    .above = slowEditorSizeMebibytes,
+                    .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
+                    .text = []() { return language->getObserved("settings", "general", "editor", "sizeLimitSlowWarning"); },
+                },
+            }),
+            editor.defaultLineEnding(),
+            editor.hexBytesPerRow(),
+            editor.documentPlacement(),
+            editor.nextToLastDocument(),
+            editor.documentsToFront(),
+            editor.doubleClickOpensText()
+        );
+
         auto layoutsUi = fragment(
             layouts.ssh(),
             layouts.shell(),
@@ -655,6 +851,14 @@ Nui::ElementRenderer GeneralSettings::render(
                 .isCollapsed = collapsibleStates.fileTrackingOptions,
                 .content = std::move(fileTrackingOptionsUi),
                 .headerTitle = language->getObserved("settings", "fileTrackingOptionsGroupHeader"),
+                .addGroup = addGroup,
+                .removeGroup = removeGroup,
+                .onChangeGroup = onChange,
+            }),
+            group({
+                .isCollapsed = collapsibleStates.editor,
+                .content = std::move(editorUi),
+                .headerTitle = language->getObserved("settings", "editorGroupHeader"),
                 .addGroup = addGroup,
                 .removeGroup = removeGroup,
                 .onChangeGroup = onChange,

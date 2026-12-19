@@ -690,14 +690,14 @@ void TerminalPanel::onChannelLoss(Ids::ChannelId const& id)
     const std::string sessionLayoutId = impl_->sessionLayoutId;
     const std::string channelId = id.value();
     Nui::val::global("setTimeout")(
-        Nui::bind(
+        Nui::bind(lifetime_.guarded(
             [this, sessionLayoutId, channelId, isLocalShell]()
             {
                 const bool stillLost = impl_->isInLostConnectionState && impl_->isInLostConnectionState();
                 if (isLocalShell || !stillLost)
                     Nui::val::global("contentPanelManager").call<void>("closeTerminalById", sessionLayoutId, channelId);
             }
-        ),
+        )),
         Nui::val{100}
     );
 }

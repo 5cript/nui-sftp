@@ -3,6 +3,7 @@
 #include <utility/describe.hpp>
 #include <utility/algorithm/case_convert.hpp>
 
+#include <optional>
 #include <string>
 #include <stdexcept>
 
@@ -25,26 +26,30 @@ namespace Utility
         return result;
     }
 
+    /**
+     * @brief The enumerator named @p str, case ignored, nothing for an unknown name.
+     */
+    template <typename EnumType>
+    std::optional<EnumType> tryEnumFromString(std::string const& str)
+    {
+        const auto lower = Algorithm::toLowerCase(str);
+        std::optional<EnumType> enumValue{};
+        boost::mp11::mp_for_each<boost::describe::describe_enumerators<EnumType>>(
+            [&enumValue, &lower](auto desc)
+            {
+                if (lower == Algorithm::toLowerCase(desc.name))
+                    enumValue = desc.value;
+            }
+        );
+        return enumValue;
+    }
+
     template <typename EnumType>
     EnumType enumFromString(std::string const& str)
     {
-        const auto lower = Algorithm::toLowerCase(str);
-        EnumType enumValue;
-        bool found = false;
-        boost::mp11::mp_for_each<boost::describe::describe_enumerators<EnumType>>(
-            [&found, &enumValue, &lower](auto desc)
-            {
-                if (lower == Algorithm::toLowerCase(desc.name))
-                {
-                    enumValue = desc.value;
-                    found = true;
-                }
-            }
-        );
-
-        if (!found)
+        const auto enumValue = tryEnumFromString<EnumType>(str);
+        if (!enumValue)
             throw std::invalid_argument("Invalid enum string: " + str);
-
-        return enumValue;
+        return *enumValue;
     }
 }
