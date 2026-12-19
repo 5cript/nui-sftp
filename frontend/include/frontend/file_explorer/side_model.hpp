@@ -108,6 +108,20 @@ class SideModel
     {
         return currentPath_;
     }
+
+    /**
+     * @brief Lists the shown directory again when it is @p directory, for a file written into it.
+     */
+    void refreshIfShowing(std::filesystem::path const& directory)
+    {
+        const auto normalOf = [](std::filesystem::path const& path)
+        {
+            const auto normal = path.lexically_normal();
+            return normal.has_filename() || !normal.has_relative_path() ? normal : normal.parent_path();
+        };
+        if (normalOf(listedPath_).generic_string() == normalOf(directory).generic_string())
+            onRefresh();
+    }
 #ifdef NUI_SFTP_TEST_INJECTIONS
     /**
      * @brief Whether the side shows a listing, false until its first one arrived.

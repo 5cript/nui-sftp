@@ -48,6 +48,8 @@ class DocumentTabs
          *        about every document itself. Unset allows it.
          */
         std::function<bool()> mayAsk{};
+        /** @brief A document of the session moved to the file of @p origin by Save as. Unset does nothing. */
+        std::function<void(Documents::Origin const& origin)> onMoved{};
     };
 
     /**

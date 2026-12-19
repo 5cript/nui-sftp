@@ -39,7 +39,9 @@
 #include <nui/frontend/elements/nil.hpp>
 #include <nui/frontend/attributes.hpp>
 
+#include <filesystem>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace Nui;
@@ -236,6 +238,11 @@ struct Session::Implementation
               .sessionLayoutId = this->sessionLayoutId,
               .owner = params.tabId,
               .mayAsk = params.mayAsk,
+              .onMoved =
+                  [this](Documents::Origin const& origin)
+                  {
+                      showSavedAs(origin);
+                  },
           }}
         , fileExplorerPanel{FileExplorerPanel::Params{
             .stateHolder = params.stateHolder,
@@ -335,6 +342,29 @@ struct Session::Implementation
      * @brief Lists the local copies of documents in the File Tracking panel, which opens them in this session's
      *        editor and deletes them through @p store.
      */
+    /**
+     * @brief Lists the folder of a file Save as wrote again on the side that shows it.
+     */
+    void showSavedAs(Documents::Origin const& origin)
+    {
+        if (auto const* const local = std::get_if<Paths::LocalPath>(&origin))
+        {
+            if (const auto folder = local->parent())
+                fileExplorerPanel.localSideModel().refreshIfShowing(std::filesystem::path{folder->toUtf8()});
+            return;
+        }
+        auto* const remoteSide = fileExplorerPanel.remoteSideModel();
+        auto const& remote = std::get<Documents::RemoteOrigin>(origin);
+        if (remoteSide == nullptr)
+            return;
+        const auto folder = remote.path.parent();
+        if (folder)
+            remoteSide->refreshIfShowing(std::filesystem::path{folder->value()});
+        // A link may end in another folder.
+        if (const auto targetFolder = remote.savedTo.parent(); targetFolder && targetFolder != folder)
+            remoteSide->refreshIfShowing(std::filesystem::path{targetFolder->value()});
+    }
+
     void wireBackups(Documents::DocumentStore& store)
     {
         fileTrackingPanel.setBackupActions({
