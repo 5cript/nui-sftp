@@ -8,6 +8,7 @@
 #include <shared_data/file_operations/operation_error_type.hpp>
 #include <shared_data/file_tracking/upload_failure.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -52,6 +53,16 @@ namespace Documents
     {
         Unchanged,
         Overwrite
+    };
+
+    /**
+     * @brief What Save as does with a file at the new path: Refuse it (TargetExists), or Replace it after the user
+     *        agreed.
+     */
+    enum class ExistingFile
+    {
+        Refuse,
+        Replace
     };
 
     struct SaveError
@@ -108,6 +119,20 @@ namespace Documents
         save(Ids::DocumentId const& id, std::string_view bytes, SaveCheck check = SaveCheck::Unchanged);
 
         /**
+         * @brief Writes @p bytes to the file at @p path (a link's target) and makes it the document's file: saves go
+         *        there from now on and check against it, the old file stays as it was. A file at @p path is refused
+         *        unless @p existing says Replace (TargetExists), as is anything but a regular file (NotAFile) and a
+         *        read-only file (ReadOnly). A new file gets the folder's usual permissions, a replaced one keeps its
+         *        own. The document is editable afterwards, a read-only one too.
+         */
+        std::expected<void, SaveError> saveAs(
+            Ids::DocumentId const& id,
+            Paths::LocalPath const& path,
+            std::string_view bytes,
+            ExistingFile existing = ExistingFile::Refuse
+        );
+
+        /**
          * @brief Reads the file of the document again. Refused like an open. Saves keep checking against the old
          *        state until the editor took the text and calls adoptReload, so a reload the editor refuses cannot
          *        hide the change. The document stays read-only or editable as it opened.
@@ -154,6 +179,17 @@ namespace Documents
          */
         std::expected<ReadFile, OpenError> readFile(Paths::LocalPath const& path, std::uintmax_t sizeLimit) const;
 
+        /**
+         * @brief Writes @p bytes over @p target by a temporary file and a rename, refused when the file is read-only
+         *        or differs from @p expected before the write or before the rename.
+         * @return The facts of the written file, nothing when the system cannot tell them.
+         */
+        std::expected<std::optional<LocalFileFacts>, SaveError> replaceFile(
+            std::filesystem::path const& target,
+            std::string_view bytes,
+            std::optional<LocalFileFacts> const& expected
+        ) const;
+
         struct Entry
         {
             Paths::LocalPath path;
@@ -162,6 +198,11 @@ namespace Documents
             std::optional<SharedData::DocumentReadOnlyReason> readOnly{};
             std::optional<PendingReload> pendingReload{};
         };
+
+        /**
+         * @brief The state @p entry checks its next save against, after a save that wrote @p size bytes.
+         */
+        static void noteSaved(Entry& entry, std::optional<LocalFileFacts> const& saved, std::size_t size);
 
         std::uintmax_t sizeLimit_;
         LocalFileStat stat_;

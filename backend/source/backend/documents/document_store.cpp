@@ -83,6 +83,31 @@ namespace Documents
                 );
         }
 
+        /**
+         * @brief The file @p path names, a link's target, in its extended-length form.
+         */
+        std::expected<std::filesystem::path, SaveError> resolvedTarget(Paths::LocalPath const& path)
+        {
+            std::error_code error{};
+            // canonical gives the path without the extended-length prefix on Windows.
+            const auto target = Utility::extendedLengthPath(
+                std::filesystem::canonical(Utility::extendedLengthPath(path.native()), error)
+            );
+            if (error)
+                return std::unexpected(saveErrorOf(error));
+            return target;
+        }
+
+        /**
+         * @brief Why the new file of a Save as could not be made: something is there by now, or the system's error.
+         */
+        SaveError createFailureOf(std::error_code const& error)
+        {
+            if (error == std::errc::file_exists)
+                return SaveError{.failure = DocumentSaveFailure::TargetExists};
+            return SaveError{.failure = DocumentSaveFailure::WriteFailed, .message = Utility::errorMessage(error)};
+        }
+
         OpenError openErrorOf(std::error_code const& error)
         {
             return OpenError{
@@ -185,17 +210,80 @@ namespace Documents
         auto& entry = found->second;
         if (entry.readOnly)
             return std::unexpected(SaveError{.failure = DocumentSaveFailure::ReadOnly});
-
-        std::error_code error{};
-        // canonical gives the path without the extended-length prefix on Windows.
-        const auto target = Utility::extendedLengthPath(
-            std::filesystem::canonical(Utility::extendedLengthPath(entry.path.native()), error)
-        );
-        if (error)
-            return std::unexpected(saveErrorOf(error));
         const auto kept = LocalFileFacts{.size = entry.size, .modified = entry.modified};
-        const auto before =
-            writableFacts(stat_, target, check == SaveCheck::Unchanged ? std::optional{kept} : std::nullopt);
+        const auto expected = check == SaveCheck::Unchanged ? std::optional{kept} : std::nullopt;
+        return resolvedTarget(entry.path)
+            .and_then(
+                [this, bytes, &expected](std::filesystem::path const& target)
+                {
+                    return replaceFile(target, bytes, expected);
+                }
+            )
+            .transform(
+                [&entry, bytes](std::optional<LocalFileFacts> const& saved)
+                {
+                    noteSaved(entry, saved, bytes.size());
+                }
+            );
+    }
+
+    std::expected<void, SaveError> DocumentStore::saveAs(
+        Ids::DocumentId const& id,
+        Paths::LocalPath const& path,
+        std::string_view bytes,
+        ExistingFile existing
+    )
+    {
+        const auto found = entries_.find(id);
+        if (found == entries_.end())
+            return std::unexpected(SaveError{.failure = DocumentSaveFailure::UnknownDocument});
+        const auto native = Utility::extendedLengthPath(path.native());
+        const auto there = stat_(native);
+        if (!there && !isNotFound(there.error()))
+            return std::unexpected(saveErrorOf(there.error()));
+        if (there && !there->regularFile)
+            return std::unexpected(SaveError{.failure = DocumentSaveFailure::NotAFile});
+        if (there && existing == ExistingFile::Refuse)
+            return std::unexpected(SaveError{.failure = DocumentSaveFailure::TargetExists});
+
+        // A new file is made first, so it has the permissions of a new file and nobody else takes the name meanwhile.
+        if (!there)
+        {
+            if (const auto created = createNewFile(native); !created)
+                return std::unexpected(createFailureOf(created.error()));
+        }
+        const auto written = resolvedTarget(path).and_then(
+            [this, bytes](std::filesystem::path const& target)
+            {
+                return replaceFile(target, bytes, std::nullopt);
+            }
+        );
+        if (!written)
+        {
+            if (!there)
+            {
+                // The made file goes again, unless something was written into it meanwhile.
+                const auto left = stat_(native);
+                std::error_code ignored{};
+                if (left && left->size == 0u)
+                    std::filesystem::remove(native, ignored);
+            }
+            return std::unexpected(written.error());
+        }
+        auto& entry = found->second;
+        entry.path = path;
+        entry.readOnly.reset();
+        noteSaved(entry, *written, bytes.size());
+        return {};
+    }
+
+    std::expected<std::optional<LocalFileFacts>, SaveError> DocumentStore::replaceFile(
+        std::filesystem::path const& target,
+        std::string_view bytes,
+        std::optional<LocalFileFacts> const& expected
+    ) const
+    {
+        const auto before = writableFacts(stat_, target, expected);
         if (!before)
             return std::unexpected(before.error());
 
@@ -208,6 +296,7 @@ namespace Documents
         const auto current = writableFacts(stat_, target, *before);
         if (!current)
             return std::unexpected(current.error());
+        std::error_code error{};
         std::filesystem::permissions(temporary, current->permissions, error);
         if (!error)
             std::filesystem::rename(temporary, target, error);
@@ -216,14 +305,17 @@ namespace Documents
         removal.keep();
         // The file is saved either way, some file systems refuse to flush a directory.
         static_cast<void>(Utility::flushDirectoryToDisk(target.parent_path()));
-
-        // Without the new state the next save finds a conflict, which is the safe side.
         const auto saved = stat_(target);
-        entry.size = saved ? saved->size : bytes.size();
+        return saved ? std::optional{*saved} : std::nullopt;
+    }
+
+    void DocumentStore::noteSaved(Entry& entry, std::optional<LocalFileFacts> const& saved, std::size_t size)
+    {
+        // Without the new state the next save finds a conflict, which is the safe side.
+        entry.size = saved ? saved->size : size;
         entry.modified = saved ? saved->modified : std::filesystem::file_time_type{};
         // What a reload read is no longer the file.
         entry.pendingReload.reset();
-        return {};
     }
 
     bool DocumentStore::close(Ids::DocumentId const& id)

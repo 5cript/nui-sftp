@@ -46,4 +46,13 @@ namespace Documents
             return std::unexpected(lastErrorOr(std::errc::io_error));
         return Utility::flushToDisk(path);
     }
+
+    std::expected<void, std::error_code> createNewFile(std::filesystem::path const& path)
+    {
+        errno = 0;
+        const std::ofstream stream{path, std::ios::binary | std::ios::noreplace};
+        if (!stream.is_open())
+            return std::unexpected(lastErrorOr(std::errc::file_exists));
+        return {};
+    }
 }

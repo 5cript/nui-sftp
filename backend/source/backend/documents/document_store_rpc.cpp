@@ -114,6 +114,20 @@ namespace Documents
         );
     }
 
+    nlohmann::json answerSaveAs(DocumentStore& store, nlohmann::json const& parameters)
+    {
+        const auto path = RpcHelper::parseLocalPath(parameters.at("path").get<std::string>());
+        if (!path)
+            throw std::invalid_argument{path.error()};
+        const auto existing = parameters.value("replace", false) ? ExistingFile::Replace : ExistingFile::Refuse;
+        return answerSaved(store.saveAs(
+            parameters.at("documentId").get<Ids::DocumentId>(),
+            *path,
+            Nui::base64Decode(parameters.at("data").get<std::string>()),
+            existing
+        ));
+    }
+
     nlohmann::json answerReload(DocumentStore& store, nlohmann::json const& parameters)
     {
         return answerReloaded(store.reload(parameters.at("documentId").get<Ids::DocumentId>()));
@@ -238,6 +252,13 @@ namespace Documents
                 [&store, &remote, &backups](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
                 {
                     replySave(store, remote, backups, parameters, later(std::move(reply)));
+                }
+            );
+        rpc.on("DocumentStore::saveAs")
+            .perform(
+                [&store](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                {
+                    reply(answerSaveAs(store, parameters));
                 }
             );
         rpc.on("DocumentStore::reload")
