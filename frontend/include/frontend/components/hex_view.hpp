@@ -22,8 +22,14 @@ namespace Components
       public:
         /**
          * @param onSave Called on Ctrl+S.
+         * @param onSaveAs Called on Ctrl+Shift+S.
          */
-        HexView(Documents::DocumentStore* store, Ids::DocumentId id, std::function<void()> onSave);
+        HexView(
+            Documents::DocumentStore* store,
+            Ids::DocumentId id,
+            std::function<void()> onSave,
+            std::function<void()> onSaveAs
+        );
         ROAR_PIMPL_SPECIAL_FUNCTIONS(HexView);
 
         /**

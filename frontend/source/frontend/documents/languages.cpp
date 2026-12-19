@@ -70,6 +70,14 @@ namespace Documents
         return TextDocument::matchLanguage(languages(), *fileName, firstLineOf(text)).value_or(std::string{plainText});
     }
 
+    std::string languageAfterSaveAs(std::string const& current, Origin const& origin, std::string_view text)
+    {
+        const auto fileName = baseNameOf(origin);
+        if (!fileName)
+            return current;
+        return TextDocument::languageAfterSaveAs(languages(), current, *fileName, firstLineOf(text));
+    }
+
     std::string languageNameOf(TextDocument::Language const& known)
     {
         if (known.id == plainText)

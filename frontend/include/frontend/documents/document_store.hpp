@@ -66,6 +66,16 @@ namespace Documents
     };
 
     /**
+     * @brief What Save as does with a file at the new path: Refuse it (TargetExists), or Replace it after the user
+     *        agreed.
+     */
+    enum class ExistingFile
+    {
+        Refuse,
+        Replace
+    };
+
+    /**
      * @brief Whether the saves of a remote document can reach its server.
      */
     enum class Connection
@@ -131,6 +141,8 @@ namespace Documents
          *        In Raw text the ending of new lines.
          */
         Nui::Observed<TextDocument::LineEnding> lineEnding{TextDocument::LineEnding::Lf};
+        /** @brief Counts the moves of the document to another file by Save as, for views that show its file. */
+        Nui::Observed<std::uint64_t> moves{0u};
         /** @brief The Monaco id of the language the text is shown in. */
         Nui::Observed<std::string> language{};
         /** @brief The bytes as last opened or saved. */
@@ -266,6 +278,18 @@ namespace Documents
             Ids::DocumentId const& id,
             std::function<void(std::expected<void, SaveFailure>)> onSaved,
             SaveCheck check = SaveCheck::Unchanged
+        );
+
+        /**
+         * @brief Saves the text of the document to the file of @p target and makes that its file: its origin, its
+         *        moves and, while it is plain text, its language follow. The old file stays as it was. A failure
+         *        leaves the document and its saveState as they were. Local documents only.
+         */
+        void saveAs(
+            Ids::DocumentId const& id,
+            Origin target,
+            ExistingFile existing,
+            std::function<void(std::expected<void, SaveFailure>)> onSaved
         );
 
         /**
@@ -469,6 +493,11 @@ namespace Documents
          * @brief Shows a successful save for a moment.
          */
         void showSaved(Document& document);
+
+        /**
+         * @brief Makes the file of @p target the document's after its Save as wrote @p bytes of model @p version.
+         */
+        void takeSaveAs(Document& document, Origin target, std::string bytes, bool byteOrderMark, int version);
 
         /**
          * @brief Puts the file of a successful reload reply into the document and makes the backend check saves

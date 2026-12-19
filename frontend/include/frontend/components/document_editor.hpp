@@ -38,6 +38,12 @@ namespace Components
         void save();
 
         /**
+         * @brief Asks where to save the document, then saves it there and makes that its file. Not for read-only and
+         *        remote documents, nor while a save or a reload is under way.
+         */
+        void saveAs();
+
+        /**
          * @brief Saves the document over the changes made to its file elsewhere, after a save conflict.
          */
         void overwrite();

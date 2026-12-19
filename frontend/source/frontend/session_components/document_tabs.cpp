@@ -91,6 +91,7 @@ struct DocumentTabs::Implementation
         std::shared_ptr<Nui::Dom::Element> element;
         std::shared_ptr<void> dirtyListener;
         std::shared_ptr<void> saveStateListener;
+        std::shared_ptr<void> movesListener;
     };
 
     /** @brief An open not answered yet: its file, and whether a double click or Open in Editor asked for it. */
@@ -417,11 +418,13 @@ Nui::val DocumentTabs::makeView(std::string const& documentId)
     };
     auto dirtyListener = Nui::smartListen(document->dirty, onChange);
     auto saveStateListener = Nui::smartListen(document->saveState, onChange);
+    auto movesListener = Nui::smartListen(document->moves, onChange);
     auto& view = impl_->views[documentId] = Implementation::View{
         .editor = std::move(editor),
         .element = std::move(element),
         .dirtyListener = std::make_shared<decltype(dirtyListener)>(std::move(dirtyListener)),
         .saveStateListener = std::make_shared<decltype(saveStateListener)>(std::move(saveStateListener)),
+        .movesListener = std::make_shared<decltype(movesListener)>(std::move(movesListener)),
     };
     Nui::globalEventContext.executeActiveEventsImmediately();
     auto made = Nui::val::object();
