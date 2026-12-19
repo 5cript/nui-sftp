@@ -8,6 +8,9 @@
 
 namespace TextDocument
 {
+    /** @brief The id of the language of text without one. */
+    inline constexpr std::string_view plainTextId{"plaintext"};
+
     /**
      * @brief A language of the editor, as monaco.languages.getLanguages() lists it.
      */
@@ -62,4 +65,17 @@ namespace TextDocument
      */
     std::optional<std::string>
     matchLanguage(std::span<Language const> languages, std::string_view fileName, std::string_view firstLine);
+
+    /**
+     * @brief The language of a document after Save as: one other than plain text, chosen or matched, stays; plain text
+     *        is matched again like at open, by the new @p fileName and @p firstLine.
+     * @param currentId The document's language before.
+     * @return The language's id, plainTextId when none matches.
+     */
+    std::string languageAfterSaveAs(
+        std::span<Language const> languages,
+        std::string_view currentId,
+        std::string_view fileName,
+        std::string_view firstLine
+    );
 }
