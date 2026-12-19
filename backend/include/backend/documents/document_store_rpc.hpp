@@ -66,6 +66,19 @@ namespace Documents
     );
 
     /**
+     * @brief "DocumentStore::saveAs": a remote document's through @p remote, with {path} of the file it moved to on
+     *        success, any other like answerSaveAs(). A failed one is answered like a save. A remote document restored
+     *        from a backup removes it once saved.
+     */
+    void replySaveAs(
+        DocumentStore& store,
+        RemoteDocuments& remote,
+        DocumentBackups& backups,
+        nlohmann::json const& parameters,
+        Reply reply
+    );
+
+    /**
      * @brief "DocumentStore::reload": a remote document's through @p remote, any other like answerReload().
      */
     void replyReload(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters, Reply reply);

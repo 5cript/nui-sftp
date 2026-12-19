@@ -50,6 +50,7 @@ namespace Test
         std::unique_ptr<FileTracking::Tracker> previousTracker_{};
         std::shared_ptr<Documents::RemoteDocuments> documents_{};
         std::optional<Saved> saved_{};
+        std::optional<std::expected<Paths::RemotePath, Documents::SaveError>> savedAs_{};
         /** @brief Made in SetUp(), below the test's root. */
         std::optional<Documents::DocumentBackups> backups_{};
         /** @brief The progress of saves told, by document, bytes sent and bytes in all. */
@@ -151,6 +152,47 @@ namespace Test
         }
 
         /**
+         * @brief Starts a Save as to @p path, its answer lands in savedAs_.
+         */
+        void startSaveAs(
+            Ids::DocumentId const& id,
+            std::string const& path,
+            std::string bytes,
+            Documents::ExistingFile existing = Documents::ExistingFile::Refuse
+        )
+        {
+            savedAs_.reset();
+            documents_->saveAs(
+                id,
+                remote(path),
+                std::move(bytes),
+                existing,
+                [this](std::expected<Paths::RemotePath, Documents::SaveError> result)
+                {
+                    savedAs_ = std::move(result);
+                }
+            );
+            flush();
+            EXPECT_TRUE(runUntilIdle());
+        }
+
+        /**
+         * @brief Ends the Save as on its way as @p ended tells and waits for its answer.
+         */
+        std::expected<Paths::RemotePath, Documents::SaveError> endSaveAs(FileTracking::UploadEnd const& ended)
+        {
+            endUpload(*sending().front(), ended);
+            EXPECT_TRUE(runUntil(
+                [this]()
+                {
+                    return savedAs_.has_value();
+                }
+            ));
+            flush();
+            return savedAs_.value_or(std::unexpected(Documents::SaveError{.message = "not answered"}));
+        }
+
+        /**
          * @brief Ends the save on its way as @p ended tells and waits for its answer.
          */
         Saved endSave(FileTracking::UploadEnd const& ended)
@@ -236,6 +278,104 @@ namespace Test
 
         startSave(id, "echo newer\n");
         EXPECT_EQ(sending().front()->upload.expectedDestination->file, saved);
+    }
+
+    TEST_F(RemoteDocumentsTest, SaveAsWritesANewFileAndLaterSavesGoThere)
+    {
+        const auto id = openedId();
+
+        startSaveAs(id, "/srv/new.sh", "echo new\n");
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->destination, "/srv/new.sh");
+        EXPECT_EQ(sending().front()->source, "echo new\n");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, std::nullopt) << "no file is expected there";
+        const FileTracking::ServerState saved{.mtime = 300u, .size = 9u};
+        const auto moved =
+            endSaveAs({.reason = SharedData::OperationCompletionReason::Completed, .destinationState = saved});
+        ASSERT_TRUE(moved.has_value()) << moved.error().message;
+        EXPECT_EQ(*moved, remote("/srv/new.sh"));
+        ASSERT_EQ(view_->entries.size(), 1u);
+
+        startSave(id, "echo newer\n");
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->destination, "/srv/new.sh");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, saved);
+    }
+
+    TEST_F(RemoteDocumentsTest, SaveAsReplacesAFileOnlyWhenAskedAndExpectsWhatItFound)
+    {
+        fileSystem_->addFile(remote("/srv/other.sh"), "other\n");
+        const auto id = openedId();
+
+        startSaveAs(id, "/srv/other.sh", "mine\n");
+        ASSERT_TRUE(savedAs_.has_value());
+        ASSERT_FALSE(savedAs_->has_value());
+        EXPECT_EQ(savedAs_->error().failure, SaveFailure::TargetExists);
+        EXPECT_TRUE(sending().empty());
+
+        startSaveAs(id, "/srv/other.sh", "mine\n", Documents::ExistingFile::Replace);
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->destination, "/srv/other.sh");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, examined("/srv/other.sh"));
+    }
+
+    TEST_F(RemoteDocumentsTest, SaveAsRefusesFoldersAndWriteProtectedFilesAndFollowsLinks)
+    {
+        fileSystem_->addFile(remote("/srv/locked.sh"), "locked\n");
+        fileSystem_->setMode(remote("/srv/locked.sh"), std::filesystem::perms{0444});
+        fileSystem_->addFile(remote("/srv/target.sh"), "target\n");
+        fileSystem_->addSymlink(remote("/home/test/link"), "/srv/target.sh");
+        const auto id = openedId();
+
+        startSaveAs(id, "/srv", "mine\n", Documents::ExistingFile::Replace);
+        EXPECT_EQ(savedAs_.value().error().failure, SaveFailure::NotAFile);
+        startSaveAs(id, "/srv/locked.sh", "mine\n", Documents::ExistingFile::Replace);
+        EXPECT_EQ(savedAs_.value().error().failure, SaveFailure::ReadOnly);
+        EXPECT_TRUE(sending().empty());
+
+        startSaveAs(id, "/home/test/link", "mine\n", Documents::ExistingFile::Replace);
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->destination, "/srv/target.sh");
+    }
+
+    TEST_F(RemoteDocumentsTest, AFailedSaveAsMovesTheDocumentBackToItsFile)
+    {
+        const auto id = openedId();
+        startSaveAs(id, "/srv/new.sh", "echo new\n");
+
+        const auto failed = endSaveAs(
+            {.reason = SharedData::OperationCompletionReason::Failed,
+                .failure = FileTracking::failureInfoOf(
+                    SharedData::OperationError{.type = SharedData::OperationErrorType::NotAFile}
+                )}
+        );
+
+        ASSERT_FALSE(failed.has_value());
+        EXPECT_EQ(failed.error().failure, SaveFailure::WriteFailed);
+        startSave(id, "echo mine\n");
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->destination, "/srv/deploy.sh");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, examined());
+    }
+
+    TEST_F(RemoteDocumentsTest, SaveAsOntoAFileAWatchUploadsToIsRefusedAndTheDocumentStays)
+    {
+        fileSystem_->addFile(remote("/srv/watched.sh"), "watched\n");
+        ASSERT_TRUE(
+            tracker_->uploadAndWatch(local(root_ / "local" / "notes.txt"), remote("/srv/watched.sh")).has_value()
+        );
+        const auto id = openedId();
+
+        startSaveAs(id, "/srv/watched.sh", "mine\n", Documents::ExistingFile::Replace);
+
+        ASSERT_TRUE(savedAs_.has_value());
+        ASSERT_FALSE(savedAs_->has_value());
+        EXPECT_EQ(savedAs_->error().failure, SaveFailure::WriteFailed);
+        EXPECT_EQ(
+            Utility::parseLocalizedMessage(savedAs_->error().message).key, "backend.fileTracking.documentOverlapsWatch"
+        );
+        startSave(id, "echo mine\n");
+        EXPECT_EQ(sending().back()->destination, "/srv/deploy.sh");
     }
 
     TEST_F(RemoteDocumentsTest, TheProgressOfASaveIsToldUntilItsAnswerNotAfterTheDocumentClosed)

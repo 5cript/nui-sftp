@@ -187,6 +187,40 @@ namespace Documents
         );
     }
 
+    void replySaveAs(
+        DocumentStore& store,
+        RemoteDocuments& remote,
+        DocumentBackups& backups,
+        nlohmann::json const& parameters,
+        Reply reply
+    )
+    {
+        const auto id = parameters.at("documentId").get<Ids::DocumentId>();
+        const auto target = remote.saveTargetOf(id);
+        if (!target)
+            return reply(answerSaveAs(store, parameters));
+        const auto path = RpcHelper::parseRemotePath(parameters.at("path").get<std::string>());
+        if (!path)
+            return reply({{"error", path.error()}});
+        const auto existing = parameters.value("replace", false) ? ExistingFile::Replace : ExistingFile::Refuse;
+        remote.saveAs(
+            id,
+            *path,
+            Nui::base64Decode(parameters.at("data").get<std::string>()),
+            existing,
+            [&remote, &backups, id, backup = target->backup, reply = std::move(reply)](
+                std::expected<Paths::RemotePath, SaveError> saved
+            )
+            {
+                if (!saved)
+                    return reply(answerSaved(std::unexpected(std::move(saved.error()))));
+                if (backup)
+                    removeSavedBackup(remote, backups, id, *backup);
+                reply({{"success", true}, {"path", saved->value()}});
+            }
+        );
+    }
+
     void replyReload(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters, Reply reply)
     {
         const auto id = parameters.at("documentId").get<Ids::DocumentId>();
@@ -256,9 +290,9 @@ namespace Documents
             );
         rpc.on("DocumentStore::saveAs")
             .perform(
-                [&store](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                [&store, &remote, &backups](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
                 {
-                    reply(answerSaveAs(store, parameters));
+                    replySaveAs(store, remote, backups, parameters, later(std::move(reply)));
                 }
             );
         rpc.on("DocumentStore::reload")

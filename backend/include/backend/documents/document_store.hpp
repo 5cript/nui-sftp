@@ -223,4 +223,16 @@ namespace RemoteIo
             return {.failure = SharedData::DocumentOpenFailure::NotConnected};
         }
     };
+
+    /**
+     * @brief A look at the target of a Save as that its file system dropped: the connection is gone.
+     */
+    template <>
+    struct UnfinishedTaskResult<Documents::SaveError>
+    {
+        Documents::SaveError operator()() const
+        {
+            return {.failure = SharedData::DocumentSaveFailure::NotConnected};
+        }
+    };
 }

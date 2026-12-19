@@ -1,5 +1,6 @@
 #include <backend/documents/remote_documents.hpp>
 #include <log/log.hpp>
+#include <remote_io/remote_file_system_helpers.hpp>
 #include <utility/enum_string_convert.hpp>
 #include <utility/localized_message.hpp>
 
@@ -114,6 +115,55 @@ namespace Documents
             if (!grown)
                 return std::unexpected(openErrorOf(grown.error()));
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::TooLarge, .size = grown->size});
+        }
+    }
+
+    namespace
+    {
+        /**
+         * @brief The file a Save as replaces, a link's target, nothing when no file is there.
+         */
+        struct SaveAsLook
+        {
+            Paths::RemotePath path;
+            std::optional<SharedData::DirectoryEntry> file;
+        };
+
+        std::unexpected<SaveError> lookFailed(RemoteIo::RemoteError const& error)
+        {
+            return saveRefused(DocumentSaveFailure::WriteFailed, error.toString());
+        }
+
+        /**
+         * @brief Looks at @p path for a Save as, on the processing thread: a file there is refused unless @p existing
+         *        says Replace, as is anything but a file and a write-protected file.
+         */
+        std::expected<SaveAsLook, SaveError>
+        lookInStrand(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path, ExistingFile existing)
+        {
+            auto found = RemoteIo::probeEntryInStrand(fileSystem, path);
+            if (!found && RemoteIo::isMissing(found.error()))
+                return SaveAsLook{.path = path, .file = std::nullopt};
+            if (!found)
+                return lookFailed(found.error());
+            auto target = path;
+            if (found->type == SharedData::FileType::Symlink && fileSystem.capabilities().canonicalPath)
+            {
+                auto resolved = fileSystem.inStrand(RemoteIo::CanonicalPath{.path = path});
+                if (!resolved)
+                    return lookFailed(resolved.error());
+                target = *std::move(resolved);
+                found = fileSystem.inStrand(RemoteIo::Lstat{.path = target});
+                if (!found)
+                    return lookFailed(found.error());
+            }
+            if (found->type != SharedData::FileType::Regular && found->type != SharedData::FileType::Unknown)
+                return saveRefused(DocumentSaveFailure::NotAFile);
+            if (existing == ExistingFile::Refuse)
+                return saveRefused(DocumentSaveFailure::TargetExists);
+            if (remoteReadOnlyReasonOf(*found))
+                return saveRefused(DocumentSaveFailure::ReadOnly);
+            return SaveAsLook{.path = std::move(target), .file = *std::move(found)};
         }
     }
 
@@ -359,6 +409,132 @@ namespace Documents
         if (!saved)
             return onSaved(saveRefused(DocumentSaveFailure::WriteFailed, saved.error()));
         entry.saves.emplace(*saved, std::move(onSaved));
+    }
+
+    void RemoteDocuments::saveAs(
+        Ids::DocumentId const& id,
+        Paths::RemotePath const& path,
+        std::string bytes,
+        ExistingFile existing,
+        OnSavedAs onSaved
+    )
+    {
+        const auto found = entries_.find(id);
+        if (found == entries_.end())
+            return onSaved(saveRefused(DocumentSaveFailure::UnknownDocument));
+        const auto side = sideOf(found->second);
+        if (!side)
+            return onSaved(saveRefused(DocumentSaveFailure::NotConnected));
+        // A document saved unchecked has a server that cannot tell, also of the new file.
+        const bool unchecked = !found->second.expected.has_value();
+        side->fileSystem->perform(
+            [fileSystem = std::weak_ptr{side->fileSystem}, path, existing]() -> std::expected<SaveAsLook, SaveError>
+            {
+                const auto locked = fileSystem.lock();
+                if (!locked)
+                    return saveRefused(DocumentSaveFailure::NotConnected);
+                return lookInStrand(*locked, path, existing);
+            },
+            onStrand<std::expected<SaveAsLook, SaveError>>(
+                [id,
+                    unchecked,
+                    content = std::make_shared<std::string const>(std::move(bytes)),
+                    onSaved =
+                        std::move(onSaved)](RemoteDocuments& self, std::expected<SaveAsLook, SaveError> look) mutable
+                {
+                    if (!look)
+                        return onSaved(std::unexpected(std::move(look.error())));
+                    auto expected = unchecked || (look->file && look->file->type == SharedData::FileType::Unknown)
+                        ? std::nullopt
+                        : std::optional{FileTracking::ExpectedDestination{
+                              .file =
+                                  look->file ? std::optional{FileTracking::serverStateOf(*look->file)} : std::nullopt
+                          }};
+                    self.moveAndSave(
+                        id,
+                        SaveAsTarget{.path = std::move(look->path), .expected = std::move(expected)},
+                        std::move(content),
+                        std::move(onSaved)
+                    );
+                }
+            )
+        );
+    }
+
+    void RemoteDocuments::moveAndSave(
+        Ids::DocumentId const& id,
+        SaveAsTarget target,
+        std::shared_ptr<std::string const> content,
+        OnSavedAs onSaved
+    )
+    {
+        const auto found = entries_.find(id);
+        if (found == entries_.end())
+            return onSaved(saveRefused(DocumentSaveFailure::UnknownDocument));
+        auto& entry = found->second;
+        const auto side = sideOf(entry);
+        if (!side)
+            return onSaved(saveRefused(DocumentSaveFailure::NotConnected));
+        stopSaves(entry);
+        auto former = FormerFile{.path = entry.path, .expected = entry.expected};
+        side->tracker->unregisterDocument(id);
+        entry.path = target.path;
+        entry.expected = target.expected;
+        entry.pendingReload.reset();
+        if (const auto registered = registerWith(id, entry, *side->tracker); !registered)
+        {
+            moveBack(id, std::move(former));
+            return onSaved(saveRefused(DocumentSaveFailure::WriteFailed, registered.error()));
+        }
+        const auto saved =
+            side->tracker->saveDocument(id, std::move(content), FileTracking::DocumentSaveCheck::Unchanged);
+        if (!saved)
+        {
+            moveBack(id, std::move(former));
+            return onSaved(saveRefused(DocumentSaveFailure::WriteFailed, saved.error()));
+        }
+        Log::info("DocumentStore: {} saves as '{}'", id.value(), target.path.value());
+        entry.saves.emplace(
+            *saved,
+            [weak = weak_from_this(),
+                id,
+                path = std::move(target.path),
+                former = std::move(former),
+                onSaved = std::move(onSaved)](std::expected<void, SaveError> result) mutable
+            {
+                if (result)
+                    return onSaved(std::move(path));
+                // Not within the tracker's call that told the outcome, before anything that comes later.
+                if (const auto self = weak.lock())
+                {
+                    boost::asio::post(
+                        self->strand_,
+                        [weak, id, former = std::move(former)]() mutable
+                        {
+                            if (const auto self = weak.lock())
+                                self->moveBack(id, std::move(former));
+                        }
+                    );
+                }
+                onSaved(std::unexpected(std::move(result.error())));
+            }
+        );
+    }
+
+    void RemoteDocuments::moveBack(Ids::DocumentId const& id, FormerFile former)
+    {
+        const auto found = entries_.find(id);
+        if (found == entries_.end())
+            return;
+        auto& entry = found->second;
+        const auto side = sideOf(entry);
+        if (side)
+            side->tracker->unregisterDocument(id);
+        entry.path = std::move(former.path);
+        entry.expected = std::move(former.expected);
+        if (side && !registerWith(id, entry, *side->tracker))
+            entry.sessionId.reset();
+        Log::info("DocumentStore: {} stays at '{}'", id.value(), entry.path.value());
     }
 
     void RemoteDocuments::reload(Ids::DocumentId const& id, OnReloaded onReloaded)
