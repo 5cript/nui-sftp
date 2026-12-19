@@ -67,6 +67,11 @@ export interface HeldBackendCalls {
     heldArguments(): Promise<unknown[][]>;
     /** Lets the calls held so far and every later one through. */
     release(): Promise<void>;
+    /**
+     * Answers the held call of that index, counted from 0, without the backend: calls the page's function its first
+     * argument names as callbackId, as the backend's answer would. For calls like Nui::showSaveDialog.
+     */
+    answer(index: number, value: unknown): Promise<void>;
 }
 
 /** How the toolkit in the page finds elements. */
@@ -329,6 +334,12 @@ export class Page {
             heldArguments: () => this.evaluate<unknown[][]>(`JSON.parse(JSON.stringify(${calls}.held))`),
             release: async () => {
                 await this.evaluate(`${calls}.release()`);
+            },
+            answer: async (index: number, value: unknown) => {
+                await this.evaluate(`(() => {
+                    const {callbackId} = ${calls}.held[${index}][0];
+                    globalThis.nui_rpc.frontend[callbackId](${JSON.stringify(value)});
+                })()`);
             },
         };
     }
