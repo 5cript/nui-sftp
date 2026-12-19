@@ -1390,7 +1390,7 @@ settings:
       renderWhitespaceTrailing: "At the end of lines"
       renderWhitespaceAll: "All"
       sizeLimitMebibytes: "Largest File (MiB)"
-      sizeLimitMebibytesHelpText: "Larger files do not open in the editor, it offers to open them externally instead. At most 256 MiB."
+      sizeLimitMebibytesHelpText: "Larger files do not open in the editor, it offers to open them externally instead. At most 12 MiB, the most Hex can show."
       sizeLimitMebibytesSearchTags: "size, limit, large, open externally"
       sizeLimitSlowWarning: "Files above 10 MiB make the editor slow: opening, switching modes and saving take longer. The editor is not made for large files. A dedicated tool is just as convenient: “Open Externally and Watch” opens a file of a server in it, and File Tracking uploads every save made there."
       defaultLineEnding: "Line Ending of New Files"

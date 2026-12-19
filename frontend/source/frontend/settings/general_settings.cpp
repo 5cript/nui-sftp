@@ -7,6 +7,8 @@
 
 #include <nui-file-explorer/tile_size_name.hpp>
 
+#include <algorithm>
+
 using namespace std::string_literals;
 
 namespace
@@ -705,7 +707,10 @@ void GeneralSettings::loadFromState(Persistence::State const& state)
     editor.insertSpaces.value(state.editorOptions.insertSpaces);
     editor.wordWrap.value(state.editorOptions.wordWrap);
     editor.renderWhitespace.value(state.editorOptions.renderWhitespace);
-    editor.sizeLimitMebibytes.value(state.editorOptions.sizeLimitMebibytes);
+    // A limit saved by a build that allowed more shows as the one that applies.
+    editor.sizeLimitMebibytes.value(
+        std::clamp(state.editorOptions.sizeLimitMebibytes, 1, Persistence::maximumEditorSizeLimitMebibytes)
+    );
     editor.defaultLineEnding.value(state.editorOptions.defaultLineEnding);
     editor.hexBytesPerRow.value(state.editorOptions.hexBytesPerRow);
     editor.documentPlacement.value(state.editorOptions.documentPlacement);
