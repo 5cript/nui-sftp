@@ -1391,7 +1391,6 @@ settings:
       sizeLimitMebibytesHelpText: "Größere Dateien öffnen sich nicht im Editor, er bietet an, sie stattdessen extern zu öffnen. Höchstens 256 MiB."
       sizeLimitMebibytesSearchTags: "Größe, Grenze, groß, extern öffnen"
       sizeLimitSlowWarning: "Dateien über 10 MiB machen den Editor langsam: Öffnen, Moduswechsel und Speichern dauern länger. Der Editor ist nicht für große Dateien gemacht. Ein spezialisiertes Werkzeug ist genauso bequem: „Extern öffnen und beobachten“ öffnet eine Datei eines Servers darin, und die Dateiüberwachung lädt jedes Speichern dort hoch."
-      sizeLimitRiskyWarning: "Dateien über 100 MiB können die App einfrieren lassen oder ihren Speicher erschöpfen, ungespeicherte Änderungen in anderen Dokumenten können dabei verloren gehen. Der Editor ist nicht für große Dateien gemacht: Öffnen Sie sie stattdessen mit „Extern öffnen und beobachten“ in einem spezialisierten Werkzeug, die Dateiüberwachung lädt jedes Speichern dort hoch."
       defaultLineEnding: "Zeilenende neuer Dateien"
       defaultLineEndingHelpText: "Das Ende neuer Zeilen in einer Datei, die noch keinen Zeilenumbruch hat. Eine Datei mit Zeilenumbrüchen behält ihr eigenes."
       defaultLineEndingSearchTags: "LF, CRLF, Zeilenumbruch, Zeilenende, eol"

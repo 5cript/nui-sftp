@@ -203,7 +203,7 @@ new Suite("Editor settings").define((suite) => {
         await withLineBreaks.waitForBarText("line-ending", "LF");
     });
 
-    suite.test(OpenLocalShell, "a size limit above 10 MiB warns that the editor gets slow, above 100 MiB that it is risky", async (fixture) => {
+    suite.test(OpenLocalShell, "a size limit above 10 MiB warns that the editor gets slow", async (fixture) => {
         const {settings} = fixture.application;
         await settings.open();
         await settings.waitForNotice(null);
@@ -212,11 +212,7 @@ new Suite("Editor settings").define((suite) => {
         await settings.waitForNotice("warning");
         assert.match(await settings.noticeText(), /not made for large files/);
 
-        await settings.enter(sizeLimitSetting, "101");
-        await settings.waitForNotice("danger");
-        assert.match(await settings.noticeText(), /out of memory/);
-
-        await settings.enter(sizeLimitSetting, "100");
+        await settings.enter(sizeLimitSetting, "12");
         await settings.waitForNotice("warning");
         await settings.enter(sizeLimitSetting, "10");
         await settings.waitForNotice(null);

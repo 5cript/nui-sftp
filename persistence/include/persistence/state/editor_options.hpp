@@ -95,10 +95,11 @@ namespace Persistence
     inline constexpr std::uint64_t doubleClickEditorSizeLimit = 64u * 1024u;
 
     /**
-     * @brief The largest size limit of the editor the settings offer, in MiB. A file is sent to the page as base64 in
-     *        one string, which stays below the string length limit of the engines up to about 380 MiB.
+     * @brief The largest size limit of the editor the settings offer, in MiB. Hex shows every row of a file this
+     *        large: the engines cap an element's height at about 33.5 million pixels, which at 8 bytes per row of
+     *        21 pixels (font size 16) is 12.2 MiB.
      */
-    inline constexpr int maximumEditorSizeLimitMebibytes = 256;
+    inline constexpr int maximumEditorSizeLimitMebibytes = 12;
 
     struct EditorOptions : public DefaultMissingMember
     {

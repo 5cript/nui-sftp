@@ -13,8 +13,6 @@ namespace
 {
     /** @brief Above this size limit, in MiB, the settings warn that the editor gets slow. */
     constexpr int slowEditorSizeMebibytes = 10;
-    /** @brief Above this size limit, in MiB, the settings warn that the editor may freeze or run out of memory. */
-    constexpr int riskyEditorSizeMebibytes = 100;
 }
 
 GeneralSettings::GeneralSettings(
@@ -793,11 +791,6 @@ Nui::ElementRenderer GeneralSettings::render(
                     .above = slowEditorSizeMebibytes,
                     .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
                     .text = []() { return language->getObserved("settings", "general", "editor", "sizeLimitSlowWarning"); },
-                },
-                {
-                    .above = riskyEditorSizeMebibytes,
-                    .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                    .text = []() { return language->getObserved("settings", "general", "editor", "sizeLimitRiskyWarning"); },
                 },
             }),
             editor.defaultLineEnding(),

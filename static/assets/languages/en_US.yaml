@@ -1393,7 +1393,6 @@ settings:
       sizeLimitMebibytesHelpText: "Larger files do not open in the editor, it offers to open them externally instead. At most 256 MiB."
       sizeLimitMebibytesSearchTags: "size, limit, large, open externally"
       sizeLimitSlowWarning: "Files above 10 MiB make the editor slow: opening, switching modes and saving take longer. The editor is not made for large files. A dedicated tool is just as convenient: “Open Externally and Watch” opens a file of a server in it, and File Tracking uploads every save made there."
-      sizeLimitRiskyWarning: "Files above 100 MiB can freeze the app or run it out of memory, and unsaved changes in other documents may be lost. The editor is not made for large files: open them in a dedicated tool with “Open Externally and Watch” instead, File Tracking uploads every save made there."
       defaultLineEnding: "Line Ending of New Files"
       defaultLineEndingHelpText: "The ending of new lines in a file that has no line break yet. A file with line breaks keeps its own."
       defaultLineEndingSearchTags: "LF, CRLF, newline, line break, eol"
