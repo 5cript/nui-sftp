@@ -392,6 +392,53 @@ new Suite("Remote editor").define((suite) => {
         assert.equal(await fixture.read("deploy.sh"), `${script}# saved`);
     });
 
+    suite.test(ConnectedToSshServer, "Save as on the server takes a name in the file's folder and saves there from then on", async (fixture) => {
+        const document = await fixture.typedInto("deploy.sh", "# moved");
+
+        await document.pressSaveAs();
+        assert.equal(await document.saveAsPathField(), fixture.pathOf("deploy.sh"));
+        await document.enterSaveAsPath("copy.sh");
+
+        const moved = document.movedTo(fixture.pathOf("copy.sh"), fixture.captionOf("copy.sh"));
+        await moved.waitUntilOpen();
+        await moved.waitForDirty(false);
+        assert.equal(await fixture.read("copy.sh"), `${script}# moved`);
+        assert.equal(await fixture.read("deploy.sh"), script, "the old file stays as it was");
+        assert.equal(await moved.shownPath(), fixture.pathOf("copy.sh"));
+        await moved.tab().waitForCount(1);
+
+        await moved.typeAtEnd(" again");
+        await moved.pressSave();
+        await moved.waitForDirty(false);
+        assert.equal(await fixture.read("copy.sh"), `${script}# moved again`);
+        assert.equal(await fixture.read("deploy.sh"), script);
+    });
+
+    suite.test(ConnectedToSshServer, "Save as onto a file on the server asks first, No keeps both, Yes replaces it", async (fixture) => {
+        await fixture.server.writeFile(fixture.pathOf("other.sh"), "other\n");
+        const document = await fixture.typedInto("deploy.sh", "# mine");
+
+        await document.chooseSaveAs();
+        await document.enterSaveAsPath(fixture.pathOf("other.sh"));
+        await fixture.dialog.waitUntilOpen();
+        assert.match(await fixture.dialog.text(), /Replace 'other\.sh'\?/);
+        await fixture.dialog.press("no");
+        await fixture.dialog.waitUntilClosed();
+        assert.equal(await fixture.read("other.sh"), "other\n");
+        assert.equal(await document.isDirty(), true);
+        assert.equal(await document.shownPath(), fixture.pathOf("deploy.sh"));
+
+        await document.chooseSaveAs();
+        await document.enterSaveAsPath(fixture.pathOf("other.sh"));
+        await fixture.dialog.waitUntilOpen();
+        await fixture.dialog.press("yes");
+        const moved = document.movedTo(fixture.pathOf("other.sh"), fixture.captionOf("other.sh"));
+        await moved.waitUntilOpen();
+        await moved.waitForDirty(false);
+        assert.equal(await fixture.read("other.sh"), `${script}# mine`);
+        assert.equal(await fixture.read("deploy.sh"), script);
+    });
+
     suite.test(ConnectedToSshServer, "a file deleted on the server is written again on save", async (fixture) => {
         const document = await fixture.open("deploy.sh");
         await document.typeAtEnd("# kept");
