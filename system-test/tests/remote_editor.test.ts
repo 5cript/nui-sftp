@@ -440,6 +440,20 @@ new Suite("Remote editor").define((suite) => {
         assert.equal(await fixture.read("deploy.sh"), script);
     });
 
+    suite.test(ConnectedToSshServer, "Save As in the conflict banner keeps the editor's text in another file", async (fixture) => {
+        const document = await fixture.conflicting("deploy.sh", "# mine", "theirs\n");
+
+        await document.element.byTestId("document-banner-save-as").click();
+        await document.enterSaveAsPath("mine.sh");
+
+        const moved = document.movedTo(fixture.pathOf("mine.sh"), fixture.captionOf("mine.sh"));
+        await moved.waitUntilOpen();
+        await moved.waitForDirty(false);
+        assert.equal(await fixture.read("mine.sh"), `${script}# mine`);
+        assert.equal(await fixture.read("deploy.sh"), "theirs\n");
+        assert.equal(await moved.element.byTestId("document-save-conflict").exists(), false);
+    });
+
     suite.test(ConnectedToSshServer, "a file deleted on the server is written again on save", async (fixture) => {
         const document = await fixture.open("deploy.sh");
         await document.typeAtEnd("# kept");
