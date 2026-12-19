@@ -714,15 +714,14 @@ namespace RemoteIo::Test
             return std::unexpected(errorOf(RemoteErrorKind::Failure, "Too many links"));
         }
         /**
-         * @brief Follows absolute links up to a chain of 8, as CanonicalPath does, to an end that may be missing.
+         * @brief Follows absolute links up to a chain of 8, as CanonicalPath does, to an end that may be missing. A
+         *        path that is no link ends there, as over SFTP and FTP.
          */
         OperationResult<ReadLinkDeep> run(ReadLinkDeep const& operation)
         {
-            auto const* link = find(operation.path);
-            if (link == nullptr)
-                return std::unexpected(noSuchFile(operation.path));
-            if (link->type != SharedData::FileType::Symlink)
-                return std::unexpected(errorOf(RemoteErrorKind::Failure, "Not a link"));
+            auto const* first = find(operation.path);
+            const auto content =
+                first != nullptr && first->type == SharedData::FileType::Symlink ? first->linkTarget : std::string{};
             auto path = operation.path;
             for (int hop = 0; hop < operation.maxDepth; ++hop)
             {
@@ -730,7 +729,7 @@ namespace RemoteIo::Test
                 if (node == nullptr || node->type != SharedData::FileType::Symlink)
                 {
                     auto info = node == nullptr ? std::optional<FileInformation>{} : run(Lstat{.path = path}).value();
-                    return DeepLinkResult{.linkContent = link->linkTarget, .linkTarget = path, .targetInfo = info};
+                    return DeepLinkResult{.linkContent = content, .linkTarget = path, .targetInfo = info};
                 }
                 auto target = Paths::RemotePath::make(node->linkTarget);
                 if (!target)

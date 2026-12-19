@@ -135,62 +135,67 @@ namespace Documents
         }
 
         /**
-         * @brief A Save as onto the link @p path whose target is missing writes where its chain ends, as a local one
-         *        does. Fails with @p missing where links cannot be followed.
+         * @brief Checks the file @p file at @p target a Save as would replace: refused unless @p existing says
+         *        Replace, as is anything but a file and a write-protected file.
          */
-        std::expected<SaveAsLook, SaveError> lookAtLinkWithoutTarget(
-            RemoteIo::IRemoteFileSystem& fileSystem,
-            Paths::RemotePath const& path,
-            RemoteIo::RemoteError const& missing
-        )
+        std::expected<SaveAsLook, SaveError>
+        checkedLook(Paths::RemotePath target, RemoteIo::FileInformation file, ExistingFile existing)
         {
-            if (!fileSystem.capabilities().symlinks)
-                return lookFailed(missing);
-            auto link = fileSystem.inStrand(RemoteIo::ReadLinkDeep{.path = path});
-            if (!link)
-                return lookFailed(link.error());
-            if (link->targetInfo)
-                return lookFailed(missing);
-            return SaveAsLook{.path = std::move(link->linkTarget), .file = std::nullopt};
+            if (file.type != SharedData::FileType::Regular && file.type != SharedData::FileType::Unknown)
+                return saveRefused(DocumentSaveFailure::NotAFile);
+            if (existing == ExistingFile::Refuse)
+                return saveRefused(DocumentSaveFailure::TargetExists);
+            if (remoteReadOnlyReasonOf(file))
+                return saveRefused(DocumentSaveFailure::ReadOnly);
+            return SaveAsLook{.path = std::move(target), .file = std::move(file)};
         }
 
         /**
-         * @brief Looks at @p path for a Save as, on the processing thread: a file there is refused unless @p existing
-         *        says Replace, as is anything but a file and a write-protected file. A path the server resolves is
-         *        resolved also when the probe told no link: MLST and SIZE over FTP follow links.
+         * @brief Looks at @p path, where nothing was found to replace, for a link whose chain ends at a missing file:
+         *        a Save as writes there, as a local one does. MLST and SIZE over FTP find nothing at such a link, its
+         *        listing shows it.
+         */
+        std::expected<SaveAsLook, SaveError>
+        lookAtNothing(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path, ExistingFile existing)
+        {
+            auto link = fileSystem.inStrand(RemoteIo::ReadLinkDeep{.path = path});
+            if (!link && link.error().kind == RemoteIo::RemoteErrorKind::Unsupported)
+                return SaveAsLook{.path = path, .file = std::nullopt};
+            if (!link)
+                return lookFailed(link.error());
+            if (!link->targetInfo)
+                return SaveAsLook{.path = std::move(link->linkTarget), .file = std::nullopt};
+            return checkedLook(std::move(link->linkTarget), *std::move(link->targetInfo), existing);
+        }
+
+        /**
+         * @brief Looks at @p path for a Save as, on the processing thread, see checkedLook(). A path the server
+         *        resolves is resolved also when the probe told no link: MLST and SIZE over FTP follow links.
          */
         std::expected<SaveAsLook, SaveError>
         lookInStrand(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path, ExistingFile existing)
         {
             auto found = RemoteIo::probeEntryInStrand(fileSystem, path);
             if (!found && RemoteIo::isMissing(found.error()))
-                return SaveAsLook{.path = path, .file = std::nullopt};
+                return lookAtNothing(fileSystem, path, existing);
             if (!found)
                 return lookFailed(found.error());
+            if (!fileSystem.capabilities().canonicalPath)
+                return checkedLook(path, *std::move(found), existing);
             auto target = path;
-            if (fileSystem.capabilities().canonicalPath)
-            {
-                auto resolved = fileSystem.inStrand(RemoteIo::CanonicalPath{.path = path})
-                                    .and_then(
-                                        [&fileSystem, &target](Paths::RemotePath resolvedPath)
-                                        {
-                                            target = std::move(resolvedPath);
-                                            return fileSystem.inStrand(RemoteIo::Lstat{.path = target});
-                                        }
-                                    );
-                if (!resolved && RemoteIo::isMissing(resolved.error()))
-                    return lookAtLinkWithoutTarget(fileSystem, path, resolved.error());
-                if (!resolved)
-                    return lookFailed(resolved.error());
-                found = *std::move(resolved);
-            }
-            if (found->type != SharedData::FileType::Regular && found->type != SharedData::FileType::Unknown)
-                return saveRefused(DocumentSaveFailure::NotAFile);
-            if (existing == ExistingFile::Refuse)
-                return saveRefused(DocumentSaveFailure::TargetExists);
-            if (remoteReadOnlyReasonOf(*found))
-                return saveRefused(DocumentSaveFailure::ReadOnly);
-            return SaveAsLook{.path = std::move(target), .file = *std::move(found)};
+            auto resolved = fileSystem.inStrand(RemoteIo::CanonicalPath{.path = path})
+                                .and_then(
+                                    [&fileSystem, &target](Paths::RemotePath resolvedPath)
+                                    {
+                                        target = std::move(resolvedPath);
+                                        return fileSystem.inStrand(RemoteIo::Lstat{.path = target});
+                                    }
+                                );
+            if (!resolved && RemoteIo::isMissing(resolved.error()))
+                return lookAtNothing(fileSystem, path, existing);
+            if (!resolved)
+                return lookFailed(resolved.error());
+            return checkedLook(std::move(target), *std::move(resolved), existing);
         }
     }
 

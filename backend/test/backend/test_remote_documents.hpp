@@ -370,6 +370,19 @@ namespace Test
         }
     }
 
+    TEST_F(RemoteDocumentsTest, SaveAsOntoALinkWithoutTargetMakesTheTargetAlsoWhenTheProbeFollowsLinks)
+    {
+        makeFileSystem({.probeFollowsLinks = true});
+        fileSystem_->addSymlink(remote("/home/test/deploy"), "/srv/new/deploy.sh");
+        const auto id = openedId();
+
+        startSaveAs(id, "/home/test/deploy", "mine\n", Documents::ExistingFile::Refuse);
+
+        ASSERT_EQ(sending().size(), 1u);
+        EXPECT_EQ(sending().front()->destination, "/srv/new/deploy.sh");
+        EXPECT_EQ(sending().front()->upload.expectedDestination->file, std::nullopt);
+    }
+
     TEST_F(RemoteDocumentsTest, AFailedSaveAsMovesTheDocumentBackToItsFile)
     {
         const auto id = openedId();
