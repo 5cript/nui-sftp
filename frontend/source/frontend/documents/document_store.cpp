@@ -124,6 +124,16 @@ namespace Documents
             return std::nullopt;
         }
 
+        /**
+         * @brief The path a Save as to @p target sends: the local path, or the path on the server.
+         */
+        std::string targetPathOf(Origin const& target)
+        {
+            if (auto const* const remote = std::get_if<RemoteOrigin>(&target))
+                return remote->path.value();
+            return std::get<Paths::LocalPath>(target).toUtf8();
+        }
+
         Nui::val parametersOf(Ids::DocumentId const& id)
         {
             auto parameters = Nui::val::object();
@@ -919,11 +929,8 @@ namespace Documents
     {
         auto* const document = mutableDocument(id);
         auto* const model = document == nullptr ? nullptr : monacoModelOf(*document);
-        auto const* const path = std::get_if<Paths::LocalPath>(&target);
-        if (model == nullptr || path == nullptr || isRemote(document->origin))
-            return onSaved(
-                std::unexpected(SaveFailure{.message = "Only the text of a local document saves as a file"})
-            );
+        if (model == nullptr || isRemote(document->origin) != isRemote(target))
+            return onSaved(std::unexpected(SaveFailure{.message = "A document saves as a file on its own side"}));
         if (document->saveState.value() == SaveState::Reloading || document->saveState.value() == SaveState::Saving)
             return onSaved(std::unexpected(SaveFailure{.message = "The document is being saved or reloaded"}));
         const auto byteOrderMark = document->byteOrderMark.value();
@@ -933,11 +940,13 @@ namespace Documents
             showLinesLost(*document);
             return onSaved(std::unexpected(document->lastSaveFailure));
         }
+        // The rebind goes first, RPCs keep their order.
+        rebindDocument(*document);
         const auto stateBefore = document->saveState.value();
         setSaveState(*document, SaveState::Saving);
         const auto version = model->version();
         auto parameters = parametersOf(id);
-        parameters.set("path", path->toUtf8());
+        parameters.set("path", targetPathOf(target));
         parameters.set("data", Nui::base64Encode(*bytes));
         parameters.set("replace", existing == ExistingFile::Replace);
         Nui::RpcClient::callWithBackChannel(
@@ -955,6 +964,8 @@ namespace Documents
                 {
                     auto* const saved = mutableDocument(id);
                     TEST_ONLY(if (saved != nullptr) saved->answeredSaves = saved->answeredSaves.value() + 1u;)
+                    if (saved != nullptr)
+                        rebindAfterSave(*saved);
                     if (!succeeded(reply))
                     {
                         if (saved != nullptr)
@@ -963,6 +974,12 @@ namespace Documents
                         onSaved(std::unexpected(saveFailureOf(reply)));
                         tellSaveFollower(id);
                         return tellIdle(id);
+                    }
+                    // The file a link ends at, as the backend resolved it.
+                    if (auto* const remote = std::get_if<RemoteOrigin>(&target); remote && reply.hasOwnProperty("path"))
+                    {
+                        if (auto resolved = Paths::RemotePath::make(reply["path"].as<std::string>()))
+                            remote->savedTo = *std::move(resolved);
                     }
                     // A document closed or given another model meanwhile keeps its own state.
                     if (saved != nullptr && monacoModelOf(*saved) == model)
@@ -985,6 +1002,12 @@ namespace Documents
         document.readOnly.reset();
         setSaveState(document, SaveState::Idle);
         setLanguage(document.id, languageAfterSaveAs(document.language.value(), document.origin, model->text()));
+        // The backend removed the local copy with the save.
+        if (document.restoredFrom.value())
+        {
+            document.restoredFrom = std::nullopt;
+            refreshBackups();
+        }
         document.savedBytes = std::move(bytes);
         document.savedByteOrderMark = byteOrderMark;
         model->markSaved(version);

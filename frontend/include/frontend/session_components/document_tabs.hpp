@@ -24,6 +24,7 @@ namespace SharedData
     struct DirectoryEntry;
 }
 class ConfirmDialog;
+class InputDialog;
 
 /**
  * @brief The document tabs of a session. The documents belong to the store, a session only shows those of its slot,
@@ -36,6 +37,8 @@ class DocumentTabs
     {
         Documents::DocumentStore* store = nullptr;
         ConfirmDialog* confirmDialog = nullptr;
+        /** @brief Asks for the path of a remote document's Save as. */
+        InputDialog* inputDialog = nullptr;
         /** @brief The id of the session's layout in the content panel manager. */
         std::string sessionLayoutId{};
         /** @brief The tab id of the session slot, the owner of the documents it opens. */

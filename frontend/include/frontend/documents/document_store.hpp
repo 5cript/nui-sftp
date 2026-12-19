@@ -283,7 +283,8 @@ namespace Documents
         /**
          * @brief Saves the text of the document to the file of @p target and makes that its file: its origin, its
          *        moves and, while it is plain text, its language follow. The old file stays as it was. A failure
-         *        leaves the document and its saveState as they were. Local documents only.
+         *        leaves the document and its saveState as they were. @p target is on the document's side, a remote
+         *        one on the server of its session.
          */
         void saveAs(
             Ids::DocumentId const& id,
