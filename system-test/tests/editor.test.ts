@@ -199,8 +199,13 @@ new Suite("Editor").define((suite) => {
         await document.waitForEditorLanguage("python");
 
         await document.openSaveMenu();
+        assert.match((await document.element.byTestId("document-save-as").texts()).join(" "), /Ctrl\+Shift\+S/);
         await document.element.byTestId("document-save-as").click();
         await dialogs.waitForHeld(1);
+        assert.ok(
+            JSON.stringify(await dialogs.heldArguments()).includes(JSON.stringify({defaultPath: fixture.pathOf("run")}).slice(1, -1)),
+            "the dialog starts at the document's file",
+        );
         await dialogs.answer(0, fixture.pathOf("notes.txt"));
 
         const saved = document.movedTo(fixture.pathOf("notes.txt"));

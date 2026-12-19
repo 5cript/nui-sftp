@@ -271,14 +271,14 @@ namespace Components
         std::function<void()> onSaveKey{};
         /** @brief What Ctrl+Shift+S and the Save as choice call. */
         std::function<void()> onSaveAsKey{};
+        /** @brief Whether the page runs on macOS, where the shortcuts take Cmd. Before saveMenu, which reads it. */
+        bool macOs{CloseTab::isMacOsUserAgent(Nui::val::global("navigator")["userAgent"].as<std::string>())};
         /** @brief The menu of the arrow beside Save. */
         Snc::Popover saveMenu;
         HexView hexView;
         DocumentBottomBar bottomBar;
         /** @brief Applies changed editor settings to the editor. */
         Nui::ListenRemover<Nui::Observed<Persistence::EditorOptions>> optionsListener{};
-        /** @brief Whether the page runs on macOS, where the shortcuts take Cmd. */
-        bool macOs{CloseTab::isMacOsUserAgent(Nui::val::global("navigator")["userAgent"].as<std::string>())};
         Utility::LifetimeToken lifetime{};
 
         Implementation(
