@@ -50,7 +50,12 @@ namespace Documents
     std::expected<void, std::error_code> createNewFile(std::filesystem::path const& path)
     {
         errno = 0;
-        const std::ofstream stream{path, std::ios::binary | std::ios::noreplace};
+        std::error_code ignored{};
+        // An exclusive create refuses a link, a dangling one gets its target made through it.
+        const auto mode = std::filesystem::is_symlink(std::filesystem::symlink_status(path, ignored))
+            ? std::ios::binary | std::ios::app
+            : std::ios::binary | std::ios::noreplace;
+        const std::ofstream stream{path, mode};
         if (!stream.is_open())
             return std::unexpected(lastErrorOr(std::errc::file_exists));
         return {};

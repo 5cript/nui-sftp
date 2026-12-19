@@ -252,21 +252,22 @@ namespace Documents
             if (const auto created = createNewFile(native); !created)
                 return std::unexpected(createFailureOf(created.error()));
         }
-        const auto written = resolvedTarget(path).and_then(
-            [this, bytes](std::filesystem::path const& target)
+        const auto target = resolvedTarget(path);
+        const auto written = target.and_then(
+            [this, bytes](std::filesystem::path const& resolved)
             {
-                return replaceFile(target, bytes, std::nullopt);
+                return replaceFile(resolved, bytes, std::nullopt);
             }
         );
         if (!written)
         {
-            if (!there)
+            if (!there && target)
             {
                 // The made file goes again, unless something was written into it meanwhile.
-                const auto left = stat_(native);
+                const auto left = stat_(*target);
                 std::error_code ignored{};
                 if (left && left->size == 0u)
-                    std::filesystem::remove(native, ignored);
+                    std::filesystem::remove(*target, ignored);
             }
             return std::unexpected(written.error());
         }
