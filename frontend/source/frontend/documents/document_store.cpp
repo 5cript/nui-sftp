@@ -969,7 +969,11 @@ namespace Documents
                     if (!succeeded(reply))
                     {
                         if (saved != nullptr)
+                        {
                             setSaveState(*saved, stateBefore);
+                            if (reply.hasOwnProperty("unbound"))
+                                showUnbound(*saved, reply["unbound"].as<std::string>());
+                        }
                         Nui::globalEventContext.executeActiveEventsImmediately();
                         onSaved(std::unexpected(saveFailureOf(reply)));
                         tellSaveFollower(id);
@@ -1319,12 +1323,35 @@ namespace Documents
         );
     }
 
+    void DocumentStore::showUnbound(Document& document, std::string const& reason)
+    {
+        auto* const remote = std::get_if<RemoteOrigin>(&document.origin);
+        if (remote == nullptr)
+            return;
+        Log::error("DocumentStore::saveAs left the document unbound: {}", reason);
+        // No session of its own: the next save binds it again.
+        remote->sessionId = Ids::SessionId{};
+        document.refusal = SharedData::DocumentOpenFailure::Overlaps;
+        showConnection(document, Connection::Refused);
+    }
+
     Document const* DocumentStore::find(Ids::DocumentId const& id) const
     {
         const auto document = documents_.find(id);
         if (document == documents_.end())
             return nullptr;
         return document->second.get();
+    }
+
+    bool DocumentStore::othersHold(Ids::DocumentId const& id, Origin const& origin) const
+    {
+        return std::ranges::any_of(
+            documents_,
+            [&id, &origin](auto const& entry)
+            {
+                return entry.first != id && sameFile(entry.second->origin, origin);
+            }
+        );
     }
 
     Document* DocumentStore::mutableDocument(Ids::DocumentId const& id)

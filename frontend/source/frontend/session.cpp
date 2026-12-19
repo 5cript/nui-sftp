@@ -339,10 +339,6 @@ struct Session::Implementation
     }
 
     /**
-     * @brief Lists the local copies of documents in the File Tracking panel, which opens them in this session's
-     *        editor and deletes them through @p store.
-     */
-    /**
      * @brief Lists the folder of a file Save as wrote again on the side that shows it.
      */
     void showSavedAs(Documents::Origin const& origin)
@@ -365,6 +361,10 @@ struct Session::Implementation
             remoteSide->refreshIfShowing(std::filesystem::path{targetFolder->value()});
     }
 
+    /**
+     * @brief Lists the local copies of documents in the File Tracking panel, which opens them in this session's
+     *        editor and deletes them through @p store.
+     */
     void wireBackups(Documents::DocumentStore& store)
     {
         fileTrackingPanel.setBackupActions({

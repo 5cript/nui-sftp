@@ -447,6 +447,11 @@ namespace Documents
          */
         Document const* find(Ids::DocumentId const& id) const;
 
+        /**
+         * @brief Whether a document other than @p id has the file of @p origin open, in any session.
+         */
+        bool othersHold(Ids::DocumentId const& id, Origin const& origin) const;
+
         TextDocument::OpenDocuments const& openDocuments() const;
 
         /**
@@ -479,6 +484,11 @@ namespace Documents
          *        is being saved or bound.
          */
         void rebindDocument(Document& document);
+        /**
+         * @brief A failed Save as whose session refused the document back on its old file, for @p reason: it shows
+         *        as held on the server and binds again with its next save.
+         */
+        void showUnbound(Document& document, std::string const& reason);
         /**
          * @brief Binds a document whose save held its rebind back, once the save is answered.
          */

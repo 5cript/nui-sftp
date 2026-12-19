@@ -70,20 +70,6 @@ namespace Components
         }
 
         /**
-         * @brief Why Save as failed: the reason, with the system's message as a second line where it has one.
-         */
-        std::string saveAsFailureText(Documents::SaveFailure const& failure)
-        {
-            using SharedData::DocumentSaveFailure;
-            if (failure.failure == DocumentSaveFailure::NotAFile)
-                return language->get("documentEditor", "saveAsNotAFile");
-            if (failure.failure == DocumentSaveFailure::ReadOnly)
-                return language->get("documentEditor", "saveAsReadOnly");
-            const auto text = language->get("documentEditor", "saveAsFailed");
-            return failure.message.empty() ? text : fmt::format("{}\n{}", text, failure.message);
-        }
-
-        /**
          * @brief What a refused reload left: the reason, with the system's message as a second line where it has one.
          */
         std::string reloadFailureText(Documents::OpenFailure const& failure, bool remote)
@@ -208,6 +194,43 @@ namespace Components
         }
 
         /**
+         * @brief The second line of the Save as failure: what the save banner would say, or a text of Save as's own.
+         *        Refusals of the frontend itself have none.
+         */
+        std::string saveAsFailureReason(Documents::SaveFailure const& failure, bool remote)
+        {
+            using SharedData::DocumentSaveFailure;
+            if (!failure.failure)
+                return {};
+            switch (*failure.failure)
+            {
+                case DocumentSaveFailure::Conflict:
+                    return language->get("documentEditor", "saveAsChangedMeanwhile");
+                case DocumentSaveFailure::Vanished:
+                    return language->get("documentEditor", "saveAsRemovedMeanwhile");
+                case DocumentSaveFailure::TargetExists:
+                    return language->get("documentEditor", "saveAsMadeMeanwhile");
+                default:
+                    return Documents::saveFailureReason(saveFailureTexts(), failure, remote);
+            }
+        }
+
+        /**
+         * @brief Why Save as failed: the reason, with what caused it as a second line where it is known.
+         */
+        std::string saveAsFailureText(Documents::SaveFailure const& failure, bool remote)
+        {
+            using SharedData::DocumentSaveFailure;
+            if (failure.failure == DocumentSaveFailure::NotAFile)
+                return language->get("documentEditor", "saveAsNotAFile");
+            if (failure.failure == DocumentSaveFailure::ReadOnly)
+                return language->get("documentEditor", "saveAsReadOnly");
+            const auto text = language->get("documentEditor", "saveAsFailed");
+            const auto reason = saveAsFailureReason(failure, remote);
+            return reason.empty() ? text : fmt::format("{}\n{}", text, reason);
+        }
+
+        /**
          * @brief The label of the origin mark: the host of a remote document, "Local" for a local one.
          */
         std::string originLabel(Documents::Origin const& origin)
@@ -265,7 +288,18 @@ namespace Components
             , confirmDialog{confirmDialog}
             , inputDialog{inputDialog}
             , id{std::move(id)}
-            , saveMenu{{.id = fmt::format("document-save-menu-{}", this->id.value())}, saveMenuBody()}
+            , saveMenu{
+                  {
+                      .id = fmt::format("document-save-menu-{}", this->id.value()),
+                      .onToggle =
+                          [this](bool opened)
+                          {
+                              if (opened)
+                                  focusFirstMenuChoice();
+                          },
+                  },
+                  saveMenuBody()
+              }
             , hexView{
                   store,
                   this->id,
@@ -500,12 +534,26 @@ namespace Components
                     "aria-haspopup"_attr = "menu",
                     saveMenu.target(),
                     saveMenu.anchor(),
-                    disabled = observe(document.saveState).generate([&document]() {
-                        return busy(document);
+                    // A document without text, such as a binary file in Hex, has nothing to save as.
+                    disabled = observe(document.saveState, document.mode).generate([&document]() {
+                        return busy(document) || Documents::monacoModelOf(document) == nullptr;
                     }),
                 },
             });
             // clang-format on
+        }
+
+        /**
+         * @brief Puts the focus on the first choice of the open save menu, as a menu does for the keyboard.
+         */
+        void focusFirstMenuChoice() const
+        {
+            const auto menu = Nui::val::global("document").call<Nui::val>("getElementById", saveMenu.id());
+            if (!isSet(menu))
+                return;
+            const auto choice = menu.call<Nui::val>("querySelector", std::string{"[role=menuitem]"});
+            if (isSet(choice))
+                choice.call<void>("focus");
         }
 
         /**
@@ -588,14 +636,19 @@ namespace Components
                 .onConfirm = lifetime.guarded(
                     [this, origin = *current](std::optional<std::string> const& entered)
                     {
-                        if (!entered || entered->empty())
+                        // Blanks alone name nothing.
+                        if (!entered || entered->find_first_not_of(" \t") == std::string::npos)
                             return;
                         auto path = origin.path.resolveLink(*entered);
                         if (!path)
                         {
                             return showSaveAsFailure(
                                 *entered,
-                                Documents::SaveFailure{.message = language->get("documentEditor", "saveAsNoPath")}
+                                fmt::format(
+                                    "{}\n{}",
+                                    language->get("documentEditor", "saveAsFailed"),
+                                    language->get("documentEditor", "saveAsNoPath")
+                                )
                             );
                         }
                         auto target = origin;
@@ -634,30 +687,50 @@ namespace Components
          */
         void saveAsTo(Documents::Origin target, Documents::ExistingFile existing)
         {
+            // Two documents of one file would overwrite each other's saves.
+            if (store->othersHold(id, target))
+            {
+                const auto name = Documents::fileNameOf(target);
+                return showSaveAsFailure(
+                    name, fmt::format(fmt::runtime(language->get("documentEditor", "saveAsOpenElsewhere")), name)
+                );
+            }
             store->saveAs(
                 id,
                 target,
                 existing,
                 lifetime.guarded(
-                    [this, target](std::expected<void, Documents::SaveFailure> const& saved) mutable
+                    [this, target, existing](std::expected<void, Documents::SaveFailure> const& saved) mutable
                     {
                         if (saved)
                             return focusShown();
-                        if (saved.error().failure == SharedData::DocumentSaveFailure::TargetExists)
+                        // Asked once: a Replace refused as well tells why instead of asking again.
+                        if (saved.error().failure == SharedData::DocumentSaveFailure::TargetExists &&
+                            existing == Documents::ExistingFile::Refuse)
+                        {
                             return askReplace(std::move(target));
-                        showSaveAsFailure(Documents::fileNameOf(target), saved.error());
+                        }
+                        // The frontend's own refusals are for the log, the dialog only says it failed.
+                        if (!saved.error().failure)
+                            Log::warn("Save as refused: {}", saved.error().message);
+                        showSaveAsFailure(
+                            Documents::fileNameOf(target), saveAsFailureText(saved.error(), Documents::isRemote(target))
+                        );
                     }
                 )
             );
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
 
-        void showSaveAsFailure(std::string const& name, Documents::SaveFailure const& failure)
+        /**
+         * @brief Tells in a dialog that Save as to the file @p name failed, and why in @p text.
+         */
+        void showSaveAsFailure(std::string const& name, std::string text)
         {
             confirmDialog->open({
                 .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
                 .headerText = fmt::format(fmt::runtime(language->get("documentEditor", "saveAsFailedHeader")), name),
-                .text = saveAsFailureText(failure),
+                .text = std::move(text),
                 .buttons = ConfirmDialog::Button::Ok,
             });
         }
@@ -767,7 +840,32 @@ namespace Components
             // clang-format on
         }
 
-        Nui::ElementRenderer saveFailedBanner(Documents::Document const& document, std::function<void()> onRetry)
+        /**
+         * @brief Save as in a banner that swapped the header and its arrow away.
+         */
+        static Nui::ElementRenderer
+        bannerSaveAsButton(Documents::Document const& document, std::function<void()> onSaveAs)
+        {
+            using namespace Nui::Attributes;
+
+            // clang-format off
+            return Snc::button({
+                .text = language->get("documentEditor", "saveAs"),
+                .attributes = {
+                    TEST_ID("document-banner-save-as")
+                    type = "button",
+                    disabled = observe(document.saveState).generate([&document]() { return busy(document); }),
+                    onClick = std::move(onSaveAs),
+                },
+            });
+            // clang-format on
+        }
+
+        Nui::ElementRenderer saveFailedBanner(
+            Documents::Document const& document,
+            std::function<void()> onRetry,
+            std::function<void()> onSaveAs
+        )
         {
             using namespace Nui::Elements;
             using namespace Nui::Attributes;
@@ -784,14 +882,17 @@ namespace Components
                     )
                 ),
                 .styleVariant = Snc::StyleVariant::Danger,
-                .actions = Snc::button({
-                    .text = language->get("documentEditor", "retry"),
-                    .attributes = {
-                        TEST_ID("document-save-retry")
-                        type = "button",
-                        onClick = std::move(onRetry),
-                    },
-                }),
+                .actions = span{class_ = "document-editor-banner-actions"}(
+                    Snc::button({
+                        .text = language->get("documentEditor", "retry"),
+                        .attributes = {
+                            TEST_ID("document-save-retry")
+                            type = "button",
+                            onClick = std::move(onRetry),
+                        },
+                    }),
+                    bannerSaveAsButton(document, std::move(onSaveAs))
+                ),
                 .attributes = {
                     TEST_ID("document-save-failed")
                     "data-class"_attr = "document-editor-banner",
@@ -804,7 +905,8 @@ namespace Components
         Nui::ElementRenderer saveConflictBanner(
             Documents::Document const& document,
             std::function<void()> onOverwrite,
-            std::function<void()> onReload
+            std::function<void()> onReload,
+            std::function<void()> onSaveAs
         )
         {
             using namespace Nui::Attributes;
@@ -838,7 +940,8 @@ namespace Components
                             disabled = observe(document.saveState).generate([&document]() { return busy(document); }),
                             onClick = std::move(onReload),
                         },
-                    })
+                    }),
+                    bannerSaveAsButton(document, std::move(onSaveAs))
                 ),
                 .attributes = {
                     TEST_ID("document-save-conflict")
@@ -1129,6 +1232,10 @@ namespace Components
         {
             reload();
         };
+        const auto onSaveAs = [this]()
+        {
+            saveAs();
+        };
 
         // clang-format off
         return div{
@@ -1138,7 +1245,9 @@ namespace Components
             TEST_ATTRIBUTE("path", observe(document->moves).generate([document]() {
                 return Documents::pathTextOf(document->origin);
             }))
-            TEST_ATTRIBUTE("origin", Documents::originText(document->origin))
+            TEST_ATTRIBUTE("origin", observe(document->moves).generate([document]() {
+                return Documents::originText(document->origin);
+            }))
             TEST_ATTRIBUTE("dirty", document->dirty)
             TEST_ATTRIBUTE("mode", observe(document->mode).generate([](TextDocument::DocumentMode mode) {
                 return modeKeyOf(mode);
@@ -1148,13 +1257,13 @@ namespace Components
             div{class_ = "document-editor-top"}(
                 // Only a problem swaps the header, Idle and Saving keep it (and a focused Save).
                 observe(document->saveProblem),
-                [this, document, onSave, onOverwrite, onReload]() -> Nui::ElementRenderer {
+                [this, document, onSave, onOverwrite, onReload, onSaveAs]() -> Nui::ElementRenderer {
                     switch (document->saveProblem.value())
                     {
                         case Documents::SaveProblem::Failed:
-                            return impl_->saveFailedBanner(*document, onSave);
+                            return impl_->saveFailedBanner(*document, onSave, onSaveAs);
                         case Documents::SaveProblem::Conflict:
-                            return impl_->saveConflictBanner(*document, onOverwrite, onReload);
+                            return impl_->saveConflictBanner(*document, onOverwrite, onReload, onSaveAs);
                         case Documents::SaveProblem::None:
                             break;
                     }
@@ -1191,8 +1300,11 @@ namespace Components
     void DocumentEditor::saveAs()
     {
         auto const* const document = impl_->store->find(impl_->id);
-        if (document == nullptr || document->readOnly || busy(*document))
+        if (document == nullptr || document->readOnly || busy(*document) ||
+            Documents::monacoModelOf(*document) == nullptr)
+        {
             return;
+        }
         if (Documents::isRemote(document->origin))
             return impl_->chooseRemoteTarget(*document);
         impl_->chooseLocalTarget(*document);
