@@ -64,6 +64,8 @@ namespace Documents
       public:
         using OnOpened = std::function<void(std::expected<OpenedRemoteDocument, OpenError>)>;
         using OnSaved = std::function<void(std::expected<void, SaveError>)>;
+        /** @brief Hears the file a Save as moved the document to, its links resolved, or why it did not. */
+        using OnSavedAs = std::function<void(std::expected<Paths::RemotePath, SaveError>)>;
         using OnReloaded = std::function<void(std::expected<ReloadedDocument, OpenError>)>;
         /**
          * @brief Hears how far the upload of a save of the document @p id is, on the strand, before its answer.
@@ -108,6 +110,21 @@ namespace Documents
          *        on the server is written again, a failed upload is WriteFailed with its reason.
          */
         void save(Ids::DocumentId const& id, std::string bytes, SaveCheck check, OnSaved onSaved);
+
+        /**
+         * @brief Saves @p bytes to @p path through the bound session and makes that the document's file: its entry in
+         *        the tracker moves there, later saves go there and expect what this one left, the old file stays as
+         *        it was. Refused like a local Save as (TargetExists, NotAFile, ReadOnly), without the session
+         *        (NotConnected), and for a file a watch or another document claims (WriteFailed with why). A save of
+         *        the document on its way is told Stopped. A failed save moves the document back to its old file.
+         */
+        void saveAs(
+            Ids::DocumentId const& id,
+            Paths::RemotePath const& path,
+            std::string bytes,
+            ExistingFile existing,
+            OnSavedAs onSaved
+        );
 
         /**
          * @brief Reads the document's file again, saves keep expecting the old state until adoptReload().
@@ -236,6 +253,30 @@ namespace Documents
         template <typename FunctionT>
         void readRemote(RemoteSide const& side, Paths::RemotePath path, std::uintmax_t sizeLimit, FunctionT then);
 
+        /** @brief Where a Save as goes, from a look at its path on the server. */
+        struct SaveAsTarget
+        {
+            Paths::RemotePath path;
+            std::optional<FileTracking::ExpectedDestination> expected;
+        };
+
+        /** @brief The file a document saved to before a Save as, which a failed one moves it back to. */
+        struct FormerFile
+        {
+            Paths::RemotePath path;
+            std::optional<FileTracking::ExpectedDestination> expected;
+        };
+
+        void moveAndSave(
+            Ids::DocumentId const& id,
+            SaveAsTarget target,
+            std::shared_ptr<std::string const> content,
+            OnSavedAs onSaved
+        );
+        /**
+         * @brief Moves the document back to @p former after a failed Save as, unbound when its session refuses it.
+         */
+        void moveBack(Ids::DocumentId const& id, FormerFile former);
         void waitForSaves(std::shared_ptr<Opening> opening);
         void read(std::shared_ptr<Opening> opening);
         void finishOpen(std::shared_ptr<Opening> opening, RemoteRead read);
