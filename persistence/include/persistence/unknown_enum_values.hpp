@@ -12,6 +12,7 @@
 #include <map>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -19,6 +20,9 @@ namespace Persistence
 {
     namespace Detail
     {
+        /**
+         * @brief Whether @p T is a std::map with string keys, as json objects of named entries are read.
+         */
         template <typename T>
         struct IsStringKeyedMap : std::false_type
         {};
@@ -27,6 +31,9 @@ namespace Persistence
         struct IsStringKeyedMap<std::map<std::string, ValueT, CompareT, AllocatorT>> : std::true_type
         {};
 
+        /**
+         * @brief Whether @p T is a std::vector.
+         */
         template <typename T>
         struct IsVector : std::false_type
         {};
@@ -35,6 +42,9 @@ namespace Persistence
         struct IsVector<std::vector<ValueT, AllocatorT>> : std::true_type
         {};
 
+        /**
+         * @brief Whether @p T is a Referenceable, whose json holds the value next to an optional "$ref".
+         */
         template <typename T>
         struct IsReferenceable : std::false_type
         {};
@@ -50,18 +60,28 @@ namespace Persistence
             std::vector<std::string> const& path
         );
 
-        template <typename T, class Members = boost::describe::describe_members<T, boost::describe::mod_any_access>>
+        /**
+         * @brief Adds the enum values @p value reset, if it records them, and walks into its members, the inherited
+         *        ones included, so a struct that records none does not hide those of the structs it holds.
+         */
+        template <
+            typename T,
+            class Members =
+                boost::describe::describe_members<T, boost::describe::mod_any_access | boost::describe::mod_inherited>>
         void collectUnknownEnumValuesOfMembers(
             std::vector<UnknownEnumValue>& found,
             T const& value,
             std::vector<std::string> const& path
         )
         {
-            for (auto const& unknown : value.unknownEnumValues())
+            if constexpr (std::is_base_of_v<DefaultMissingMember, T>)
             {
-                auto fullPath = path;
-                fullPath.insert(fullPath.end(), unknown.path.begin(), unknown.path.end());
-                found.push_back(UnknownEnumValue{.path = std::move(fullPath), .value = unknown.value});
+                for (auto const& unknown : value.unknownEnumValues())
+                {
+                    auto fullPath = path;
+                    fullPath.insert(fullPath.end(), unknown.path.begin(), unknown.path.end());
+                    found.push_back(UnknownEnumValue{.path = std::move(fullPath), .value = unknown.value});
+                }
             }
             boost::mp11::mp_for_each<Members>(
                 [&](auto const& member)
@@ -115,9 +135,7 @@ namespace Persistence
             }
             else if constexpr (IsReferenceable<T>::value)
                 collectUnknownEnumValues(found, value.value(), path);
-            else if constexpr (
-                std::is_base_of_v<DefaultMissingMember, T> && boost::describe::has_describe_members<T>::value
-            )
+            else if constexpr (boost::describe::has_describe_members<T>::value)
                 collectUnknownEnumValuesOfMembers(found, value, path);
         }
     }

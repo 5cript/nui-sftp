@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <chrono>
+#include <string_view>
 
 using namespace std::string_literals;
 using namespace std::chrono_literals;
@@ -57,12 +58,30 @@ namespace Persistence
             return backupFileName;
         }
 
+        /**
+         * @brief @p value cut to at most shownValueLength bytes at a UTF-8 character boundary, marked with "...".
+         */
+        std::string shortenedValue(std::string const& value)
+        {
+            constexpr std::size_t shownValueLength = 60u;
+            constexpr unsigned char utf8ContinuationMask = 0xC0u;
+            constexpr unsigned char utf8ContinuationBits = 0x80u;
+            if (value.size() <= shownValueLength)
+                return value;
+            auto end = shownValueLength;
+            while (end > 0 && (static_cast<unsigned char>(value[end]) & utf8ContinuationMask) == utf8ContinuationBits)
+                --end;
+            return fmt::format("{}...", std::string_view{value}.substr(0, end));
+        }
+
         std::string describeUnknownEnumValues(std::vector<UnknownEnumValue> const& unknownValues)
         {
             std::vector<std::string> lines{};
             lines.reserve(unknownValues.size());
             for (auto const& unknown : unknownValues)
-                lines.push_back(fmt::format("- {}: {}", fmt::join(unknown.path, "."), unknown.value));
+                lines.push_back(
+                    fmt::format("- {}: {}", jsonPointerOf(unknown).to_string(), shortenedValue(unknown.value))
+                );
             return fmt::format("{}", fmt::join(lines, "\n"));
         }
 

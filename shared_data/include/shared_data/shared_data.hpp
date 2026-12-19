@@ -365,23 +365,27 @@ namespace SharedData
             boost::describe::has_describe_enumerators<Utility::StripOptional_t<T>>::value;
 
         /**
-         * @brief Whether @p j is no name of an enumerator of the enum @p MemberT holds. Null is an empty optional.
+         * @brief Whether @p value is no name of an enumerator of the enum @p MemberT holds. Null is an empty optional.
          */
         template <typename MemberT>
-        bool namesNoEnumerator(nlohmann::json const& j)
+        bool namesNoEnumerator(nlohmann::json const& value)
         {
-            if (Utility::OptionalType<MemberT> && j.is_null())
+            if (Utility::OptionalType<MemberT> && value.is_null())
                 return false;
-            return !j.is_string() ||
-                !Utility::tryEnumFromString<Utility::StripOptional_t<MemberT>>(j.get_ref<std::string const&>())
+            return !value.is_string() ||
+                !Utility::tryEnumFromString<Utility::StripOptional_t<MemberT>>(value.get_ref<std::string const&>())
                      .has_value();
         }
 
+        /**
+         * @brief Reads the member @p member of @p obj from @p objectJson, which contains it. An enum value naming
+         *        no enumerator goes to the handleUnknownEnumValue of @p obj if it has one, else the read throws.
+         */
         template <typename T, typename MemberDescriptor>
-        void readMember(T& obj, nlohmann::json const& j, MemberDescriptor const& member)
+        void readMember(T& obj, nlohmann::json const& objectJson, MemberDescriptor const& member)
         {
             using MemberType = std::decay_t<decltype(obj.*member.pointer)>;
-            auto const& value = j.at(member.name);
+            auto const& value = objectJson.at(member.name);
             if constexpr (
                 isDescribedEnumOrOptional<MemberType> && HasHandleUnknownEnumValue<T, decltype(member.pointer)>
             )
@@ -392,7 +396,7 @@ namespace SharedData
                     return;
                 }
             }
-            from_json_impl(obj, j, value, obj.*member.pointer);
+            from_json_impl(obj, objectJson, value, obj.*member.pointer);
         }
     }
 
