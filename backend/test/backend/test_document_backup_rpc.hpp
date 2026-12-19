@@ -3,12 +3,14 @@
 #include "test_remote_documents.hpp"
 
 #include <backend/documents/document_backup_rpc.hpp>
+#include <backend/documents/document_store_rpc.hpp>
 
 #include <nui/base64/base64.hpp>
 #include <nlohmann/json.hpp>
 
 #include <gtest/gtest.h>
 
+#include <expected>
 #include <optional>
 #include <string>
 
@@ -143,6 +145,48 @@ namespace Test
 
         EXPECT_EQ(conflict.at("failure"), "Conflict");
         EXPECT_EQ(backups_->list().size(), 1u);
+    }
+
+    TEST_F(DocumentBackupRpcTest, ARestoredBackupGoesWhenItsDocumentTakesTheServersTextByReload)
+    {
+        const auto id = openedId();
+        const auto backupId = keep(id, "echo unsaved\n").at("backup").at("id").get<std::string>();
+        documents_->close(id);
+        const auto restoredId = restore(backupId).at("documentId").get<Ids::DocumentId>();
+        startRpcSave(restoredId, "echo unsaved\n");
+        ASSERT_EQ(
+            endRpcSave({.reason = SharedData::OperationCompletionReason::Failed, .changedOnServer = true})
+                .at("failure"),
+            "Conflict"
+        );
+        fileSystem_->addFile(remote("/srv/deploy.sh"), "echo theirs\n");
+        std::optional<std::expected<Documents::ReloadedDocument, Documents::OpenError>> reloaded;
+        documents_->reload(
+            restoredId,
+            [&reloaded](auto result)
+            {
+                reloaded = std::move(result);
+            }
+        );
+        ASSERT_TRUE(runUntil(
+            [&reloaded]()
+            {
+                return reloaded.has_value();
+            }
+        ));
+        ASSERT_TRUE(reloaded->has_value());
+
+        const auto refused = Documents::answerAdoptReload(
+            local_, *documents_, *backups_, {{"documentId", restoredId.value()}, {"revision", "unknown"}}
+        );
+        EXPECT_FALSE(refused.at("success").get<bool>());
+        EXPECT_EQ(backups_->list().size(), 1u) << "a refused reload keeps the copy";
+        const auto adopted = Documents::answerAdoptReload(
+            local_, *documents_, *backups_, {{"documentId", restoredId.value()}, {"revision", (*reloaded)->revision}}
+        );
+
+        EXPECT_TRUE(adopted.at("success").get<bool>());
+        EXPECT_TRUE(backups_->list().empty());
     }
 
     TEST_F(DocumentBackupRpcTest, ABackupIsRestoredOnlyOnceAtATime)

@@ -37,8 +37,8 @@ namespace Documents
     answerRestoreBackup(RemoteDocuments& remote, DocumentBackups const& backups, nlohmann::json const& parameters);
 
     /**
-     * @brief After the successful save of the document @p id that started while it held @p backup: removes the backup
-     *        unless the document holds another one by now.
+     * @brief After the successful save of the document @p id that started while it held @p backup, or its adopted
+     *        reload: removes the backup unless the document holds another one by now.
      */
     void removeSavedBackup(
         RemoteDocuments& remote,

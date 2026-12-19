@@ -236,12 +236,21 @@ namespace Documents
         );
     }
 
-    nlohmann::json answerAdoptReload(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters)
+    nlohmann::json answerAdoptReload(
+        DocumentStore& store,
+        RemoteDocuments& remote,
+        DocumentBackups& backups,
+        nlohmann::json const& parameters
+    )
     {
         const auto id = parameters.at("documentId").get<Ids::DocumentId>();
-        if (!remote.contains(id))
+        const auto target = remote.saveTargetOf(id);
+        if (!target)
             return answerAdoptReload(store, parameters);
-        return {{"success", remote.adoptReload(id, parameters.at("revision").get<std::string>())}};
+        const auto adopted = remote.adoptReload(id, parameters.at("revision").get<std::string>());
+        if (adopted && target->backup)
+            removeSavedBackup(remote, backups, id, *target->backup);
+        return {{"success", adopted}};
     }
 
     nlohmann::json answerClose(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters)
@@ -305,9 +314,9 @@ namespace Documents
             );
         rpc.on("DocumentStore::adoptReload")
             .perform(
-                [&store, &remote](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+                [&store, &remote, &backups](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
                 {
-                    reply(answerAdoptReload(store, remote, parameters));
+                    reply(answerAdoptReload(store, remote, backups, parameters));
                 }
             );
         rpc.on("DocumentStore::close")

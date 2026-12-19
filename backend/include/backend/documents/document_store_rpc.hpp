@@ -85,8 +85,14 @@ namespace Documents
 
     /**
      * @brief "DocumentStore::adoptReload": a remote document's through @p remote, any other like the local overload.
+     * A remote document restored from a local copy took the server's text, so that copy goes from @p backups.
      */
-    nlohmann::json answerAdoptReload(DocumentStore& store, RemoteDocuments& remote, nlohmann::json const& parameters);
+    nlohmann::json answerAdoptReload(
+        DocumentStore& store,
+        RemoteDocuments& remote,
+        DocumentBackups& backups,
+        nlohmann::json const& parameters
+    );
 
     /**
      * @brief "DocumentStore::close" with {documentId}: {success}, false for a document neither store knows.

@@ -134,6 +134,6 @@ namespace Documents
             return;
         removeOld(backups, backup);
         remote.forgetBackup(backup);
-        Log::info("DocumentBackups: {} reached its server, its backup {} went", id.value(), backup.value());
+        Log::info("DocumentBackups: {} matches its server, its backup {} went", id.value(), backup.value());
     }
 }
