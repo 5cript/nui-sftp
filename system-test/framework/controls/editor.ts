@@ -39,6 +39,9 @@ const tabLabelSelector = ".lm-TabBar-tabLabel";
 /** Refused: the session is connected, but the backend does not save the document through it yet. */
 export type ConnectionBanner = "reconnecting" | "not-connected" | "refused";
 
+/** The input of the input dialog the frontend names AskDialog, where a remote document's Save as asks for its path. */
+const saveAsInputSelector = byTestId("input-dialog-input", {dialog: "AskDialog"});
+
 /** One open document, by the path it was opened from. */
 export class DocumentEditor {
     readonly owner: PageOwner;
@@ -891,6 +894,22 @@ export class DocumentEditor {
     async chooseSaveAs(options: WaitOptions = {}): Promise<void> {
         await this.element.byTestId("document-save-more").click(options);
         await this.element.byTestId("document-save-as").click(options);
+    }
+
+    /** The text the path field of a remote document's Save as shows, once it is open. */
+    async saveAsPathField(options: WaitOptions = {}): Promise<string> {
+        await this.owner.page.element(`dialog[open] ${saveAsInputSelector}`).waitForCount(1, options);
+        return this.owner.page.evaluate<string>(`document.querySelector(${JSON.stringify(`dialog[open] ${saveAsInputSelector}`)}).value`);
+    }
+
+    /** Puts path into the path field of a remote document's Save as and confirms it with Enter. */
+    async enterSaveAsPath(path: string, options: WaitOptions = {}): Promise<void> {
+        const page = this.owner.page;
+        await page.element(`dialog[open] ${saveAsInputSelector}`).click(options);
+        await page.press("Control+A");
+        await page.insertText(path);
+        await page.press("Enter");
+        await page.element(`dialog[open] ${saveAsInputSelector}`).waitForCount(0, options);
     }
 
     /** The path the header shows. */
