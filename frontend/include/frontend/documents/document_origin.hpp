@@ -77,4 +77,11 @@ namespace Documents
      *        same path as opened, or one's path where the other's link ends.
      */
     bool sameFile(Origin const& first, Origin const& second);
+
+    /**
+     * @brief Where the system's save dialog starts for the local file @p path: the file itself, with backslashes on
+     *        Windows, whose dialog refuses slashes. On macOS (@p macOs) its folder: the dialog there would take the
+     *        whole path for the name.
+     */
+    std::string saveDialogPathOf(Paths::LocalPath const& path, bool macOs);
 }

@@ -2,6 +2,8 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
+
 namespace Documents
 {
     bool isRemote(Origin const& origin)
@@ -55,5 +57,15 @@ namespace Documents
             return false;
         return firstRemote.path == secondRemote.path || firstRemote.path == secondRemote.savedTo ||
             firstRemote.savedTo == secondRemote.path;
+    }
+
+    std::string saveDialogPathOf(Paths::LocalPath const& path, bool macOs)
+    {
+        if (macOs)
+            return path.parent().value_or(path).toUtf8();
+        auto text = path.toUtf8();
+        if (path.platform() == Paths::LocalPlatform::Windows)
+            std::ranges::replace(text, '/', '\\');
+        return text;
     }
 }

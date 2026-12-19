@@ -88,4 +88,23 @@ namespace Documents::Test
         EXPECT_TRUE(sameFile(link, remote("/home/deploy/site/index.html")));
         EXPECT_FALSE(sameFile(link, remote("/srv/site/other.html")));
     }
+
+    TEST(DocumentOriginTests, TheSaveDialogStartsAtTheFileWithTheSeparatorsOfItsSystem)
+    {
+        const auto windows = Paths::LocalPath::fromUtf8("C:\\Users\\deploy\\notes.txt", Paths::LocalPlatform::Windows);
+        ASSERT_TRUE(windows.has_value());
+        const auto posix = Paths::LocalPath::fromUtf8("/home/deploy/notes.txt", Paths::LocalPlatform::Posix);
+        ASSERT_TRUE(posix.has_value());
+
+        EXPECT_EQ(saveDialogPathOf(*windows, false), "C:\\Users\\deploy\\notes.txt");
+        EXPECT_EQ(saveDialogPathOf(*posix, false), "/home/deploy/notes.txt");
+    }
+
+    TEST(DocumentOriginTests, TheSaveDialogOnMacOsStartsInTheFilesFolder)
+    {
+        const auto path = Paths::LocalPath::fromUtf8("/Users/deploy/notes.txt", Paths::LocalPlatform::Posix);
+        ASSERT_TRUE(path.has_value());
+
+        EXPECT_EQ(saveDialogPathOf(*path, true), "/Users/deploy");
+    }
 }

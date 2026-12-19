@@ -1,6 +1,7 @@
 #include <frontend/components/hex_find.hpp>
 #include <frontend/components/hex_go_to.hpp>
 #include <frontend/components/hex_view.hpp>
+#include <frontend/close_tab_rules.hpp>
 #include <frontend/monaco_glue.hpp>
 #include <frontend/notifications.hpp>
 #include <frontend/test_injections.hpp>
@@ -203,6 +204,8 @@ namespace Components
         Nui::val announceCallback{Nui::val::undefined()};
         /** @brief Whether announceCallback is queued. */
         bool announcePending{false};
+        /** @brief Whether the page runs on macOS, where the shortcuts take Cmd as Monaco's do. */
+        bool macOs{CloseTab::isMacOsUserAgent(Nui::val::global("navigator")["userAgent"].as<std::string>())};
         /** @brief Keeps the clipboard's late answers from a destroyed view. */
         Utility::LifetimeToken lifetime{};
         HexFind find;
@@ -676,7 +679,7 @@ namespace Components
         bool editorKey(Nui::WebApi::KeyboardEvent const& event)
         {
             const auto key = event.key();
-            const auto control = event.ctrlKey() || event.metaKey();
+            const auto control = macOs ? event.metaKey() : event.ctrlKey();
             const auto plainControl = control && !event.shiftKey() && !event.altKey();
             if (plainControl && (key == "s" || key == "S"))
                 onSave();
@@ -834,7 +837,7 @@ namespace Components
         void keyDown(Nui::WebApi::KeyboardEvent const& event)
         {
             const auto key = event.key();
-            const auto control = event.ctrlKey() || event.metaKey();
+            const auto control = macOs ? event.metaKey() : event.ctrlKey();
             auto const* const document = store->find(id);
             if (document == nullptr || editorKey(event) || closeKey(event) || tabKey(event))
                 return;

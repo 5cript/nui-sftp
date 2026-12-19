@@ -2,6 +2,7 @@
 #include <frontend/components/document_editor.hpp>
 #include <frontend/components/hex_view.hpp>
 #include <frontend/components/raw_text_decorations.hpp>
+#include <frontend/close_tab_rules.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/dialog/input_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
@@ -276,6 +277,8 @@ namespace Components
         DocumentBottomBar bottomBar;
         /** @brief Applies changed editor settings to the editor. */
         Nui::ListenRemover<Nui::Observed<Persistence::EditorOptions>> optionsListener{};
+        /** @brief Whether the page runs on macOS, where the shortcuts take Cmd. */
+        bool macOs{CloseTab::isMacOsUserAgent(Nui::val::global("navigator")["userAgent"].as<std::string>())};
         Utility::LifetimeToken lifetime{};
 
         Implementation(
@@ -489,7 +492,7 @@ namespace Components
             using namespace Nui::Attributes;
             using Nui::Attributes::title;
 
-            const auto tooltip = language->get("documentEditor", "saveTooltip");
+            const auto tooltip = language->get("documentEditor", macOs ? "saveTooltipMacOs" : "saveTooltip");
             // clang-format off
             return Snc::button({
                 .text = language->get("documentEditor", "save"),
@@ -500,7 +503,7 @@ namespace Components
                     type = "button",
                     title = tooltip,
                     "aria-label"_attr = tooltip,
-                    "aria-keyshortcuts"_attr = "Control+S",
+                    "aria-keyshortcuts"_attr = macOs ? "Meta+S" : "Control+S",
                     disabled = observe(document.dirty, document.saveState).generate([&document]() {
                         return !document.dirty.value() || busy(document);
                     }),
@@ -574,7 +577,7 @@ namespace Components
                     TEST_ID("document-save-as")
                     type = "button",
                     role = "menuitem",
-                    "aria-keyshortcuts"_attr = "Control+Shift+S",
+                    "aria-keyshortcuts"_attr = macOs ? "Meta+Shift+S" : "Control+Shift+S",
                     onClick = [this]() {
                         saveMenu.close();
                         if (onSaveAsKey)
@@ -582,7 +585,9 @@ namespace Components
                     },
                 }(
                     span{}(language->get("documentEditor", "saveAs")),
-                    span{class_ = "document-editor-menu-hint"}(language->get("documentEditor", "saveAsHint"))
+                    span{class_ = "document-editor-menu-hint"}(
+                        language->get("documentEditor", macOs ? "saveAsHintMacOs" : "saveAsHint")
+                    )
                 )
             );
             // clang-format on
@@ -599,7 +604,7 @@ namespace Components
             Nui::FileDialog::showSaveDialog(
                 Nui::FileDialog::SaveDialogOptions{
                     .title = language->get("documentEditor", "saveAsTitle"),
-                    .defaultPath = current->toUtf8(),
+                    .defaultPath = Documents::saveDialogPathOf(*current, macOs),
                     .filters = {},
                     .forcePath = false,
                     .forceOverwrite = false,
@@ -629,7 +634,7 @@ namespace Components
             if (current == nullptr || inputDialog == nullptr)
                 return;
             inputDialog->open({
-                .whatFor = "documentSaveAs",
+                .whatFor = language->get("documentEditor", "saveAsPrompt"),
                 .prompt = language->get("documentEditor", "saveAsPrompt"),
                 .headerText = language->get("documentEditor", "saveAsTitle"),
                 .initialValue = current->path.value(),
