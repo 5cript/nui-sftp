@@ -3,6 +3,7 @@
 #include <backend/rpc_helper.hpp>
 #include <backend/rpc_path_parameters.hpp>
 #include <utility/localized_message.hpp>
+#include <utility/output_credit.hpp>
 #include <backend/existence_check.hpp>
 #include <backend/file_system_answers.hpp>
 #include <remote_io/remote_file_system_helpers.hpp>
@@ -20,6 +21,7 @@
 #include <nui/utility/scope_exit.hpp>
 
 #include <cassert>
+#include <cstdint>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -160,6 +162,7 @@ void Session::start()
             {
                 self->registerRpcStartChannelRead();
                 self->registerRpcChannelWrite();
+                self->registerRpcChannelAcknowledgeOutput();
                 self->registerRpcChannelPtyResize();
             }
             self->registerRpcSftpListDirectory();
@@ -625,7 +628,8 @@ void Session::registerRpcStartChannelRead()
                             return;
                         self->hub_->call(fmt::format("sshTerminalOnExit_{}", channelId.value()));
                         self->removeChannel(channelId);
-                    }
+                    },
+                    Utility::OutputCredit::defaultLimit
                 );
 
                 if (!reading)
@@ -650,6 +654,29 @@ void Session::registerRpcChannelClose()
                     return reply.error("Session no longer exists");
 
                 self->removeChannel(Ids::makeChannelId(channelIdString));
+                return reply({{"success", true}});
+            }
+        );
+}
+
+void Session::registerRpcChannelAcknowledgeOutput()
+{
+    on(fmt::format("Session::{}::Channel::acknowledgeOutput", id_.value()))
+        .perform(
+            [weak = weak_from_this()](
+                RpcHelper::RpcOnce&& reply, std::string const& channelIdString, std::uint32_t bytes
+            )
+            {
+                auto self = weak.lock();
+                if (!self)
+                    return reply.error("Session no longer exists");
+
+                // Output of a channel that just closed is still acknowledged by the page, that is no error.
+                const auto iter = self->channels_.find(Ids::makeChannelId(channelIdString));
+                if (iter == self->channels_.end())
+                    return reply({{"success", true}});
+                if (const auto channel = iter->second.lock())
+                    channel->acknowledgeOutput(bytes);
                 return reply({{"success", true}});
             }
         );
