@@ -9,13 +9,16 @@
 #include <fmt/format.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern std::filesystem::path programDirectory;
@@ -1061,4 +1064,113 @@ namespace SecureShell::Test
         channel->close();
     }
 #endif
+    namespace
+    {
+        /**
+         * @brief Collects terminal output and what of it was acknowledged, on the processing thread and the test's.
+         */
+        struct AcknowledgedOutput
+        {
+            std::mutex mutex{};
+            std::condition_variable arrived{};
+            std::string text{};
+            std::size_t acknowledged{0u};
+            std::size_t largestOutstanding{0u};
+
+            std::function<void(std::string const&)> sink()
+            {
+                return [this](std::string const& data)
+                {
+                    {
+                        std::lock_guard lock{mutex};
+                        text += data;
+                        largestOutstanding = std::max(largestOutstanding, text.size() - acknowledged);
+                    }
+                    arrived.notify_all();
+                };
+            }
+
+            /**
+             * @brief Waits until @p limit bytes are outstanding or @p piece arrived.
+             * @return Whether @p piece arrived, nothing when neither happened in time.
+             */
+            std::optional<bool> waitForLimitOr(std::size_t limit, std::string const& piece)
+            {
+                std::unique_lock lock{mutex};
+                const auto happened = arrived.wait_for(
+                    lock,
+                    10s,
+                    [this, limit, &piece]
+                    {
+                        return text.size() - acknowledged >= limit || text.find(piece) != std::string::npos;
+                    }
+                );
+                if (!happened)
+                    return std::nullopt;
+                return text.find(piece) != std::string::npos;
+            }
+
+            /**
+             * @brief Marks everything received as acknowledged.
+             * @return How many bytes that acknowledges.
+             */
+            std::size_t acknowledgeAll()
+            {
+                std::lock_guard lock{mutex};
+                return text.size() - std::exchange(acknowledged, text.size());
+            }
+        };
+    }
+
+    TEST_F(SshSessionTests, OutputBeyondTheUnacknowledgedLimitWaitsForAnAcknowledgement)
+    {
+        auto [result, processThread] = createSshServer();
+        ASSERT_TRUE(result);
+        auto joiner = Nui::ScopeExit{[&]() noexcept
+            {
+                result->command("exit");
+                if (processThread.joinable())
+                    processThread.join();
+            }};
+
+        auto expectedSession = makePasswordTestSession(result->port);
+        ASSERT_TRUE(expectedSession.has_value());
+        auto session = std::move(expectedSession).value();
+        session->start();
+
+        auto expectedChannel = session->createPtyChannel({}).get();
+        ASSERT_TRUE(expectedChannel.has_value());
+        auto channel = expectedChannel.value().lock();
+
+        constexpr std::size_t limit = 16u * 1024u;
+        AcknowledgedOutput output;
+        const auto reading = channel->startReading(output.sink(), [](std::string const&) {}, []() {}, limit);
+        ASSERT_TRUE(reading) << reading.error();
+
+        constexpr int count = 30000;
+        channel->write(fmt::format("seq {}", count));
+        channel->write("\r");
+
+        int pauses = 0;
+        bool done = false;
+        while (!done)
+        {
+            const auto arrived = output.waitForLimitOr(limit, "seq-done");
+            ASSERT_TRUE(arrived.has_value()) << "The output stopped below the limit: " << output.text.size();
+            done = *arrived;
+            if (!done)
+                ++pauses;
+            channel->acknowledgeOutput(output.acknowledgeAll());
+        }
+
+        std::string expected{};
+        for (int number = 1; number <= count; ++number)
+            expected += fmt::format("{}\r\n", number);
+        expected += "seq-done";
+        std::lock_guard lock{output.mutex};
+        EXPECT_LE(output.largestOutstanding, limit);
+        EXPECT_GT(pauses, 0);
+        EXPECT_NE(output.text.find(expected), std::string::npos) << "The output arrived incomplete or reordered.";
+        channel->close();
+    }
 }

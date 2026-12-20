@@ -181,6 +181,13 @@ class Channel {
             this.logout();
         } else if (command === 'echo') {
             this.stream.write(parsed._.slice(1).join(' '));
+        } else if (command === 'seq') {
+            // Prints the numbers up to the argument in one write, more than one SSH window holds.
+            const count = Number(parsed._[1]);
+            let text = '';
+            for (let number = 1; number <= count; ++number)
+                text += `${number}\r\n`;
+            this.stream.write(text + 'seq-done');
         } else if (command === 'pwd') {
             this.stream.write('/home/' + this.channelState.name);
         } else if (command === 'clear') {
