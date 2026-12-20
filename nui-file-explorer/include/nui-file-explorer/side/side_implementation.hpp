@@ -39,7 +39,7 @@ namespace NuiFileExplorer
         std::unique_ptr<ISideModel> model;
 
         Nui::Observed<std::vector<ItemWithInternals>> items{};
-        Nui::Observed<Flavor> flavor{Flavor::Icons};
+        Nui::Observed<Flavor> flavor;
         SelectionManager selectionManager{items, flavor.value()};
         Nui::Observed<TileSize> tileSize;
         Nui::Observed<std::pair<SortCriterion, bool>> sorting{{SortCriterion::Name, true}};
@@ -244,7 +244,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        setFlavor(Flavor::Icons);
+                        pickFlavor(Flavor::Icons);
                         Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
@@ -253,7 +253,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        setFlavor(Flavor::Tiles);
+                        pickFlavor(Flavor::Tiles);
                         Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
@@ -262,7 +262,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        setFlavor(Flavor::Table);
+                        pickFlavor(Flavor::Table);
                         Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
@@ -300,6 +300,16 @@ namespace NuiFileExplorer
         }
 
         /**
+         * @brief Applies the view the user picked and reports it. Syncing the change is left to the caller.
+         */
+        void pickFlavor(Flavor value)
+        {
+            setFlavor(value);
+            if (settings.onFlavorChanged)
+                settings.onFlavorChanged(value);
+        }
+
+        /**
          * @brief Applies the tile size the user picked and reports it. Syncing the change is left to the caller.
          */
         void pickTileSize(TileSize size)
@@ -312,6 +322,7 @@ namespace NuiFileExplorer
         SideImplementation(SideSettings settings, std::unique_ptr<ISideModel> model)
             : settings{std::move(settings)}
             , model{std::move(model)}
+            , flavor{this->settings.flavor}
             , tileSize{this->settings.tileSize}
             , showHiddenFiles{this->settings.showHiddenFiles}
             , texts{this->settings.texts}

@@ -401,29 +401,6 @@ void SessionLayoutInitializer::initialize()
         layout ? layout->dump() : "(none)"
     );
 
-    // Restore file-grid flavor persisted in the __extra blob.
-    if (layout && layout->contains("__extra"))
-    {
-        auto const& layoutExtra = (*layout)["__extra"];
-        if (layoutExtra.contains("fileGrid"))
-        {
-            auto fileGridExtra = layoutExtra["fileGrid"];
-            if (fileGridExtra.contains("leftSide") && fileGridExtra["leftSide"].contains("flavor"))
-            {
-                impl_->fileExplorerPanel->localFileGridSide().flavor(
-                    NuiFileExplorer::fileGridFlavorFromString(fileGridExtra["leftSide"]["flavor"].get<std::string>())
-                );
-            }
-            if (fileGridExtra.contains("rightSide") && fileGridExtra["rightSide"].contains("flavor") &&
-                impl_->fileExplorerPanel->remoteFileGridSide())
-            {
-                impl_->fileExplorerPanel->remoteFileGridSide()->flavor(
-                    NuiFileExplorer::fileGridFlavorFromString(fileGridExtra["rightSide"]["flavor"].get<std::string>())
-                );
-            }
-        }
-    }
-
     auto addPanelArgument = Nui::val::object();
     addPanelArgument.set("host", element);
     addPanelArgument.set("id", impl_->sessionLayoutId);
@@ -856,25 +833,7 @@ std::optional<nlohmann::json> SessionLayoutInitializer::getLayout(LayoutPurpose 
     );
     if (layout.isUndefined())
         return std::nullopt;
-    auto layoutObject = nlohmann::json::parse(Nui::JSON::stringify(layout));
-    layoutObject["__extra"] = {{
-        "fileGrid",
-        {
-            {
-                "leftSide",
-                {
-                    {"flavor", fileGridFlavorToString(impl_->fileExplorerPanel->localFileGridSide().flavor())},
-                },
-            },
-        },
-    }};
-    if (impl_->fileExplorerPanel->remoteFileGridSide())
-    {
-        layoutObject["__extra"]["fileGrid"]["rightSide"] = {
-            {"flavor", fileGridFlavorToString(impl_->fileExplorerPanel->remoteFileGridSide()->flavor())},
-        };
-    }
-    return layoutObject;
+    return nlohmann::json::parse(Nui::JSON::stringify(layout));
 }
 
 void SessionLayoutInitializer::openLocalShellChannel(std::string const& shellName)

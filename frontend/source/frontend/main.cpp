@@ -51,6 +51,14 @@ void loadState()
             frontendEvents->darkLightMode.value() = persistence->stateCache().uiOptions.darkLightMode;
             frontendEvents->fileGridTileSize.value() =
                 persistence->stateCache().uiOptions.fileGridTileSize.value_or(SharedData::defaultFileGridTileSize);
+            frontendEvents->fileGridLeftSideViewMode.value() =
+                persistence->stateCache().uiOptions.fileGridLeftSideViewMode.value_or(
+                    SharedData::defaultFileGridViewMode
+                );
+            frontendEvents->fileGridRightSideViewMode.value() =
+                persistence->stateCache().uiOptions.fileGridRightSideViewMode.value_or(
+                    SharedData::defaultFileGridViewMode
+                );
 
             themeController = std::make_unique<ThemeController>(*frontendEvents);
 
