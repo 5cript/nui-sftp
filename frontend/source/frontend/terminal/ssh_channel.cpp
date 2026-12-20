@@ -2,6 +2,10 @@
 
 #include <log/log.hpp>
 
+#include <fmt/format.h>
+
+#include <cstdint>
+
 SshChannel::SshChannel(Ids::SessionId sessionId, Ids::ChannelId channelId)
     : stdoutReceiver_{}
     , stderrReceiver_{}
@@ -10,13 +14,14 @@ SshChannel::SshChannel(Ids::SessionId sessionId, Ids::ChannelId channelId)
     , sshSessionId_{std::move(sessionId)}
     , stdoutHandler_{}
     , stderrHandler_{}
+    , outputAcknowledger_{}
 {}
 
 SshChannel::~SshChannel() = default;
 
 void SshChannel::open(
-    std::function<void(std::string const&)> onStdout,
-    std::function<void(std::string const&)> onStderr,
+    TerminalOutputHandler onStdout,
+    TerminalOutputHandler onStderr,
     std::function<void(Ids::ChannelId const&)> onExit,
     bool fileMode
 )
@@ -25,33 +30,32 @@ void SshChannel::open(
     {
         stdoutHandler_ = std::move(onStdout);
         stderrHandler_ = std::move(onStderr);
+        outputAcknowledger_ = Utility::OutputAcknowledger::create(
+            [sessionId = sshSessionId_, channelId = sshChannelId_](std::size_t bytes)
+            {
+                Nui::RpcClient::callWithBackChannel(
+                    fmt::format("Session::{}::Channel::acknowledgeOutput", sessionId.value()),
+                    [](Nui::val) {},
+                    channelId.value(),
+                    static_cast<std::uint32_t>(bytes)
+                );
+            }
+        );
 
         stdoutReceiver_ = Nui::RpcClient::autoRegisterFunction(
             "sshTerminalStdout_" + sshChannelId_.value(),
-            [this](Nui::val val)
+            [this, acknowledger = outputAcknowledger_](Nui::val val)
             {
-                if (val.hasOwnProperty("data"))
-                {
-                    const std::string data = Nui::val::global("decodeUtf8Base64")(val["data"]).as<std::string>();
-                    if (stdoutHandler_)
-                        stdoutHandler_(data);
-                }
-                else
+                if (!receiveTerminalOutput(val, *acknowledger, stdoutHandler_))
                     Log::info("sshTerminalStdout_" + sshChannelId_.value() + " received an empty message");
             }
         );
 
         stderrReceiver_ = Nui::RpcClient::autoRegisterFunction(
             "sshTerminalStderr_" + sshChannelId_.value(),
-            [this](Nui::val val)
+            [this, acknowledger = outputAcknowledger_](Nui::val val)
             {
-                if (val.hasOwnProperty("data"))
-                {
-                    const std::string data = Nui::val::global("decodeUtf8Base64")(val["data"]).as<std::string>();
-                    if (stderrHandler_)
-                        stderrHandler_(data);
-                }
-                else
+                if (!receiveTerminalOutput(val, *acknowledger, stderrHandler_))
                     Log::error("sshTerminalStderr_" + sshChannelId_.value() + " received an empty message");
             }
         );

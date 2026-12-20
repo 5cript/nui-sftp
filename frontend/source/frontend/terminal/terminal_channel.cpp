@@ -12,8 +12,10 @@
 #include <roar/detail/pimpl_special_functions.hpp>
 
 #include <cctype>
+#include <deque>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // clang-format off
 #ifdef NUI_INLINE
@@ -155,10 +157,11 @@ globalThis.terminalUtility.dumpTerminal = (id) => {
 };
 // xterm throws once more output waits than it keeps. Caught here: an exception that unwinds through the WebAssembly
 // code calling write runs no destructors there, thousands of them corrupted the memory of the frontend.
+// onWritten runs once the terminal processed the text, not when it refused it.
 // Returns the message of what was thrown, nothing when the terminal took the text.
-globalThis.terminalUtility.write = (terminal, text) => {
+globalThis.terminalUtility.write = (terminal, text, onWritten) => {
     try {
-        terminal.write(text);
+        terminal.write(text, onWritten);
         return undefined;
     } catch (error) {
         return String(error?.message ?? error);
@@ -287,12 +290,28 @@ struct TerminalChannel::Implementation
     Ids::ChannelId channelId{};
     std::string termId{};
     std::string command{};
-    std::vector<std::pair<std::string, bool>> writeCache{};
+    /**
+     * @brief What arrived before the terminal opened.
+     */
+    struct CachedWrite
+    {
+        std::string data;
+        bool isUserInput;
+        Utility::OutputReceipt receipt;
+    };
+    std::vector<CachedWrite> writeCache{};
     /** @brief The terminal dropped output once already, which the log tells only once. */
     bool outputDropReported{false};
     /** @brief A write to the terminal failed otherwise once already, which the log tells only once. */
     bool writeFailureReported{false};
-    std::function<void(std::string const&, bool)> doWrite{};
+    /**
+     * @brief One receipt per write the terminal took, completed in order as it reports them processed. Writes without
+     *        a receipt hold an empty one.
+     */
+    std::deque<Utility::OutputReceipt> unprocessedWrites{};
+    /** @brief Completes the oldest of unprocessedWrites, made by the first write. */
+    Nui::val onWritten{Nui::val::undefined()};
+    std::function<void(std::string const&, bool, Utility::OutputReceipt)> doWrite{};
     bool isLocked{false};
     std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput;
     Persistence::HistoryCaptureMode captureMode{Persistence::HistoryCaptureMode::off};
@@ -351,14 +370,19 @@ struct TerminalChannel::Implementation
         }
     }
 
-    void writeRespectingCache(std::string const& data, bool isUserInput);
+    void writeRespectingCache(std::string const& data, bool isUserInput, Utility::OutputReceipt receipt);
     /**
      * @brief Logs the first output the terminal dropped and the first other failure of a write. @p refusal is what
      *        terminalUtility.write returned.
      */
     void reportRefusedWrite(Nui::val const& refusal);
-    void writeAfterCache(std::string const& data, bool isUserInput);
-    void writeToTerminal(std::string const& output);
+    void writeAfterCache(std::string const& data, bool isUserInput, Utility::OutputReceipt receipt);
+    /**
+     * @brief Writes @p output into the terminal, @p receipt is completed once the terminal processed it, or right
+     *        away when it is not written.
+     */
+    void writeToTerminal(std::string const& output, Utility::OutputReceipt receipt = {});
+    Nui::val writtenCallback();
 
     void cancelEchoRelease()
     {
@@ -395,41 +419,46 @@ struct TerminalChannel::Implementation
         , captureMode{captureMode}
         , engine{engine}
     {
-        doWrite = [this](std::string const& data, bool isUserInput)
+        doWrite = [this](std::string const& data, bool isUserInput, Utility::OutputReceipt receipt)
         {
-            writeRespectingCache(data, isUserInput);
+            writeRespectingCache(data, isUserInput, std::move(receipt));
         };
     }
 };
 
-void TerminalChannel::Implementation::writeRespectingCache(std::string const& data, bool isUserInput)
+void TerminalChannel::Implementation::writeRespectingCache(
+    std::string const& data,
+    bool isUserInput,
+    Utility::OutputReceipt receipt
+)
 {
     if (termId.empty())
     {
         if (!data.empty())
-            writeCache.emplace_back(data, isUserInput);
+            writeCache.push_back(CachedWrite{data, isUserInput, std::move(receipt)});
         return;
     }
 
     // Switch writing mode to cacheless:
-    doWrite = [this](std::string const& cacheData, bool cacheIsUserInput)
+    doWrite = [this](std::string const& cacheData, bool cacheIsUserInput, Utility::OutputReceipt cacheReceipt)
     {
-        writeAfterCache(cacheData, cacheIsUserInput);
+        writeAfterCache(cacheData, cacheIsUserInput, std::move(cacheReceipt));
     };
 
     // Write out cache...
-    if (!writeCache.empty())
-    {
-        for (auto const& [cacheData, cacheIsUserInput] : writeCache)
-            doWrite(cacheData, cacheIsUserInput);
-        writeCache.clear();
-    }
+    auto cached = std::exchange(writeCache, {});
+    for (auto& write : cached)
+        doWrite(write.data, write.isUserInput, std::move(write.receipt));
 
     // Now write the new data:
-    doWrite(data, isUserInput);
+    doWrite(data, isUserInput, std::move(receipt));
 }
 
-void TerminalChannel::Implementation::writeAfterCache(std::string const& data, bool isUserInput)
+void TerminalChannel::Implementation::writeAfterCache(
+    std::string const& data,
+    bool isUserInput,
+    Utility::OutputReceipt receipt
+)
 {
     if (data.empty())
         return;
@@ -441,13 +470,29 @@ void TerminalChannel::Implementation::writeAfterCache(std::string const& data, b
     else
     {
         cancelEchoRelease();
-        writeToTerminal(echoSuppressor.filter(data));
+        writeToTerminal(echoSuppressor.filter(data), std::move(receipt));
         if (echoSuppressor.holding())
             scheduleEchoRelease();
     }
 }
 
-void TerminalChannel::Implementation::writeToTerminal(std::string const& output)
+Nui::val TerminalChannel::Implementation::writtenCallback()
+{
+    if (onWritten.isUndefined())
+    {
+        onWritten = Nui::bind(
+            [this, aliveWeak = std::weak_ptr<bool>(alive)]()
+            {
+                if (!aliveWeak.lock() || unprocessedWrites.empty())
+                    return;
+                unprocessedWrites.pop_front();
+            }
+        );
+    }
+    return onWritten;
+}
+
+void TerminalChannel::Implementation::writeToTerminal(std::string const& output, Utility::OutputReceipt receipt)
 {
     if (output.empty())
         return;
@@ -477,7 +522,13 @@ void TerminalChannel::Implementation::writeToTerminal(std::string const& output)
         Log::error("Failed to get terminal with id to write to it: '{}", termId);
         return;
     }
-    reportRefusedWrite(terminalUtility().call<Nui::val>("write", term, nlFixedData));
+    const auto refusal = terminalUtility().call<Nui::val>("write", term, nlFixedData, writtenCallback());
+    if (!refusal.isUndefined())
+    {
+        reportRefusedWrite(refusal);
+        return;
+    }
+    unprocessedWrites.push_back(std::move(receipt));
 }
 
 void TerminalChannel::Implementation::reportRefusedWrite(Nui::val const& refusal)
@@ -650,11 +701,15 @@ void TerminalChannel::open(
 
 void TerminalChannel::write(std::string const& data, bool isUserInput)
 {
-    impl_->doWrite(data, isUserInput);
+    impl_->doWrite(data, isUserInput, {});
 }
-void TerminalChannel::writeStderr(std::string const& data, bool isUserInput)
+void TerminalChannel::writeOutput(std::string const& data, Utility::OutputReceipt receipt)
 {
-    impl_->doWrite(data, isUserInput);
+    impl_->doWrite(data, false, std::move(receipt));
+}
+void TerminalChannel::writeStderr(std::string const& data, Utility::OutputReceipt receipt)
+{
+    impl_->doWrite(data, false, std::move(receipt));
 }
 void TerminalChannel::pasteAsUser(std::string const& text, bool execute)
 {

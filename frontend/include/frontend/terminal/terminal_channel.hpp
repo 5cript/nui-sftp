@@ -1,6 +1,7 @@
 #pragma once
 
 #include <frontend/terminal/terminal_engine.hpp>
+#include <utility/output_acknowledger.hpp>
 #include <persistence/state/history_options.hpp>
 #include <persistence/state/terminal_options.hpp>
 #include <ids/ids.hpp>
@@ -37,7 +38,14 @@ class TerminalChannel
     );
     bool isOpen() const;
     void write(std::string const& data, bool isUserInput);
-    void writeStderr(std::string const& data, bool isUserInput);
+    /**
+     * @brief Writes output of the channel, @p receipt is completed once the terminal processed it.
+     */
+    void writeOutput(std::string const& data, Utility::OutputReceipt receipt);
+    /**
+     * @brief Writes error output of the channel, @p receipt is completed once the terminal processed it.
+     */
+    void writeStderr(std::string const& data, Utility::OutputReceipt receipt);
 
     /**
      * @brief Sends @p text to the shell as if the user pasted it, followed by an Enter when

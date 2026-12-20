@@ -138,8 +138,8 @@ void SshTerminalEngine::disconnect(std::function<void()> onDisconnect, bool byLo
 }
 
 void SshTerminalEngine::createChannelImpl(
-    std::function<void(std::string const&)> handler,
-    std::function<void(std::string const&)> errorHandler,
+    TerminalOutputHandler handler,
+    TerminalOutputHandler errorHandler,
     std::function<void(std::optional<Ids::ChannelId> const&, std::string const& info)> onCreated,
     std::function<void(Ids::ChannelId const&)> onChannelLoss,
     bool fileMode
@@ -221,8 +221,8 @@ void SshTerminalEngine::createChannelImpl(
 
 void SshTerminalEngine::createChannel(
     ChannelCreationOptions const& /*options*/,
-    std::function<void(std::string const&)> handler,
-    std::function<void(std::string const&)> errorHandler,
+    TerminalOutputHandler handler,
+    TerminalOutputHandler errorHandler,
     std::function<void(std::optional<Ids::ChannelId> const&, std::string const& info)> onCreated,
     std::function<void(Ids::ChannelId const&)> onChannelLoss
 )
@@ -238,7 +238,11 @@ void SshTerminalEngine::createFileChannel(
 {
     // TODO: onChannelLoss for sftp channel should do something
     createChannelImpl(
-        [](std::string const&) {}, [](std::string const&) {}, std::move(onCreated), [](Ids::ChannelId const&) {}, true
+        [](std::string const&, Utility::OutputReceipt) {},
+        [](std::string const&, Utility::OutputReceipt) {},
+        std::move(onCreated),
+        [](Ids::ChannelId const&) {},
+        true
     );
 }
 

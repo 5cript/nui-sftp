@@ -204,6 +204,7 @@ target_sources(
         terminal/remote_engine_factory.cpp
         terminal/ssh_engine.cpp
         terminal/ssh_channel.cpp
+        terminal/terminal_output.cpp
         components/code_editor.cpp
         components/document_bottom_bar.cpp
         components/raw_text_decorations.cpp

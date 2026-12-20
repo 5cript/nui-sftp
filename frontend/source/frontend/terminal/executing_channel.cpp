@@ -46,8 +46,8 @@ ExecutingChannel::~ExecutingChannel()
 }
 
 void ExecutingChannel::open(
-    std::function<void(std::string const&)>,
-    std::function<void(std::string const&)>,
+    TerminalOutputHandler,
+    TerminalOutputHandler,
     std::function<void(Ids::ChannelId const&)>,
     bool
 )

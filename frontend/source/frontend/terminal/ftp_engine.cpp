@@ -155,8 +155,8 @@ void FtpTerminalEngine::dispose(std::function<void()> onDisposeComplete)
 
 void FtpTerminalEngine::createChannel(
     ChannelCreationOptions const& /*options*/,
-    std::function<void(std::string const&)> /*handler*/,
-    std::function<void(std::string const&)> /*errorHandler*/,
+    TerminalOutputHandler /*handler*/,
+    TerminalOutputHandler /*errorHandler*/,
     std::function<void(std::optional<Ids::ChannelId> const&, std::string const& info)> onCreated,
     std::function<void(Ids::ChannelId const&)> /*onChannelLoss*/
 )

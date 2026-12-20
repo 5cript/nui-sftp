@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/terminal/terminal_output.hpp>
 #include <frontend/terminal/channel_interface.hpp>
 #include <frontend/session_snapshot.hpp>
 #include <ids/ids.hpp>
@@ -64,8 +65,8 @@ class ExecutingChannel : public ChannelInterface
 
     /** @brief No-op: receivers were already registered before ProcessStore::spawn. */
     void open(
-        std::function<void(std::string const&)> onStdout,
-        std::function<void(std::string const&)> onStderr,
+        TerminalOutputHandler onStdout,
+        TerminalOutputHandler onStderr,
         std::function<void(Ids::ChannelId const&)> onExit,
         bool fileMode
     ) override;

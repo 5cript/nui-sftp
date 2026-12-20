@@ -1,13 +1,16 @@
 #pragma once
 
 #include <frontend/terminal/channel_interface.hpp>
+#include <frontend/terminal/terminal_output.hpp>
 #include <ids/ids.hpp>
+#include <utility/output_acknowledger.hpp>
 
 #include <nui/frontend/val.hpp>
 #include <nui/utility/move_detector.hpp>
 #include <nui/rpc.hpp>
 
 #include <functional>
+#include <memory>
 #include <string>
 
 class SshChannel : public ChannelInterface
@@ -21,8 +24,8 @@ class SshChannel : public ChannelInterface
     SshChannel& operator=(SshChannel&&) = default;
 
     void open(
-        std::function<void(std::string const&)> onStdout,
-        std::function<void(std::string const&)> onStderr,
+        TerminalOutputHandler onStdout,
+        TerminalOutputHandler onStderr,
         std::function<void(Ids::ChannelId const&)> onExit,
         bool fileMode
     ) override;
@@ -47,7 +50,9 @@ class SshChannel : public ChannelInterface
     Ids::ChannelId sshChannelId_;
     Ids::SessionId sshSessionId_;
 
-    std::function<void(std::string const&)> stdoutHandler_;
-    std::function<void(std::string const&)> stderrHandler_;
+    TerminalOutputHandler stdoutHandler_;
+    TerminalOutputHandler stderrHandler_;
     std::function<void()> onExitHandler_;
+    /** @brief Tells the backend which output the terminal processed, so the channel reads on. */
+    std::shared_ptr<Utility::OutputAcknowledger> outputAcknowledger_;
 };
