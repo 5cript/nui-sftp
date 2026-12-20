@@ -5,6 +5,7 @@ find_package(Boost CONFIG REQUIRED)
 add_executable(
     nui-sftp-proxy-test
     main.cpp
+    support/fake_proxy.cpp
 )
 
 target_include_directories(nui-sftp-proxy-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

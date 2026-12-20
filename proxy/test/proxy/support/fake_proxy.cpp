@@ -1,0 +1,303 @@
+#include "fake_proxy.hpp"
+
+#include <boost/asio/co_spawn.hpp>
+#include <boost/asio/detached.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read.hpp>
+#include <boost/asio/read_until.hpp>
+#include <boost/asio/streambuf.hpp>
+#include <boost/asio/use_awaitable.hpp>
+#include <boost/asio/write.hpp>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <istream>
+#include <mutex>
+#include <thread>
+
+namespace Proxy::Test
+{
+    namespace
+    {
+        namespace asio = boost::asio;
+        using asio::ip::tcp;
+        using asio::use_awaitable;
+    }
+
+    struct FakeProxy::Implementation
+    {
+        FakeProxyScript script;
+        asio::io_context context{1};
+        tcp::acceptor acceptor{context, tcp::endpoint{asio::ip::make_address("127.0.0.1"), 0}};
+        std::atomic<int> connections{0};
+        std::atomic<int> tunnels{0};
+        std::atomic<int> connectRequests{0};
+        mutable std::mutex mutex{};
+        std::vector<RequestedTarget> targets{};
+        std::function<void()> stallCallback{};
+        std::thread thread{};
+
+        explicit Implementation(FakeProxyScript givenScript)
+            : script{std::move(givenScript)}
+        {}
+
+        void record(RequestedTarget target)
+        {
+            std::scoped_lock lock{mutex};
+            targets.push_back(std::move(target));
+        }
+
+        bool refusesThisConnect()
+        {
+            return connectRequests.fetch_add(1) < script.refusedConnects;
+        }
+
+        asio::awaitable<void> write(tcp::socket& socket, std::string bytes)
+        {
+            if (!script.splitReply)
+            {
+                co_await asio::async_write(socket, asio::buffer(bytes), use_awaitable);
+                co_return;
+            }
+            for (const auto byte : bytes)
+                co_await asio::async_write(socket, asio::buffer(&byte, 1u), use_awaitable);
+        }
+
+        /** @brief Waits until the client goes away. */
+        asio::awaitable<void> stallUntilClosed(tcp::socket& socket)
+        {
+            if (stallCallback)
+                stallCallback();
+            char byte{};
+            co_await asio::async_read(socket, asio::buffer(&byte, 1u), use_awaitable);
+        }
+
+        asio::awaitable<void> succeed(tcp::socket& socket, std::string answer)
+        {
+            tunnels.fetch_add(1);
+            if (script.greetingWithReply)
+                co_await write(socket, answer + std::string{targetGreeting});
+            else
+            {
+                co_await write(socket, std::move(answer));
+                co_await asio::async_write(socket, asio::buffer(targetGreeting), use_awaitable);
+            }
+            std::array<char, 1024> buffer{};
+            while (socket.is_open())
+            {
+                const auto count = co_await socket.async_read_some(asio::buffer(buffer), use_awaitable);
+                co_await asio::async_write(socket, asio::buffer(buffer.data(), count), use_awaitable);
+            }
+        }
+
+        asio::awaitable<std::string> readField(tcp::socket& socket)
+        {
+            unsigned char length{};
+            co_await asio::async_read(socket, asio::buffer(&length, 1u), use_awaitable);
+            std::string field(length, '\0');
+            co_await asio::async_read(socket, asio::buffer(field), use_awaitable);
+            co_return field;
+        }
+
+        asio::awaitable<void> serveSocks5(tcp::socket& socket)
+        {
+            std::array<unsigned char, 2> greeting{};
+            co_await asio::async_read(socket, asio::buffer(greeting), use_awaitable);
+            std::string methods(greeting[1], '\0');
+            co_await asio::async_read(socket, asio::buffer(methods), use_awaitable);
+            if (script.closeInHandshake)
+                co_return;
+            if (script.stall)
+                co_return co_await stallUntilClosed(socket);
+            const auto wanted = static_cast<char>(script.login ? 2 : 0);
+            if (!methods.contains(wanted))
+            {
+                co_await write(socket, std::string{5, static_cast<char>(0xff)});
+                co_return;
+            }
+            co_await write(socket, std::string{5, wanted});
+            if (script.login)
+            {
+                char version{};
+                co_await asio::async_read(socket, asio::buffer(&version, 1u), use_awaitable);
+                const auto user = co_await readField(socket);
+                const auto password = co_await readField(socket);
+                const bool accepted = user == script.login->user && password == script.login->password;
+                co_await write(socket, std::string{1, static_cast<char>(accepted ? 0 : 1)});
+                if (!accepted)
+                    co_return;
+            }
+            std::array<unsigned char, 4> head{};
+            co_await asio::async_read(socket, asio::buffer(head), use_awaitable);
+            std::string host{};
+            if (head[3] == 3u)
+                host = co_await readField(socket);
+            else
+            {
+                std::string address(head[3] == 1u ? 4u : 16u, '\0');
+                co_await asio::async_read(socket, asio::buffer(address), use_awaitable);
+                if (head[3] == 1u)
+                {
+                    asio::ip::address_v4::bytes_type bytes{};
+                    std::copy(address.begin(), address.end(), bytes.begin());
+                    host = asio::ip::address_v4{bytes}.to_string();
+                }
+                else
+                {
+                    asio::ip::address_v6::bytes_type bytes{};
+                    std::copy(address.begin(), address.end(), bytes.begin());
+                    host = asio::ip::address_v6{bytes}.to_string();
+                }
+            }
+            std::array<unsigned char, 2> port{};
+            co_await asio::async_read(socket, asio::buffer(port), use_awaitable);
+            record({.host = host, .port = static_cast<std::uint16_t>(port[0] << 8u | port[1]), .addressType = head[3]});
+            if (refusesThisConnect())
+            {
+                co_await write(socket, std::string{5, static_cast<char>(script.socksRefusal), 0, 1, 0, 0, 0, 0, 0, 0});
+                co_return;
+            }
+            co_await succeed(socket, std::string{5, 0, 0, 1, 127, 0, 0, 1, 0x04, 0x38});
+        }
+
+        asio::awaitable<void> serveHttp(tcp::socket& socket)
+        {
+            asio::streambuf buffer{};
+            co_await asio::async_read_until(socket, buffer, "\r\n\r\n", use_awaitable);
+            std::istream stream{&buffer};
+            std::string method{};
+            std::string authority{};
+            stream >> method >> authority;
+            const auto colon = authority.rfind(':');
+            auto host = authority.substr(0, colon);
+            if (host.starts_with('['))
+                host = host.substr(1, host.size() - 2u);
+            record(
+                {.host = host,
+                    .port = static_cast<std::uint16_t>(std::stoi(authority.substr(colon + 1u))),
+                    .addressType = 0}
+            );
+            std::string request{std::istreambuf_iterator<char>{stream}, {}};
+            if (script.closeInHandshake)
+                co_return;
+            if (script.stall)
+                co_return co_await stallUntilClosed(socket);
+            if (script.login &&
+                !request.contains(
+                    "Proxy-Authorization: Basic " + basicCredentials(script.login->user, script.login->password) +
+                    "\r\n"
+                ))
+            {
+                co_await write(
+                    socket,
+                    script.httpVersion +
+                        " 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"fake\"\r\n"
+                        "Content-Length: 0\r\n\r\n"
+                );
+                co_return;
+            }
+            if (refusesThisConnect())
+            {
+                co_await write(socket, script.httpVersion + " " + script.httpRefusal + "\r\nContent-Length: 0\r\n\r\n");
+                co_return;
+            }
+            co_await succeed(socket, script.httpVersion + " 200 Connection established\r\nProxy-agent: fake\r\n\r\n");
+        }
+
+        asio::awaitable<void> serve(tcp::socket socket)
+        {
+            try
+            {
+                if (script.kind == ProxyKind::Socks5)
+                    co_await serveSocks5(socket);
+                else
+                    co_await serveHttp(socket);
+            }
+            catch (boost::system::system_error const&)
+            {
+                // The client went away.
+            }
+        }
+
+        asio::awaitable<void> acceptAll()
+        {
+            while (acceptor.is_open())
+            {
+                auto socket = co_await acceptor.async_accept(use_awaitable);
+                connections.fetch_add(1);
+                asio::co_spawn(context, serve(std::move(socket)), asio::detached);
+            }
+        }
+    };
+
+    FakeProxy::FakeProxy(FakeProxyScript script)
+        : impl_{std::make_unique<Implementation>(std::move(script))}
+    {
+        asio::co_spawn(impl_->context, impl_->acceptAll(), asio::detached);
+        impl_->thread = std::thread{[this]
+            {
+                impl_->context.run();
+            }};
+    }
+
+    FakeProxy::~FakeProxy()
+    {
+        impl_->context.stop();
+        impl_->thread.join();
+    }
+
+    std::uint16_t FakeProxy::port() const
+    {
+        return impl_->acceptor.local_endpoint().port();
+    }
+
+    int FakeProxy::connections() const
+    {
+        return impl_->connections.load();
+    }
+
+    int FakeProxy::tunnels() const
+    {
+        return impl_->tunnels.load();
+    }
+
+    std::vector<RequestedTarget> FakeProxy::requestedTargets() const
+    {
+        std::scoped_lock lock{impl_->mutex};
+        return impl_->targets;
+    }
+
+    void FakeProxy::onStall(std::function<void()> callback)
+    {
+        impl_->stallCallback = std::move(callback);
+    }
+
+    ProxyRoute FakeProxy::route() const
+    {
+        ProxyRoute route{};
+        route.kind = impl_->script.kind;
+        route.host = "127.0.0.1";
+        route.port = port();
+        route.source = "test";
+        return route;
+    }
+
+    std::string basicCredentials(std::string_view user, std::string_view password)
+    {
+        static constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const auto input = std::string{user} + ":" + std::string{password};
+        std::string output{};
+        for (std::size_t index = 0u; index < input.size(); index += 3u)
+        {
+            const auto available = std::min<std::size_t>(input.size() - index, 3u);
+            std::uint32_t group = 0u;
+            for (std::size_t offset = 0u; offset < 3u; ++offset)
+                group = (group << 8u) | (offset < available ? static_cast<unsigned char>(input[index + offset]) : 0u);
+            for (std::size_t sextet = 0u; sextet < 4u; ++sextet)
+                output.push_back(sextet <= available ? alphabet[(group >> (18u - 6u * sextet)) & 0x3fu] : '=');
+        }
+        return output;
+    }
+}

@@ -1,13 +1,18 @@
 find_package(Boost CONFIG REQUIRED)
 find_package(fmt CONFIG REQUIRED)
+find_package(Threads REQUIRED)
 
 add_library(
     proxy
     STATIC
+        blocking_tunnel.cpp
         bypass.cpp
         decide.cpp
         environment_url.cpp
+        http_connect_codec.cpp
         route.cpp
+        socks5_codec.cpp
+        tunnel.cpp
 )
 
 target_include_directories(proxy PUBLIC ${CMAKE_SOURCE_DIR}/proxy/include)
@@ -17,4 +22,9 @@ target_link_libraries(
     PUBLIC
         Boost::headers
         fmt::fmt
+        Threads::Threads
 )
+
+if (WIN32)
+    target_link_libraries(proxy PUBLIC ws2_32 mswsock)
+endif()
