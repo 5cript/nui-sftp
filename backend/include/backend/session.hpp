@@ -193,6 +193,16 @@ class Session
     void registerRpcChannelWrite();
 
     /**
+     * @brief Handles calls from the frontend that acknowledge terminal output it processed, which lets a channel that
+     *        stopped reading at its limit go on, with the following payload:
+     * {
+     *     channelId: string,
+     *     bytes: int
+     * }
+     */
+    void registerRpcChannelAcknowledgeOutput();
+
+    /**
      * Handles calls from the frontend to resize the pty of a channel with the following payload:
      * {
      *     channelId: string,
