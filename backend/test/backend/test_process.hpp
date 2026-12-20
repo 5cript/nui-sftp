@@ -18,15 +18,20 @@
 #    include <signal.h>
 #endif
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <filesystem>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 extern std::filesystem::path temporaryRoot;
 
@@ -109,6 +114,78 @@ namespace Test
             );
             flushed.get_future().wait();
         }
+
+#ifdef _WIN32
+        /**
+         * @brief Starts @p arguments of cmd.exe on @p console.
+         */
+        std::shared_ptr<Process> spawnInConsole(
+            ConPTY::PseudoConsole& console,
+            std::vector<std::string> const& arguments,
+            std::chrono::seconds exitTimeout
+        )
+        {
+            namespace bp2 = boost::process::v2;
+            auto launcher = std::make_shared<bp2::windows::default_launcher>();
+            if (!console.prepareProcessLauncher(*launcher))
+                return nullptr;
+
+            auto process = std::make_shared<Process>(context_.get_executor(), [](){});
+            Environment environment{};
+            environment.loadFromCurrent();
+            process->spawn(
+                "cmd.exe",
+                arguments,
+                environment,
+                exitTimeout,
+                [launcher](
+                    auto executor, auto const& executable, auto const& launchArguments, auto const& launchEnvironment
+                )
+                {
+                    return std::make_unique<bp2::process>(
+                        (*launcher)(executor, executable, launchArguments, bp2::process_environment{launchEnvironment})
+                    );
+                }
+            );
+            console.closeOtherPipeEnd();
+            return process;
+        }
+
+        /**
+         * @brief Waits until the reader of output_ stopped at @p limit: @p acknowledged trails it by at least the limit
+         *        and nothing arrives for a while. Also returns, with false, once output_ holds @p end.
+         *
+         * The reader gives no sign of its stop, so the quiet period only decides when a test acknowledges. Whether the
+         * limit holds is checked on the output itself.
+         */
+        bool waitForStopAtLimit(std::size_t acknowledged, std::size_t limit, std::string_view end = {})
+        {
+            const auto reachedLimit = waitFor(
+                [&]()
+                {
+                    return output_.size() - acknowledged >= limit ||
+                        (!end.empty() && output_.find(end) != std::string::npos);
+                }
+            );
+            if (!reachedLimit || (!end.empty() && outputContains(end)))
+                return false;
+            const auto stoppedAt = outputSize();
+            std::this_thread::sleep_for(std::chrono::milliseconds{300});
+            return outputSize() == stoppedAt;
+        }
+
+        std::size_t outputSize()
+        {
+            std::scoped_lock lock{mutex_};
+            return output_.size();
+        }
+
+        bool outputContains(std::string_view text)
+        {
+            std::scoped_lock lock{mutex_};
+            return output_.find(text) != std::string::npos;
+        }
+#endif
 
         bool append(std::string& target, std::string_view data)
         {
@@ -290,29 +367,11 @@ namespace Test
 #ifdef _WIN32
     TEST_F(ProcessTests, ClosingThePseudoConsoleEndsItsShellWithoutTheExitTimeout)
     {
-        namespace bp2 = boost::process::v2;
         const auto exitTimeout = std::chrono::seconds{30};
 
         auto console = ConPTY::createPseudoConsole();
-        auto launcher = std::make_shared<bp2::windows::default_launcher>();
-        ASSERT_TRUE(console.prepareProcessLauncher(*launcher));
-
-        auto process = std::make_shared<Process>(context_.get_executor(), []() {});
-        Environment environment{};
-        environment.loadFromCurrent();
-        process->spawn(
-            "cmd.exe",
-            {},
-            environment,
-            exitTimeout,
-            [launcher](auto executor, auto const& executable, auto const& arguments, auto const& launchEnvironment)
-            {
-                return std::make_unique<bp2::process>(
-                    (*launcher)(executor, executable, arguments, bp2::process_environment{launchEnvironment})
-                );
-            }
-        );
-        console.closeOtherPipeEnd();
+        auto process = spawnInConsole(console, {}, exitTimeout);
+        ASSERT_TRUE(process);
         console.startReading(
             [this](std::string_view data)
             {
@@ -334,6 +393,132 @@ namespace Test
 
         EXPECT_LT(std::chrono::steady_clock::now() - closed, exitTimeout);
         EXPECT_TRUE(processGone(pid));
+    }
+
+    TEST_F(ProcessTests, PseudoConsoleOutputBeyondTheUnacknowledgedLimitWaitsForAnAcknowledgement)
+    {
+        constexpr std::size_t limit = 8u * 1024u;
+        // What the reader takes from the pipe in one read, it may pass the limit by less than that.
+        constexpr std::size_t readSize = 4096u;
+
+        // Both guarded by mutex_, written by this thread only. Declared before the console, whose destruction stops
+        // the reader that uses them.
+        std::size_t acknowledged = 0u;
+        std::size_t largestUnacknowledged = 0u;
+        auto console = ConPTY::createPseudoConsole();
+        auto process = spawnInConsole(
+            console, {"/c", "(for /L %i in (1,1,2000) do @echo %i) & echo nui-done"}, std::chrono::seconds{30}
+        );
+        ASSERT_TRUE(process);
+        console.startReading(
+            [&](std::string_view data)
+            {
+                {
+                    std::scoped_lock lock{mutex_};
+                    output_.append(data);
+                    largestUnacknowledged = std::max(largestUnacknowledged, output_.size() - acknowledged);
+                }
+                changed_.notify_all();
+            },
+            {},
+            limit
+        );
+
+        int pauses = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{60};
+        // Reaching the end after the pauses shows that each acknowledgement let the reader go on.
+        while (!outputContains("nui-done"))
+        {
+            ASSERT_LT(std::chrono::steady_clock::now(), deadline) << "output so far: " << outputSize();
+            if (!waitForStopAtLimit(acknowledged, limit, "nui-done"))
+                continue;
+            ++pauses;
+            std::size_t newlyAcknowledged = 0u;
+            {
+                std::scoped_lock lock{mutex_};
+                newlyAcknowledged = output_.size() - std::exchange(acknowledged, output_.size());
+            }
+            console.acknowledgeOutput(newlyAcknowledged);
+        }
+
+        EXPECT_GT(pauses, 0);
+        // Checked before the console closes: a closing console reads past the limit.
+        std::scoped_lock lock{mutex_};
+        EXPECT_LT(largestUnacknowledged, limit + readSize);
+    }
+
+    TEST_F(ProcessTests, ClosingAPseudoConsoleWhoseReaderStoppedAtTheLimitEndsItsShellWithoutTheExitTimeout)
+    {
+        constexpr std::size_t limit = 8u * 1024u;
+        const auto exitTimeout = std::chrono::seconds{10};
+
+        auto console = ConPTY::createPseudoConsole();
+        auto process = spawnInConsole(console, {"/c", "for /L %i in (0,0,1) do @echo flooding"}, exitTimeout);
+        ASSERT_TRUE(process);
+        console.startReading(
+            [this](std::string_view data)
+            {
+                append(output_, data);
+            },
+            {},
+            limit
+        );
+        ASSERT_TRUE(waitForStopAtLimit(0u, limit)) << "output: " << outputSize();
+        const auto pid = process->pid();
+
+        const auto closed = std::chrono::steady_clock::now();
+        auto closing = std::async(
+            std::launch::async,
+            [&console]()
+            {
+                console.close();
+            }
+        );
+        EXPECT_EQ(closing.wait_for(exitTimeout), std::future_status::ready)
+            << "the close waited for output the reader did not take";
+        // Lets a hanging close end, so a failure does not hang the test run.
+        while (closing.wait_for(std::chrono::milliseconds{10}) != std::future_status::ready)
+            console.acknowledgeOutput(std::numeric_limits<std::size_t>::max());
+        // A shell whose output nobody reads ends only when the exit timeout kills it.
+        process.reset();
+
+        EXPECT_LT(std::chrono::steady_clock::now() - closed, exitTimeout);
+        EXPECT_TRUE(processGone(pid));
+    }
+
+    TEST_F(ProcessTests, FinishingTheReadingOfAnEndedShellPassesOnTheOutputHeldAtTheLimit)
+    {
+        constexpr std::size_t limit = 8u * 1024u;
+
+        // Set by the reader, declared before the console whose destruction stops it.
+        std::promise<bool> finished;
+        auto console = ConPTY::createPseudoConsole();
+        // About 9 KB: past the limit, and the rest fits into the pipe, so the shell can end. A shell with more output
+        // blocks in its writes until the reader goes on.
+        auto process = spawnInConsole(
+            console, {"/c", "(for /L %i in (1,1,1700) do @echo %i) & echo nui-done"}, std::chrono::seconds{30}
+        );
+        ASSERT_TRUE(process);
+        console.startReading(
+            [this](std::string_view data)
+            {
+                append(output_, data);
+            },
+            {},
+            limit
+        );
+        ASSERT_TRUE(waitForExit(*process)) << "output: " << outputSize();
+        ASSERT_FALSE(outputContains("nui-done")) << "the shell ended below the limit";
+
+        ASSERT_TRUE(console.closeAndFinishReading(
+            [this, &finished]()
+            {
+                finished.set_value(outputContains("nui-done"));
+            }
+        ));
+        auto passedOnEverything = finished.get_future();
+        ASSERT_EQ(passedOnEverything.wait_for(std::chrono::seconds{10}), std::future_status::ready);
+        EXPECT_TRUE(passedOnEverything.get()) << "output: " << outputSize();
     }
 #endif
 }

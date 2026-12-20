@@ -1,5 +1,6 @@
 #include <backend/process/process_store.hpp>
 #include <utility/error_message.hpp>
+#include <utility/output_credit.hpp>
 #include <backend/rpc_helper.hpp>
 
 #include <backend/process/boost_process.hpp>
@@ -10,6 +11,9 @@
 #include <log/log.hpp>
 
 #include <fmt/format.h>
+
+#include <cstdint>
+#include <optional>
 
 #ifdef _WIN32
 #    include <backend/pty/windows/conpty.hpp>
@@ -284,9 +288,39 @@ void ProcessStore::notifyChildExit(Nui::RpcHub& hub, std::string const& id)
         return;
     }
 
+#ifdef _WIN32
+    // The console may hold output the reader did not take yet, at the limit a lot. The exit reaches the frontend
+    // after it: posted by the reading thread, it waits behind the output that thread posted before.
+    if (process->second->getState<ProcessInfo>(ProcessAttachedState::ProcessInfo).isPty)
+    {
+        auto& console = process->second->getState<ConPTY::PseudoConsole>(ProcessAttachedState::PseudoConsole);
+        const auto finishing = console.closeAndFinishReading(
+            [this, processId = id]()
+            {
+                wnd_->runInJavascriptThread(
+                    [this, processId]()
+                    {
+                        endChild(*hub_, processId);
+                    }
+                );
+            }
+        );
+        if (finishing)
+            return;
+    }
+#endif
+    endChild(hub, id);
+}
+
+void ProcessStore::endChild(Nui::RpcHub& hub, std::string const& processId)
+{
+    auto process = processes_.find(processId);
+    if (process == processes_.end())
+        return;
+
     process->second->exit();
     processes_.erase(process);
-    RpcHelper::callRemoteSafely(hub, fmt::format("execTerminalExit_{}", id), nlohmann::json{{"id", id}});
+    RpcHelper::callRemoteSafely(hub, fmt::format("execTerminalExit_{}", processId), nlohmann::json{{"id", processId}});
 }
 
 void ProcessStore::notifyChildExit(Nui::RpcHub& hub, long long pid)
@@ -304,6 +338,33 @@ void ProcessStore::notifyChildExit(Nui::RpcHub& hub, long long pid)
             return;
         }
     }
+}
+
+void ProcessStore::acknowledgeOutput(std::string const& processId, std::size_t bytes)
+{
+#ifndef _WIN32
+    if (forkPoolProcesses_.contains(processId))
+    {
+        if (forkPool_)
+            forkPool_->send(
+                nlohmann::json{
+                    {"id", processId},
+                    {"command", "acknowledgeOutput"},
+                    {"payload", {{"bytes", bytes}}},
+                }
+            );
+        return;
+    }
+#endif
+    // Output of a process that just ended is still acknowledged by the page.
+    const auto process = processes_.find(processId);
+    if (process == processes_.end() || !process->second->getState<ProcessInfo>(ProcessAttachedState::ProcessInfo).isPty)
+        return;
+#ifdef _WIN32
+    process->second->getState<ConPTY::PseudoConsole>(ProcessAttachedState::PseudoConsole).acknowledgeOutput(bytes);
+#else
+    process->second->getState<PTY::PseudoTerminal>(ProcessAttachedState::PseudoConsole).acknowledgeOutput(bytes);
+#endif
 }
 
 void ProcessStore::registerRpc(Nui::Window& wnd, Nui::RpcHub& hub)
@@ -351,6 +412,11 @@ void ProcessStore::registerRpc(Nui::Window& wnd, Nui::RpcHub& hub)
                 if (parameters.contains("termios"))
                     termios = parameters.at("termios").get<Persistence::Termios>();
 
+                // A terminal acknowledges the output it wrote, which keeps it from reading more than it can show.
+                const auto unacknowledgedLimit = parameters.value("acknowledgesOutput", false)
+                    ? std::optional<std::size_t>{Utility::OutputCredit::defaultLimit}
+                    : std::nullopt;
+
                 env.merge(environment);
 
 #ifndef _WIN32
@@ -358,18 +424,20 @@ void ProcessStore::registerRpc(Nui::Window& wnd, Nui::RpcHub& hub)
                 {
                     const auto processId = boost::uuids::to_string(uuidGenerator_());
                     forkPoolProcesses_.emplace(processId, ForkPoolProcess{stdoutReceptacle, stderrReceptacle});
+                    nlohmann::json payload{
+                        {"exe", command},
+                        {"args", arguments},
+                        {"env", env.environment()},
+                        {"termios", termios},
+                        {"responseId", responseId},
+                    };
+                    if (unacknowledgedLimit)
+                        payload["unacknowledgedLimit"] = *unacknowledgedLimit;
                     forkPool_->send(
                         nlohmann::json{
                             {"id", processId},
                             {"command", "spawn"},
-                            {"payload",
-                                {
-                                    {"exe", command},
-                                    {"args", arguments},
-                                    {"env", env.environment()},
-                                    {"termios", termios},
-                                    {"responseId", responseId},
-                                }},
+                            {"payload", std::move(payload)},
                         }
                     );
                     return;
@@ -420,7 +488,8 @@ void ProcessStore::registerRpc(Nui::Window& wnd, Nui::RpcHub& hub)
                                     );
                                 }
                             );
-                        }
+                        },
+                        unacknowledgedLimit
                     );
                 }
                 else
@@ -613,6 +682,15 @@ void ProcessStore::registerRpc(Nui::Window& wnd, Nui::RpcHub& hub)
                 RpcHelper::callRemoteSafely(*hub, responseId, nlohmann::json{{"error", Utility::errorMessage(e)}});
                 return;
             }
+        }
+    );
+
+    hub.registerFunction(
+        "ProcessStore::acknowledgeOutput",
+        [this, hub = &hub](std::string const& responseId, std::string const& id, std::uint32_t bytes)
+        {
+            acknowledgeOutput(id, bytes);
+            RpcHelper::callRemoteSafely(*hub, responseId, nlohmann::json{{"success", true}});
         }
     );
 

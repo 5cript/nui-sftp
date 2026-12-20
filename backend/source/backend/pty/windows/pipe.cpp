@@ -59,12 +59,11 @@ namespace ConPTY
     bool Pipe::read(std::vector<char>& buffer, std::size_t& bytesRead)
     {
         ULONG bytesAvailable{0};
-        PeekNamedPipe(impl_->readSide, nullptr, 0, nullptr, &bytesAvailable, nullptr);
+        bytesRead = 0;
+        if (!PeekNamedPipe(impl_->readSide, nullptr, 0, nullptr, &bytesAvailable, nullptr))
+            return false;
         if (bytesAvailable == 0)
-        {
-            bytesRead = 0;
             return true;
-        }
 
         DWORD bytesReadWord{0};
         const auto res = ReadFile(impl_->readSide, buffer.data(), buffer.size(), &bytesReadWord, nullptr);
