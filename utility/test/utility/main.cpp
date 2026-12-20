@@ -1,4 +1,5 @@
 #include <utility/process_temporary_directory.hpp>
+#include "test_base64_decoded_size.hpp"
 #include "test_case_convert.hpp"
 #include "test_checked_symlink_status.hpp"
 #include "test_command_template.hpp"
