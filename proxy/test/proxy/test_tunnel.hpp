@@ -1,13 +1,15 @@
 #pragma once
 
+#include "support/connect_support.hpp"
 #include "support/fake_proxy.hpp"
 
 #include <proxy/tunnel.hpp>
 
+#include <boost/asio/bind_cancellation_slot.hpp>
+#include <boost/asio/cancellation_signal.hpp>
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
-#include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
 #include <gtest/gtest.h>
 
@@ -23,48 +25,74 @@ namespace Proxy::Test
         inline constexpr std::chrono::milliseconds generousTime{10000};
         inline constexpr std::chrono::milliseconds shortTime{200};
 
-        /** @brief Runs @p work on @p context until it is done. */
-        template <typename Result>
-        Result runOn(asio::io_context& context, asio::awaitable<Result> work)
+        inline tcp::endpoint endpointOf(FakeProxy const& proxy)
         {
-            std::optional<Result> result{};
-            asio::co_spawn(
-                context,
-                std::move(work),
-                [&result](std::exception_ptr error, Result value)
-                {
-                    if (error)
-                        std::rethrow_exception(error);
-                    result = std::move(value);
-                }
-            );
-            context.run();
-            context.restart();
-            return std::move(*result);
+            return {asio::ip::make_address("127.0.0.1"), proxy.port()};
         }
 
-        /** @brief The next bytes of the tunnel, as many as @p expected has. */
-        inline std::string readExactly(tcp::socket& socket, std::size_t count)
-        {
-            std::string bytes(count, '\0');
-            asio::read(socket, asio::buffer(bytes));
-            return bytes;
-        }
-
-        /** @brief The target greets first and then echoes, so the tunnel stands and lost nothing. */
-        inline void expectWorkingTunnel(tcp::socket& socket)
-        {
-            EXPECT_EQ(readExactly(socket, targetGreeting.size()), targetGreeting);
-            asio::write(socket, asio::buffer(std::string_view{"ping"}));
-            EXPECT_EQ(readExactly(socket, 4u), "ping");
-        }
-
-        class TunnelTests : public ::testing::TestWithParam<ProxyKind>
+        /** @brief A socket, its context and a cancellation slot for the coroutines under test. */
+        class CoroutineRunner
         {
           protected:
             asio::io_context context{1};
             tcp::socket socket{context};
+            asio::cancellation_signal signal{};
 
+            /**
+             * @brief Runs @p work with the cancellation slot of @p signal until it is done. With @p until, runs until
+             *        that holds, then does @p action. An exception out of @p work fails the test.
+             */
+            template <typename Result>
+            Result
+            run(asio::awaitable<Result> work,
+                std::function<bool()> const& until = {},
+                std::function<void()> const& action = {})
+            {
+                std::optional<Result> result{};
+                asio::co_spawn(
+                    context,
+                    std::move(work),
+                    asio::bind_cancellation_slot(
+                        signal.slot(),
+                        [&result](std::exception_ptr error, Result value)
+                        {
+                            if (error)
+                                std::rethrow_exception(error);
+                            result = std::move(value);
+                        }
+                    )
+                );
+                if (until)
+                {
+                    while (!until() && context.run_one())
+                    {}
+                    action();
+                }
+                context.run();
+                context.restart();
+                return std::move(*result);
+            }
+
+            /** @brief Cancels the coroutine through its slot, from the context's thread. */
+            void cancelThroughTheSlot()
+            {
+                signal.emit(asio::cancellation_type::terminal);
+            }
+
+            /** @brief The target greets first and then echoes, so the tunnel stands and lost nothing. */
+            void expectWorkingTunnel()
+            {
+                EXPECT_EQ(readWithin(context, socket, targetGreeting.size()), targetGreeting);
+                asio::write(socket, asio::buffer(std::string_view{"ping"}));
+                EXPECT_EQ(readWithin(context, socket, 4u), "ping");
+            }
+        };
+
+        class TunnelTests
+            : public ::testing::TestWithParam<ProxyKind>
+            , protected CoroutineRunner
+        {
+          protected:
             FakeProxyScript script() const
             {
                 return FakeProxyScript{.kind = GetParam()};
@@ -73,9 +101,8 @@ namespace Proxy::Test
             std::expected<void, ProxyError>
             handshakeThrough(FakeProxy const& proxy, ProxyRoute route, std::chrono::milliseconds time = generousTime)
             {
-                socket.connect(tcp::endpoint{asio::ip::make_address("127.0.0.1"), proxy.port()});
-                return runOn(
-                    context,
+                socket.connect(endpointOf(proxy));
+                return run(
                     handshake(socket, std::move(route), {.host = "server.example", .port = 22u}, Clock::now() + time)
                 );
             }
@@ -88,7 +115,7 @@ namespace Proxy::Test
             std::expected<Target, ProxyError>
             connectThroughTo(ProxyRoute route, Target target, std::chrono::milliseconds time = generousTime)
             {
-                return runOn(context, connectThrough(socket, std::move(route), std::move(target), Clock::now() + time));
+                return run(connectThrough(socket, std::move(route), std::move(target), Clock::now() + time));
             }
         };
 
@@ -104,7 +131,7 @@ namespace Proxy::Test
     {
         FakeProxy proxy{script()};
         ASSERT_TRUE(handshakeThrough(proxy));
-        expectWorkingTunnel(socket);
+        expectWorkingTunnel();
         EXPECT_EQ(proxy.tunnels(), 1);
         ASSERT_EQ(proxy.requestedTargets().size(), 1u);
         EXPECT_EQ(proxy.requestedTargets()[0].host, "server.example");
@@ -117,7 +144,7 @@ namespace Proxy::Test
         split.splitReply = true;
         FakeProxy proxy{split};
         ASSERT_TRUE(handshakeThrough(proxy));
-        expectWorkingTunnel(socket);
+        expectWorkingTunnel();
     }
 
     TEST_P(TunnelTests, AGreetingAfterTheAnswerArrivesToo)
@@ -126,7 +153,7 @@ namespace Proxy::Test
         separate.greetingWithReply = false;
         FakeProxy proxy{separate};
         ASSERT_TRUE(handshakeThrough(proxy));
-        expectWorkingTunnel(socket);
+        expectWorkingTunnel();
     }
 
     TEST_P(TunnelTests, ALoginIsSentAndChecked)
@@ -138,7 +165,7 @@ namespace Proxy::Test
         route.user = "me";
         route.password = "secret";
         ASSERT_TRUE(handshakeThrough(proxy, route));
-        expectWorkingTunnel(socket);
+        expectWorkingTunnel();
     }
 
     TEST_P(TunnelTests, AMissingLoginIsReportedAsAUserRequired)
@@ -222,6 +249,28 @@ namespace Proxy::Test
         EXPECT_EQ(result.error().kind, ProxyErrorKind::Cancelled);
     }
 
+    TEST_P(TunnelTests, ACancelThroughTheSlotEndsTheHandshakeWithoutThrowing)
+    {
+        auto stalling = script();
+        stalling.stall = true;
+        FakeProxy proxy{stalling};
+        proxy.onStall(
+            [this]
+            {
+                asio::post(
+                    context,
+                    [this]
+                    {
+                        cancelThroughTheSlot();
+                    }
+                );
+            }
+        );
+        const auto result = handshakeThrough(proxy, proxy.route(), generousTime);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().kind, ProxyErrorKind::Cancelled);
+    }
+
     TEST_P(TunnelTests, ConnectThroughLeadsToTheTarget)
     {
         FakeProxy proxy{script()};
@@ -229,7 +278,7 @@ namespace Proxy::Test
         ASSERT_TRUE(target);
         EXPECT_EQ(target->host, "server.example");
         EXPECT_EQ(target->port, 21u);
-        expectWorkingTunnel(socket);
+        expectWorkingTunnel();
     }
 
     TEST_P(TunnelTests, ConnectThroughStopsAtTheProxysAnswerAndClosesTheSocket)
@@ -257,14 +306,6 @@ namespace Proxy::Test
         EXPECT_NE(target.error().message.find("127.0.0.1"), std::string::npos) << target.error().message;
     }
 
-    TEST_P(TunnelTests, AProxyNameThatDoesNotResolveIsNoConnection)
-    {
-        ProxyRoute route{.kind = GetParam(), .host = "no-such-proxy.invalid", .port = 1080u};
-        const auto target = connectThroughTo(route, {.host = "server.example", .port = 21u});
-        ASSERT_FALSE(target);
-        EXPECT_EQ(target.error().kind, ProxyErrorKind::NoConnection);
-    }
-
     INSTANTIATE_TEST_SUITE_P(
         BothKinds,
         TunnelTests,
@@ -272,72 +313,191 @@ namespace Proxy::Test
         kindName
     );
 
-    class LocalNameLookupTests : public ::testing::Test
+    class ConnectTests
+        : public ::testing::Test
+        , protected CoroutineRunner
     {
       protected:
-        asio::io_context context{1};
-        tcp::socket socket{context};
+        LookupGate gate{};
 
-        /** @brief The addresses the system gives for localhost, as connectThrough() gets them. */
-        std::vector<std::string> localhostAddresses()
+        /** @brief The fake proxy's route under the name proxy.test. */
+        static ProxyRoute namedRoute(FakeProxy const& proxy)
         {
-            tcp::resolver resolver{context};
-            std::vector<std::string> addresses{};
-            for (auto const& entry : resolver.resolve("localhost", "21"))
-                addresses.push_back(entry.endpoint().address().to_string());
-            return addresses;
+            auto route = proxy.route();
+            route.host = "proxy.test";
+            return route;
         }
 
-        static ProxyRoute localLookup(FakeProxy const& proxy)
+        std::expected<Target, ProxyError> connectWith(
+            ProxyRoute route,
+            Detail::NameLookup lookup,
+            std::chrono::milliseconds time = generousTime,
+            std::function<bool()> const& until = {},
+            std::function<void()> const& action = {}
+        )
+        {
+            return run(
+                Detail::connectThrough(
+                    socket,
+                    std::move(route),
+                    {.host = "server.example", .port = 21u},
+                    Clock::now() + time,
+                    std::move(lookup)
+                ),
+                until,
+                action
+            );
+        }
+    };
+
+    TEST_F(ConnectTests, TheProxysNameIsLookedUp)
+    {
+        FakeProxy proxy{{.kind = ProxyKind::Socks5}};
+        const auto target = connectWith(namedRoute(proxy), lookupOf({{"proxy.test", {endpointOf(proxy)}}}));
+        ASSERT_TRUE(target) << target.error().message;
+        expectWorkingTunnel();
+    }
+
+    TEST_F(ConnectTests, AFailedLookUpIsNoConnection)
+    {
+        FakeProxy proxy{{.kind = ProxyKind::Socks5}};
+        const auto target = connectWith(namedRoute(proxy), lookupOf({}));
+        ASSERT_FALSE(target);
+        EXPECT_EQ(target.error().kind, ProxyErrorKind::NoConnection);
+        EXPECT_NE(target.error().message.find("Looking up the proxy proxy.test"), std::string::npos);
+    }
+
+    TEST_F(ConnectTests, ALookUpThatOutlastsTheDeadlineIsGivenUp)
+    {
+        FakeProxy proxy{{.kind = ProxyKind::Socks5}};
+        const auto start = Clock::now();
+        const auto target = connectWith(namedRoute(proxy), gate.hangingLookup(), shortTime);
+        ASSERT_FALSE(target);
+        EXPECT_EQ(target.error().kind, ProxyErrorKind::TimedOut);
+        EXPECT_GE(Clock::now() - start, shortTime);
+        EXPECT_EQ(proxy.connections(), 0);
+    }
+
+    TEST_F(ConnectTests, ACancelThroughTheSlotEndsTheLookUp)
+    {
+        FakeProxy proxy{{.kind = ProxyKind::Socks5}};
+        const auto lookup = gate.hangingLookup(
+            [this]
+            {
+                asio::post(
+                    context,
+                    [this]
+                    {
+                        cancelThroughTheSlot();
+                    }
+                );
+            }
+        );
+        const auto target = connectWith(namedRoute(proxy), lookup);
+        ASSERT_FALSE(target);
+        EXPECT_EQ(target.error().kind, ProxyErrorKind::Cancelled);
+        EXPECT_EQ(proxy.connections(), 0);
+    }
+
+    TEST_F(ConnectTests, TheCallersCloseDuringTheTcpConnectEndsItWithoutTryingTheNextAddress)
+    {
+        FakeProxy proxy{{.kind = ProxyKind::Socks5}};
+        FullListener stalled{context};
+        const auto target = connectWith(
+            namedRoute(proxy),
+            lookupOf({{"proxy.test", {stalled.endpoint(), endpointOf(proxy)}}}),
+            generousTime,
+            [this]
+            {
+                return socket.is_open();
+            },
+            [this]
+            {
+                socket.close();
+            }
+        );
+        ASSERT_FALSE(target);
+        EXPECT_EQ(target.error().kind, ProxyErrorKind::Cancelled);
+        EXPECT_EQ(proxy.connections(), 0);
+        EXPECT_FALSE(socket.is_open());
+    }
+
+    TEST_F(ConnectTests, ACancelThroughTheSlotEndsTheTcpConnect)
+    {
+        FakeProxy proxy{{.kind = ProxyKind::Socks5}};
+        FullListener stalled{context};
+        const auto target = connectWith(
+            namedRoute(proxy),
+            lookupOf({{"proxy.test", {stalled.endpoint(), endpointOf(proxy)}}}),
+            generousTime,
+            [this]
+            {
+                return socket.is_open();
+            },
+            [this]
+            {
+                cancelThroughTheSlot();
+            }
+        );
+        ASSERT_FALSE(target);
+        EXPECT_EQ(target.error().kind, ProxyErrorKind::Cancelled);
+        EXPECT_EQ(proxy.connections(), 0);
+        EXPECT_FALSE(socket.is_open());
+    }
+
+    class LocalNameLookupTests : public ConnectTests
+    {
+      protected:
+        /** @brief Addresses the proxy only gets as requests, so they need not exist. */
+        const Detail::Endpoints serverAddresses{
+            {asio::ip::make_address("192.0.2.10"), 21u},
+            {asio::ip::make_address("2001:db8::10"), 21u},
+        };
+
+        std::expected<Target, ProxyError> connectLocally(FakeProxy const& proxy)
         {
             auto route = proxy.route();
             route.remoteNameResolution = false;
-            return route;
+            return run(
+                Detail::connectThrough(
+                    socket,
+                    route,
+                    {.host = "server.test", .port = 21u},
+                    Clock::now() + generousTime,
+                    lookupOf({{"server.test", serverAddresses}})
+                )
+            );
         }
     };
 
     TEST_F(LocalNameLookupTests, EveryAddressIsTriedWhileTheProxyReportsItUnreachable)
     {
         FakeProxy proxy{{.kind = ProxyKind::Socks5, .socksRefusal = 4u, .refusedConnects = 100}};
-        const auto addresses = localhostAddresses();
-        const auto result = runOn(
-            context,
-            connectThrough(socket, localLookup(proxy), {.host = "localhost", .port = 21u}, Clock::now() + generousTime)
-        );
+        const auto result = connectLocally(proxy);
         ASSERT_FALSE(result);
         EXPECT_EQ(result.error().kind, ProxyErrorKind::TargetUnreachable);
         const auto requested = proxy.requestedTargets();
-        ASSERT_EQ(requested.size(), addresses.size());
-        for (std::size_t index = 0u; index < requested.size(); ++index)
-        {
-            EXPECT_NE(requested[index].addressType, 3);
-            EXPECT_EQ(requested[index].host, addresses[index]);
-        }
-        EXPECT_EQ(proxy.connections(), static_cast<int>(addresses.size()));
+        ASSERT_EQ(requested.size(), 2u);
+        EXPECT_EQ(requested[0].host, "192.0.2.10");
+        EXPECT_EQ(requested[0].addressType, 1);
+        EXPECT_EQ(requested[1].host, "2001:db8::10");
+        EXPECT_EQ(requested[1].addressType, 4);
+        EXPECT_EQ(proxy.connections(), 2);
     }
 
     TEST_F(LocalNameLookupTests, TheAddressThatWorkedIsReturned)
     {
-        const auto addresses = localhostAddresses();
-        if (addresses.size() < 2u)
-            GTEST_SKIP() << "localhost has one address here";
         FakeProxy proxy{{.kind = ProxyKind::Socks5, .socksRefusal = 4u, .refusedConnects = 1}};
-        const auto result = runOn(
-            context,
-            connectThrough(socket, localLookup(proxy), {.host = "localhost", .port = 21u}, Clock::now() + generousTime)
-        );
-        ASSERT_TRUE(result);
-        EXPECT_EQ(result->host, addresses[1]);
-        expectWorkingTunnel(socket);
+        const auto result = connectLocally(proxy);
+        ASSERT_TRUE(result) << result.error().message;
+        EXPECT_EQ(result->host, "2001:db8::10");
+        expectWorkingTunnel();
     }
 
     TEST_F(LocalNameLookupTests, AnotherRefusalEndsTheAttempts)
     {
         FakeProxy proxy{{.kind = ProxyKind::Socks5, .socksRefusal = 2u, .refusedConnects = 100}};
-        const auto result = runOn(
-            context,
-            connectThrough(socket, localLookup(proxy), {.host = "localhost", .port = 21u}, Clock::now() + generousTime)
-        );
+        const auto result = connectLocally(proxy);
         ASSERT_FALSE(result);
         EXPECT_EQ(result.error().kind, ProxyErrorKind::Refused);
         EXPECT_EQ(proxy.connections(), 1);

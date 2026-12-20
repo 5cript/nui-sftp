@@ -1,11 +1,11 @@
 #pragma once
 
+#include "support/connect_support.hpp"
 #include "support/fake_proxy.hpp"
 
 #include <proxy/tunnel.hpp>
 
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/read.hpp>
 #include <gtest/gtest.h>
 
 namespace Proxy::Test
@@ -21,9 +21,7 @@ namespace Proxy::Test
         boost::asio::io_context context{1};
         boost::asio::ip::tcp::socket socket{context};
         socket.assign(boost::asio::ip::tcp::v4(), tunnel->socket);
-        std::string greeting(targetGreeting.size(), '\0');
-        boost::asio::read(socket, boost::asio::buffer(greeting));
-        EXPECT_EQ(greeting, targetGreeting);
+        EXPECT_EQ(readWithin(context, socket, targetGreeting.size()), targetGreeting);
     }
 
     TEST(BlockingTunnelTests, ItReturnsAtItsTimeout)
@@ -32,6 +30,21 @@ namespace Proxy::Test
         const auto start = Clock::now();
         const auto tunnel = connectThroughBlocking(
             proxy.route(), {.host = "server.example", .port = 22u}, std::chrono::milliseconds{200}
+        );
+        ASSERT_FALSE(tunnel);
+        EXPECT_EQ(tunnel.error().kind, ProxyErrorKind::TimedOut);
+        EXPECT_GE(Clock::now() - start, std::chrono::milliseconds{200});
+    }
+
+    TEST(BlockingTunnelTests, ItReturnsAtItsTimeoutAlsoWhileALookUpHangs)
+    {
+        FakeProxy proxy{{.kind = ProxyKind::Socks5}};
+        LookupGate gate{};
+        auto route = proxy.route();
+        route.host = "proxy.test";
+        const auto start = Clock::now();
+        const auto tunnel = Detail::connectThroughBlocking(
+            route, {.host = "server.example", .port = 22u}, std::chrono::milliseconds{200}, gate.hangingLookup()
         );
         ASSERT_FALSE(tunnel);
         EXPECT_EQ(tunnel.error().kind, ProxyErrorKind::TimedOut);

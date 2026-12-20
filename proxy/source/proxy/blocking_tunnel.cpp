@@ -21,29 +21,42 @@ namespace Proxy
             ProxyRoute route,
             Target target,
             Clock::time_point deadline,
+            Detail::NameLookup lookup,
             std::optional<std::expected<Target, ProxyError>>& outcome
         )
         {
-            outcome = co_await connectThrough(socket, std::move(route), std::move(target), deadline);
+            outcome = co_await Detail::connectThrough(
+                socket, std::move(route), std::move(target), deadline, std::move(lookup)
+            );
         }
     }
 
     std::expected<BlockingTunnel, ProxyError>
     connectThroughBlocking(ProxyRoute const& route, Target const& target, std::chrono::milliseconds timeout)
     {
+        return Detail::connectThroughBlocking(route, target, timeout, Detail::systemNameLookup);
+    }
+
+    std::expected<BlockingTunnel, ProxyError> Detail::connectThroughBlocking(
+        ProxyRoute const& route,
+        Target const& target,
+        std::chrono::milliseconds timeout,
+        NameLookup lookup
+    )
+    {
         asio::io_context context{1};
         tcp::socket socket{context};
         std::optional<std::expected<Target, ProxyError>> outcome{};
         asio::co_spawn(
             context,
-            connectInto(socket, route, target, Clock::now() + timeout, outcome),
+            connectInto(socket, route, target, Clock::now() + timeout, std::move(lookup), outcome),
             [](std::exception_ptr error)
             {
                 if (error)
                     std::rethrow_exception(error);
             }
         );
-        // Every step of the connect has a deadline, so the context runs out of work.
+        // Every step has a deadline and look-ups are given up at it, so the context runs out of work in time.
         context.run();
         if (!outcome || !*outcome)
             return std::unexpected(

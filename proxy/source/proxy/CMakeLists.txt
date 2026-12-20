@@ -10,6 +10,7 @@ add_library(
         decide.cpp
         environment_url.cpp
         http_connect_codec.cpp
+        name_lookup.cpp
         route.cpp
         socks5_codec.cpp
         tunnel.cpp

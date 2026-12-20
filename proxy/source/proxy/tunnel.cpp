@@ -1,3 +1,6 @@
+#include "cancellation.hpp"
+#include "name_lookup.hpp"
+
 #include <proxy/http_connect_codec.hpp>
 #include <proxy/socks5_codec.hpp>
 #include <proxy/tunnel.hpp>
@@ -36,12 +39,6 @@ namespace Proxy
             return std::max(deadline - Clock::now(), Clock::duration::zero());
         }
 
-        asio::awaitable<bool> cancelled()
-        {
-            const auto state = co_await asio::this_coro::cancellation_state;
-            co_return state.cancelled() != asio::cancellation_type::none;
-        }
-
         /** @brief Why a read or write of the handshake failed. */
         ProxyError handshakeError(boost::system::error_code error, Clock::time_point deadline)
         {
@@ -66,8 +63,8 @@ namespace Proxy
             const auto [error, written] = co_await asio::async_write(
                 socket, asio::buffer(output), asio::cancel_after(timeLeft(deadline), useTuple)
             );
-            if (co_await cancelled())
-                co_return failure(ProxyErrorKind::Cancelled, "The connect was cancelled");
+            if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
+                co_return std::unexpected(Detail::cancelledError());
             if (error)
                 co_return std::unexpected(handshakeError(error, deadline));
             co_return Result{};
@@ -84,8 +81,8 @@ namespace Proxy
                     asio::buffer(chunk.data(), std::min(codec.bytesWanted(), chunk.size())),
                     asio::cancel_after(timeLeft(deadline), useTuple)
                 );
-                if (co_await cancelled())
-                    co_return failure(ProxyErrorKind::Cancelled, "The connect was cancelled");
+                if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
+                    co_return std::unexpected(Detail::cancelledError());
                 if (error)
                     co_return std::unexpected(handshakeError(error, deadline));
                 codec.feed({chunk.data(), count});
@@ -103,19 +100,19 @@ namespace Proxy
                 const auto [peekError, peeked] = co_await socket.async_receive(
                     asio::buffer(chunk), tcp::socket::message_peek, asio::cancel_after(timeLeft(deadline), useTuple)
                 );
-                if (co_await cancelled())
-                    co_return failure(ProxyErrorKind::Cancelled, "The connect was cancelled");
+                if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
+                    co_return std::unexpected(Detail::cancelledError());
                 if (peekError)
                     co_return std::unexpected(handshakeError(peekError, deadline));
-                // A peek that sees the connection's end gets no bytes, and no error everywhere.
+                // Asio reports the end as eof; a peek of nothing would otherwise loop without end.
                 if (peeked == 0u)
                     co_return std::unexpected(handshakeError(asio::error::eof, deadline));
                 const auto take = codec.consume({chunk.data(), peeked});
                 const auto [readError, read] = co_await asio::async_read(
                     socket, asio::buffer(chunk.data(), take), asio::cancel_after(timeLeft(deadline), useTuple)
                 );
-                if (co_await cancelled())
-                    co_return failure(ProxyErrorKind::Cancelled, "The connect was cancelled");
+                if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
+                    co_return std::unexpected(Detail::cancelledError());
                 if (readError)
                     co_return std::unexpected(handshakeError(readError, deadline));
             }
@@ -127,29 +124,6 @@ namespace Proxy
             boost::system::error_code error{};
             boost::asio::ip::make_address(host, error);
             return !error;
-        }
-
-        /** @brief The addresses of @p host, or why there are none. */
-        asio::awaitable<std::expected<std::vector<tcp::endpoint>, ProxyError>>
-        lookUp(std::string host, std::uint16_t port, std::string_view what, Clock::time_point deadline)
-        {
-            tcp::resolver resolver{co_await asio::this_coro::executor};
-            const auto [error, results] = co_await resolver.async_resolve(
-                host, std::to_string(port), asio::cancel_after(timeLeft(deadline), useTuple)
-            );
-            if (co_await cancelled())
-                co_return failure(ProxyErrorKind::Cancelled, "The connect was cancelled");
-            if (Clock::now() >= deadline)
-                co_return failure(ProxyErrorKind::TimedOut, fmt::format("Looking up {} {} took too long", what, host));
-            if (error || results.empty())
-                co_return failure(
-                    ProxyErrorKind::NoConnection,
-                    fmt::format("Looking up {} {} failed: {}", what, host, error.message())
-                );
-            std::vector<tcp::endpoint> endpoints{};
-            for (auto const& entry : results)
-                endpoints.push_back(entry.endpoint());
-            co_return endpoints;
         }
 
         /** @brief One tunnel to @p target: the proxy's addresses in turn, then the handshake. */
@@ -166,14 +140,19 @@ namespace Proxy
             {
                 // Each address gets its share of the time left, so one that never answers leaves time for the rest.
                 const auto share = timeLeft(deadline) / static_cast<Clock::rep>(proxyEndpoints.size() - index);
+                const auto shareEnd = Clock::now() + share;
                 boost::system::error_code ignored{};
                 socket.close(ignored);
                 const auto [error] =
                     co_await socket.async_connect(proxyEndpoints[index], asio::cancel_after(share, useTuple));
-                if (co_await cancelled())
-                    co_return failure(ProxyErrorKind::Cancelled, "The connect was cancelled");
+                if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
+                    co_return std::unexpected(Detail::cancelledError());
                 if (!error)
                     co_return co_await handshake(socket, route, target, deadline);
+                // Before its share ran out, only the caller's close() aborts the connect.
+                if ((error == asio::error::operation_aborted || error == asio::error::bad_descriptor) &&
+                    Clock::now() < shareEnd)
+                    co_return failure(ProxyErrorKind::Cancelled, "The connection to the proxy was closed");
                 lastError = error;
             }
             if (Clock::now() >= deadline)
@@ -190,6 +169,8 @@ namespace Proxy
     asio::awaitable<std::expected<void, ProxyError>>
     handshake(tcp::socket& socket, ProxyRoute route, Target target, Clock::time_point deadline)
     {
+        if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
+            co_return std::unexpected(Detail::cancelledError());
         if (route.kind == ProxyKind::Socks5)
         {
             auto codec = Socks5Codec::open(route, target);
@@ -206,20 +187,33 @@ namespace Proxy
     asio::awaitable<std::expected<Target, ProxyError>>
     connectThrough(tcp::socket& socket, ProxyRoute route, Target target, Clock::time_point deadline)
     {
+        co_return co_await Detail::connectThrough(
+            socket, std::move(route), std::move(target), deadline, Detail::systemNameLookup
+        );
+    }
+
+    asio::awaitable<std::expected<Target, ProxyError>> Detail::connectThrough(
+        tcp::socket& socket,
+        ProxyRoute route,
+        Target target,
+        Clock::time_point deadline,
+        NameLookup lookup
+    )
+    {
         const auto closeAfter = [&socket](ProxyError error)
         {
             boost::system::error_code ignored{};
             socket.close(ignored);
             return std::unexpected(std::move(error));
         };
-        const auto proxyEndpoints = co_await lookUp(route.host, route.port, "the proxy", deadline);
+        const auto proxyEndpoints = co_await lookUp(route.host, route.port, "the proxy", deadline, lookup);
         if (!proxyEndpoints)
             co_return closeAfter(proxyEndpoints.error());
 
         std::vector<Target> targets{target};
         if (route.kind == ProxyKind::Socks5 && !route.remoteNameResolution && !isAddress(target.host))
         {
-            const auto addresses = co_await lookUp(target.host, target.port, "the server", deadline);
+            const auto addresses = co_await lookUp(target.host, target.port, "the server", deadline, lookup);
             if (!addresses)
                 co_return closeAfter(addresses.error());
             targets.clear();
