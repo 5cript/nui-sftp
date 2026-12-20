@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/terminal/terminal_output.hpp>
 #include <ids/ids.hpp>
 
 #include <functional>
@@ -9,8 +10,8 @@ class ChannelInterface
 {
   public:
     virtual void open(
-        std::function<void(std::string const&)> onStdout,
-        std::function<void(std::string const&)> onStderr,
+        TerminalOutputHandler onStdout,
+        TerminalOutputHandler onStderr,
         std::function<void(Ids::ChannelId const&)> onExit,
         bool fileMode
     ) = 0;

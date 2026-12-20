@@ -277,15 +277,15 @@ void FrontendSessionManager::createChannel(
 
     primary->createChannel(
         localShellOptions ? static_cast<ChannelCreationOptions const&>(*localShellOptions) : channelOptions,
-        [this, channelId](std::string const& data)
+        [this, channelId](std::string const& data, Utility::OutputReceipt receipt)
         {
             if (auto* channel = impl_->findChannel(*channelId))
-                channel->write(data, false);
+                channel->writeOutput(data, std::move(receipt));
         },
-        [this, channelId](std::string const& data)
+        [this, channelId](std::string const& data, Utility::OutputReceipt receipt)
         {
             if (auto* channel = impl_->findChannel(*channelId))
-                channel->writeStderr(data, false);
+                channel->writeStderr(data, std::move(receipt));
         },
         lifetime_.guarded(
             [this, channelId, onChannelCreated, host, options, primary, bootstrap = bootstrapFor(channelOptions)](
@@ -400,15 +400,15 @@ void FrontendSessionManager::createLocalShellChannel(
 
     aux->createChannel(
         execOptions,
-        [this, channelId](std::string const& data)
+        [this, channelId](std::string const& data, Utility::OutputReceipt receipt)
         {
             if (auto* channel = impl_->findChannel(*channelId))
-                channel->write(data, false);
+                channel->writeOutput(data, std::move(receipt));
         },
-        [this, channelId](std::string const& data)
+        [this, channelId](std::string const& data, Utility::OutputReceipt receipt)
         {
             if (auto* channel = impl_->findChannel(*channelId))
-                channel->writeStderr(data, false);
+                channel->writeStderr(data, std::move(receipt));
         },
         lifetime_.guarded(
             [this,
@@ -597,15 +597,18 @@ void FrontendSessionManager::adoptLocalShellChannel(
 
     const bool adopted = aux->adoptChannel(
         adoption,
-        [this, channelId](std::string const& data) {
+        [this, channelId](std::string const& data, Utility::OutputReceipt receipt)
+        {
             if (auto* channel = impl_->findChannel(channelId))
-                channel->write(data, false);
+                channel->writeOutput(data, std::move(receipt));
         },
-        [this, channelId](std::string const& data) {
+        [this, channelId](std::string const& data, Utility::OutputReceipt receipt)
+        {
             if (auto* channel = impl_->findChannel(channelId))
-                channel->writeStderr(data, false);
+                channel->writeStderr(data, std::move(receipt));
         },
-        [this, onChannelLoss](Ids::ChannelId const& lostChannelId) {
+        [this, onChannelLoss](Ids::ChannelId const& lostChannelId)
+        {
             Log::info("Adopted local-shell channel lost (process exit): '{}'", lostChannelId.value());
             onChannelLoss(lostChannelId);
             closeChannel(lostChannelId);

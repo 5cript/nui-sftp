@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/terminal/terminal_output.hpp>
 #include <frontend/terminal/terminal_engine.hpp>
 #include <frontend/terminal/remote_session_engine.hpp>
 #include <persistence/state/session_options.hpp>
@@ -53,8 +54,8 @@ class FtpTerminalEngine
      */
     void createChannel(
         ChannelCreationOptions const& options,
-        std::function<void(std::string const&)> handler,
-        std::function<void(std::string const&)> errorHandler,
+        TerminalOutputHandler handler,
+        TerminalOutputHandler errorHandler,
         std::function<void(std::optional<Ids::ChannelId> const&, std::string const& info)> onCreated,
         std::function<void(Ids::ChannelId const&)> onChannelLoss
     ) override;

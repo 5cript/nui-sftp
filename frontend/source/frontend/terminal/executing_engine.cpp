@@ -1,13 +1,21 @@
 #include <frontend/terminal/executing_engine.hpp>
 #include <frontend/terminal/executing_channel.hpp>
 #include <frontend/nlohmann_compat.hpp>
+#include <frontend/terminal/terminal_output.hpp>
 #include <log/log.hpp>
+#include <utility/output_acknowledger.hpp>
 
 #include <nui/rpc.hpp>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <memory>
 #include <ranges>
+#include <string>
 #include <unordered_map>
+#include <utility>
 
 using namespace std::string_literals;
 
@@ -20,6 +28,61 @@ namespace
     {
         Log::info("ExecutingTerminalEngine: ending the process '{}' of a gone engine.", processId);
         Nui::RpcClient::callWithBackChannel("ProcessStore::exit", [](Nui::val) {}, processId);
+    }
+
+    /**
+     * @brief Sends what a local shell's terminal acknowledges to the backend. Holds it back until the id of the
+     *        process is known, output can arrive before the answer to the spawn.
+     */
+    class ProcessOutputAcknowledgement
+    {
+      public:
+        void acknowledge(std::size_t bytes)
+        {
+            unsent_ += bytes;
+            send();
+        }
+
+        void identify(std::string processId)
+        {
+            processId_ = std::move(processId);
+            send();
+        }
+
+        /**
+         * @brief Acknowledges all output the backend waits for. Output on its way while the shell moved to another
+         *        engine reached no terminal, it would hold the shell at its limit for good.
+         */
+        void acknowledgeEverything()
+        {
+            acknowledge(std::numeric_limits<std::uint32_t>::max());
+        }
+
+      private:
+        void send()
+        {
+            if (processId_.empty() || unsent_ == 0u)
+                return;
+            const auto bytes =
+                std::min<std::size_t>(std::exchange(unsent_, 0u), std::numeric_limits<std::uint32_t>::max());
+            Nui::RpcClient::callWithBackChannel(
+                "ProcessStore::acknowledgeOutput", [](Nui::val) {}, processId_, static_cast<std::uint32_t>(bytes)
+            );
+        }
+
+        std::string processId_{};
+        std::size_t unsent_{0u};
+    };
+
+    std::shared_ptr<Utility::OutputAcknowledger>
+    makeOutputAcknowledger(std::shared_ptr<ProcessOutputAcknowledgement> const& target)
+    {
+        return Utility::OutputAcknowledger::create(
+            [target](std::size_t bytes)
+            {
+                target->acknowledge(bytes);
+            }
+        );
     }
 }
 
@@ -97,8 +160,8 @@ std::string ExecutingTerminalEngine::id() const
 
 void ExecutingTerminalEngine::createChannel(
     ChannelCreationOptions const& options,
-    std::function<void(std::string const&)> handler,
-    std::function<void(std::string const&)> errorHandler,
+    TerminalOutputHandler handler,
+    TerminalOutputHandler errorHandler,
     std::function<void(std::optional<Ids::ChannelId> const&, std::string const& info)> onCreated,
     std::function<void(Ids::ChannelId const&)> onChannelLoss
 )
@@ -124,26 +187,25 @@ void ExecutingTerminalEngine::createChannel(
         stderrReceptacle
     );
 
+    const auto acknowledgement = std::make_shared<ProcessOutputAcknowledgement>();
+    const auto acknowledger = makeOutputAcknowledger(acknowledgement);
+
     // Register stdout receiver. The handler lambda writes decoded data to xterm.js
     // via the TerminalChannel (FrontendSessionManager wires this up).
     auto stdoutReceiver = Nui::RpcClient::autoRegisterFunction(
         stdoutReceptacle,
-        [handler](Nui::val val)
+        [handler, acknowledger](Nui::val val)
         {
-            if (val.hasOwnProperty("data"))
-                handler(Nui::val::global("decodeUtf8Base64")(val["data"]).as<std::string>());
-            else
+            if (!receiveTerminalOutput(val, *acknowledger, handler))
                 Log::error("execTerminalStdout received message without data field");
         }
     );
 
     auto stderrReceiver = Nui::RpcClient::autoRegisterFunction(
         stderrReceptacle,
-        [errorHandler](Nui::val val)
+        [errorHandler, acknowledger](Nui::val val)
         {
-            if (val.hasOwnProperty("data"))
-                errorHandler(Nui::val::global("decodeUtf8Base64")(val["data"]).as<std::string>());
-            else
+            if (!receiveTerminalOutput(val, *acknowledger, errorHandler))
                 Log::error("execTerminalStderr received message without data field");
         }
     );
@@ -181,6 +243,7 @@ void ExecutingTerminalEngine::createChannel(
     obj.set("defaultExitWaitTimeout", execOpts.exitTimeoutSeconds);
     obj.set("cleanEnvironment", execOpts.cleanEnvironment);
     obj.set("isPty", execOpts.isPty);
+    obj.set("acknowledgesOutput", true);
     obj.set("stdout", stdoutReceptacle);
     obj.set("stderr", stderrReceptacle);
     try
@@ -207,6 +270,7 @@ void ExecutingTerminalEngine::createChannel(
             stderrReceptacle,
             sharedStdout = std::move(sharedStdout),
             sharedStderr = std::move(sharedStderr),
+            acknowledgement,
             onCreated = std::move(onCreated),
             onChannelLoss = std::move(onChannelLoss)](Nui::val val)
         {
@@ -230,6 +294,7 @@ void ExecutingTerminalEngine::createChannel(
 
             const std::string processId = val["id"].as<std::string>();
             Log::info("ExecutingTerminalEngine: spawn succeeded, processId={}", processId);
+            acknowledgement->identify(processId);
             const Ids::ChannelId channelId = Ids::makeChannelId(processId);
 
             // Register the per-process exit receiver.  The backend sends to
@@ -350,8 +415,8 @@ std::vector<ExecutingTerminalEngine::EjectedChannel> ExecutingTerminalEngine::ej
 
 bool ExecutingTerminalEngine::adoptChannel(
     LocalShellAdoption const& adoption,
-    std::function<void(std::string const&)> handler,
-    std::function<void(std::string const&)> errorHandler,
+    TerminalOutputHandler handler,
+    TerminalOutputHandler errorHandler,
     std::function<void(Ids::ChannelId const&)> onChannelLoss
 )
 {
@@ -364,27 +429,28 @@ bool ExecutingTerminalEngine::adoptChannel(
         return false;
     }
 
+    const auto acknowledgement = std::make_shared<ProcessOutputAcknowledgement>();
+    acknowledgement->identify(adoption.processId.value());
+    acknowledgement->acknowledgeEverything();
+    const auto acknowledger = makeOutputAcknowledger(acknowledgement);
+
     // Register fresh handlers at the original receptacle names.  The backend
     // kept calling hub->callRemote(<original-name>, ...) throughout the engine
     // swap; these registrations restore routing.
     auto stdoutReceiver = Nui::RpcClient::autoRegisterFunction(
         adoption.stdoutReceptacle,
-        [handler](Nui::val val)
+        [handler, acknowledger](Nui::val val)
         {
-            if (val.hasOwnProperty("data"))
-                handler(Nui::val::global("decodeUtf8Base64")(val["data"]).as<std::string>());
-            else
+            if (!receiveTerminalOutput(val, *acknowledger, handler))
                 Log::error("execTerminalStdout (adopted) received message without data field");
         }
     );
 
     auto stderrReceiver = Nui::RpcClient::autoRegisterFunction(
         adoption.stderrReceptacle,
-        [errorHandler](Nui::val val)
+        [errorHandler, acknowledger](Nui::val val)
         {
-            if (val.hasOwnProperty("data"))
-                errorHandler(Nui::val::global("decodeUtf8Base64")(val["data"]).as<std::string>());
-            else
+            if (!receiveTerminalOutput(val, *acknowledger, errorHandler))
                 Log::error("execTerminalStderr (adopted) received message without data field");
         }
     );

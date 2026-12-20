@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/terminal/terminal_output.hpp>
 #include <persistence/state/termios.hpp>
 #include <frontend/terminal/terminal_engine.hpp>
 #include <frontend/terminal/channel_creation_options.hpp>
@@ -72,8 +73,8 @@ class ExecutingTerminalEngine : public TerminalEngine
      */
     void createChannel(
         ChannelCreationOptions const& options,
-        std::function<void(std::string const&)> handler,
-        std::function<void(std::string const&)> errorHandler,
+        TerminalOutputHandler handler,
+        TerminalOutputHandler errorHandler,
         std::function<void(std::optional<Ids::ChannelId> const&, std::string const& info)> onCreated,
         std::function<void(Ids::ChannelId const&)> onChannelLoss
     ) override;
@@ -139,8 +140,8 @@ class ExecutingTerminalEngine : public TerminalEngine
      */
     bool adoptChannel(
         LocalShellAdoption const& adoption,
-        std::function<void(std::string const&)> handler,
-        std::function<void(std::string const&)> errorHandler,
+        TerminalOutputHandler handler,
+        TerminalOutputHandler errorHandler,
         std::function<void(Ids::ChannelId const&)> onChannelLoss
     );
 
