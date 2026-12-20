@@ -14,6 +14,7 @@
 #include <string>
 #include <unordered_map>
 #include <chrono>
+#include <cstddef>
 #include <vector>
 
 class ForkPool;
@@ -62,7 +63,17 @@ class ProcessStore
 
     void pruneDeadProcesses();
 
+    /**
+     * @brief The terminal of process @p processId is done with @p bytes of its output, reading goes on if it stopped.
+     */
+    void acknowledgeOutput(std::string const& processId, std::size_t bytes);
+
   private:
+    /**
+     * @brief Ends process @p processId and tells the frontend, which drops its output from then on.
+     */
+    void endChild(Nui::RpcHub& hub, std::string const& processId);
+
 #ifndef _WIN32
     struct ForkPoolProcess
     {

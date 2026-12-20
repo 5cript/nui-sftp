@@ -7,6 +7,7 @@
 #include <boost/asio/any_io_executor.hpp>
 #include <backend/process/boost_process.hpp>
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -66,9 +67,26 @@ namespace PTY
 
         std::vector<TerminalProcess> listProcessesUnderPty();
 
-        void
-        startReading(std::function<void(std::string_view)> onStdout, std::function<void(std::string_view)> onStderr);
+        /**
+         * @brief Starts reading the pty on the strand of the executor.
+         *
+         * @param onStdout Called on the strand with output.
+         * @param onStderr Unused, a pty has one output.
+         * @param unacknowledgedLimit With a value, reading stops while that many bytes of output are not given back
+         *        with acknowledgeOutput(). The output waits in the pty, which then blocks the writing process.
+         */
+        void startReading(
+            std::function<void(std::string_view)> onStdout,
+            std::function<void(std::string_view)> onStderr,
+            std::optional<std::size_t> unacknowledgedLimit = std::nullopt
+        );
         void stopReading();
+
+        /**
+         * @brief The reader of the output is done with @p bytes of it, reading goes on if it stopped. Thread safe, does
+         *        nothing unless startReading() was given a limit.
+         */
+        void acknowledgeOutput(std::size_t bytes);
 
         /**
          * @brief Queues @p data for the pty and writes it in order without blocking, from any thread.

@@ -1,5 +1,6 @@
 #include <backend/process/fork_pool.hpp>
 #include <utility/error_message.hpp>
+#include <utility/output_credit.hpp>
 
 #include <backend/process/json_process_io.hpp>
 #include <backend/pty/posix/process_list.hpp>
@@ -20,6 +21,7 @@
 #include <functional>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -78,6 +80,13 @@ namespace
         std::string id;
         // Stdin the pty did not take yet, a macOS pty only buffers about 1 KiB.
         std::string pendingInput{};
+        // Set for a terminal that acknowledges its output, the pty is not read while the limit is reached.
+        std::optional<Utility::OutputCredit> outputCredit{};
+
+        bool mayForwardOutput() const noexcept
+        {
+            return !outputCredit || outputCredit->available() > 0u;
+        }
     };
 
     struct WorkerState
@@ -172,15 +181,17 @@ namespace
          * @brief Reads one chunk from a pty master and forwards it as stdout.
          * @return The result of read(2).
          */
-        ssize_t forwardPtyOutput(int fd, std::string const& procId)
+        ssize_t forwardPtyOutput(WProc& proc)
         {
             char buf[4096];
-            const ssize_t nread = ::read(fd, buf, sizeof(buf));
+            const ssize_t nread = ::read(proc.ptyMaster, buf, sizeof(buf));
             if (nread > 0)
             {
-                spdlog::trace("[worker] PTY {} byte(s) for id='{}'", nread, procId);
+                spdlog::trace("[worker] PTY {} byte(s) for id='{}'", nread, proc.id);
+                if (proc.outputCredit)
+                    proc.outputCredit->spend(static_cast<std::size_t>(nread));
                 sendJson({
-                    {"id", procId},
+                    {"id", proc.id},
                     {"type", "stdout"},
                     {"data", Roar::base64Encode(std::string{buf, static_cast<std::size_t>(nread)})},
                 });
@@ -197,7 +208,7 @@ namespace
             constexpr int maximumReads = 64;
             for (int readCount = 0; proc.ptyMaster >= 0 && readCount < maximumReads; ++readCount)
             {
-                const ssize_t nread = forwardPtyOutput(proc.ptyMaster, proc.id);
+                const ssize_t nread = forwardPtyOutput(proc);
                 if (nread == -1 && errno == EINTR)
                     continue;
                 if (nread <= 0)
@@ -210,16 +221,16 @@ namespace
             auto fdIt = fdToId.find(fd);
             if (fdIt == fdToId.end())
                 return;
-            const std::string& procId = fdIt->second;
+            const auto procIt = procs.find(fdIt->second);
+            if (procIt == procs.end())
+                return;
 
-            const ssize_t nread = forwardPtyOutput(fd, procId);
+            const ssize_t nread = forwardPtyOutput(procIt->second);
             if (nread == 0 || (nread == -1 && errno != EAGAIN && errno != EINTR))
             {
                 // EIO or unexpected close — stop polling it; SIGCHLD will send exit
-                spdlog::debug("[worker] PTY EIO/close for id='{}' fd={}", procId, fd);
-                auto procIt = procs.find(procId);
-                if (procIt != procs.end())
-                    closePtyMaster(procIt->second);
+                spdlog::debug("[worker] PTY EIO/close for id='{}' fd={}", procIt->first, fd);
+                closePtyMaster(procIt->second);
             }
         }
 
@@ -241,6 +252,8 @@ namespace
                     handleStdin(procId, msg["payload"]);
                 else if (cmd == "resize")
                     handleResize(procId, msg["payload"]);
+                else if (cmd == "acknowledgeOutput")
+                    handleAcknowledgeOutput(procId, msg["payload"]);
                 else if (cmd == "kill")
                     handleKill(procId);
                 else if (cmd == "listProcesses")
@@ -365,7 +378,9 @@ namespace
             int flags = ::fcntl(master, F_GETFL, 0);
             ::fcntl(master, F_SETFL, flags | O_NONBLOCK);
 
-            procs.emplace(procId, WProc{pid, master, procId});
+            const auto procIt = procs.try_emplace(procId, pid, master, procId).first;
+            if (payload.contains("unacknowledgedLimit"))
+                procIt->second.outputCredit.emplace(payload["unacknowledgedLimit"].get<std::size_t>());
             fdToId.emplace(master, procId);
 
             spdlog::info("[worker] spawned pid={} id='{}'", pid, procId);
@@ -432,6 +447,15 @@ namespace
             auto procIt = procs.find(fdIt->second);
             if (procIt != procs.end())
                 flushInput(procIt->second);
+        }
+
+        void handleAcknowledgeOutput(std::string const& procId, nlohmann::json const& payload)
+        {
+            // Output of a process that just ended is still acknowledged by the page.
+            const auto process = procs.find(procId);
+            if (process == procs.end() || !process->second.outputCredit)
+                return;
+            process->second.outputCredit->acknowledge(payload["bytes"].get<std::size_t>());
         }
 
         void handleResize(std::string const& procId, nlohmann::json const& payload)
@@ -540,8 +564,12 @@ namespace
                 {
                     const auto procIt = procs.find(id);
                     const bool hasPendingInput = procIt != procs.end() && !procIt->second.pendingInput.empty();
+                    // Output waiting for an acknowledgement stays in the pty, which then blocks the writing process.
+                    const bool readsOutput = procIt == procs.end() || procIt->second.mayForwardOutput();
                     pollFds.push_back(
-                        {.fd = fd, .events = static_cast<short>(POLLIN | (hasPendingInput ? POLLOUT : 0)), .revents = 0}
+                        {.fd = fd,
+                            .events = static_cast<short>((readsOutput ? POLLIN : 0) | (hasPendingInput ? POLLOUT : 0)),
+                            .revents = 0}
                     );
                 }
 

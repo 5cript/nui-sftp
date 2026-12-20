@@ -11,6 +11,7 @@
 #    include <fmt/format.h>
 #    include <gtest/gtest.h>
 
+#    include <algorithm>
 #    include <atomic>
 #    include <chrono>
 #    include <condition_variable>
@@ -25,6 +26,7 @@
 #    include <string>
 #    include <string_view>
 #    include <thread>
+#    include <utility>
 #    include <vector>
 
 extern std::filesystem::path programDirectory;
@@ -345,6 +347,64 @@ namespace Test
         pool.join();
 
         EXPECT_EQ(output.use_count(), 1);
+    }
+    TEST(PseudoTerminalTests, OutputBeyondTheUnacknowledgedLimitWaitsForAnAcknowledgement)
+    {
+        boost::asio::io_context context{};
+        auto terminal = PTY::createPseudoTerminal(context.get_executor(), Persistence::Termios::saneDefaults());
+        ASSERT_TRUE(terminal);
+
+        constexpr std::size_t limit = 8u * 1024u;
+        // What the reader takes from the pty in one read, it may pass the limit by less than that.
+        constexpr std::size_t readSize = 4096u;
+        constexpr int count = 20000;
+        bp2::posix::default_launcher launcher;
+        auto process = launcher(
+            context.get_executor(),
+            bp2::filesystem::path{"/bin/sh"},
+            std::vector<std::string>{"-c", fmt::format("seq 1 {}; echo nui-done", count)},
+            terminal->makeProcessLauncherInit()
+        );
+
+        std::string output{};
+        std::size_t acknowledged = 0u;
+        std::size_t largestOutstanding = 0u;
+        terminal->startReading(
+            [&](std::string_view data)
+            {
+                output += data;
+                largestOutstanding = std::max(largestOutstanding, output.size() - acknowledged);
+            },
+            [](std::string_view) {},
+            limit
+        );
+
+        int pauses = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{20};
+        while (output.find("nui-done") == std::string::npos)
+        {
+            ASSERT_LT(std::chrono::steady_clock::now(), deadline) << "Output so far: " << output.size();
+            context.restart();
+            context.run_for(std::chrono::seconds{1});
+            if (output.size() - acknowledged < limit)
+                continue;
+            // At the limit the reader no longer waits on the pty, nothing is left to run.
+            EXPECT_TRUE(context.stopped());
+            ++pauses;
+            terminal->acknowledgeOutput(output.size() - std::exchange(acknowledged, output.size()));
+        }
+
+        boost::system::error_code waitError;
+        process.wait(waitError);
+
+        std::string expected{};
+        for (int number = 1; number <= count; ++number)
+            expected += fmt::format("{}\n", number);
+        expected += "nui-done\n";
+        std::erase(output, '\r');
+        EXPECT_EQ(output, expected);
+        EXPECT_GT(pauses, 0);
+        EXPECT_LT(largestOutstanding, limit + readSize);
     }
 }
 

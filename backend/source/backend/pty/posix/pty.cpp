@@ -1,5 +1,6 @@
 #include <backend/pty/posix/pty.hpp>
 #include <utility/error_message.hpp>
+#include <utility/output_credit.hpp>
 
 #include <log/log.hpp>
 
@@ -25,6 +26,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace PTY
@@ -179,12 +181,13 @@ namespace PTY
             static std::shared_ptr<MasterReader> start(
                 boost::asio::any_io_executor const& executor,
                 int master,
-                std::function<void(std::string_view)> onStdout
+                std::function<void(std::string_view)> onStdout,
+                std::optional<std::size_t> unacknowledgedLimit
             )
             {
-                auto reader = std::shared_ptr<MasterReader>{
-                    new MasterReader{boost::asio::make_strand(executor), master, std::move(onStdout)}
-                };
+                auto reader = std::shared_ptr<MasterReader>{new MasterReader{
+                    boost::asio::make_strand(executor), master, std::move(onStdout), unacknowledgedLimit
+                }};
                 boost::asio::post(
                     reader->stream_.get_executor(),
                     [weak = reader->weak_from_this()]()
@@ -214,6 +217,27 @@ namespace PTY
                 );
             }
 
+            /**
+             * @brief Gives back credit for @p bytes of output, reading goes on if it waited for that. Thread safe.
+             */
+            void acknowledgeOutput(std::size_t bytes)
+            {
+                if (!outputCredit_)
+                    return;
+                outputCredit_->acknowledge(bytes);
+                boost::asio::post(
+                    stream_.get_executor(),
+                    [weak = weak_from_this()]()
+                    {
+                        const auto self = weak.lock();
+                        if (!self || self->stopped_ || !self->waitsForAcknowledgement_ || !self->mayRead())
+                            return;
+                        self->waitsForAcknowledgement_ = false;
+                        self->waitReadable();
+                    }
+                );
+            }
+
             ~MasterReader() = default;
             MasterReader(MasterReader const&) = delete;
             MasterReader(MasterReader&&) = delete;
@@ -224,13 +248,24 @@ namespace PTY
             MasterReader(
                 boost::asio::any_io_executor executor,
                 int master,
-                std::function<void(std::string_view)> onStdout
+                std::function<void(std::string_view)> onStdout,
+                std::optional<std::size_t> unacknowledgedLimit
             )
                 : stopped_{false}
                 , onStdout_{std::move(onStdout)}
                 , buffer_{std::make_shared<std::vector<char>>(4096u)}
                 , stream_{std::move(executor), master}
-            {}
+                , outputCredit_{}
+                , waitsForAcknowledgement_{false}
+            {
+                if (unacknowledgedLimit)
+                    outputCredit_.emplace(*unacknowledgedLimit);
+            }
+
+            bool mayRead() const noexcept
+            {
+                return !outputCredit_ || outputCredit_->available() > 0u;
+            }
 
             void waitReadable()
             {
@@ -256,9 +291,17 @@ namespace PTY
                         if (!self || error || bytesRead == 0 || self->stopped_)
                             return;
 
+                        if (self->outputCredit_)
+                            self->outputCredit_->spend(bytesRead);
                         if (self->onStdout_)
                             self->onStdout_(std::string_view{buffer->data(), bytesRead});
 
+                        // Output waiting for an acknowledgement stays in the pty, acknowledgeOutput() reads on.
+                        if (!self->mayRead())
+                        {
+                            self->waitsForAcknowledgement_ = true;
+                            return;
+                        }
                         self->waitReadable();
                     }
                 );
@@ -273,6 +316,10 @@ namespace PTY
             std::shared_ptr<std::vector<char>> buffer_;
             /** @brief Bound to the strand, owns the master file descriptor. */
             boost::asio::posix::stream_descriptor stream_;
+            /** @brief Set on construction, unchanged afterwards. */
+            std::optional<Utility::OutputCredit> outputCredit_;
+            /** @brief Reading stopped at the limit, only accessed on the strand. */
+            bool waitsForAcknowledgement_;
         };
     }
 
@@ -468,13 +515,19 @@ namespace PTY
 
     void PseudoTerminal::startReading(
         std::function<void(std::string_view)> onStdout,
-        [[maybe_unused]] std::function<void(std::string_view)> onStderr
+        [[maybe_unused]] std::function<void(std::string_view)> onStderr,
+        std::optional<std::size_t> unacknowledgedLimit
     )
     {
         if (impl_->master == 0 || impl_->reader)
             return;
 
-        impl_->reader = MasterReader::start(impl_->executor, impl_->master, std::move(onStdout));
+        impl_->reader = MasterReader::start(impl_->executor, impl_->master, std::move(onStdout), unacknowledgedLimit);
+    }
+    void PseudoTerminal::acknowledgeOutput(std::size_t bytes)
+    {
+        if (impl_->reader)
+            impl_->reader->acknowledgeOutput(bytes);
     }
     void PseudoTerminal::stopReading()
     {
