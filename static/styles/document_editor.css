@@ -281,6 +281,29 @@
     border-radius: 0 0 4px 4px;
 }
 
+.document-editor-bar-item.document-editor-bar-overflow {
+    display: none;
+    anchor-name: var(--document-editor-overflow-anchor);
+    color: var(--theme-color);
+}
+
+.document-editor-menu > .document-editor-overflow-choice {
+    display: none;
+    min-width: 12rem;
+}
+
+.document-editor-overflow-plain {
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+}
+
+.document-editor-overflow-open svg {
+    width: 10px;
+    height: 10px;
+    fill: var(--color-secondary);
+}
+
 .document-editor-menu-check svg {
     width: 12px;
     height: 12px;
@@ -603,6 +626,107 @@
 
 @container document-editor (width < 760px) {
     .document-editor-bar-item-low {
+        display: none;
+    }
+}
+
+/* Folded items stay reachable through the overflow menu, whose button then also anchors their menus. */
+.script-nui-popover[data-class="document-editor-overflow-menu"] {
+    position-area: top span-left;
+}
+
+@container document-editor (width < 420px) {
+    .document-editor-bar:not(.document-editor-bar-raw) {
+        & .document-editor-bar-item.document-editor-bar-item-encoding {
+            display: none;
+        }
+
+        & .document-editor-bar-item.document-editor-bar-overflow {
+            display: flex;
+            anchor-name: var(--document-editor-overflow-anchor), var(--document-editor-encoding-anchor);
+        }
+
+        & .document-editor-overflow-choice.document-editor-overflow-encoding {
+            display: flex;
+        }
+
+        & .script-nui-popover[data-class="document-encoding-menu"] {
+            position-area: top span-left;
+        }
+    }
+}
+
+@container document-editor (width < 390px) {
+    .document-editor-bar:not(.document-editor-bar-raw) {
+        & .document-editor-bar-item.document-editor-bar-item-language {
+            display: none;
+        }
+
+        & .document-editor-bar-item.document-editor-bar-overflow {
+            anchor-name: var(--document-editor-overflow-anchor), var(--document-editor-encoding-anchor),
+                var(--document-editor-language-anchor);
+        }
+
+        & .document-editor-overflow-choice.document-editor-overflow-language {
+            display: flex;
+        }
+
+        & .script-nui-popover[data-class="document-editor-language-menu"] {
+            position-area: top span-left;
+        }
+    }
+}
+
+@container document-editor (width < 310px) {
+    .document-editor-bar:not(.document-editor-bar-raw) .document-editor-bar-item.document-editor-bar-item-cursor {
+        display: none;
+    }
+}
+
+@container document-editor (width < 500px) {
+    .document-editor-bar-raw {
+        & .document-editor-bar-item.document-editor-bar-item-encoding {
+            display: none;
+        }
+
+        & .document-editor-bar-item.document-editor-bar-overflow {
+            display: flex;
+            anchor-name: var(--document-editor-overflow-anchor), var(--document-editor-encoding-anchor);
+        }
+
+        & .document-editor-overflow-choice.document-editor-overflow-encoding {
+            display: flex;
+        }
+
+        & .script-nui-popover[data-class="document-encoding-menu"] {
+            position-area: top span-left;
+        }
+    }
+}
+
+@container document-editor (width < 480px) {
+    .document-editor-bar-raw {
+        & .document-editor-bar-item.document-editor-bar-item-language {
+            display: none;
+        }
+
+        & .document-editor-bar-item.document-editor-bar-overflow {
+            anchor-name: var(--document-editor-overflow-anchor), var(--document-editor-encoding-anchor),
+                var(--document-editor-language-anchor);
+        }
+
+        & .document-editor-overflow-choice.document-editor-overflow-language {
+            display: flex;
+        }
+
+        & .script-nui-popover[data-class="document-editor-language-menu"] {
+            position-area: top span-left;
+        }
+    }
+}
+
+@container document-editor (width < 400px) {
+    .document-editor-bar-raw .document-editor-bar-item.document-editor-bar-item-cursor {
         display: none;
     }
 }

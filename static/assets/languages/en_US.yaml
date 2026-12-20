@@ -1781,6 +1781,7 @@ documentEditor:
   language: "Language"
   plainText: "Plain text"
   moreLanguages: "More languages..."
+  barOverflow: "More"
   filterLanguages: "Filter languages"
   enterChooses: "Enter: {}"
   find: "Find"

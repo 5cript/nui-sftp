@@ -1779,6 +1779,7 @@ documentEditor:
   language: "Sprache"
   plainText: "Nur Text"
   moreLanguages: "Weitere Sprachen..."
+  barOverflow: "Mehr"
   filterLanguages: "Sprachen filtern"
   enterChooses: "Eingabetaste: {}"
   find: "Suchen"
