@@ -23,6 +23,10 @@ const binary = "\x89PNG\r\n\x1A\n\0\0\0\rIHDR\0\0\x01\0\0\0\x01\0\x08\x06\0\0\0\
 const byteOrderMark = "\xEF\xBB\xBF";
 /** Monaco merges the edits of a replace all with this many matches into one change. */
 const mergedMatchCount = 1_200;
+/** The longest language name Monaco knows: "FreeMarker2 (Bracket/Bracket)". */
+const longLanguage = "freemarker2.tag-bracket.interpolation-bracket";
+/** Thousands of each line ending and a byte that is no UTF-8: it opens in Raw text. */
+const longEndings = `${"x\n".repeat(9_893)}${"y\r\n".repeat(1_100)}${"z\r".repeat(7)}Caf\xE9\n`;
 /** CRLF on every third line, LF on the others, and one "item" per line. */
 const manyItems = Array.from({length: mergedMatchCount}, (_, index) => `item ${index}${index % 3 === 0 ? "\r\n" : "\n"}`).join("");
 /** One byte more than the editor opens. */
@@ -74,6 +78,8 @@ class OpenLocalShell extends Fixture {
         this.write("draft", "");
         this.write("separators.txt", unusualTerminators);
         this.writeBytes("legacy.ini", legacyIni);
+        this.writeBytes("long-endings.ini", longEndings);
+        this.write("long.txt", "line\n".repeat(12_000));
         this.writeBytes("items.txt", manyItems);
         this.writeBytes("lone-crs.txt", loneCrs);
         this.writeBytes("mixed.txt", mixedEndings);
@@ -640,16 +646,20 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("notes.txt");
         await document.barItem("bar-overflow").waitForStyle("display", "none");
 
-        // The encoding goes first, the language stays while it fits.
-        await document.resizeTo(405);
+        // The encoding goes first, the language stays while it fits; the menu lists only what is folded.
+        await document.resizeTo(420);
         await document.barItem("encoding").waitForStyle("display", "none");
         await document.barItem("bar-overflow").waitForStyle("display", "flex");
-        await document.barItem("language").waitForStyle("display", "flex");
+        await document.barItem("language").waitForStyle("display", "block");
         assert.equal(await document.barFits(), true);
+        await document.barItem("bar-overflow").click();
+        await document.element.byTestId("document-encoding-folded").waitForStyle("display", "flex");
+        await document.element.byTestId("document-language-folded").waitForStyle("display", "none");
+        await fixture.application.page.press("Escape");
 
-        await document.resizeTo(360);
+        await document.resizeTo(380);
         await document.barItem("language").waitForStyle("display", "none");
-        await document.barItem("cursor").waitForStyle("display", "flex");
+        await document.barItem("cursor").waitForStyle("display", "block");
         assert.equal(await document.barFits(), true);
 
         await document.openFolded("language");
@@ -660,9 +670,87 @@ new Suite("Editor").define((suite) => {
         await document.waitForEditorLanguage("python");
 
         await document.openFolded("encoding");
+        await document.waitForMenuAt("document-encoding-menu", "bar-overflow");
         await document.element.byTestId("document-encoding-utf8-bom").click();
         await document.waitForBarText("encoding", "UTF-8 with BOM");
         await document.waitForDirty(true);
+    });
+
+    suite.test(OpenLocalShell, "a long line number and a long language name shrink, the overflow menu stays in the bar", async (fixture) => {
+        const document = await fixture.open("long.txt");
+        await document.pressInText("Control+End");
+        await document.waitForBarText("cursor", "Ln 12001, Col 1");
+        await document.openAllLanguages();
+        await document.element.byTestId(`document-language-${longLanguage}`).click();
+        await document.waitForEditorLanguage(longLanguage);
+
+        for (const width of [700, 440, 420, 400, 340, 300]) {
+            await document.resizeTo(width);
+            assert.equal(await document.barFits(), true, `the bar fits at ${width} px`);
+        }
+        await document.openFolded("language");
+        await document.waitForMenuAt("document-language-menu", "bar-overflow");
+    });
+
+    suite.test(OpenLocalShell, "the overflow menu of a read-only document shows the encoding and opens the language menu", async (fixture) => {
+        const document = await fixture.open("locked.txt");
+        assert.equal(await document.isReadOnly(), true);
+        await document.resizeTo(380);
+        await document.barItem("language").waitForStyle("display", "none");
+        assert.equal(await document.barFits(), true);
+
+        await document.barItem("bar-overflow").click();
+        assert.match((await document.element.byTestId("document-encoding-folded").texts())[0] ?? "", /UTF-8/);
+        await document.element.byTestId("document-language-folded").click();
+        await document.waitForMenuAt("document-language-menu", "bar-overflow");
+    });
+
+    suite.test(OpenLocalShell, "the overflow menu works by keyboard, a row opens its menu with the focus on the checked choice", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.resizeTo(380);
+        await document.barItem("bar-overflow").waitForStyle("display", "flex");
+        await document.focusBarItem("bar-overflow");
+        await document.waitForFocusOn("document-bar-overflow");
+
+        const page = fixture.application.page;
+        await page.press("Space");
+        await document.waitForBarMenu("document-bar-overflow-menu", true);
+        await page.press("Tab");
+        await page.press("Tab");
+        await document.waitForFocusOn("document-language-folded");
+        await page.press("Space");
+        await document.waitForLanguageMenu(true);
+        await document.waitForFocusOn("document-language-plaintext");
+        await page.press("Escape");
+        await document.waitForLanguageMenu(false);
+    });
+
+    suite.test(OpenLocalShell, "switching to Raw text in a narrow tab folds its wider bar, switching back unfolds it", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.resizeTo(460);
+        await document.barItem("bar-overflow").waitForStyle("display", "none");
+
+        await document.switchMode("raw");
+        await document.barItem("encoding").waitForStyle("display", "none");
+        await document.barItem("language").waitForStyle("display", "none");
+        await document.barItem("bar-overflow").waitForStyle("display", "flex");
+        assert.equal(await document.barFits(), true);
+
+        await document.switchMode("text");
+        await document.barItem("bar-overflow").waitForStyle("display", "none");
+        await document.barItem("language").waitForStyle("display", "block");
+    });
+
+    suite.test(OpenLocalShell, "an open overflow menu closes once the bar widens and folds nothing", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.resizeTo(380);
+        await document.barItem("bar-overflow").click();
+        await document.waitForBarMenu("document-bar-overflow-menu", true);
+
+        // A wider view without a click, which would close the menu by itself.
+        await document.setViewWidth(700);
+        await document.barItem("bar-overflow").waitForStyle("display", "none");
+        await document.waitForBarMenu("document-bar-overflow-menu", false);
     });
 
     suite.test(OpenLocalShell, "More languages lists all of them, the filter narrows them, Enter takes the first", async (fixture) => {
@@ -781,15 +869,30 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("legacy.ini");
         await document.waitForBarText("new-line-ending", "LF 1 · CRLF 1 · CR 1");
 
-        for (const [width, folded] of [[490, ["encoding"]], [470, ["encoding", "language"]], [390, ["encoding", "language", "cursor"]]] as const) {
+        const shown = {encoding: "flex", language: "block", cursor: "block"};
+        for (const [width, folded] of [[510, ["encoding"]], [490, ["encoding", "language"]], [410, ["encoding", "language", "cursor"]]] as const) {
             await document.resizeTo(width);
             for (const item of ["encoding", "language", "cursor"] as const)
-                await document.barItem(item).waitForStyle("display", (folded as readonly string[]).includes(item) ? "none" : "flex");
+                await document.barItem(item).waitForStyle("display", (folded as readonly string[]).includes(item) ? "none" : shown[item]);
             assert.equal(await document.barFits(), true, `the bar fits at ${width} px`);
         }
 
         await document.openFolded("language");
         await document.waitForMenuAt("document-language-menu", "bar-overflow");
+    });
+
+    suite.test(OpenLocalShell, "large Raw text counts and a long line number shrink, the overflow menu stays in the bar", async (fixture) => {
+        const document = await fixture.open("long-endings.ini");
+        await document.waitForMode("raw");
+        await document.waitForBarText("new-line-ending", "LF 9894 · CRLF 1100 · CR 7");
+        await document.pressInText("Control+End");
+
+        for (const width of [700, 530, 510, 490, 430, 410, 340]) {
+            await document.resizeTo(width);
+            assert.equal(await document.barFits(), true, `the bar fits at ${width} px`);
+        }
+        await document.openFolded("encoding");
+        await document.waitForMenuAt("document-encoding-menu", "bar-overflow");
     });
 
     suite.test(OpenLocalShell, "the Raw text bar counts each line ending and the escaped bytes as the text changes", async (fixture) => {

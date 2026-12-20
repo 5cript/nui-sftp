@@ -19,11 +19,12 @@ export type MouseButton = keyof typeof mouseButtonBits;
 /** The bits of the modifiers of a key press. */
 const modifierBits: Record<string, number> = {Alt: 1, Control: 2, Meta: 4, Shift: 8};
 /** The keys a test presses that are no character: their code and their Windows virtual key code. */
-const namedKeys: Record<string, {code: string; keyCode: number}> = {
+const namedKeys: Record<string, {code: string; keyCode: number; key?: string}> = {
     Backspace: {code: "Backspace", keyCode: 8},
     Tab: {code: "Tab", keyCode: 9},
     Enter: {code: "Enter", keyCode: 13},
     Escape: {code: "Escape", keyCode: 27},
+    Space: {code: "Space", keyCode: 32, key: " "},
     End: {code: "End", keyCode: 35},
     Home: {code: "Home", keyCode: 36},
     PageUp: {code: "PageUp", keyCode: 33},
@@ -289,8 +290,8 @@ export class Page {
 
     /**
      * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
-     * key is a letter or one of Backspace, Tab, Enter, Escape, End, Home, PageUp, PageDown, the arrows, F1
-     * and F3.
+     * key is a letter or one of Backspace, Tab, Enter, Escape, Space, End, Home, PageUp, PageDown, the arrows,
+     * F1 and F3. Enter sends no character, so it does not press a focused button: Space does.
      */
     async press(chord: string): Promise<void> {
         const parts = chord.split("+");
@@ -300,7 +301,7 @@ export class Page {
         if (named === undefined && !/^[A-Za-z]$/.test(key))
             throw new Error(`no such key: ${key}`);
         const {code, keyCode} = named ?? {code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0)};
-        const event = {key, code, windowsVirtualKeyCode: keyCode, modifiers};
+        const event = {key: named?.key ?? key, code, windowsVirtualKeyCode: keyCode, modifiers};
         await this.connection.send("Input.dispatchKeyEvent", {...event, type: "rawKeyDown"});
         await this.connection.send("Input.dispatchKeyEvent", {...event, type: "keyUp"});
     }
