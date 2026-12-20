@@ -4,6 +4,8 @@ add_library(
         command_template.cpp
         echo_suppressor.cpp
         fuzzy_search.cpp
+        output_acknowledger.cpp
+        output_credit.cpp
         shell_integration.cpp
         typed_line_buffer.cpp
         temporary_directory.cpp
