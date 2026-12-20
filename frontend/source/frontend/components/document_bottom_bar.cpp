@@ -72,6 +72,8 @@ namespace Components
             /** @brief The item's test id, also the start of its popover's id. */
             std::string testId;
             std::string itemClass;
+            /** @brief The data-class of the item's menu that the stylesheet places it by, empty for none. */
+            std::string menuClass{};
         };
 
         /** @brief The languages the language menu shows before "More languages...", in its order. */
@@ -376,6 +378,10 @@ namespace Components
         std::vector<TextDocument::Language const*> listedLanguages{};
         /** @brief The menu of the items a narrow bar folds away, it opens their menus. */
         std::unique_ptr<Snc::Popover> overflowMenu{};
+        /** @brief The overflow menu's button, which the menu closes without. */
+        std::weak_ptr<Nui::Dom::BasicElement> overflowButton{};
+        /** @brief Watches the overflow menu's button while the menu is open, undefined while it is closed. */
+        Nui::val overflowButtonObserver{Nui::val::undefined()};
 
         Implementation(
             Documents::DocumentStore* store,
@@ -403,6 +409,7 @@ namespace Components
 
         ~Implementation()
         {
+            stopWatchingOverflowButton();
             detach();
         }
 
@@ -737,7 +744,7 @@ namespace Components
                 .tooltip = language->get("documentEditor", "lineEndingsInFile"),
                 .menuTitle = language->get("documentEditor", "newLineEnding"),
                 .testId = "document-new-line-ending",
-                .itemClass = "document-editor-bar-item",
+                .itemClass = "document-editor-bar-item document-editor-bar-item-counts",
             };
         }
 
@@ -749,6 +756,7 @@ namespace Components
                 .menuTitle = language->get("documentEditor", "encoding"),
                 .testId = "document-encoding",
                 .itemClass = "document-editor-bar-item document-editor-bar-item-encoding",
+                .menuClass = "document-editor-encoding-menu",
             };
         }
 
@@ -763,6 +771,7 @@ namespace Components
                 .menuTitle = language->get("documentEditor", "language"),
                 .testId = "document-language",
                 .itemClass = "document-editor-bar-item document-editor-bar-item-language",
+                .menuClass = "document-editor-language-menu",
             };
         }
 
@@ -788,10 +797,13 @@ namespace Components
                 focusShown();
                 Nui::globalEventContext.executeActiveEventsImmediately();
             };
+            std::vector<Nui::Attribute> attributes{TEST_ID(fmt::format("{}-menu", item.testId))};
+            if (!item.menuClass.empty())
+                attributes.push_back("data-class"_attr = item.menuClass);
             popover = std::make_unique<Snc::Popover>(
                 Snc::Popover::Options{
                     .id = fmt::format("{}-{}", item.testId, id.value()),
-                    .attributes = {"data-class"_attr = fmt::format("{}-menu", item.testId)},
+                    .attributes = std::move(attributes),
                 },
                 [&]<std::size_t... Indexes>(std::index_sequence<Indexes...>) {
                     return menu(item.menuTitle, menuChoice<ValueT>(shown, choices[Indexes], chosen)...);
@@ -1072,7 +1084,7 @@ namespace Components
                     .id = fmt::format("document-language-{}", id.value()),
                     .attributes = {
                         TEST_ID("document-language-menu")
-                        "data-class"_attr = "document-editor-language-menu",
+                        "data-class"_attr = languageItem().menuClass,
                     },
                     .onToggle = [this](bool open) {
                         if (open)
@@ -1171,6 +1183,41 @@ namespace Components
         }
 
         /**
+         * @brief Closes the overflow menu once its button is no longer shown: the bar widened and folds nothing.
+         */
+        void watchOverflowButton()
+        {
+            stopWatchingOverflowButton();
+            const auto button = overflowButton.lock();
+            if (!button)
+                return;
+            // Called once at the start too, while the button is shown.
+            overflowButtonObserver = Nui::val::global("ResizeObserver")
+                                         .new_(
+                                             Nui::bind(
+                                                 [this](Nui::val const& entries, Nui::val const&)
+                                                 {
+                                                     if (entries[0]["contentRect"]["width"].as<double>() <= 0.0)
+                                                         overflowMenu->close();
+                                                 },
+                                                 std::placeholders::_1,
+                                                 std::placeholders::_2
+                                             )
+                                         );
+            overflowButtonObserver.call<void>("observe", button->val());
+        }
+
+        /**
+         * @brief Stops watching the overflow menu's button, once the menu closed.
+         */
+        void stopWatchingOverflowButton()
+        {
+            if (isSet(overflowButtonObserver))
+                overflowButtonObserver.call<void>("disconnect");
+            overflowButtonObserver = Nui::val::undefined();
+        }
+
+        /**
          * @brief Makes the overflow menu: a row per item a narrow bar can fold away, the stylesheet shows the rows of
          *        the folded ones.
          */
@@ -1185,6 +1232,11 @@ namespace Components
                     .attributes = {
                         TEST_ID("document-bar-overflow-menu")
                         "data-class"_attr = "document-editor-overflow-menu",
+                    },
+                    .onToggle = [this](bool open) {
+                        if (open)
+                            return watchOverflowButton();
+                        stopWatchingOverflowButton();
                     },
                 },
                 menu(
@@ -1218,6 +1270,9 @@ namespace Components
                     type = "button",
                     title = label,
                     "aria-label"_attr = label,
+                    reference = [this](std::weak_ptr<Nui::Dom::BasicElement>&& element) {
+                        overflowButton = std::move(element);
+                    },
                     overflowMenu->target(),
                     style = fmt::format(
                         "--document-editor-overflow-anchor: {}; --document-editor-encoding-anchor: {}; "
