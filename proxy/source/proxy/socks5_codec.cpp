@@ -16,6 +16,10 @@ namespace Proxy
         constexpr unsigned char noAuthentication = 0x00u;
         constexpr unsigned char userAndPassword = 0x02u;
         constexpr unsigned char noAcceptableMethod = 0xffu;
+        /** @brief A SOCKS4 answer starts with 0 and a reply code from 0x5a to 0x5d. */
+        constexpr char socks4AnswerVersion = 0;
+        constexpr unsigned char lowestSocks4Reply = 0x5au;
+        constexpr unsigned char highestSocks4Reply = 0x5du;
         constexpr unsigned char addressIpv4 = 1u;
         constexpr unsigned char addressName = 3u;
         constexpr unsigned char addressIpv6 = 4u;
@@ -185,6 +189,8 @@ namespace Proxy
     void Socks5Codec::onMethod()
     {
         const auto method = static_cast<unsigned char>(answer_[1]);
+        if (answer_[0] == socks4AnswerVersion && method >= lowestSocks4Reply && method <= highestSocks4Reply)
+            return finish(failure(ProxyErrorKind::MalformedReply, "The proxy speaks SOCKS4, only SOCKS5 is supported"));
         if (answer_[0] != version)
             return finish(failure(ProxyErrorKind::MalformedReply, "The proxy does not speak SOCKS5"));
         if (method == noAcceptableMethod && !user_)

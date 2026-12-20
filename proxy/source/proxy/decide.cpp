@@ -67,6 +67,8 @@ namespace Proxy
             ProxyRoute route{};
             route.kind = kind;
             route.host = *settings.host;
+            if (route.host.size() > 2u && route.host.front() == '[' && route.host.back() == ']')
+                route.host = route.host.substr(1u, route.host.size() - 2u);
             route.port = static_cast<std::uint16_t>(port);
             if (settings.user && !settings.user->empty())
                 route.user = settings.user;

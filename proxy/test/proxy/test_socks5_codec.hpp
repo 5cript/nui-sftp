@@ -2,6 +2,7 @@
 
 #include <proxy/socks5_codec.hpp>
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include <initializer_list>
@@ -194,6 +195,22 @@ namespace Proxy::Test
         EXPECT_EQ(kindAfter(std::nullopt, noAuthentication + bytes({5, 0, 0, 2})), ProxyErrorKind::MalformedReply);
     }
 
+    TEST(Socks5CodecTests, ASocks4AnswerSaysSo)
+    {
+        for (const auto reply : {0x5a, 0x5b, 0x5d})
+        {
+            auto codec = Socks5Codec::open(socks5Route(), {.host = "server", .port = 22u});
+            codec->feed(bytes({0, reply}));
+            ASSERT_TRUE(codec->result());
+            EXPECT_EQ(codec->result()->error().kind, ProxyErrorKind::MalformedReply);
+            EXPECT_NE(codec->result()->error().message.find("SOCKS4"), std::string::npos) << reply;
+        }
+        auto other = Socks5Codec::open(socks5Route(), {.host = "server", .port = 22u});
+        other->feed(bytes({0, 1}));
+        ASSERT_TRUE(other->result());
+        EXPECT_EQ(other->result()->error().message.find("SOCKS4"), std::string::npos);
+    }
+
     TEST(Socks5CodecTests, EveryReplyCodeHasItsKind)
     {
         const std::pair<int, ProxyErrorKind> expected[] = {
@@ -214,7 +231,7 @@ namespace Proxy::Test
             feedAll(*codec, noAuthentication + bytes({5, code, 0, 1}));
             ASSERT_TRUE(codec->result()) << code;
             EXPECT_EQ(codec->result()->error().kind, kind) << code;
-            EXPECT_NE(codec->result()->error().message.find(std::to_string(code)), std::string::npos) << code;
+            EXPECT_NE(codec->result()->error().message.find(fmt::format("({})", code)), std::string::npos) << code;
         }
     }
 

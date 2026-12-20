@@ -11,7 +11,6 @@ namespace Proxy
 {
     namespace
     {
-        constexpr std::string_view headEnd = "\r\n\r\n";
         constexpr std::size_t longestQuotedStatus = 200u;
 
         std::unexpected<ProxyError> failure(ProxyErrorKind kind, std::string message)
@@ -102,7 +101,7 @@ namespace Proxy
         : output_{std::move(request)}
         , credentialsSent_{credentialsSent}
         , head_{}
-        , matched_{0u}
+        , lineState_{LineState::InLine}
         , result_{}
     {}
 
@@ -116,17 +115,22 @@ namespace Proxy
         if (result_)
             return 0u;
         std::size_t taken = 0u;
-        while (taken < peeked.size() && matched_ < headEnd.size())
+        // Lines end in CR LF or, as RFC 9112 lets recipients accept, a bare LF.
+        while (taken < peeked.size() && lineState_ != LineState::HeadEnd)
         {
             const auto character = peeked[taken];
             ++taken;
-            if (character == headEnd[matched_])
-                ++matched_;
+            const auto atLineStart =
+                lineState_ == LineState::LineStart || lineState_ == LineState::CarriageReturnAtLineStart;
+            if (character == '\n')
+                lineState_ = atLineStart ? LineState::HeadEnd : LineState::LineStart;
+            else if (character == '\r' && lineState_ == LineState::LineStart)
+                lineState_ = LineState::CarriageReturnAtLineStart;
             else
-                matched_ = character == headEnd[0] ? 1u : 0u;
+                lineState_ = LineState::InLine;
         }
         head_.append(peeked.substr(0, taken));
-        if (matched_ == headEnd.size())
+        if (lineState_ == LineState::HeadEnd)
             finish();
         else if (head_.size() > longestHead)
             result_ = failure(ProxyErrorKind::MalformedReply, "The proxy's answer has no end of its head");
@@ -140,7 +144,9 @@ namespace Proxy
 
     void HttpConnectCodec::finish()
     {
-        const auto statusLine = std::string_view{head_}.substr(0, head_.find("\r\n"));
+        auto statusLine = std::string_view{head_}.substr(0, head_.find('\n'));
+        if (statusLine.ends_with('\r'))
+            statusLine.remove_suffix(1u);
         const auto status = statusOf(statusLine);
         if (!status)
             result_ =

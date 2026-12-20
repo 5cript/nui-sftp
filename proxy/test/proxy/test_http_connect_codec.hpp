@@ -139,6 +139,32 @@ namespace Proxy::Test
         EXPECT_TRUE(*codec->result());
     }
 
+    TEST(HttpConnectCodecTests, LinesMayEndInABareLineFeed)
+    {
+        const std::string greeting = "220 ready\r\n";
+        for (
+            const auto answer : {
+                std::string_view{"HTTP/1.1 200 OK\n\n"},
+                std::string_view{"HTTP/1.0 200 OK\nProxy-agent: x\n\r\n"},
+                std::string_view{"HTTP/1.1 200 OK\r\nProxy-agent: x\n\n"},
+            }
+        )
+        {
+            for (std::size_t window = 1u; window <= answer.size(); ++window)
+            {
+                auto codec = HttpConnectCodec::open(httpRoute(), {.host = "server", .port = 21u});
+                EXPECT_EQ(consumeAll(*codec, std::string{answer} + greeting, window), greeting) << answer;
+                ASSERT_TRUE(codec->result());
+                EXPECT_TRUE(*codec->result());
+            }
+        }
+        auto refused = HttpConnectCodec::open(httpRoute(), {.host = "server", .port = 21u});
+        consumeAll(*refused, "HTTP/1.1 403 Forbidden\nServer: x\n\n");
+        ASSERT_TRUE(refused->result());
+        EXPECT_NE(refused->result()->error().message.find("\"HTTP/1.1 403 Forbidden\""), std::string::npos)
+            << refused->result()->error().message;
+    }
+
     TEST(HttpConnectCodecTests, A407MeansAUserIsRequiredOrTheLoginFailed)
     {
         EXPECT_EQ(errorAfter(std::string{tinyproxyAuthentication}), ProxyErrorKind::UserRequired);

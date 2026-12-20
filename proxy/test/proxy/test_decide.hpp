@@ -151,6 +151,16 @@ namespace Proxy::Test
         EXPECT_EQ((*http)->port, 1080u);
     }
 
+    TEST_F(DecideTests, AManualIpv6HostLosesItsBrackets)
+    {
+        auto settings = manual(ProxyMode::Socks5);
+        settings.host = "[::1]";
+        const auto route = decideFor(settings, Protocol::Ssh);
+        ASSERT_TRUE(route && *route);
+        EXPECT_EQ((*route)->host, "::1");
+        EXPECT_NE(describe(**route).find("[::1]:1080"), std::string::npos) << describe(**route);
+    }
+
     TEST_F(DecideTests, ManualModesIgnoreTheEnvironment)
     {
         environment["ALL_PROXY"] = "socks4://broken";

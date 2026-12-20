@@ -42,11 +42,19 @@ namespace Proxy
         HttpConnectCodec(std::string request, bool credentialsSent);
         void finish();
 
+        /** @brief Where the head's last bytes leave the search for its end, an empty line. */
+        enum class LineState
+        {
+            InLine,
+            LineStart,
+            CarriageReturnAtLineStart,
+            HeadEnd
+        };
+
         std::string output_;
         bool credentialsSent_;
         std::string head_;
-        /** @brief How many bytes of "\r\n\r\n" the head ends with so far. */
-        std::size_t matched_;
+        LineState lineState_;
         std::optional<std::expected<void, ProxyError>> result_;
     };
 }
