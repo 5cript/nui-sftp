@@ -636,6 +636,35 @@ new Suite("Editor").define((suite) => {
         assert.equal(await document.isDirty(), false);
     });
 
+    suite.test(OpenLocalShell, "a narrow bar folds the encoding and the language into its overflow menu, which opens theirs", async (fixture) => {
+        const document = await fixture.open("notes.txt");
+        await document.barItem("bar-overflow").waitForStyle("display", "none");
+
+        // The encoding goes first, the language stays while it fits.
+        await document.resizeTo(405);
+        await document.barItem("encoding").waitForStyle("display", "none");
+        await document.barItem("bar-overflow").waitForStyle("display", "flex");
+        await document.barItem("language").waitForStyle("display", "flex");
+        assert.equal(await document.barFits(), true);
+
+        await document.resizeTo(360);
+        await document.barItem("language").waitForStyle("display", "none");
+        await document.barItem("cursor").waitForStyle("display", "flex");
+        assert.equal(await document.barFits(), true);
+
+        await document.openFolded("language");
+        await document.waitForMenuAt("document-language-menu", "bar-overflow");
+        await document.element.byTestId("document-language-python").click();
+        await document.waitForLanguageMenu(false);
+        await document.waitForBarText("language", "Python");
+        await document.waitForEditorLanguage("python");
+
+        await document.openFolded("encoding");
+        await document.element.byTestId("document-encoding-utf8-bom").click();
+        await document.waitForBarText("encoding", "UTF-8 with BOM");
+        await document.waitForDirty(true);
+    });
+
     suite.test(OpenLocalShell, "More languages lists all of them, the filter narrows them, Enter takes the first", async (fixture) => {
         const document = await fixture.open("deploy.sh");
         await document.openAllLanguages();
@@ -746,6 +775,21 @@ new Suite("Editor").define((suite) => {
         await document.makeNarrow();
         await document.barItem("escaped").waitForStyle("display", "none");
         await document.waitForBarText("new-line-ending", "LF 1 · CRLF 1 · CR 1");
+    });
+
+    suite.test(OpenLocalShell, "a narrow Raw text bar folds its items earlier, they fit beside the counts", async (fixture) => {
+        const document = await fixture.open("legacy.ini");
+        await document.waitForBarText("new-line-ending", "LF 1 · CRLF 1 · CR 1");
+
+        for (const [width, folded] of [[490, ["encoding"]], [470, ["encoding", "language"]], [390, ["encoding", "language", "cursor"]]] as const) {
+            await document.resizeTo(width);
+            for (const item of ["encoding", "language", "cursor"] as const)
+                await document.barItem(item).waitForStyle("display", (folded as readonly string[]).includes(item) ? "none" : "flex");
+            assert.equal(await document.barFits(), true, `the bar fits at ${width} px`);
+        }
+
+        await document.openFolded("language");
+        await document.waitForMenuAt("document-language-menu", "bar-overflow");
     });
 
     suite.test(OpenLocalShell, "the Raw text bar counts each line ending and the escaped bytes as the text changes", async (fixture) => {

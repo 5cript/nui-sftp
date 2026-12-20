@@ -825,6 +825,17 @@ export class DocumentEditor {
         );
     }
 
+    /** Makes the document's view width pixels wide, give or take a few: drags a dock split handle at one of its edges. */
+    async resizeTo(width: number, options: WaitOptions = {}): Promise<void> {
+        await this.dragEdgeTo(width, options);
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        await this.owner.page.waitFor<boolean>(
+            `Math.abs((document.querySelector(${JSON.stringify(editor)})?.getBoundingClientRect().width ?? 0) - ${width}) < 4 ? true : null`,
+            `the document to be ${width} px wide`,
+            options,
+        );
+    }
+
     /** Makes the document's view at least 900 px wide: drags a dock split handle at one of its edges. */
     async makeWide(options: WaitOptions = {}): Promise<void> {
         await this.dragEdgeTo(1000, options);
@@ -1057,6 +1068,16 @@ export class DocumentEditor {
         return this.element.element(byTestId(`document-${item}`), text).waitForCount(1, options);
     }
 
+    /** Whether every shown item of the bottom bar ends within the bar, none is cut off at its end. */
+    async barFits(): Promise<boolean> {
+        const bar = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId("document-bar")}`;
+        return this.owner.page.evaluate<boolean>(
+            `(() => { const bar = document.querySelector(${JSON.stringify(bar)});
+                const end = bar.getBoundingClientRect().right;
+                return [...bar.querySelectorAll("[data-test-id]")].every((item) => item.getBoundingClientRect().right <= end + 0.5); })()`,
+        );
+    }
+
     /** Whether the bar item opens a menu, rather than only showing its value. */
     async barItemHasMenu(item: BarItem): Promise<boolean> {
         return this.barItem(item).hasAttribute("popovertarget");
@@ -1089,6 +1110,29 @@ export class DocumentEditor {
     async chooseLanguage(id: string, options: WaitOptions = {}): Promise<void> {
         await this.barItem("language").click(options);
         await this.element.byTestId(`document-language-${id}`).click(options);
+    }
+
+    /** Opens the menu of an item a narrow bar folded away through the bar's overflow menu. */
+    async openFolded(item: "encoding" | "language", options: WaitOptions = {}): Promise<void> {
+        await this.barItem("bar-overflow").click(options);
+        await this.element.byTestId(`document-${item}-folded`).click(options);
+    }
+
+    /** Waits until the open menu with the test id sits right above or below the bar item, overlapping it sideways. */
+    async waitForMenuAt(menu: string, item: BarItem, options: WaitOptions = {}): Promise<void> {
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        const popover = `${editor} ${byTestId(menu)}:popover-open`;
+        const anchor = `${editor} ${byTestId(`document-${item}`)}`;
+        await this.owner.page.waitFor<boolean>(
+            `(() => { const menu = document.querySelector(${JSON.stringify(popover)})?.getBoundingClientRect();
+                const button = document.querySelector(${JSON.stringify(anchor)})?.getBoundingClientRect();
+                if (!menu || !button || button.width === 0) return null;
+                const beside = menu.left < button.right && menu.right > button.left;
+                const touching = Math.abs(menu.bottom - button.top) < 12 || Math.abs(menu.top - button.bottom) < 12;
+                return beside && touching ? true : null; })()`,
+            `${menu} to open next to the ${item} item`,
+            options,
+        );
     }
 
     /** Opens the language menu and its list of all languages, whose filter takes the focus. */
@@ -1181,6 +1225,7 @@ export type BarItem =
     | "escaped"
     | "encoding"
     | "language"
+    | "bar-overflow"
     | "hex-offset"
     | "hex-byte"
     | "hex-selection"
