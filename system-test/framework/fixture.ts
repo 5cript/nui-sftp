@@ -13,7 +13,10 @@ import type {Configuration} from "./home.ts";
 import type {ContainerServer} from "./container_server.ts";
 import {defaultFtpServerName, FtpServer} from "./ftp_server.ts";
 import type {FtpServerOptions} from "./ftp_server.ts";
+import {IsolatedNetwork} from "./network.ts";
 import {fileNameOf} from "./paths.ts";
+import {defaultProxyServerName, ProxyServer} from "./proxy_server.ts";
+import type {ProxyServerOptions} from "./proxy_server.ts";
 import {defaultRelayName, Relay} from "./relay.ts";
 import type {RelayOptions, RelayTarget} from "./relay.ts";
 import {defaultSshServerName, SshServer} from "./ssh_server.ts";
@@ -45,6 +48,8 @@ export class Fixture<SuiteType extends Suite = Suite> {
     private readonly startedSshServers: SshServer[] = [];
     private readonly startedFtpServers: FtpServer[] = [];
     private readonly startedRelays: Relay[] = [];
+    private readonly startedProxyServers: ProxyServer[] = [];
+    private readonly createdNetworks: IsolatedNetwork[] = [];
     private finished = false;
 
     constructor(context: FixtureContext<SuiteType>) {
@@ -142,6 +147,27 @@ export class Fixture<SuiteType extends Suite = Suite> {
     }
 
     /**
+     * Creates docker networks for servers that the host reaches only through a proxy: a server started on it is
+     * there alone, a proxy started for it also has a port on the loopback interface. Each server checks at its start
+     * that the host does not reach it. The networks are removed after the test.
+     */
+    async createIsolatedNetwork(): Promise<IsolatedNetwork> {
+        this.refuseWhenFinished();
+        const network = await IsolatedNetwork.create();
+        this.createdNetworks.push(network);
+        return network;
+    }
+
+    /**
+     * Starts a proxy of the kind for the servers of an isolated network and resolves once it answers. What still
+     * runs after the teardown is stopped then.
+     */
+    startProxyServer(options: ProxyServerOptions): Promise<ProxyServer> {
+        const name = options.name ?? `${defaultProxyServerName}-${this.startedProxyServers.length + 1}`;
+        return this.startContainerServer(this.startedProxyServers, name, (name) => new ProxyServer({...options, name}));
+    }
+
+    /**
      * Starts a relay in front of a server of the test: an address of its own that passes everything on to the
      * server until the test holds it back or drops it. What still runs after the teardown is stopped then.
      */
@@ -174,9 +200,14 @@ export class Fixture<SuiteType extends Suite = Suite> {
         return this.startedRelays;
     }
 
+    /** Every proxy the test started, running or not. */
+    get proxyServers(): readonly ProxyServer[] {
+        return this.startedProxyServers;
+    }
+
     /**
-     * Stops every application, relay and server that still runs: the applications first, then the relays and the
-     * servers they may be connected to. Each kind stops at the same time, so the slowest one sets how long it takes,
+     * Stops every application, relay, proxy and server that still runs: the applications first, then the relays and
+     * the proxies and servers they may be connected to. Each kind stops at the same time, so the slowest one sets how long it takes,
      * not their number.
      */
     async stopEverything(): Promise<void> {
@@ -198,18 +229,23 @@ export class Fixture<SuiteType extends Suite = Suite> {
     /**
      * Ends the test for the fixture: stops everything for good and refuses to start anything from then on. The
      * suite calls it after teardown(). A test that ran into its timeout is not interrupted, so this is what ends it:
-     * the start it waits for fails and it gets no further one, also not from an application or server it holds.
+     * the start it waits for fails and it gets no further one, also not from an application or server it holds. The
+     * networks go last, once nothing is on them.
      */
     async finish(): Promise<void> {
         this.finished = true;
-        await this.stopEach((started) => started.stopForGood());
+        await runEveryStep([
+            () => this.stopEach((started) => started.stopForGood()),
+            () => runEveryStepAtOnce(this.createdNetworks.map((network) => () => network.remove())),
+        ]);
     }
 
-    private async stopEach(stop: (started: Application | Relay | SshServer | FtpServer) => Promise<void>): Promise<void> {
+    private async stopEach(stop: (started: Application | Relay | ContainerServer) => Promise<void>): Promise<void> {
+        const servers = [...this.startedSshServers, ...this.startedFtpServers, ...this.startedProxyServers];
         await runEveryStep([
             () => runEveryStepAtOnce(this.startedApplications.map((application) => () => stop(application))),
             () => runEveryStepAtOnce(this.startedRelays.map((relay) => () => stop(relay))),
-            () => runEveryStepAtOnce([...this.startedSshServers, ...this.startedFtpServers].map((server) => () => stop(server))),
+            () => runEveryStepAtOnce(servers.map((server) => () => stop(server))),
         ]);
     }
 
@@ -232,7 +268,13 @@ export class Fixture<SuiteType extends Suite = Suite> {
     }
 
     private unusedName(name: string): string {
-        const started = [...this.startedApplications, ...this.startedRelays, ...this.startedSshServers, ...this.startedFtpServers];
+        const started = [
+            ...this.startedApplications,
+            ...this.startedRelays,
+            ...this.startedSshServers,
+            ...this.startedFtpServers,
+            ...this.startedProxyServers,
+        ];
         if (started.some((one) => one.name === name))
             throw new Error(`test "${this.testName}" has started something named "${name}" already`);
         return name;

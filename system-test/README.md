@@ -118,10 +118,12 @@ The state a test needs is created by its fixture or by the test itself.
 | `startSshServer(options?)` | Starts an OpenSSH server in a docker container of its own. |
 | `startFtpServer({kind})` | Starts an FTP server of the kind in a docker container of its own. |
 | `startRelay(target, options?)` | Starts a relay in front of a server, to hold the server back or take it away. |
-| `applications`, `sshServers`, `ftpServers`, `relays` | Everything the test started. |
-| `stopEverything()` | Stops what still runs: the applications at the same time, then the relays, then the servers. |
+| `createIsolatedNetwork()` | Docker networks for servers that the host reaches only through a proxy. |
+| `startProxyServer({kind, network})` | Starts a SOCKS5 or HTTP proxy in front of the servers of an isolated network. |
+| `applications`, `sshServers`, `ftpServers`, `relays`, `proxyServers` | Everything the test started. |
+| `stopEverything()` | Stops what still runs: the applications at the same time, then the relays, then the servers and proxies. |
 | `refuseBrokenApplications()` | Throws when an application of the test broke, see below. The suite calls it after the test body. |
-| `finish()` | Stops everything for good and refuses every further start, also of what the test started before. The suite calls it after `teardown()`. |
+| `finish()` | Stops everything for good, removes the networks and refuses every further start, also of what the test started before. The suite calls it after `teardown()`. |
 
 ### A broken application fails its test
 
@@ -318,6 +320,43 @@ relay.drop();                                  // ... or it goes away: every con
 
 The relay runs in the test process and needs nothing but Node.
 
+## Isolated network and proxies
+
+A server on an isolated network is reached only through the proxies of that network, so a test that connects to it
+can only pass by going through a proxy:
+
+```ts
+const network = await fixture.createIsolatedNetwork();
+const server = await fixture.startSshServer({network});        // also startFtpServer({kind, network})
+// server.hostName: the name the proxies look up, the host cannot
+// server.host, server.port: its address on the network, which only the proxies reach
+// await server.knownHostsLines()    lines for server.hostName, the keys read in the container
+const proxy = await fixture.startProxyServer({kind: "socks5", network, login: true});
+// proxy.host, proxy.port on 127.0.0.1, proxy.user and proxy.password when it has a login
+```
+
+`createIsolatedNetwork()` makes two docker networks. The servers are on an internal one whose bridge has no address
+of the host (`com.docker.network.bridge.inhibit_ipv4`), so the host has no route to them: a plain `--internal`
+network is still reached from the host on Linux. Each server checks at its start that a connection from the host to
+its address does not get through, and fails the start when it does. Whether it greets is asked inside its container.
+A proxy is on both networks and publishes its port on `127.0.0.1` from the second one. The networks carry the label
+`nui-sftp-system-test` and are removed after the test:
+
+```bash
+docker network ls --filter label=nui-sftp-system-test
+```
+
+| Kind | Image | What it does |
+|---|---|---|
+| `socks5` | `containers/dante` | Dante. Name lookups by the proxy and addresses both work. |
+| `http` | `containers/squid` | Squid. Only tunnels (CONNECT), only to the ports 21, 22, 990, 2121 and the passive range 30000 to 30999. |
+
+`login: true` lets only a client through that logs in as `proxyuser` with `proxypass` (SOCKS5 user and password,
+HTTP Basic), without it every client gets through. Both refuse a tunnel to port 9 (`refusedPort`): Dante with reply
+2, Squid with 403. Each proxy leaves a server by the network that routes to it, so the control and data connections
+of one FTP session come from the same address, which vsftpd requires. Squid writes the tunnels it opened to
+`/var/log/squid/access.log` in its container, Dante to its output.
+
 ## Files
 
 | File | Content |
@@ -341,10 +380,13 @@ The relay runs in the test process and needs nothing but Node.
 | `framework/ssh_server.ts` | The OpenSSH server of a test. |
 | `framework/ftp_server.ts` | The FTP servers of a test. |
 | `framework/relay.ts` | The relay in front of a server. |
-| `framework/container.ts` | A docker container with one published port, or reached at its own address. |
+| `framework/network.ts` | The isolated network and the check that the host does not reach its servers. |
+| `framework/proxy_server.ts` | The SOCKS5 and HTTP proxies of a test. |
+| `framework/container.ts` | A docker container with one published port, or reached at its own address, on the default network or on given ones. |
 | `framework/process_exit.ts` | Ends applications and containers when the test process ends. |
 | `containers/openssh/` | Dockerfile, `sshd_config` and start script of the SSH server image. |
 | `containers/vsftpd/`, `proftpd/`, `pyftpdlib/` | Dockerfiles and configurations of the FTP server images. |
+| `containers/dante/`, `squid/` | Dockerfiles and configurations of the proxy images. |
 | `tests/*.test.ts` | The tests. |
 
 ## Not there yet

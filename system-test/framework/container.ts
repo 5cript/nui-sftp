@@ -8,7 +8,7 @@ import {sleepSync} from "./utility.ts";
 
 const dockerCommand = "docker";
 /** Marks every container of the system tests, so leftovers can be found with docker ps --filter label=... */
-const containerLabel = "nui-sftp-system-test";
+export const containerLabel = "nui-sftp-system-test";
 const loopbackAddress = "127.0.0.1";
 const publishedPort = /:(\d+)\s*$/m;
 const removalPollMilliseconds = 50;
@@ -32,6 +32,15 @@ export interface ContainerOptions {
     /** Runs an init process as PID 1, for a server that does not reap the processes it starts. */
     init?: boolean;
     environment?: Record<string, string>;
+    /**
+     * Docker networks the container joins in place of the default one. ownAddress reaches the port at its address on
+     * the first of them.
+     */
+    networks?: string[];
+    /** The name other containers of its networks reach it by. */
+    alias?: string;
+    /** Replaces the command of the image. */
+    command?: string[];
 }
 
 const builtImages = new Map<string, Promise<string>>();
@@ -85,7 +94,23 @@ function runArguments(options: ContainerOptions, name: string): string[] {
     const environment = Object.entries(options.environment ?? {}).flatMap(([name, value]) => ["--env", `${name}=${value}`]);
     const publish = options.ownAddress ? [] : ["--publish", `${loopbackAddress}::${options.port}`];
     const init = options.init ? ["--init"] : [];
-    return ["run", "--detach", "--name", name, "--label", containerLabel, ...publish, ...init, ...environment, options.image];
+    const networks = (options.networks ?? []).flatMap((network) => ["--network", network]);
+    const alias = options.alias === undefined ? [] : ["--network-alias", options.alias];
+    return [
+        "run",
+        "--detach",
+        "--name",
+        name,
+        "--label",
+        containerLabel,
+        ...publish,
+        ...init,
+        ...environment,
+        ...networks,
+        ...alias,
+        options.image,
+        ...(options.command ?? []),
+    ];
 }
 
 async function hostPortOf(name: string, port: number): Promise<number> {
@@ -96,8 +121,13 @@ async function hostPortOf(name: string, port: number): Promise<number> {
     return Number(match[1]);
 }
 
-async function ownAddressOf(name: string): Promise<string> {
-    const address = await docker("inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name);
+/** The address of the container on the network, or on the first one it is on without one. */
+async function ownAddressOf(name: string, network: string | undefined): Promise<string> {
+    const format =
+        network === undefined
+            ? "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"
+            : `{{(index .NetworkSettings.Networks ${JSON.stringify(network)}).IPAddress}}`;
+    const address = await docker("inspect", "--format", format, name);
     const first = address.split(" ")[0];
     if (!first)
         throw new Error(`docker names no address of the container ${name}`);
@@ -117,7 +147,7 @@ async function outputOf(name: string): Promise<string> {
 /** Where the port of the container is reached from the host. */
 async function addressOf(name: string, options: ContainerOptions): Promise<{host: string; port: number}> {
     if (options.ownAddress)
-        return {host: await ownAddressOf(name), port: options.port};
+        return {host: await ownAddressOf(name, options.networks?.[0]), port: options.port};
     return {host: loopbackAddress, port: await hostPortOf(name, options.port)};
 }
 
