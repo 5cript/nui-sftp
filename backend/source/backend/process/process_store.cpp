@@ -190,29 +190,30 @@ void ProcessStore::handleWorkerMessage(nlohmann::json const& msg)
             }
         );
     }
+    // forkPoolProcesses_ belongs to the JavaScript thread, which also runs the RPC calls that use it.
     if (type == "stdout")
     {
-        auto iter = forkPoolProcesses_.find(procId);
-        if (iter == forkPoolProcesses_.end())
-            return;
-        auto const receptacle = iter->second.stdoutReceptacle;
-        auto const data = msg.value("data", std::string{});
         wnd_->runInJavascriptThread(
-            [this, receptacle, procId, data]()
+            [this, procId, data = msg.value("data", std::string{})]()
             {
-                RpcHelper::callRemoteSafely(*hub_, receptacle, nlohmann::json{{"id", procId}, {"data", data}});
+                const auto iter = forkPoolProcesses_.find(procId);
+                if (iter == forkPoolProcesses_.end())
+                    return;
+                RpcHelper::callRemoteSafely(
+                    *hub_, iter->second.stdoutReceptacle, nlohmann::json{{"id", procId}, {"data", data}}
+                );
             }
         );
     }
     else if (type == "exit")
     {
-        auto iter = forkPoolProcesses_.find(procId);
-        if (iter == forkPoolProcesses_.end())
-            return;
-        forkPoolProcesses_.erase(iter);
         wnd_->runInJavascriptThread(
             [this, procId]()
             {
+                const auto iter = forkPoolProcesses_.find(procId);
+                if (iter == forkPoolProcesses_.end())
+                    return;
+                forkPoolProcesses_.erase(iter);
                 RpcHelper::callRemoteSafely(
                     *hub_, fmt::format("execTerminalExit_{}", procId), nlohmann::json{{"id", procId}}
                 );
