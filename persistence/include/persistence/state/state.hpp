@@ -36,9 +36,10 @@ namespace Persistence
         std::string sshOptions{"default"};
         std::string sftpOptions{"default"};
         std::string ftpOptions{"default"};
+        std::string proxyOptions{"default"};
 
-        /** @brief Missing in the configs of versions before FTP, see DefaultMissingMember. */
-        static constexpr std::array<std::string_view, 1u> silentlyDefaulted{"ftpOptions"};
+        /** @brief Missing in the configs of versions before FTP or proxies, see DefaultMissingMember. */
+        static constexpr std::array<std::string_view, 2u> silentlyDefaulted{"ftpOptions", "proxyOptions"};
 
         /**
          * @brief Points the inheritable options of the session at these groups.
@@ -48,19 +49,24 @@ namespace Persistence
     BOOST_DESCRIBE_STRUCT(
         InheritableReferences,
         (),
-        (terminalOptions, termios, queueOptions, historyOptions, sshOptions, sftpOptions, ftpOptions)
+        (terminalOptions, termios, queueOptions, historyOptions, sshOptions, sftpOptions, ftpOptions, proxyOptions)
     )
 
     struct State : public DefaultMissingMember
     {
         /** @brief Missing in the configs of earlier versions, see DefaultMissingMember. */
-        static constexpr std::array<std::string_view, 2u> silentlyDefaulted{"ftpOptions", "editorOptions"};
+        static constexpr std::array<std::string_view, 3u> silentlyDefaulted{
+            "ftpOptions",
+            "editorOptions",
+            "proxyOptions"
+        };
 
         std::map<std::string, TerminalOptions> terminalOptions{};
         std::map<std::string, Termios> termios{};
         std::map<std::string, SshOptions> sshOptions{};
         std::map<std::string, SftpOptions> sftpOptions{};
         std::map<std::string, FtpOptions> ftpOptions{};
+        std::map<std::string, ProxyOptions> proxyOptions{};
         std::map<std::string, SessionOptions> sessions{};
         std::map<std::string, QueueOptions> queueOptions{};
         std::map<std::string, HistoryOptions> historyOptions{};
@@ -138,6 +144,7 @@ namespace Persistence
             sshOptions,
             sftpOptions,
             ftpOptions,
+            proxyOptions,
             uiOptions,
             logOptions,
             localizationOptions,

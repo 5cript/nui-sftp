@@ -32,6 +32,7 @@
 #include "test_legacy_migration.hpp"
 #include "test_unknown_config_entries.hpp"
 #include "test_ftp_session_options.hpp"
+#include "test_proxy_options.hpp"
 #include "test_terminal_renderer_migration.hpp"
 #include "test_strict_host_key_check_migration.hpp"
 #include "test_session_layouts.hpp"
