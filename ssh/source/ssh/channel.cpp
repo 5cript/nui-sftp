@@ -1,7 +1,11 @@
 #include <ssh/channel.hpp>
 #include <ssh/session.hpp>
 
+#include <algorithm>
+#include <cstdint>
 #include <exception>
+#include <limits>
+#include <string_view>
 #include <utility>
 
 namespace SecureShell
@@ -77,20 +81,45 @@ namespace SecureShell
         auto* channel = static_cast<Channel*>(self);
         if (channel->closing_ || channel->handlerException_)
             return static_cast<int>(length);
+        // What is not taken stays in the buffer of libssh, the read task passes it on once acknowledged.
+        const auto passing = std::min<std::size_t>(length, channel->outputAvailable());
         try
         {
-            std::string const text{static_cast<char const*>(data), length};
-            if (isStderr != 0)
-                channel->onStderr_(text);
-            else
-                channel->onStdout_(text);
+            channel->passOutput(std::string_view{static_cast<char const*>(data), passing}, isStderr != 0);
         }
         catch (...)
         {
             channel->handlerException_ = std::current_exception();
             channel->strand_->wake();
+            return static_cast<int>(length);
         }
-        return static_cast<int>(length);
+        return static_cast<int>(passing);
+    }
+    std::size_t Channel::outputAvailable() const noexcept
+    {
+        if (!outputCredit_)
+            return std::numeric_limits<std::size_t>::max();
+        return outputCredit_->available();
+    }
+    void Channel::passOutput(std::string_view text, bool isStderr)
+    {
+        auto const& handler = isStderr ? onStderr_ : onStdout_;
+        std::size_t passed = 0u;
+        while (passed < text.size())
+        {
+            const auto piece = text.substr(passed, readBufferSize);
+            if (outputCredit_)
+                outputCredit_->spend(piece.size());
+            handler(std::string{piece});
+            passed += piece.size();
+        }
+    }
+    void Channel::acknowledgeOutput(std::size_t bytes)
+    {
+        if (!outputCredit_)
+            return;
+        outputCredit_->acknowledge(bytes);
+        strand_->wake();
     }
     void Channel::rethrowHandlerException()
     {
@@ -128,31 +157,32 @@ namespace SecureShell
         if (!callbacksRegistered_)
             registerCallbacks();
 
-        constexpr static int bufferSize = 1024;
-        char buffer[bufferSize];
+        // Waits for an acknowledgement, which wakes the thread. The output of the server waits in libssh, read by
+        // whichever other task reads the socket.
+        if (outputAvailable() == 0u)
+            return Idle;
 
-        // Reads the socket without waiting. Output then reaches the callbacks; the buffer only holds what arrived
-        // before they were registered.
-        auto readOne = [this, &buffer](bool stdout_)
+        // Reads the socket without waiting. Output then reaches the callbacks; the buffer holds what arrived before
+        // they were registered and what they left there while the output waited for an acknowledgement.
+        auto readOne = [this](bool stdout_)
         {
             auto rdy = ssh_channel_poll_timeout(channel_->getCChannel(), 0, stdout_ ? 0 : 1);
             if (rdy < 0)
                 return -1;
 
-            while (rdy > 0)
+            auto toRead = std::min({readBufferSize, static_cast<std::size_t>(rdy), outputAvailable()});
+            while (toRead > 0u)
             {
-                const auto toRead = std::min(bufferSize, rdy);
-                const auto bytesRead = ssh_channel_read(channel_->getCChannel(), buffer, toRead, stdout_ ? 0 : 1);
+                const auto bytesRead = ssh_channel_read(
+                    channel_->getCChannel(), readBuffer_.data(), static_cast<std::uint32_t>(toRead), stdout_ ? 0 : 1
+                );
                 if (bytesRead <= 0)
                     return -1;
 
-                std::string data{buffer, static_cast<std::size_t>(bytesRead)};
-                if (stdout_)
-                    onStdout_(data);
-                else
-                    onStderr_(data);
+                passOutput(std::string_view{readBuffer_.data(), static_cast<std::size_t>(bytesRead)}, !stdout_);
 
-                rdy -= bytesRead;
+                rdy -= std::min(rdy, bytesRead);
+                toRead = std::min({readBufferSize, static_cast<std::size_t>(rdy), outputAvailable()});
             }
             return rdy;
         };
@@ -167,18 +197,23 @@ namespace SecureShell
                 onExit_();
             return Done;
         }
+        if (outputAvailable() == 0u)
+            return Idle;
         // Without callbacks output read by other calls waits in the buffer, which only polling finds.
         return callbacksRegistered_ ? AwaitInput : Poll;
     }
     std::expected<void, std::string> Channel::startReading(
         std::function<void(std::string const&)> onStdout,
         std::function<void(std::string const&)> onStderr,
-        std::function<void()> onExit
+        std::function<void()> onExit,
+        std::optional<std::size_t> unacknowledgedLimit
     )
     {
         onStdout_ = std::move(onStdout);
         onStderr_ = std::move(onStderr);
         onExit_ = std::move(onExit);
+        if (unacknowledgedLimit)
+            outputCredit_.emplace(*unacknowledgedLimit);
 
         auto [success, id] = strand_->pushPermanentTask(
             std::function<RemoteIo::ProcessingThread::PermanentTaskStatus()>{

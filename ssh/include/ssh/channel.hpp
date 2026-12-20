@@ -4,12 +4,16 @@
 #include <libssh/callbacks.h>
 #include <remote_io/async/processing_thread.hpp>
 #include <remote_io/async/processing_strand.hpp>
+#include <utility/output_credit.hpp>
 
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <chrono>
 #include <exception>
 #include <expected>
@@ -78,14 +82,24 @@ namespace SecureShell
          * @param onStderr Called on the processing thread with error output. An exception of it ends the session.
          * @param onExit Called on the processing thread when the channel or the connection ends, unless closed or cut
          *        off.
+         * @param unacknowledgedLimit With a value, reading stops while that many bytes of output passed to the handlers
+         *        are not given back with acknowledgeOutput(). What the server sends meanwhile waits in libssh, which
+         *        then grows the window no further, so the server stops too.
          * @return Why nothing is read: the task that reads was refused, as after the close of the channel or the end
          *         of the thread of the session.
          */
         [[nodiscard]] std::expected<void, std::string> startReading(
             std::function<void(std::string const&)> onStdout,
             std::function<void(std::string const&)> onStderr,
-            std::function<void()> onExit
+            std::function<void()> onExit,
+            std::optional<std::size_t> unacknowledgedLimit = std::nullopt
         );
+
+        /**
+         * @brief The reader of the output is done with @p bytes of it, reading goes on if it stopped. Thread safe, does
+         *        nothing unless startReading() was given a limit.
+         */
+        void acknowledgeOutput(std::size_t bytes);
 
       private:
         RemoteIo::ProcessingThread::PermanentTaskStatus readTask();
@@ -102,6 +116,14 @@ namespace SecureShell
         static int
         onData(ssh_session session, ssh_channel channel, void* data, uint32_t length, int isStderr, void* self) noexcept;
         static void onEnd(ssh_session session, ssh_channel channel, void* self) noexcept;
+        /**
+         * @brief How many bytes the handlers may get now, on the processing thread.
+         */
+        std::size_t outputAvailable() const noexcept;
+        /**
+         * @brief Passes @p text on to the handler of its stream in pieces of at most readBufferSize and spends them.
+         */
+        void passOutput(std::string_view text, bool isStderr);
 
       private:
         Session* owner_;
@@ -117,5 +139,10 @@ namespace SecureShell
         /** @brief Registered with libssh by the first read task, only touched on the processing thread. */
         ssh_channel_callbacks_struct callbacks_{};
         bool callbacksRegistered_{false};
+        /** @brief Set by startReading() before the read task starts, unchanged afterwards. */
+        std::optional<Utility::OutputCredit> outputCredit_{};
+        static constexpr std::size_t readBufferSize = 16u * 1024u;
+        /** @brief What the read task takes out of the buffer of libssh, only touched on the processing thread. */
+        std::array<char, readBufferSize> readBuffer_{};
     };
 }
