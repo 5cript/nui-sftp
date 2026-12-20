@@ -14,6 +14,8 @@
 #include <ui5-sap-icons/icons/accept.hpp>
 #include <ui5-sap-icons/icons/journey-arrive.hpp>
 #include <ui5-sap-icons/icons/search.hpp>
+#include <ui5-sap-icons/icons/slim-arrow-right.hpp>
+#include <ui5-sap-icons/icons/slim-arrow-up.hpp>
 
 #include <fmt/format.h>
 #include <nui/frontend/api/keyboard_event.hpp>
@@ -372,6 +374,8 @@ namespace Components
         std::weak_ptr<Nui::Dom::BasicElement> languageFilterElement{};
         /** @brief All languages in the menu's order: by name, plain text first. */
         std::vector<TextDocument::Language const*> listedLanguages{};
+        /** @brief The menu of the items a narrow bar folds away, it opens their menus. */
+        std::unique_ptr<Snc::Popover> overflowMenu{};
 
         Implementation(
             Documents::DocumentStore* store,
@@ -393,6 +397,7 @@ namespace Components
             if (!document->readOnly)
                 makeMenus(*document);
             makeLanguageMenu(*document);
+            makeOverflowMenu(*document);
             makeSwitchConfirms(*document);
         }
 
@@ -703,7 +708,7 @@ namespace Components
 
             // clang-format off
             return span{
-                class_ = "document-editor-bar-item",
+                class_ = "document-editor-bar-item document-editor-bar-item-cursor",
                 TEST_ID("document-cursor")
             }(observe(line, column).generate([this]() {
                 return fmt::format(fmt::runtime(language->get("documentEditor", "cursor")), line.value(), column.value());
@@ -743,7 +748,7 @@ namespace Components
                 .tooltip = language->get("documentEditor", "encoding"),
                 .menuTitle = language->get("documentEditor", "encoding"),
                 .testId = "document-encoding",
-                .itemClass = "document-editor-bar-item document-editor-bar-item-low",
+                .itemClass = "document-editor-bar-item document-editor-bar-item-encoding",
             };
         }
 
@@ -757,7 +762,7 @@ namespace Components
                 .tooltip = language->get("documentEditor", "language"),
                 .menuTitle = language->get("documentEditor", "language"),
                 .testId = "document-language",
-                .itemClass = "document-editor-bar-item document-editor-bar-item-low",
+                .itemClass = "document-editor-bar-item document-editor-bar-item-language",
             };
         }
 
@@ -774,6 +779,8 @@ namespace Components
             std::function<void(ValueT)> choose
         )
         {
+            using namespace Nui::Attributes;
+
             const auto chosen = [this, &popover, choose = std::move(choose)](ValueT value)
             {
                 choose(value);
@@ -782,7 +789,10 @@ namespace Components
                 Nui::globalEventContext.executeActiveEventsImmediately();
             };
             popover = std::make_unique<Snc::Popover>(
-                Snc::Popover::Options{.id = fmt::format("{}-{}", item.testId, id.value())},
+                Snc::Popover::Options{
+                    .id = fmt::format("{}-{}", item.testId, id.value()),
+                    .attributes = {"data-class"_attr = fmt::format("{}-menu", item.testId)},
+                },
                 [&]<std::size_t... Indexes>(std::index_sequence<Indexes...>) {
                     return menu(item.menuTitle, menuChoice<ValueT>(shown, choices[Indexes], chosen)...);
                 }(std::make_index_sequence<ChoiceCount>{})
@@ -1060,7 +1070,10 @@ namespace Components
             languageMenu = std::make_unique<Snc::Popover>(
                 Snc::Popover::Options{
                     .id = fmt::format("document-language-{}", id.value()),
-                    .attributes = {TEST_ID("document-language-menu")},
+                    .attributes = {
+                        TEST_ID("document-language-menu")
+                        "data-class"_attr = "document-editor-language-menu",
+                    },
                     .onToggle = [this](bool open) {
                         if (open)
                             return;
@@ -1092,6 +1105,129 @@ namespace Components
                         },
                     }(language->get("documentEditor", "moreLanguages"))
                 )
+            );
+            // clang-format on
+        }
+
+        /**
+         * @brief Closes the overflow menu and opens @p folded in its place, with the focus on its checked choice.
+         */
+        void openFolded(Snc::Popover& folded)
+        {
+            overflowMenu->close();
+            folded.open();
+            const auto element = Nui::val::global("document").call<Nui::val>("getElementById", folded.id());
+            if (!isSet(element))
+                return;
+            const auto checked =
+                element.call<Nui::val>("querySelector", std::string{"button[aria-pressed=\"true\"]:not([hidden])"});
+            if (isSet(checked))
+                checked.call<void>("focus");
+        }
+
+        /**
+         * @brief The overflow menu's row of @p item: its title and the value of @p shown. It opens @p folded, without
+         *        a menu the row only shows the value. @p rowClass is what the stylesheet shows it by.
+         */
+        template <typename ValueT>
+        Nui::ElementRenderer foldedRow(
+            BarItem<ValueT> const& item,
+            std::string const& rowClass,
+            Nui::Observed<ValueT> const& shown,
+            Snc::Popover* folded
+        )
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Elements::div;
+            using Nui::Elements::span;
+
+            const auto text = [name = item.name](ValueT const& value)
+            {
+                return name(value);
+            };
+            // clang-format off
+            if (folded == nullptr)
+                return div{
+                    class_ = fmt::format("document-editor-overflow-choice document-editor-overflow-plain {}", rowClass),
+                    TEST_ID(fmt::format("{}-folded", item.testId))
+                }(
+                    span{}(item.menuTitle),
+                    span{class_ = "document-editor-menu-hint"}(observe(shown).generate(text))
+                );
+            return button{
+                class_ = fmt::format("document-editor-menu-choice document-editor-overflow-choice {}", rowClass),
+                TEST_ID(fmt::format("{}-folded", item.testId))
+                type = "button",
+                onClick = [this, folded]() {
+                    openFolded(*folded);
+                },
+            }(
+                span{}(item.menuTitle),
+                span{class_ = "document-editor-menu-hint"}(observe(shown).generate(text)),
+                span{class_ = "document-editor-overflow-open"}(Ui5Icons::slim_arrow_right())
+            );
+            // clang-format on
+        }
+
+        /**
+         * @brief Makes the overflow menu: a row per item a narrow bar can fold away, the stylesheet shows the rows of
+         *        the folded ones.
+         */
+        void makeOverflowMenu(Documents::Document const& document)
+        {
+            using namespace Nui::Attributes;
+
+            // clang-format off
+            overflowMenu = std::make_unique<Snc::Popover>(
+                Snc::Popover::Options{
+                    .id = fmt::format("document-bar-overflow-{}", id.value()),
+                    .attributes = {
+                        TEST_ID("document-bar-overflow-menu")
+                        "data-class"_attr = "document-editor-overflow-menu",
+                    },
+                },
+                menu(
+                    language->get("documentEditor", "barOverflow"),
+                    foldedRow(encodingItem(), "document-editor-overflow-encoding", document.byteOrderMark, encodingMenu.get()),
+                    foldedRow(languageItem(), "document-editor-overflow-language", document.language, languageMenu.get())
+                )
+            );
+            // clang-format on
+        }
+
+        /**
+         * @brief The overflow menu's button, shown while the bar folds items away. Then it also anchors their menus:
+         *        the stylesheet names it their anchor from these custom properties.
+         */
+        Nui::ElementRenderer overflowItem()
+        {
+            using namespace Nui::Elements;
+            using namespace Nui::Attributes;
+            using Nui::Attributes::title;
+
+            const auto label = language->get("documentEditor", "barOverflow");
+            // A read-only document has no encoding menu, a name nothing else carries keeps the anchor list valid.
+            const auto encodingAnchor =
+                encodingMenu ? encodingMenu->anchorName() : std::string{"--document-editor-no-encoding-menu"};
+            // clang-format off
+            return fragment(
+                button{
+                    class_ = "document-editor-bar-item document-editor-bar-overflow",
+                    TEST_ID("document-bar-overflow")
+                    type = "button",
+                    title = label,
+                    "aria-label"_attr = label,
+                    overflowMenu->target(),
+                    style = fmt::format(
+                        "--document-editor-overflow-anchor: {}; --document-editor-encoding-anchor: {}; "
+                        "--document-editor-language-anchor: {};",
+                        overflowMenu->anchorName(),
+                        encodingAnchor,
+                        languageMenu->anchorName()
+                    ),
+                }(Ui5Icons::slim_arrow_up()),
+                (*overflowMenu)()
             );
             // clang-format on
         }
@@ -1362,8 +1498,13 @@ namespace Components
             using Nui::Elements::span;
 
             // clang-format off
+            // Raw text's counts of the endings are wider, its bar folds its items earlier.
             return div{
-                class_ = "document-editor-bar",
+                class_ = observe(document.mode).generate([](TextDocument::DocumentMode mode) {
+                    if (mode == TextDocument::DocumentMode::RawText)
+                        return std::string{"document-editor-bar document-editor-bar-raw"};
+                    return std::string{"document-editor-bar"};
+                }),
                 TEST_ID("document-bar")
             }(
                 modeStrip(document),
@@ -1383,7 +1524,8 @@ namespace Components
                             findButton(findOpen, [this]() {
                                 if (isSet(editor))
                                     codeEditorUtility().call<void>("find", editor);
-                            })
+                            }),
+                            overflowItem()
                         );
                     }
                 )
