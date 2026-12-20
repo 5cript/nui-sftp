@@ -5,7 +5,7 @@ import net from "node:net";
 import {Container} from "./container.ts";
 import type {ContainerOptions} from "./container.ts";
 import type {IsolatedNetwork} from "./network.ts";
-import {fileNameOf} from "./paths.ts";
+import {hostNameOf} from "./paths.ts";
 import {sleep, TimeoutError} from "./utility.ts";
 
 const greetingAttemptMilliseconds = 200;
@@ -74,6 +74,9 @@ export abstract class ContainerServer {
         this.greeting = options.greeting;
         this.request = options.request;
         this.network = options.network;
+        // Readiness on an isolated network is asked inside the container, where nothing sends the request.
+        if (this.request !== undefined && this.network !== undefined)
+            throw new Error(`${this.name} needs a request to answer, it cannot be on an isolated network`);
         this.startupTimeoutMilliseconds = options.startupTimeoutMilliseconds ?? defaultStartupTimeoutMilliseconds;
     }
 
@@ -131,7 +134,7 @@ export abstract class ContainerServer {
     get hostName(): string {
         if (this.network === undefined)
             throw new Error(`${this.name} is on no isolated network, it has no host name`);
-        return fileNameOf(this.name);
+        return hostNameOf(this.name);
     }
 
     /** Writes the file at the absolute path on the server as its user, in place of what it held. */

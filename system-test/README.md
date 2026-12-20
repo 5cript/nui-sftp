@@ -332,13 +332,20 @@ const server = await fixture.startSshServer({network});        // also startFtpS
 // server.host, server.port: its address on the network, which only the proxies reach
 // await server.knownHostsLines()    lines for server.hostName, the keys read in the container
 const proxy = await fixture.startProxyServer({kind: "socks5", network, login: true});
-// proxy.host, proxy.port on 127.0.0.1, proxy.user and proxy.password when it has a login
+// proxy.host, proxy.port on 127.0.0.1, proxy.user and proxy.password (what a login needs)
 ```
 
+A session that connects by the host name trusts the keys under that name:
+`trustHostKeys(home, server, {host: server.hostName, port: server.port})`. Without the address the lines name the
+server's address on the network. The host name is the server's name as a DNS label; the fixture refuses two names
+that would give the same one.
+
 `createIsolatedNetwork()` makes two docker networks. The servers are on an internal one whose bridge has no address
-of the host (`com.docker.network.bridge.inhibit_ipv4`), so the host has no route to them: a plain `--internal`
-network is still reached from the host on Linux. Each server checks at its start that a connection from the host to
-its address does not get through, and fails the start when it does. Whether it greets is asked inside its container.
+of the host (`com.docker.network.bridge.inhibit_ipv4`), so the host has no route of its own to them and sends its
+packets for them to its default gateway: a plain `--internal` network is still reached from the host on Linux. Each
+server checks at its start that a connection from the host to its address does not complete within 250 ms, and fails
+the start when it does. A refusal from somewhere on the way counts as not reached: the server listens at that moment,
+so a real path to it would complete. Whether it greets is asked inside its container.
 A proxy is on both networks and publishes its port on `127.0.0.1` from the second one. The networks carry the label
 `nui-sftp-system-test` and are removed after the test:
 
@@ -355,7 +362,8 @@ docker network ls --filter label=nui-sftp-system-test
 HTTP Basic), without it every client gets through. Both refuse a tunnel to port 9 (`refusedPort`): Dante with reply
 2, Squid with 403. Each proxy leaves a server by the network that routes to it, so the control and data connections
 of one FTP session come from the same address, which vsftpd requires. Squid writes the tunnels it opened to
-`/var/log/squid/access.log` in its container, Dante to its output.
+`/var/log/squid/access.log` in its container, Dante to its output. The file helpers of a server (`writeFile`, `run`
+and the others) are for the SSH and FTP servers: the proxies' images have no home for their login user.
 
 ## Files
 

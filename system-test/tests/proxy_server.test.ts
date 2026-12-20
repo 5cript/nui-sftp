@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import {execFile} from "node:child_process";
 import net from "node:net";
+import {promisify} from "node:util";
 import {Fixture, refusedPort, Suite} from "../framework/index.ts";
 import type {FtpServer, IsolatedNetwork, ProxyKind, ProxyServer, SshServer} from "../framework/index.ts";
 
@@ -16,6 +18,8 @@ const socksSucceeded = 0;
 const socksNotAllowed = 2;
 const socksLoginVersion = 1;
 const extendedPassivePort = /\(\|\|\|(\d+)\|\)/;
+
+const execute = promisify(execFile);
 
 /** A connection whose bytes the test takes in pieces, also those that arrived with an earlier piece. */
 class Connection {
@@ -91,7 +95,8 @@ function socksAddress(host: string): Buffer {
         return Buffer.from([socksAddressIpv4, ...host.split(".").map(Number)]);
     if (family !== 0)
         throw new Error(`the test client takes no IPv6 address, got ${host}`);
-    return Buffer.concat([Buffer.from([socksAddressName, host.length]), Buffer.from(host, "latin1")]);
+    const name = Buffer.from(host, "utf8");
+    return Buffer.concat([Buffer.from([socksAddressName, name.length]), name]);
 }
 
 /** The address and port the proxy bound for the tunnel, which the test does not need. */
@@ -109,7 +114,7 @@ async function socksHandshake(connection: Connection, target: {host: string; por
     const [, method] = await connection.bytes(2);
     if (method === socksNoAcceptableMethod)
         throw new Error("the SOCKS5 proxy took none of the methods");
-    if (login !== undefined) {
+    if (method === socksLogin && login !== undefined) {
         const user = Buffer.from(login.user, "latin1");
         const password = Buffer.from(login.password, "latin1");
         connection.write(Buffer.concat([Buffer.from([socksLoginVersion, user.length]), user, Buffer.from([password.length]), password]));
@@ -236,6 +241,20 @@ new Suite("Proxy servers").define((suite) => {
             control.socket.destroy();
         });
     }
+
+    suite.test(IsolatedSshServer, "a second server whose name gives the same host name is refused", async (fixture) => {
+        await assert.rejects(
+            fixture.startSshServer({network: fixture.network, name: fixture.server.hostName.toUpperCase()}),
+            /too close/,
+        );
+    });
+
+    suite.test(IsolatedSshServer, "removing the network takes the containers still on it", async (fixture) => {
+        await fixture.network.remove();
+        await assert.rejects(fixture.server.run(["true"]));
+        await assert.rejects(execute("docker", ["network", "inspect", fixture.network.name]));
+        await assert.rejects(execute("docker", ["network", "inspect", fixture.network.outsideName]));
+    });
 
     suite.test(IsolatedSshServer, "the host keys of an isolated server name its host name", async (fixture) => {
         const lines = (await fixture.server.knownHostsLines()).trim().split("\n");

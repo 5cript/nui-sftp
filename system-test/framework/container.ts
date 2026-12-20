@@ -49,7 +49,7 @@ const runningContainers = new Set<string>();
 /** Those docker is still asked to run. Whether docker created them is open. */
 const startingContainers = new Set<string>();
 /** Ends the docker commands that are under way when the process ends. */
-const processEnd = new AbortController();
+export const processEnd = new AbortController();
 
 /** Removes the containers that exist and returns their names, without waiting for anything. */
 function removeAtOnce(names: Iterable<string>): string[] {

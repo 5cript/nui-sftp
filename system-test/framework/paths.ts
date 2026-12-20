@@ -14,6 +14,8 @@ export const applicationVariable = "SYSTEM_TEST_APPLICATION";
 export const windowedVariable = "SYSTEM_TEST_WINDOWED";
 
 const longestFileName = 80;
+/** The most a DNS label may hold. */
+const longestHostName = 63;
 
 /** The executable of the application under test. It is given from the outside, run.ts passes it on. */
 export function applicationExecutable(): string {
@@ -30,4 +32,9 @@ export function fileNameOf(text: string): string {
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "");
     return cleaned.slice(0, longestFileName) || "unnamed";
+}
+
+/** A form of a name that is a DNS label: the file name form, cut to what a label holds. */
+export function hostNameOf(text: string): string {
+    return fileNameOf(text).slice(0, longestHostName).replace(/-+$/, "") || "unnamed";
 }

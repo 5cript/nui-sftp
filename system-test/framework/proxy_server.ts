@@ -37,7 +37,14 @@ const images: Record<ProxyKind, Image> = {
         // Squid only opens tunnels, everything else gets an error page.
         request: "GET / HTTP/1.0\r\n\r\n",
         reply: "HTTP/",
-        command: (login) => ["/usr/sbin/squid", "-N", "-f", login ? "/etc/squid/squid-login.conf" : "/etc/squid/squid-open.conf"],
+        command: (login) => [
+            "/usr/sbin/squid",
+            "-N",
+            "-d",
+            "1",
+            "-f",
+            login ? "/etc/squid/squid-login.conf" : "/etc/squid/squid-open.conf",
+        ],
     },
 };
 
@@ -84,7 +91,7 @@ export class ProxyServer extends ContainerServer {
             image: `nui-sftp-system-test-${directory}`,
             imageDirectory: path.join(containersRoot, directory),
             port,
-            // The outside network first: the port is published there, and Dante's configuration calls it eth0.
+            // The port is published on the outside network, the only one with a gateway.
             networks: [this.servedNetwork.outsideName, this.servedNetwork.name],
             command: command(this.login),
         };

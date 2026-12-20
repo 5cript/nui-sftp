@@ -14,7 +14,7 @@ import type {ContainerServer} from "./container_server.ts";
 import {defaultFtpServerName, FtpServer} from "./ftp_server.ts";
 import type {FtpServerOptions} from "./ftp_server.ts";
 import {IsolatedNetwork} from "./network.ts";
-import {fileNameOf} from "./paths.ts";
+import {fileNameOf, hostNameOf} from "./paths.ts";
 import {defaultProxyServerName, ProxyServer} from "./proxy_server.ts";
 import type {ProxyServerOptions} from "./proxy_server.ts";
 import {defaultRelayName, Relay} from "./relay.ts";
@@ -153,8 +153,10 @@ export class Fixture<SuiteType extends Suite = Suite> {
      */
     async createIsolatedNetwork(): Promise<IsolatedNetwork> {
         this.refuseWhenFinished();
-        const network = await IsolatedNetwork.create();
+        // Kept before it exists: a test that ends during the creation still gets it removed.
+        const network = new IsolatedNetwork();
         this.createdNetworks.push(network);
+        await network.create();
         return network;
     }
 
@@ -275,8 +277,12 @@ export class Fixture<SuiteType extends Suite = Suite> {
             ...this.startedFtpServers,
             ...this.startedProxyServers,
         ];
-        if (started.some((one) => one.name === name))
-            throw new Error(`test "${this.testName}" has started something named "${name}" already`);
+        // Names that differ only in the forms below would share a file or a host name on an isolated network.
+        const same = (one: string): boolean =>
+            one === name || fileNameOf(one) === fileNameOf(name) || hostNameOf(one) === hostNameOf(name);
+        const taken = started.find((one) => same(one.name));
+        if (taken !== undefined)
+            throw new Error(`test "${this.testName}" has started something named "${taken.name}" already, too close to "${name}"`);
         return name;
     }
 }

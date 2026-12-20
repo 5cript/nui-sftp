@@ -5,4 +5,4 @@ FROM alpine:3.24
 RUN apk add --no-cache squid
 COPY common.conf squid-open.conf squid-login.conf passwd /etc/squid/
 EXPOSE 3128
-CMD ["/usr/sbin/squid", "-N", "-f", "/etc/squid/squid-open.conf"]
+CMD ["/usr/sbin/squid", "-N", "-d", "1", "-f", "/etc/squid/squid-open.conf"]
