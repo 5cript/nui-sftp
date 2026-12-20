@@ -1135,6 +1135,34 @@ export class DocumentEditor {
         );
     }
 
+    /** Gives the focus to an item of the bottom bar. */
+    async focusBarItem(item: BarItem): Promise<void> {
+        const selector = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(`document-${item}`)}`;
+        await this.owner.page.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+    }
+
+    /** Waits until the bar's menu with the test id is open, or closed. */
+    waitForBarMenu(menu: string, open: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(`${byTestId(menu)}:popover-open`).waitForCount(open ? 1 : 0, options);
+    }
+
+    /** Waits until the element with the test id in the document's view has the focus. */
+    async waitForFocusOn(testId: string, options: WaitOptions = {}): Promise<void> {
+        const selector = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(testId)}`;
+        await this.owner.page.waitFor<boolean>(
+            `document.activeElement === document.querySelector(${JSON.stringify(selector)}) ? true : null`,
+            `the focus on ${testId}`,
+            options,
+        );
+    }
+
+    /** Sets the width of the document's view in its style, unlike a drag no click reaches the page. */
+    async setViewWidth(width: number): Promise<void> {
+        const editor = byTestId(documentEditorId, {[pathAttribute]: this.path});
+        await this.owner.page.evaluate(`(() => { const view = document.querySelector(${JSON.stringify(editor)});
+            view.style.width = "${width}px"; view.style.flex = "none"; })()`);
+    }
+
     /** Opens the language menu and its list of all languages, whose filter takes the focus. */
     async openAllLanguages(options: WaitOptions = {}): Promise<void> {
         await this.barItem("language").click(options);
