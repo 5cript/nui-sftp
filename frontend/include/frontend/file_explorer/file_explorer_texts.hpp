@@ -2,7 +2,9 @@
 
 #include <nui-file-explorer/texts.hpp>
 #include <nui-file-explorer/error.hpp>
+#include <shared_data/file_grid_view_mode.hpp>
 
+#include <optional>
 #include <string>
 
 /**
@@ -14,6 +16,11 @@ NuiFileExplorer::Texts fileExplorerTexts();
  * @brief The texts of the View menu in the current language, which also name the tile sizes.
  */
 NuiFileExplorer::Texts::ViewMenu fileExplorerViewMenuTexts();
+
+/**
+ * @brief The name of @p mode in the current language, as the View menu shows it. Nothing for a value outside the enum.
+ */
+std::optional<std::string> fileGridViewModeName(SharedData::FileGridViewMode mode);
 
 /**
  * @brief The message for an error the file explorer reports, in the current language.

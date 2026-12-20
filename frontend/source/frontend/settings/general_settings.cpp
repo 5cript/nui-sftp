@@ -15,6 +15,47 @@ namespace
 {
     /** @brief Above this size limit, in MiB, the settings warn that the editor gets slow. */
     constexpr int slowEditorSizeMebibytes = 10;
+
+    using ViewModeSetting = ComboSetting<SharedData::FileGridViewMode, std::string>;
+
+    /**
+     * @brief The global view mode of one file grid side, which every open file grid without a session override
+     * follows right away.
+     *
+     * @param setting The setting being made, read by its change and reset handlers.
+     * @param viewMode The view mode of the side shared by every file grid.
+     */
+    ViewModeSetting viewModeSetting(
+        SettingIdentity identity,
+        ViewModeSetting& setting,
+        Nui::Observed<SharedData::FileGridViewMode>& viewMode,
+        std::function<void()> const& onChange
+    )
+    {
+        return ViewModeSetting{
+            {
+                SharedData::FileGridViewMode::Icons,
+                SharedData::FileGridViewMode::Tiles,
+                SharedData::FileGridViewMode::Table,
+            },
+            std::move(identity),
+            [&setting, &viewMode, onChange]()
+            {
+                viewMode = setting.value();
+                onChange();
+            },
+            [&setting, &viewMode, onChange]()
+            {
+                setting.value(SharedData::defaultFileGridViewMode);
+                viewMode = setting.value();
+                onChange();
+            },
+            [](SharedData::FileGridViewMode mode) -> std::string
+            {
+                return fileGridViewModeName(mode).value_or("???");
+            },
+        };
+    }
 }
 
 GeneralSettings::GeneralSettings(
@@ -207,6 +248,18 @@ GeneralSettings::GeneralSettings(
                 return NuiFileExplorer::describedTileSizeName(fileExplorerViewMenuTexts(), size).value_or("???");
             },
         },
+        .fileGridLeftSideViewMode = viewModeSetting(
+            userInterfaceFactory_.identity({"general", "userInterface", "fileGridLeftSideViewMode"}),
+            userInterface.fileGridLeftSideViewMode,
+            events->fileGridLeftSideViewMode,
+            onChange
+        ),
+        .fileGridRightSideViewMode = viewModeSetting(
+            userInterfaceFactory_.identity({"general", "userInterface", "fileGridRightSideViewMode"}),
+            userInterface.fileGridRightSideViewMode,
+            events->fileGridRightSideViewMode,
+            onChange
+        ),
         .fileGridExtensionIcons = MapSetting<>{
             userInterfaceFactory_.identity({"general", "userInterface", "fileGridExtensionIcons"}),
             multiInputDialog,
@@ -567,6 +620,24 @@ GeneralSettings::GeneralSettings(
             }
         )
     }
+    , fileGridLeftSideViewModeListener{
+        Nui::smartListen(
+            events->fileGridLeftSideViewMode,
+            [this](SharedData::FileGridViewMode value)
+            {
+                userInterface.fileGridLeftSideViewMode.value(value);
+            }
+        )
+    }
+    , fileGridRightSideViewModeListener{
+        Nui::smartListen(
+            events->fileGridRightSideViewMode,
+            [this](SharedData::FileGridViewMode value)
+            {
+                userInterface.fileGridRightSideViewMode.value(value);
+            }
+        )
+    }
 {
     connections.ftpEngineThreads.fallback(Persistence::ftpEngineThreadsOf(Persistence::State{}));
 }
@@ -602,6 +673,8 @@ void GeneralSettings::applyToState(Persistence::State& state) const
             Persistence::UiOptions{}.fileGridPageSize
         );
     state.uiOptions.fileGridTileSize = userInterface.fileGridTileSize.value();
+    state.uiOptions.fileGridLeftSideViewMode = userInterface.fileGridLeftSideViewMode.value();
+    state.uiOptions.fileGridRightSideViewMode = userInterface.fileGridRightSideViewMode.value();
     state.uiOptions.fileGridExtensionIcons = userInterface.fileGridExtensionIcons.value();
     state.uiOptions.neverShowAgainDialogs = userInterface.neverShowAgainDialogs.value();
     state.uiOptions.localFavorites = userInterface.localFavorites.value();
@@ -668,6 +741,12 @@ void GeneralSettings::loadFromState(Persistence::State const& state)
     userInterface.fileGridPageSize.value(state.uiOptions.fileGridPageSize);
     userInterface.fileGridTileSize.value(
         state.uiOptions.fileGridTileSize.value_or(SharedData::defaultFileGridTileSize)
+    );
+    userInterface.fileGridLeftSideViewMode.value(
+        state.uiOptions.fileGridLeftSideViewMode.value_or(SharedData::defaultFileGridViewMode)
+    );
+    userInterface.fileGridRightSideViewMode.value(
+        state.uiOptions.fileGridRightSideViewMode.value_or(SharedData::defaultFileGridViewMode)
     );
     userInterface.fileGridExtensionIcons.value(state.uiOptions.fileGridExtensionIcons);
     userInterface.neverShowAgainDialogs.value(state.uiOptions.neverShowAgainDialogs);
@@ -761,6 +840,8 @@ Nui::ElementRenderer GeneralSettings::render(
             userInterface.fileGridPathBarOnTop(),
             userInterface.fileGridPageSize(),
             userInterface.fileGridTileSize(),
+            userInterface.fileGridLeftSideViewMode(),
+            userInterface.fileGridRightSideViewMode(),
             userInterface.fileGridExtensionIcons(),
             userInterface.neverShowAgainDialogs(),
             userInterface.localFavorites()

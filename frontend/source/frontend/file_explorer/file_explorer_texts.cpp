@@ -29,6 +29,20 @@ NuiFileExplorer::Texts::ViewMenu fileExplorerViewMenuTexts()
     };
 }
 
+std::optional<std::string> fileGridViewModeName(SharedData::FileGridViewMode mode)
+{
+    switch (mode)
+    {
+        case SharedData::FileGridViewMode::Icons:
+            return language->get("fileExplorer", "viewMenu", "icons");
+        case SharedData::FileGridViewMode::Table:
+            return language->get("fileExplorer", "viewMenu", "table");
+        case SharedData::FileGridViewMode::Tiles:
+            return language->get("fileExplorer", "viewMenu", "tiles");
+    }
+    return std::nullopt;
+}
+
 NuiFileExplorer::Texts fileExplorerTexts()
 {
     return {
