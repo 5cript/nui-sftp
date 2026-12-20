@@ -2,6 +2,7 @@
 
 #include <persistence/state_core.hpp>
 #include <shared_data/file_grid_tile_size.hpp>
+#include <shared_data/file_grid_view_mode.hpp>
 #include <shared_data/theme.hpp>
 #include <constants/persistence.hpp>
 
@@ -40,6 +41,15 @@ namespace Persistence
          * versions load without a missing field warning; nothing means the default size.
          */
         std::optional<SharedData::FileGridTileSize> fileGridTileSize{std::nullopt};
+        /**
+         * @brief View mode of the left side of every file grid. Optional so that
+         * profiles of earlier versions load without a missing field warning; nothing means the default view mode.
+         */
+        std::optional<SharedData::FileGridViewMode> fileGridLeftSideViewMode{std::nullopt};
+        /**
+         * @brief View mode of the right side of every file grid, see fileGridLeftSideViewMode.
+         */
+        std::optional<SharedData::FileGridViewMode> fileGridRightSideViewMode{std::nullopt};
         std::set<std::string> neverShowAgainDialogs{};
         std::vector<std::string> localFavorites{};
         // Whether the first-launch onboarding flow has been completed
@@ -79,6 +89,8 @@ namespace Persistence
             fileGridPathBarOnTop,
             fileGridPageSize,
             fileGridTileSize,
+            fileGridLeftSideViewMode,
+            fileGridRightSideViewMode,
             neverShowAgainDialogs,
             localFavorites,
             onboardingCompleted,
