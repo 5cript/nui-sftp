@@ -26,6 +26,7 @@
 #include "test_shell_integration.hpp"
 #include "test_pseudo_terminal.hpp"
 #include "test_ui_options.hpp"
+#include "test_file_grid_view_mode.hpp"
 #include "test_editor_options.hpp"
 #include "test_legacy_migration.hpp"
 #include "test_unknown_config_entries.hpp"
