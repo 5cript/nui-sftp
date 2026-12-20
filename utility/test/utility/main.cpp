@@ -14,6 +14,7 @@
 #include "test_lifetime_token.hpp"
 #include "test_localized_message.hpp"
 #include "test_move_to_front.hpp"
+#include "test_output_flow_control.hpp"
 #include "test_permissions.hpp"
 #include "test_rename.hpp"
 #include "test_resource_root.hpp"
