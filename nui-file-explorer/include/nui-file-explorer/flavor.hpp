@@ -1,19 +1,8 @@
 #pragma once
 
-#include <string>
+#include <shared_data/file_grid_view_mode.hpp>
 
 namespace NuiFileExplorer
 {
-    enum class Flavor
-    {
-        Icons, // Customizable Size, size below certain size will flex wrap differently
-        Table,
-        /**
-         * @brief Icon on the left, name, size and modification time beside it.
-         */
-        Tiles
-    };
-
-    std::string fileGridFlavorToString(Flavor value);
-    Flavor fileGridFlavorFromString(std::string const& value);
+    using Flavor = SharedData::FileGridViewMode;
 }

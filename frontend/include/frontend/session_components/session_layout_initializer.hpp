@@ -132,7 +132,7 @@ class SessionLayoutInitializer
      */
     void initialize();
 
-    /** @brief Serialize the current Lumino layout plus file-grid flavor extras. */
+    /** @brief Serialize the current Lumino layout. */
     std::optional<nlohmann::json> getLayout(LayoutPurpose purpose) const;
 
     /**

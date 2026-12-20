@@ -25,7 +25,9 @@
 #include <nui/frontend/rpc_client.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <iterator>
+#include <optional>
 #include <utility>
 
 using namespace Nui;
@@ -103,8 +105,51 @@ namespace
         };
     }
 
-    NuiFileExplorer::FileGrid
-    buildFileGrid(FileExplorerPanel::Params& params, Persistence::SessionOptions const& engineOptions)
+    /**
+     * @brief The two sides of the file grid, whose view modes are kept apart.
+     */
+    enum class GridSide
+    {
+        Left,
+        Right
+    };
+
+    /**
+     * @brief The view mode of @p side, shared by every file grid.
+     */
+    Nui::Observed<SharedData::FileGridViewMode>& globalViewMode(FrontendEvents& events, GridSide side)
+    {
+        if (side == GridSide::Left)
+            return events.fileGridLeftSideViewMode;
+        return events.fileGridRightSideViewMode;
+    }
+
+    /**
+     * @brief The saved view mode of @p side.
+     */
+    std::optional<SharedData::FileGridViewMode>& savedViewMode(Persistence::UiOptions& options, GridSide side)
+    {
+        if (side == GridSide::Left)
+            return options.fileGridLeftSideViewMode;
+        return options.fileGridRightSideViewMode;
+    }
+
+    /**
+     * @brief The view modes the sides start with and where the user's picks in the View menu go.
+     */
+    struct SideViewModes
+    {
+        NuiFileExplorer::Flavor left;
+        NuiFileExplorer::Flavor right;
+        std::function<void(NuiFileExplorer::Flavor)> onLeftChanged;
+        std::function<void(NuiFileExplorer::Flavor)> onRightChanged;
+    };
+
+    NuiFileExplorer::FileGrid buildFileGrid(
+        FileExplorerPanel::Params& params,
+        Persistence::SessionOptions const& engineOptions,
+        SideViewModes const& viewModes
+    )
     {
         auto* filePropertyDialog = params.filePropertyDialog;
         auto* confirmDialog = params.confirmDialog;
@@ -130,6 +175,8 @@ namespace
                             }
                         );
                     },
+                    .flavor = viewModes.left,
+                    .onFlavorChanged = viewModes.onLeftChanged,
                     .tileSize = tileSize,
                     .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                     .pageSize = uiOptions.fileGridPageSize,
@@ -149,6 +196,8 @@ namespace
                             }
                         );
                     },
+                    .flavor = viewModes.right,
+                    .onFlavorChanged = viewModes.onRightChanged,
                     .tileSize = tileSize,
                     .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                     .pageSize = uiOptions.fileGridPageSize,
@@ -184,6 +233,8 @@ namespace
                         }
                     );
                 },
+                .flavor = viewModes.left,
+                .onFlavorChanged = viewModes.onLeftChanged,
                 .tileSize = tileSize,
                 .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                 .pageSize = uiOptions.fileGridPageSize,
@@ -212,6 +263,8 @@ struct FileExplorerPanel::Implementation
 
     NuiFileExplorer::FileGrid fileGrid;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridTileSize>> tileSizeListener;
+    Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> leftViewModeListener;
+    Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> rightViewModeListener;
     Nui::Observed<std::shared_ptr<Nui::Dom::Element>> fileExplorerElement{};
     LanguageChangeListener languageListener{};
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
@@ -229,7 +282,7 @@ struct FileExplorerPanel::Implementation
         , uiOptions{params.uiOptions}
         , engineOptions{std::move(params.engineOptions)}
         , isInLostConnectionState{params.isInLostConnectionState}
-        , fileGrid{buildFileGrid(params, engineOptions)}
+        , fileGrid{buildFileGrid(params, engineOptions, sideViewModes())}
         , tileSizeListener{Nui::smartListen(
               events->fileGridTileSize,
               [this](SharedData::FileGridTileSize size)
@@ -240,7 +293,78 @@ struct FileExplorerPanel::Implementation
                   Nui::globalEventContext.executeActiveEventsImmediately();
               }
           )}
+        , leftViewModeListener{Nui::smartListen(
+              events->fileGridLeftSideViewMode,
+              [this](SharedData::FileGridViewMode)
+              {
+                  showViewMode(GridSide::Left);
+              }
+          )}
+        , rightViewModeListener{Nui::smartListen(
+              events->fileGridRightSideViewMode,
+              [this](SharedData::FileGridViewMode)
+              {
+                  showViewMode(GridSide::Right);
+              }
+          )}
     {}
+
+    SideViewModes sideViewModes()
+    {
+        return {
+            .left = globalViewMode(*events, GridSide::Left).value(),
+            .right = globalViewMode(*events, GridSide::Right).value(),
+            .onLeftChanged =
+                [this](NuiFileExplorer::Flavor mode)
+            {
+                saveViewMode(GridSide::Left, mode);
+            },
+            .onRightChanged =
+                [this](NuiFileExplorer::Flavor mode)
+            {
+                saveViewMode(GridSide::Right, mode);
+            },
+        };
+    }
+
+    NuiFileExplorer::Side* fileGridSide(GridSide side)
+    {
+        if (side == GridSide::Left)
+            return &fileGrid.leftSide();
+        return fileGrid.rightSide();
+    }
+
+    /**
+     * @brief Shows @p side in its view mode, unless it already is.
+     */
+    void showViewMode(GridSide side)
+    {
+        auto* const gridSide = fileGridSide(side);
+        if (!gridSide)
+            return;
+        const auto mode = globalViewMode(*events, side).value();
+        if (gridSide->flavor() != mode)
+            gridSide->flavor(mode);
+    }
+
+    /**
+     * @brief Shares the view mode the user picked on @p side with every file grid and saves it.
+     */
+    void saveViewMode(GridSide side, SharedData::FileGridViewMode mode)
+    {
+        globalViewMode(*events, side) = mode;
+        stateHolder->loadModifySave(
+            [side, mode](Persistence::State& state)
+            {
+                savedViewMode(state.uiOptions, side) = mode;
+            },
+            [](std::optional<std::string> const& error)
+            {
+                if (error)
+                    Log::error("Saving the view mode failed: {}", *error);
+            }
+        );
+    }
 
 #ifdef NUI_SFTP_TEST_INJECTIONS
     /**

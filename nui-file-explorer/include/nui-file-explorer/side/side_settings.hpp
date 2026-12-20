@@ -1,5 +1,6 @@
 #pragma once
 
+#include <nui-file-explorer/flavor.hpp>
 #include <nui-file-explorer/texts.hpp>
 #include <nui-file-explorer/tile_size.hpp>
 
@@ -38,6 +39,12 @@ namespace NuiFileExplorer
         bool pathBarOnTop = false;
         bool showHiddenFiles = false;
         std::function<void(bool)> onShowHiddenFilesChanged;
+
+        Flavor flavor = SharedData::defaultFileGridViewMode;
+        /**
+         * @brief Called when the user picks a view in the View menu.
+         */
+        std::function<void(Flavor)> onFlavorChanged;
 
         TileSize tileSize = SharedData::defaultFileGridTileSize;
         /**
