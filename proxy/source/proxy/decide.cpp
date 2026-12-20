@@ -55,7 +55,7 @@ namespace Proxy
         }
 
         std::expected<std::optional<ProxyRoute>, std::string>
-        fromSettings(ProxySettings const& settings, ProxyKind kind, std::string const& targetHost)
+        fromSettings(Persistence::ProxyOptions const& settings, ProxyKind kind, std::string const& targetHost)
         {
             if (!settings.host || settings.host->empty())
                 return std::unexpected(std::string{"The proxy settings name no proxy host"});
@@ -79,22 +79,22 @@ namespace Proxy
     }
 
     std::expected<std::optional<ProxyRoute>, std::string> decide(
-        ProxySettings const& settings,
+        Persistence::ProxyOptions const& options,
         Protocol protocol,
         std::string const& targetHost,
         EnvironmentLookup const& lookup
     )
     {
-        switch (settings.mode.value_or(ProxyMode::Environment))
+        switch (options.mode.value_or(Persistence::ProxyMode::Environment))
         {
-            case ProxyMode::None:
+            case Persistence::ProxyMode::None:
                 return std::nullopt;
-            case ProxyMode::Environment:
+            case Persistence::ProxyMode::Environment:
                 return fromEnvironment(protocol, targetHost, lookup);
-            case ProxyMode::Socks5:
-                return fromSettings(settings, ProxyKind::Socks5, targetHost);
-            case ProxyMode::HttpConnect:
-                return fromSettings(settings, ProxyKind::HttpConnect, targetHost);
+            case Persistence::ProxyMode::Socks5:
+                return fromSettings(options, ProxyKind::Socks5, targetHost);
+            case Persistence::ProxyMode::HttpConnect:
+                return fromSettings(options, ProxyKind::HttpConnect, targetHost);
         }
         return std::unexpected(std::string{"Unknown proxy mode"});
     }

@@ -25,21 +25,21 @@ namespace Proxy::Test
         }
 
         std::expected<std::optional<ProxyRoute>, std::string>
-        decideFor(ProxySettings const& settings, Protocol protocol, std::string const& host = "server.example.com")
+        decideFor(Persistence::ProxyOptions const& settings, Protocol protocol, std::string const& host = "server.example.com")
         {
             return decide(settings, protocol, host, lookup());
         }
 
-        static ProxySettings manual(ProxyMode mode)
+        static Persistence::ProxyOptions manual(Persistence::ProxyMode mode)
         {
-            return ProxySettings{.mode = mode, .host = std::string{"proxy.example.com"}};
+            return Persistence::ProxyOptions{.mode = mode, .host = std::string{"proxy.example.com"}};
         }
     };
 
     TEST_F(DecideTests, NoProxyIgnoresTheEnvironment)
     {
         environment["ALL_PROXY"] = "socks5://proxy";
-        const auto route = decideFor({.mode = ProxyMode::None}, Protocol::Ssh);
+        const auto route = decideFor({.mode = Persistence::ProxyMode::None}, Protocol::Ssh);
         ASSERT_TRUE(route);
         EXPECT_FALSE(*route);
     }
@@ -57,7 +57,7 @@ namespace Proxy::Test
 
     TEST_F(DecideTests, WithoutVariablesTheConnectIsDirect)
     {
-        const auto route = decideFor({.mode = ProxyMode::Environment}, Protocol::Ftp);
+        const auto route = decideFor({.mode = Persistence::ProxyMode::Environment}, Protocol::Ftp);
         ASSERT_TRUE(route);
         EXPECT_FALSE(*route);
     }
@@ -137,7 +137,7 @@ namespace Proxy::Test
 
     TEST_F(DecideTests, ManualModesTakeTheirDefaults)
     {
-        const auto socks5 = decideFor(manual(ProxyMode::Socks5), Protocol::Ssh);
+        const auto socks5 = decideFor(manual(Persistence::ProxyMode::Socks5), Protocol::Ssh);
         ASSERT_TRUE(socks5 && *socks5);
         EXPECT_EQ((*socks5)->kind, ProxyKind::Socks5);
         EXPECT_EQ((*socks5)->port, 1080u);
@@ -145,7 +145,7 @@ namespace Proxy::Test
         EXPECT_EQ((*socks5)->source, "settings");
         EXPECT_FALSE((*socks5)->user);
 
-        const auto http = decideFor(manual(ProxyMode::HttpConnect), Protocol::Ftp);
+        const auto http = decideFor(manual(Persistence::ProxyMode::HttpConnect), Protocol::Ftp);
         ASSERT_TRUE(http && *http);
         EXPECT_EQ((*http)->kind, ProxyKind::HttpConnect);
         EXPECT_EQ((*http)->port, 1080u);
@@ -153,7 +153,7 @@ namespace Proxy::Test
 
     TEST_F(DecideTests, AManualIpv6HostLosesItsBrackets)
     {
-        auto settings = manual(ProxyMode::Socks5);
+        auto settings = manual(Persistence::ProxyMode::Socks5);
         settings.host = "[::1]";
         const auto route = decideFor(settings, Protocol::Ssh);
         ASSERT_TRUE(route && *route);
@@ -165,14 +165,14 @@ namespace Proxy::Test
     {
         environment["ALL_PROXY"] = "socks4://broken";
         environment["NO_PROXY"] = "*";
-        const auto route = decideFor(manual(ProxyMode::Socks5), Protocol::Ssh);
+        const auto route = decideFor(manual(Persistence::ProxyMode::Socks5), Protocol::Ssh);
         ASSERT_TRUE(route && *route);
         EXPECT_EQ((*route)->host, "proxy.example.com");
     }
 
     TEST_F(DecideTests, ManualSettingsCarryPortUserAndNameLookup)
     {
-        auto settings = manual(ProxyMode::Socks5);
+        auto settings = manual(Persistence::ProxyMode::Socks5);
         settings.port = 9050;
         settings.user = "me";
         settings.remoteNameResolution = false;
@@ -186,7 +186,7 @@ namespace Proxy::Test
 
     TEST_F(DecideTests, HttpAlwaysLetsTheProxyLookUpNames)
     {
-        auto settings = manual(ProxyMode::HttpConnect);
+        auto settings = manual(Persistence::ProxyMode::HttpConnect);
         settings.remoteNameResolution = false;
         const auto route = decideFor(settings, Protocol::Ftp);
         ASSERT_TRUE(route && *route);
@@ -195,7 +195,7 @@ namespace Proxy::Test
 
     TEST_F(DecideTests, AnEmptyUserIsNoUser)
     {
-        auto settings = manual(ProxyMode::HttpConnect);
+        auto settings = manual(Persistence::ProxyMode::HttpConnect);
         settings.user = "";
         const auto route = decideFor(settings, Protocol::Ftp);
         ASSERT_TRUE(route && *route);
@@ -204,9 +204,9 @@ namespace Proxy::Test
 
     TEST_F(DecideTests, ManualModesNeedAHostAndAValidPort)
     {
-        EXPECT_FALSE(decideFor({.mode = ProxyMode::Socks5}, Protocol::Ssh));
-        EXPECT_FALSE(decideFor({.mode = ProxyMode::Socks5, .host = std::string{}}, Protocol::Ssh));
-        auto settings = manual(ProxyMode::HttpConnect);
+        EXPECT_FALSE(decideFor({.mode = Persistence::ProxyMode::Socks5}, Protocol::Ssh));
+        EXPECT_FALSE(decideFor({.mode = Persistence::ProxyMode::Socks5, .host = std::string{}}, Protocol::Ssh));
+        auto settings = manual(Persistence::ProxyMode::HttpConnect);
         settings.port = 0;
         EXPECT_FALSE(decideFor(settings, Protocol::Ssh));
         settings.port = 65536;
@@ -215,7 +215,7 @@ namespace Proxy::Test
 
     TEST_F(DecideTests, TheBypassListOfManualModesConnectsDirectly)
     {
-        auto settings = manual(ProxyMode::Socks5);
+        auto settings = manual(Persistence::ProxyMode::Socks5);
         settings.bypassHosts = std::vector<std::string>{".example.com"};
         const auto bypassed = decideFor(settings, Protocol::Ssh, "server.example.com");
         ASSERT_TRUE(bypassed);
