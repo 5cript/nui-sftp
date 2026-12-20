@@ -8,6 +8,7 @@
 #include <frontend/settings/log_options.hpp>
 #include <frontend/settings/search/setting_factory.hpp>
 #include <shared_data/file_grid_tile_size.hpp>
+#include <shared_data/file_grid_view_mode.hpp>
 #include <shared_data/theme.hpp>
 
 #include <frontend/settings/atomic_setting/bool_setting.hpp>
@@ -91,6 +92,8 @@ struct GeneralSettings
         BoolSetting<> fileGridPathBarOnTop;
         NumberSetting<int, true> fileGridPageSize;
         ComboSetting<SharedData::FileGridTileSize, std::string> fileGridTileSize;
+        ComboSetting<SharedData::FileGridViewMode, std::string> fileGridLeftSideViewMode;
+        ComboSetting<SharedData::FileGridViewMode, std::string> fileGridRightSideViewMode;
         MapSetting<> fileGridExtensionIcons;
         ListSetting<false, std::set> neverShowAgainDialogs;
         ListSetting<> localFavorites;
@@ -152,6 +155,8 @@ struct GeneralSettings
     bool darkLightEventOriginatesHere{false};
     Nui::ListenRemover<decltype(FrontendEvents::darkLightMode)> darkLightModeListener;
     Nui::ListenRemover<decltype(FrontendEvents::fileGridTileSize)> fileGridTileSizeListener;
+    Nui::ListenRemover<decltype(FrontendEvents::fileGridLeftSideViewMode)> fileGridLeftSideViewModeListener;
+    Nui::ListenRemover<decltype(FrontendEvents::fileGridRightSideViewMode)> fileGridRightSideViewModeListener;
 
     GeneralSettings(
         SettingFactory const& factory,
