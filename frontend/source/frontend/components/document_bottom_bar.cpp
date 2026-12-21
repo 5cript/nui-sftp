@@ -378,9 +378,9 @@ namespace Components
         std::vector<TextDocument::Language const*> listedLanguages{};
         /** @brief The menu of the items a narrow bar folds away, it opens their menus. */
         std::unique_ptr<Snc::Popover> overflowMenu{};
-        /** @brief The overflow menu's button, which the menu closes without. */
+        /** @brief The overflow menu's button, the menu closes once it is no longer shown. */
         std::weak_ptr<Nui::Dom::BasicElement> overflowButton{};
-        /** @brief Watches the overflow menu's button while the menu is open, undefined while it is closed. */
+        /** @brief A ResizeObserver that watches the overflow menu's button while the menu is open. */
         Nui::val overflowButtonObserver{Nui::val::undefined()};
 
         Implementation(
@@ -1183,15 +1183,11 @@ namespace Components
         }
 
         /**
-         * @brief Closes the overflow menu once its button is no longer shown: the bar widened and folds nothing.
+         * @brief Makes the observer that closes the overflow menu once its button is no longer shown: the bar widened
+         *        and folds nothing.
          */
-        void watchOverflowButton()
+        void makeOverflowButtonObserver()
         {
-            stopWatchingOverflowButton();
-            const auto button = overflowButton.lock();
-            if (!button)
-                return;
-            // Called once at the start too, while the button is shown.
             overflowButtonObserver = Nui::val::global("ResizeObserver")
                                          .new_(
                                              Nui::bind(
@@ -1204,6 +1200,18 @@ namespace Components
                                                  std::placeholders::_2
                                              )
                                          );
+        }
+
+        /**
+         * @brief Watches the overflow menu's button while the menu is open.
+         */
+        void watchOverflowButton()
+        {
+            stopWatchingOverflowButton();
+            const auto button = overflowButton.lock();
+            if (!button)
+                return;
+            // Reports once at the start too, while the button is shown.
             overflowButtonObserver.call<void>("observe", button->val());
         }
 
@@ -1214,7 +1222,6 @@ namespace Components
         {
             if (isSet(overflowButtonObserver))
                 overflowButtonObserver.call<void>("disconnect");
-            overflowButtonObserver = Nui::val::undefined();
         }
 
         /**
@@ -1225,6 +1232,7 @@ namespace Components
         {
             using namespace Nui::Attributes;
 
+            makeOverflowButtonObserver();
             // clang-format off
             overflowMenu = std::make_unique<Snc::Popover>(
                 Snc::Popover::Options{
