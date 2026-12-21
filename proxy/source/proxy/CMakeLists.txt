@@ -23,6 +23,7 @@ target_link_libraries(
     PUBLIC
         Boost::headers
         fmt::fmt
+        persistence
         Threads::Threads
 )
 

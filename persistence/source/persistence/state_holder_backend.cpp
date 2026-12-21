@@ -458,6 +458,14 @@ namespace Persistence
             hasMissingDefaults = true;
         }
 
+        if (!stateCache_.proxyOptions.contains("default"))
+        {
+            // Added without a warning: every config of a version before proxies misses it.
+            Log::info("Config file misses proxy options, adding defaults.");
+            stateCache_.proxyOptions["default"] = ProxyOptions{.mode = ProxyMode::Environment};
+            mustSave = true;
+        }
+
         if (!stateCache_.ftpOptions.contains("default"))
         {
             // Added without a warning: every config of a version before FTP misses it.
