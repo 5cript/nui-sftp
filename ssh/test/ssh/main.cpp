@@ -11,6 +11,7 @@
 #include "test_sftp_error_conversion.hpp"
 #include "test_file_information.hpp"
 #include "test_config_scan.hpp"
+#include "test_proxy_connect.hpp"
 
 #include <utility/node/node.hpp>
 

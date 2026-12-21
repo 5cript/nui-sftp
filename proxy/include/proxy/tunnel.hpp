@@ -33,7 +33,8 @@ namespace Proxy
      *        attempt. A SOCKS5 route that looks names up locally gets the target's addresses here and tries them in
      *        turn, each through a new connection, as long as the proxy reports the last one unreachable. Names are
      *        looked up on a thread of their own, given up at the deadline or a cancel. The cancellation slot ends
-     *        every step with Cancelled, which never throws.
+     *        every step with Cancelled, which never throws. Error messages say "the proxy", the caller names it with
+     *        describe().
      *
      * @param socket The caller's. Its close() ends the TCP connect and the handshake, not a look-up before them.
      *               Closed after a failure.

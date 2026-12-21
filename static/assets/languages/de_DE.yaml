@@ -1593,6 +1593,7 @@ passwordPrompter:
   header: "Passwort eingeben"
   keyPhrase: "Schlüssel-Passphrase"
   password: "Passwort"
+  proxyPassword: "Proxy-Passwort"
 certificateTrustPrompter:
   header: "Nicht vertrauenswürdiges Zertifikat"
   headerKeyChanged: "Schlüssel des Servers geändert"

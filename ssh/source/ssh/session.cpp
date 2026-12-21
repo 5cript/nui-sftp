@@ -79,6 +79,29 @@ namespace SecureShell
             Log::error("The connection cannot be cut off, closing it may wait for the server: {}", cutter.error());
     }
 
+    int Session::useProxiedSocket(OwnedSocket socket)
+    {
+        auto handle = socket.get();
+        const auto result = ssh_options_set(session_.getCSession(), SSH_OPTIONS_FD, &handle);
+        if (result == SSH_OK)
+            proxiedSocket_ = std::move(socket);
+        return result;
+    }
+
+    void Session::settleProxiedSocket()
+    {
+        if (!proxiedSocket_.valid())
+            return;
+        auto* const session = session_.getCSession();
+        if (ssh_get_fd(session) == proxiedSocket_.get())
+            return;
+        // Every failure after libssh took the socket marks the session as failed, one before leaves it untouched.
+        if ((ssh_get_status(session) & SSH_CLOSED_ERROR) != 0)
+            proxiedSocket_.release();
+        else
+            proxiedSocket_.close();
+    }
+
     void Session::start()
     {
         // Without its thread the session runs nothing more, which the owner learns as a lost connection.
@@ -182,7 +205,13 @@ namespace SecureShell
         removeAllChannels();
         removeAllSftpSessions();
         processingThread_.stop();
+        // Read before ssh_disconnect(), which forgets a handed-in socket whoever closed it.
+        const bool libsshHoldsProxiedSocket =
+            proxiedSocket_.valid() && ssh_get_fd(session_.getCSession()) == proxiedSocket_.get();
         session_.disconnect();
+        if (!libsshHoldsProxiedSocket)
+            proxiedSocket_.release();
+        proxiedSocket_.close();
     }
 
     Session::~Session()
@@ -366,11 +395,7 @@ namespace SecureShell
     std::chrono::microseconds callTimeoutOf(Persistence::SshOptions const& options)
     {
         constexpr auto withoutTimeout = std::chrono::seconds{30};
-        const auto timeout = std::chrono::seconds{std::max(0, options.connectTimeoutSeconds.value_or(0))} +
-            std::chrono::microseconds{std::max(0, options.connectTimeoutUSeconds.value_or(0))};
-        if (timeout == std::chrono::microseconds::zero())
-            return withoutTimeout;
-        return timeout;
+        return configuredTimeoutOf(options).value_or(withoutTimeout);
     }
 
     namespace
@@ -398,7 +423,8 @@ namespace SecureShell
         void* askPassUserDataPassword,
         std::vector<PasswordCacheEntry>* pwCache,
         HostKeySource const& askAboutHostKey,
-        std::function<void()> onConnectionLoss
+        std::function<void()> onConnectionLoss,
+        ProxyAccess const& proxyAccess
     )
     {
         auto session = std::make_unique<Session>(std::move(onConnectionLoss));
@@ -418,6 +444,7 @@ namespace SecureShell
         bool hostKeyPassed = false;
         std::optional<std::string> hostKeyRefusal{};
         std::optional<JumpHostVerification> jumpHostVerification{};
+        std::optional<std::string> proxyFailure{};
         bool connectFailed = false;
 
         auto result = Detail::sequential(
@@ -663,9 +690,28 @@ namespace SecureShell
             },
             [&]
             {
+                lastAttemptedAppliedOption = "Proxy";
+                auto proxied = connectThroughProxy(
+                    static_cast<ssh::Session&>(*session).getCSession(), sessionOptions, proxyAccess
+                );
+                if (!proxied)
+                {
+                    proxyFailure = std::move(proxied).error();
+                    return SSH_ERROR;
+                }
+                if (!*proxied)
+                    return SSH_OK;
+                // The proxy took part of the connect timeout, after the connect setCallTimeout() comes again.
+                if (const auto result = session->setCallTimeout((*proxied)->timeLeft); result != SSH_OK)
+                    return result;
+                return session->useProxiedSocket(std::move((*proxied)->socket));
+            },
+            [&]
+            {
                 // clear last attempted option, option setting succeeded, so remove it for the error message
                 lastAttemptedAppliedOption = std::nullopt;
                 const auto connected = static_cast<ssh::Session&>(*session).connect();
+                session->settleProxiedSocket();
                 connectFailed = connected != SSH_OK;
                 return connected;
             },
@@ -736,6 +782,9 @@ namespace SecureShell
                 return std::unexpected(fmt::format("Failed to connect: {}", refusal->reason));
             }
         }
+
+        if (proxyFailure)
+            return std::unexpected(*std::move(proxyFailure));
 
         if (hostKeyRefusal)
             return std::unexpected(fmt::format("Failed to connect: {}", *hostKeyRefusal));

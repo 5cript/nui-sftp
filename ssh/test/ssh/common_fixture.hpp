@@ -134,6 +134,24 @@ namespace SecureShell::Test
             };
         }
 
+        /**
+         * @brief A connect that sees no proxy variables and is given no proxy password.
+         */
+        static ProxyAccess withoutProxyVariables()
+        {
+            return ProxyAccess{
+                .environment = [](std::string const&)
+                {
+                    return std::optional<std::string>{};
+                },
+                .password = [](Proxy::ProxyRoute const&)
+                {
+                    return std::optional<std::string>{};
+                },
+                .passwordRefused = [](Proxy::ProxyRoute const&) {},
+            };
+        }
+
       public:
         auto makePasswordTestSession(unsigned short port, std::function<void()> onConnectionLoss = {})
         {
@@ -152,7 +170,8 @@ namespace SecureShell::Test
                 onConnectionLoss ? std::move(onConnectionLoss) : []()
                 {
                     std::cout << "connection lost." << std::endl;
-                }
+                },
+            withoutProxyVariables()
             );
         }
 

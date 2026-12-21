@@ -38,6 +38,7 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <tuple>
 #include <thread>
 #include <utility>
 
@@ -154,6 +155,18 @@ class SessionManager
      *        refused.
      */
     SecureShell::HostKeySource hostKeySource();
+
+    /**
+     * @brief The environment of the application and the proxy passwords, for a connect on the strand. A proxy password
+     *        is asked once per proxy host, port and user in a run of the application, a refused one again.
+     */
+    SecureShell::ProxyAccess proxyAccess();
+
+    /**
+     * @brief The password of the user of @p route: the one given before in this run, else asked of the password
+     *        providers. On the strand, which it blocks until the answer.
+     */
+    std::optional<std::string> proxyPasswordFor(::Proxy::ProxyRoute const& route);
 
     /**
      * @brief Asks the trust provider about a certificate, on the strand, which it blocks until the answer. A prompt
@@ -413,6 +426,8 @@ class SessionManager
     bool lastPromptDeclined_{false};
     std::unique_ptr<std::thread> addSessionThread_{};
     std::vector<SecureShell::PasswordCacheEntry> pwCache_{};
+    /** @brief Proxy passwords by proxy host, port and user, for the run of the application. On the strand. */
+    std::map<std::tuple<std::string, std::uint16_t, std::string>, std::string> proxyPasswords_{};
     /// Backups of bulk operations interrupted by lost connection; consumed
     /// by adoptBulkResume on reconnect or evicted via TTL.
     BulkResumeRegistry bulkResumeRegistry_{};

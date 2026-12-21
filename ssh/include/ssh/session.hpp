@@ -8,6 +8,7 @@
 #include <persistence/state/termios.hpp>
 #include <ssh/channel.hpp>
 #include <ssh/host_key.hpp>
+#include <ssh/proxy_connect.hpp>
 
 #include <libssh/libsshpp.hpp>
 
@@ -49,6 +50,17 @@ namespace SecureShell
          *        and before the session is handed to other threads.
          */
         void prepareCutOff();
+
+        /**
+         * @brief Hands libssh a connection to the server through a proxy instead of its own connect, before connect().
+         * @return What libssh returned. The socket is closed when libssh did not take it.
+         */
+        int useProxiedSocket(OwnedSocket socket);
+
+        /**
+         * @brief Right after connect(), success or not: closes the proxied socket when libssh never took it.
+         */
+        void settleProxiedSocket();
 
         /**
          * @brief Starts processing the session and channels.
@@ -149,6 +161,11 @@ namespace SecureShell
         /** @brief A transfer that waits for its turn looks again when the limits change. */
         RemoteIo::TransferRateLimiter::ChangeListener rateLimiterListener_;
         ssh::Session session_;
+        /**
+         * @brief The connection through a proxy that libssh was handed. libssh closes such a socket itself on some
+         *        errors, so it is closed only while libssh still holds it.
+         */
+        OwnedSocket proxiedSocket_{};
         std::shared_ptr<Channel> hiddenChannel_;
         std::vector<std::shared_ptr<Channel>> channels_;
         std::vector<std::shared_ptr<SftpSession>> sftpSessions_;
@@ -172,8 +189,10 @@ namespace SecureShell
     std::chrono::microseconds callTimeoutOf(Persistence::SshOptions const& options);
 
     /**
-     * @brief Connects to the server of @p sessionOptions, checks its host key as verifyHostKey() does and
-     *        authenticates. Nothing is asked of @p askPass and no credential is sent before the host key passed.
+     * @brief Connects to the server of @p sessionOptions, through its proxy if any, checks its host key as
+     *        verifyHostKey() does and authenticates. Nothing is asked of @p askPass and no credential is sent to the
+     *        server before the host key passed. The proxy's password is asked of @p proxyAccess before anything
+     *        connects, as its prompt would otherwise eat the connect timeout.
      *
      * @param askAboutHostKey Asked about a host key that no known hosts file holds, unless the options verify
      *        strictly. Empty refuses such a key.
@@ -186,6 +205,7 @@ namespace SecureShell
         void* askPassUserDataPassword,
         std::vector<PasswordCacheEntry>* pwCache,
         HostKeySource const& askAboutHostKey,
-        std::function<void()> onConnectionLoss
+        std::function<void()> onConnectionLoss,
+        ProxyAccess const& proxyAccess
     );
 }

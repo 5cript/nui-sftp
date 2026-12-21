@@ -45,11 +45,13 @@ namespace Test
                     throw std::runtime_error{"the provider failed"};
                 askedFor = whatFor;
                 askedWith = prompt;
+                ++asked;
                 onPasswordReady(answer_);
             }
 
             std::string askedFor{};
             std::string askedWith{};
+            int asked{0};
 
           private:
             const std::optional<std::string> answer_;
@@ -115,6 +117,29 @@ namespace Test
             return *result;
         }
 
+        /**
+         * @brief Runs @p within a connect on the strand of the manager, as makeSession() asks for proxy passwords.
+         */
+        void onTheStrand(std::function<void()> within)
+        {
+            auto completed = std::make_shared<std::promise<void>>();
+            auto future = completed->get_future();
+            manager_->addSession(
+                [within = std::move(within)](std::function<void()>) -> std::expected<SessionConnection, std::string>
+                {
+                    within();
+                    return std::unexpected("done");
+                },
+                {},
+                [completed](std::optional<Ids::SessionId> const&, std::optional<std::string> const&)
+                {
+                    completed->set_value();
+                }
+            );
+            if (future.wait_for(std::chrono::seconds{10}) != std::future_status::ready)
+                throw std::runtime_error{"the connect did not complete within 10 s"};
+        }
+
         boost::asio::thread_pool strandPool_{2};
         Persistence::StateHolder stateHolder_{};
         FtpEngineContext engine_{1u};
@@ -140,4 +165,55 @@ namespace Test
         EXPECT_EQ(result.returned, -1);
         EXPECT_TRUE(result.password.empty());
     }
+
+    TEST_F(SessionManagerPasswordTests, AProxyPasswordIsAskedOncePerProxyAndUserUntilTheProxyRefusesIt)
+    {
+        SessionManagerPasswordTesting::FixedProvider provider{"proxysecret"};
+        manager_->addPasswordProvider(0, &provider);
+        Proxy::ProxyRoute route{};
+        route.host = "proxy.example";
+        route.port = 1080u;
+        route.user = "alice";
+        auto otherUser = route;
+        otherUser.user = "bob";
+
+        std::vector<std::optional<std::string>> answers{};
+        onTheStrand(
+            [&]()
+            {
+                const auto access = manager_->proxyAccess();
+                answers.push_back(access.password(route));
+                answers.push_back(access.password(route));
+                answers.push_back(access.password(otherUser));
+                access.passwordRefused(route);
+                answers.push_back(access.password(route));
+            }
+        );
+
+        EXPECT_EQ(provider.asked, 3);
+        EXPECT_EQ(provider.askedFor, "proxyPassword");
+        EXPECT_NE(provider.askedWith.find("proxy.example:1080"), std::string::npos) << provider.askedWith;
+        for (auto const& answer : answers)
+            EXPECT_EQ(answer, "proxysecret");
+    }
+
+#ifndef _WIN32
+    TEST_F(SessionManagerPasswordTests, TheProxyAccessReadsTheEnvironmentOfTheApplication)
+    {
+        ::setenv("NUI_SFTP_PROXY_ACCESS_TEST", "set", 1);
+        std::optional<std::string> value{};
+        std::optional<std::string> unset{};
+        onTheStrand(
+            [&]()
+            {
+                const auto access = manager_->proxyAccess();
+                value = access.environment("NUI_SFTP_PROXY_ACCESS_TEST");
+                unset = access.environment("NUI_SFTP_PROXY_ACCESS_TEST_UNSET");
+            }
+        );
+        ::unsetenv("NUI_SFTP_PROXY_ACCESS_TEST");
+        EXPECT_EQ(value, "set");
+        EXPECT_EQ(unset, std::nullopt);
+    }
+#endif
 }

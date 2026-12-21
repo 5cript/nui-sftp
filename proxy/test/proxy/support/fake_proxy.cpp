@@ -1,7 +1,10 @@
 #include "fake_proxy.hpp"
 
+#include <boost/asio/as_tuple.hpp>
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
+#include <boost/asio/experimental/awaitable_operators.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/read.hpp>
@@ -13,8 +16,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <condition_variable>
+#include <future>
 #include <istream>
 #include <mutex>
+#include <set>
 #include <thread>
 
 namespace Proxy::Test
@@ -29,13 +35,19 @@ namespace Proxy::Test
     struct FakeProxy::Implementation
     {
         FakeProxyScript script;
-        asio::io_context context{1};
-        tcp::acceptor acceptor{context, tcp::endpoint{asio::ip::make_address("127.0.0.1"), 0}};
+        // Before the context: the coroutines it destroys last touch them.
         std::atomic<int> connections{0};
         std::atomic<int> tunnels{0};
         std::atomic<int> connectRequests{0};
         mutable std::mutex mutex{};
         std::vector<RequestedTarget> targets{};
+        /** @brief Forwarded tunnels that have not ended on both sides, under mutex. */
+        int openTunnels{0};
+        mutable std::condition_variable tunnelClosed{};
+        /** @brief The client sockets of forwarded tunnels, only touched on the proxy's thread. */
+        std::set<tcp::socket*> forwardedClients{};
+        asio::io_context context{1};
+        tcp::acceptor acceptor{context, tcp::endpoint{asio::ip::make_address("127.0.0.1"), 0}};
         std::function<void()> stallCallback{};
         std::thread thread{};
 
@@ -74,8 +86,65 @@ namespace Proxy::Test
             co_await asio::async_read(socket, asio::buffer(&byte, 1u), use_awaitable);
         }
 
+        /** @brief Copies what @p from sends to @p to until either side ends. */
+        static asio::awaitable<void> pipe(tcp::socket& from, tcp::socket& to)
+        {
+            std::array<char, 16384> buffer{};
+            boost::system::error_code error{};
+            while (!error)
+            {
+                const auto [readError, count] =
+                    co_await from.async_read_some(asio::buffer(buffer), asio::as_tuple(use_awaitable));
+                error = readError;
+                if (!error)
+                    std::tie(error, std::ignore) = co_await asio::async_write(
+                        to, asio::buffer(buffer.data(), count), asio::as_tuple(use_awaitable)
+                    );
+            }
+        }
+
+        asio::awaitable<void> forward(tcp::socket& client, std::string answer)
+        {
+            tcp::socket server{context};
+            co_await server.async_connect({asio::ip::make_address("127.0.0.1"), *script.forwardTo}, use_awaitable);
+            tunnels.fetch_add(1);
+            {
+                std::scoped_lock lock{mutex};
+                ++openTunnels;
+            }
+            forwardedClients.insert(&client);
+            struct Ending
+            {
+                Implementation& proxy;
+                tcp::socket& client;
+                tcp::socket& server;
+                ~Ending()
+                {
+                    proxy.forwardedClients.erase(&client);
+                    boost::system::error_code ignored{};
+                    client.close(ignored);
+                    server.close(ignored);
+                    std::scoped_lock lock{proxy.mutex};
+                    --proxy.openTunnels;
+                    proxy.tunnelClosed.notify_all();
+                }
+            } const ending{*this, client, server};
+            if (script.greetingWithReply)
+            {
+                std::array<char, 1024> first{};
+                const auto count = co_await server.async_read_some(asio::buffer(first), use_awaitable);
+                co_await write(client, answer + std::string{first.data(), count});
+            }
+            else
+                co_await write(client, std::move(answer));
+            using namespace asio::experimental::awaitable_operators;
+            co_await (pipe(client, server) || pipe(server, client));
+        }
+
         asio::awaitable<void> succeed(tcp::socket& socket, std::string answer)
         {
+            if (script.forwardTo)
+                co_return co_await forward(socket, std::move(answer));
             tunnels.fetch_add(1);
             if (script.greetingWithReply)
                 co_await write(socket, answer + std::string{targetGreeting});
@@ -267,6 +336,38 @@ namespace Proxy::Test
     {
         std::scoped_lock lock{impl_->mutex};
         return impl_->targets;
+    }
+
+    bool FakeProxy::waitUntilNoTunnelIsOpen(std::chrono::milliseconds timeout) const
+    {
+        std::unique_lock lock{impl_->mutex};
+        return impl_->tunnelClosed.wait_for(
+            lock,
+            timeout,
+            [this]()
+            {
+                return impl_->openTunnels == 0;
+            }
+        );
+    }
+
+    void FakeProxy::cutTunnels()
+    {
+        std::promise<void> done{};
+        asio::post(
+            impl_->context,
+            [this, &done]()
+            {
+                for (auto* client : impl_->forwardedClients)
+                {
+                    boost::system::error_code ignored{};
+                    client->set_option(asio::socket_base::linger{true, 0}, ignored);
+                    client->close(ignored);
+                }
+                done.set_value();
+            }
+        );
+        done.get_future().wait();
     }
 
     void FakeProxy::onStall(std::function<void()> callback)
