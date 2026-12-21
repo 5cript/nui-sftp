@@ -10,6 +10,7 @@ function(add_secure_shell_library name remoteIo)
         STATIC
             ${SECURE_SHELL_SOURCE_DIRECTORY}/session.cpp
             ${SECURE_SHELL_SOURCE_DIRECTORY}/channel.cpp
+            ${SECURE_SHELL_SOURCE_DIRECTORY}/config_scan.cpp
             ${SECURE_SHELL_SOURCE_DIRECTORY}/sftp_session.cpp
             ${SECURE_SHELL_SOURCE_DIRECTORY}/sftp_error_conversion.cpp
             ${SECURE_SHELL_SOURCE_DIRECTORY}/file_stream.cpp

@@ -10,6 +10,7 @@
 #include "test_host_key.hpp"
 #include "test_sftp_error_conversion.hpp"
 #include "test_file_information.hpp"
+#include "test_config_scan.hpp"
 
 #include <utility/node/node.hpp>
 
