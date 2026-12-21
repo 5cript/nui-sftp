@@ -206,7 +206,7 @@ namespace SecureShell
     std::expected<std::optional<ProxiedSocket>, std::string> connectThroughProxy(
         ssh_session session,
         Persistence::SshSessionOptions const& sessionOptions,
-        ProxyAccess const& access
+        Proxy::ProxyAccess const& access
     )
     {
         const auto proxyOptions = sessionOptions.proxyOptions.value();

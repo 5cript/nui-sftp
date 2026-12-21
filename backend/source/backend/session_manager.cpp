@@ -497,11 +497,11 @@ SecureShell::HostKeySource SessionManager::hostKeySource()
     };
 }
 
-SecureShell::ProxyAccess SessionManager::proxyAccess()
+::Proxy::ProxyAccess SessionManager::proxyAccess()
 {
     Environment environment{};
     environment.loadFromCurrent();
-    return SecureShell::ProxyAccess{
+    return ::Proxy::ProxyAccess{
         .environment = [variables = std::move(environment.environment())](
                            std::string const& name
                        ) -> std::optional<std::string>
@@ -656,6 +656,7 @@ SessionManager::Connect SessionManager::ftpConnect(Persistence::FtpSessionOption
             {
                 return askPassword("password", prompt);
             },
+            proxyAccess(),
             *trustStore_,
             trustSource(),
             [](std::vector<FileTransferProtocol::DerCertificate> const& chain,

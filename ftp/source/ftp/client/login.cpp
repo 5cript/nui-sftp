@@ -130,7 +130,8 @@ namespace FileTransferProtocol
         asio::awaitable<std::expected<Reached, RemoteIo::RemoteError>> secure(
             std::shared_ptr<ControlConnection> const& connection,
             std::vector<asio::ip::tcp::endpoint> endpoints,
-            LoginOptions const& options
+            LoginOptions const& options,
+            std::optional<ProxyPassage> proxy
         )
         {
             if (options.tlsMode != TlsMode::None && !options.tls)
@@ -138,7 +139,8 @@ namespace FileTransferProtocol
 
             Reached reached{};
             auto implicitTls = options.tlsMode == TlsMode::Implicit ? options.tls : std::nullopt;
-            auto greeting = co_await connection->connect(std::move(endpoints), std::move(implicitTls));
+            auto greeting =
+                co_await connection->connect(std::move(endpoints), std::move(implicitTls), std::move(proxy));
             if (!greeting)
                 co_return std::unexpected(greeting.error());
             reached.greeting = std::move(*greeting);
@@ -155,11 +157,12 @@ namespace FileTransferProtocol
         asio::awaitable<std::expected<LoginResult, RemoteIo::RemoteError>> establish(
             std::shared_ptr<ControlConnection> const& connection,
             std::vector<asio::ip::tcp::endpoint> endpoints,
-            LoginOptions const& options
+            LoginOptions const& options,
+            std::optional<ProxyPassage> proxy
         )
         {
             const bool secured = options.tlsMode != TlsMode::None;
-            auto reached = co_await secure(connection, std::move(endpoints), options);
+            auto reached = co_await secure(connection, std::move(endpoints), options, std::move(proxy));
             if (!reached)
                 co_return std::unexpected(reached.error());
             LoginResult result{};
@@ -211,10 +214,11 @@ namespace FileTransferProtocol
     asio::awaitable<std::expected<LoginResult, RemoteIo::RemoteError>> logIn(
         std::shared_ptr<ControlConnection> connection,
         std::vector<asio::ip::tcp::endpoint> endpoints,
-        LoginOptions options
+        LoginOptions options,
+        std::optional<ProxyPassage> proxy
     )
     {
-        auto result = co_await establish(connection, std::move(endpoints), options);
+        auto result = co_await establish(connection, std::move(endpoints), options, std::move(proxy));
         if (!result)
             connection->close();
         co_return result;
@@ -223,10 +227,11 @@ namespace FileTransferProtocol
     asio::awaitable<std::expected<Reached, RemoteIo::RemoteError>> reach(
         std::shared_ptr<ControlConnection> connection,
         std::vector<asio::ip::tcp::endpoint> endpoints,
-        LoginOptions options
+        LoginOptions options,
+        std::optional<ProxyPassage> proxy
     )
     {
-        auto reached = co_await secure(connection, std::move(endpoints), options);
+        auto reached = co_await secure(connection, std::move(endpoints), options, std::move(proxy));
         if (reached)
             std::ignore = co_await ask(*connection, Command{.verb = Verb::Quit});
         connection->close();

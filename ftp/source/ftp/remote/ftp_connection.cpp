@@ -67,20 +67,17 @@ namespace FileTransferProtocol
         asio::awaitable<Reachability> lookUpAndReach(std::shared_ptr<Resolver> resolver, PoolOptions pool)
         {
             const auto executor = co_await asio::this_coro::executor;
-            auto [lookupException, found] = co_await asio::co_spawn(
-                executor,
-                Detail::withoutThrowing(resolver->resolve(pool.host, pool.port, asio::use_awaitable)),
-                asio::cancel_after(pool.resolveTimeout, Detail::useTuple)
-            );
-            if (lookupException)
-                co_return std::unexpected(exceptionFailure("The lookup of the server", lookupException));
+            auto found =
+                co_await lookUpDestination(std::move(resolver), pool.host, pool.port, pool.proxy, pool.resolveTimeout);
             if (!found)
                 co_return std::unexpected(failureOf(std::move(found).error()));
 
             const auto connection = ControlConnection::create(executor, pool.control);
             auto [reachException, reached] = co_await asio::co_spawn(
                 connection->strand(),
-                Detail::withoutThrowing(reach(connection, *std::move(found), std::move(pool.login))),
+                Detail::withoutThrowing(
+                    reach(connection, std::move(found->endpoints), std::move(pool.login), std::move(found->proxy))
+                ),
                 Detail::useTuple
             );
             if (reachException)
@@ -130,8 +127,8 @@ namespace FileTransferProtocol
     SyncLimits loginLimitsFor(PoolOptions const& pool)
     {
         return SyncLimits{
-            .backstop =
-                2 * (pool.resolveTimeout + pool.control.connectTimeout) + loginReplies * pool.control.commandTimeout,
+            .backstop = 2 * (lookupsFor(pool.proxy) * pool.resolveTimeout + pool.control.connectTimeout) +
+                loginReplies * pool.control.commandTimeout,
             .drain = std::chrono::seconds{1},
         };
     }

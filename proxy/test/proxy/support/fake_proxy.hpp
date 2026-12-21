@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +51,13 @@ namespace Proxy::Test
          *        greetingWithReply the target's first bytes go out in the same write as the success answer.
          */
         std::optional<std::uint16_t> forwardTo{};
+        /**
+         * @brief Every tunnel leads to the target it was asked for, as a real proxy's. A target it cannot connect to
+         *        gets SOCKS5 reply 5 or HTTP 502.
+         */
+        bool forwardToRequested{false};
+        /** @brief The address each name stands for with forwardToRequested, the proxy's own name lookup. */
+        std::map<std::string, std::string> names{};
     };
 
     struct RequestedTarget

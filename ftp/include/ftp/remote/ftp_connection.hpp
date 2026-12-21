@@ -45,7 +45,7 @@ namespace FileTransferProtocol
 
     /**
      * @brief Bounds that lie behind every timeout of a login's steps, so the backstop only ends a login that hangs:
-     *        the lookup and the connect, both twice for a server whose addresses did not answer, and its commands.
+     *        the lookups and the connect, both twice for a server whose addresses did not answer, and its commands.
      */
     SyncLimits loginLimitsFor(PoolOptions const& pool);
 

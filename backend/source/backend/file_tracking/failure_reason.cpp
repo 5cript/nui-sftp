@@ -74,6 +74,8 @@ namespace FileTracking
                 case RemoteErrorKind::TrustRequired:
                 case RemoteErrorKind::NoSecureConnection:
                 case RemoteErrorKind::AuthenticationFailed:
+                case RemoteErrorKind::ProxyRefused:
+                case RemoteErrorKind::ProxyAuthenticationFailed:
                     return UploadFailureReason::ConnectionProblem;
                 case RemoteErrorKind::NoSuchFile:
                 case RemoteErrorKind::AlreadyExists:

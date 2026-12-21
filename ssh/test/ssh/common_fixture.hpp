@@ -137,9 +137,9 @@ namespace SecureShell::Test
         /**
          * @brief A connect that sees no proxy variables and is given no proxy password.
          */
-        static ProxyAccess withoutProxyVariables()
+        static Proxy::ProxyAccess withoutProxyVariables()
         {
-            return ProxyAccess{
+            return Proxy::ProxyAccess{
                 .environment = [](std::string const&)
                 {
                     return std::optional<std::string>{};

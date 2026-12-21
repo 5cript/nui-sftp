@@ -206,6 +206,6 @@ namespace SecureShell
         std::vector<PasswordCacheEntry>* pwCache,
         HostKeySource const& askAboutHostKey,
         std::function<void()> onConnectionLoss,
-        ProxyAccess const& proxyAccess
+        Proxy::ProxyAccess const& proxyAccess
     );
 }

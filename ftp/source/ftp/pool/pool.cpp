@@ -194,7 +194,7 @@ namespace FileTransferProtocol
             co_return failStart(cancelled("The start of the FTP session"));
         if (closed_)
             co_return failStart(closing());
-        endpoints_ = std::move(*found);
+        destination_ = std::move(*found);
 
         auto connection = co_await logInConnection(true);
         if (!connection)
@@ -334,27 +334,11 @@ namespace FileTransferProtocol
         return connection;
     }
 
-    asio::awaitable<ResolveResult> Pool::lookUp()
+    asio::awaitable<DestinationResult> Pool::lookUp()
     {
-        auto [exception, found] = co_await asio::co_spawn(
-            strand_,
-            withoutThrowing(resolver_->resolve(options_.host, options_.port, asio::use_awaitable)),
-            asio::cancel_after(options_.resolveTimeout, useTuple)
+        co_return co_await lookUpDestination(
+            resolver_, options_.host, options_.port, options_.proxy, options_.resolveTimeout
         );
-        // A cancel and the timeout end the lookup with an error value, an exception is neither.
-        if (exception)
-        {
-            co_return std::unexpected(errorOf(
-                RemoteErrorKind::Failure,
-                fmt::format("The lookup of the server ended with an exception: {}", Utility::errorMessage(exception))
-            ));
-        }
-        const auto cancelledHere = isCancelled(co_await asio::this_coro::cancellation_state);
-        if (cancelledHere && !found)
-            co_return std::unexpected(cancelled("The lookup of the server"));
-        if (!found && found.error().kind == RemoteErrorKind::Cancelled)
-            co_return std::unexpected(errorOf(RemoteErrorKind::TimedOut, "The lookup of the server took too long"));
-        co_return std::move(found);
     }
 
     asio::awaitable<Pool::ConnectionResult> Pool::logInConnection(bool metadata)
@@ -364,14 +348,13 @@ namespace FileTransferProtocol
         if (!connection && reachedNoEndpoint(connection.error()) && !closed_ &&
             !isCancelled(co_await asio::this_coro::cancellation_state))
         {
-            // Every endpoint failed, the server may have moved. The same addresses in another order, as a DNS round
-            // robin answers, are the same server.
+            // Every endpoint failed, the server may have moved.
             const auto found = co_await lookUp();
-            const auto moved = found && !std::ranges::is_permutation(*found, endpoints_);
+            const auto moved = found && !sameDestination(*found, destination_);
             if (moved && !closed_ && !isCancelled(co_await asio::this_coro::cancellation_state))
             {
                 Log::info("FTP: The server's addresses changed, logging in at the new ones");
-                endpoints_ = *found;
+                destination_ = *found;
                 connection = co_await logInAs(name, metadata);
             }
         }
@@ -387,11 +370,11 @@ namespace FileTransferProtocol
         const auto control = connection->control;
         auto [exception, outcome] = co_await asio::co_spawn(
             control->strand(),
-            [control, endpoints = endpoints_, options = options_.login]() -> asio::awaitable<LoginOutcome>
+            [control, destination = destination_, options = options_.login]() -> asio::awaitable<LoginOutcome>
             {
                 // As withoutThrowing(), which cannot wrap a coroutine that lives in its lambda.
                 co_await asio::this_coro::throw_if_cancelled(false);
-                auto loggedIn = co_await logIn(control, endpoints, options);
+                auto loggedIn = co_await logIn(control, destination.endpoints, options, destination.proxy);
                 std::optional<CertificateInfo> refused{};
                 if (!loggedIn && loggedIn.error().kind == RemoteErrorKind::TrustRequired)
                     refused = control->untrustedCertificate();

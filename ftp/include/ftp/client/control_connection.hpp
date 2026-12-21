@@ -6,6 +6,7 @@
 #include <ftp/client/tls.hpp>
 #include <ftp/protocol/command.hpp>
 #include <ftp/protocol/reply.hpp>
+#include <proxy/route.hpp>
 #include <remote_io/remote_error.hpp>
 
 #include <boost/asio/any_io_executor.hpp>
@@ -59,6 +60,19 @@ namespace FileTransferProtocol
          *        server's file names. Nothing for UTF-8.
          */
         std::shared_ptr<CharacterSets::Converter const> names{};
+    };
+
+    /**
+     * @brief A connect through a proxy: the endpoints connected to are the proxy's, the server is behind it.
+     */
+    struct ProxyPassage
+    {
+        Proxy::ProxyRoute route{};
+        /**
+         * @brief What the proxy is asked to connect to, in turn while it reports one unreachable: the server's name,
+         *        or its addresses when they were looked up here.
+         */
+        std::vector<Proxy::Target> targets{};
     };
 
     enum class ControlState : std::uint8_t
@@ -152,17 +166,24 @@ namespace FileTransferProtocol
          *        waits for the greeting. Each endpoint gets its share of the time left, one that never answers leaves
          *        time for the rest.
          *
+         * @param endpoints The server's addresses, the proxy's with @p proxy.
          * @param implicitTls Makes the TLS handshake before the greeting, within the connect timeout.
+         * @param proxy Asks the proxy for a tunnel right after the TCP connect, within the connect timeout. Only a
+         *        failed TCP connect moves on to the next address of the proxy, its answer ends the attempt. The next
+         *        target is tried through a new connection while the proxy reports the last one unreachable.
          * @return The 220 greeting. NoConnection when no endpoint accepted, TimedOut past the connect timeout,
          *         Cancelled by close(), also one before connect(), or a cancelled wait, the replyError() of any other
          *         greeting. With implicitTls TrustRequired for a certificate to ask about, the replyError() of a
          *         negative reply the server sent in plaintext instead, and NoSecureConnection for any other failure
-         *         of the handshake, a greeting in plaintext included. The connection is Dead after an error, Closed
-         *         after close().
+         *         of the handshake, a greeting in plaintext included. With @p proxy ProxyRefused and
+         *         ProxyAuthenticationFailed for what the proxy answered, the errors of the tunnel but Cancelled naming
+         *         the proxy.
+         *         The connection is Dead after an error, Closed after close().
          */
         boost::asio::awaitable<std::expected<Reply, RemoteIo::RemoteError>> connect(
             std::vector<boost::asio::ip::tcp::endpoint> endpoints,
-            std::optional<TlsConnectionSettings> implicitTls = std::nullopt
+            std::optional<TlsConnectionSettings> implicitTls = std::nullopt,
+            std::optional<ProxyPassage> proxy = std::nullopt
         );
 
         /**
@@ -248,9 +269,15 @@ namespace FileTransferProtocol
         std::optional<RemoteIo::RemoteError> const& failure() const;
 
         /**
-         * @brief The peer of the control connection, which passive data connections go to (RFC 2577).
+         * @brief The peer of the control connection, which passive data connections go to (RFC 2577). The proxy's
+         *        address through a proxy.
          */
         boost::asio::ip::tcp::endpoint remoteEndpoint() const;
+
+        /**
+         * @brief The target the proxy connected the control connection to, set by connect(). Nothing without a proxy.
+         */
+        std::optional<Proxy::Target> const& tunnelTarget() const;
 
         /**
          * @brief The client's end of the control connection, set by connect().
@@ -290,6 +317,14 @@ namespace FileTransferProtocol
 
         boost::asio::awaitable<std::expected<boost::asio::ip::tcp::endpoint, RemoteIo::RemoteError>> connectToFirst(
             std::vector<boost::asio::ip::tcp::endpoint> const& endpoints,
+            std::chrono::steady_clock::time_point deadline
+        );
+        /**
+         * @brief connectToFirst() with the proxy's endpoints and its handshake for each target in turn.
+         */
+        boost::asio::awaitable<std::expected<boost::asio::ip::tcp::endpoint, RemoteIo::RemoteError>> tunnelThrough(
+            std::vector<boost::asio::ip::tcp::endpoint> const& endpoints,
+            ProxyPassage const& proxy,
             std::chrono::steady_clock::time_point deadline
         );
         /**
@@ -357,6 +392,7 @@ namespace FileTransferProtocol
         std::shared_ptr<Transport> transport_;
         boost::asio::ip::tcp::endpoint remote_{};
         boost::asio::ip::tcp::endpoint local_{};
+        std::optional<Proxy::Target> tunnelTarget_{};
         ReplyFramer framer_;
         boost::asio::steady_timer deadlineTimer_;
         /** @brief What deadlineTimer_ waits for, an unchanged earliest deadline is not armed again. */

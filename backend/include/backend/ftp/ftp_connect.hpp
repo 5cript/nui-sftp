@@ -9,6 +9,7 @@
 #include <ftp/remote/ftp_connection.hpp>
 #include <persistence/state/ftp_options.hpp>
 #include <persistence/state/session_options.hpp>
+#include <proxy/proxy_access.hpp>
 
 #include <expected>
 #include <functional>
@@ -87,6 +88,10 @@ namespace FtpConnect
      *        another key later in the session, as after a renewal of its certificate, loses the session, and the
      *        next connect asks the system again.
      *
+     *        The proxy of the session's proxy options carries every connection. Its password, for a proxy user
+     *        without one, is asked from @p proxyAccess before anything connects, and forgotten there when the proxy
+     *        refuses it.
+     *
      * @param onConnectionLoss Called once when the session is lost after the start of the connection, on its
      *        processing thread, or from within start() for a loss before it.
      * @param stop Ends the connect, a login that runs within a moment, from any thread.
@@ -96,6 +101,7 @@ namespace FtpConnect
         FtpEngineContext& engine,
         Persistence::FtpSessionOptions const& session,
         PasswordSource const& askPassword,
+        Proxy::ProxyAccess const& proxyAccess,
         CertificateTrustStore& trustStore,
         TrustSource const& askTrust,
         PlatformTrust const& askPlatform,

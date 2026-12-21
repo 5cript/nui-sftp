@@ -5,8 +5,10 @@
 #include <ftp/client/login.hpp>
 #include <ftp/client/tls.hpp>
 #include <ftp/engine/resolver.hpp>
+#include <ftp/pool/destination.hpp>
 #include <ftp/pool/lease.hpp>
 #include <ftp/pool/pooled_connection.hpp>
+#include <proxy/route.hpp>
 #include <remote_io/remote_error.hpp>
 
 #include <boost/asio/any_io_executor.hpp>
@@ -33,6 +35,8 @@ namespace FileTransferProtocol
     {
         std::string host{};
         std::uint16_t port{21u};
+        /** @brief The proxy every control connection goes through, its password filled in. */
+        std::optional<Proxy::ProxyRoute> proxy{};
         LoginOptions login{};
         ControlConnectionOptions control{};
         /** @brief Connections for transfers beside C0, min(concurrency, maxConnections - 1) of the session. */
@@ -66,7 +70,8 @@ namespace FileTransferProtocol
     /**
      * @brief The control connections of one FTP session: C0 for metadata, which commands take in turn, and up to
      *        PoolOptions::transferConnections more, one per transfer. Each connection logs in when it is first
-     *        needed, with the endpoints the start looked up; they are looked up again once all of them failed.
+     *        needed, with the endpoints the start looked up; they are looked up again once all of them failed. With a
+     *        proxy the endpoints are the proxy's, and an answer of the proxy is no failed endpoint.
      *
      * A refused login (ConnectionLimit) lowers the number of connections to those the session has, for
      * connectionLimitBackoff. A 421 without a reason as the greeting of a transfer connection counts as such while
@@ -185,7 +190,7 @@ namespace FileTransferProtocol
         using ConnectionResult = std::expected<std::shared_ptr<PooledConnection>, RemoteIo::RemoteError>;
 
         std::shared_ptr<PooledConnection> makeConnection(std::string name);
-        boost::asio::awaitable<ResolveResult> lookUp();
+        boost::asio::awaitable<DestinationResult> lookUp();
         boost::asio::awaitable<ConnectionResult> logInConnection(bool metadata);
         boost::asio::awaitable<ConnectionResult> logInAs(std::string name, bool metadata);
         /**
@@ -256,7 +261,7 @@ namespace FileTransferProtocol
         PoolOptions options_;
         LostHandler onLost_;
         std::shared_ptr<PassiveChoice> passiveChoice_;
-        Endpoints endpoints_{};
+        Destination destination_{};
         std::shared_ptr<PooledConnection> metadata_{};
         std::vector<std::shared_ptr<PooledConnection>> transfers_{};
         /** @brief Connections whose login runs, a close ends them. */

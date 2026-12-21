@@ -5,6 +5,7 @@
 #include <ftp/protocol/reply_code.hpp>
 #include <ftp/protocol/reply_error.hpp>
 #include <log/log.hpp>
+#include <proxy/tunnel.hpp>
 #include "client_support.hpp"
 
 #include <boost/asio/as_tuple.hpp>
@@ -40,6 +41,8 @@ namespace FileTransferProtocol
         using RemoteIo::RemoteErrorKind;
         using Detail::errorOf;
         using Detail::isCancelled;
+        using Detail::proxyErrorOf;
+        using Detail::throughProxy;
         using Detail::useTuple;
 
         /** @brief The reply of PWD, the marker behind ABOR. No reply to a transfer or to ABOR has this code. */
@@ -467,7 +470,8 @@ namespace FileTransferProtocol
 
     asio::awaitable<std::expected<Reply, RemoteIo::RemoteError>> ControlConnection::connect(
         std::vector<asio::ip::tcp::endpoint> endpoints,
-        std::optional<TlsConnectionSettings> implicitTls
+        std::optional<TlsConnectionSettings> implicitTls,
+        std::optional<ProxyPassage> proxy
     )
     {
         assert(strand_.running_in_this_thread() && "ControlConnection::connect() runs on the strand of the connection");
@@ -495,7 +499,8 @@ namespace FileTransferProtocol
         }
 
         const auto deadline = Clock::now() + options_.connectTimeout;
-        const auto endpoint = co_await connectToFirst(endpoints, deadline);
+        const auto endpoint =
+            proxy ? co_await tunnelThrough(endpoints, *proxy, deadline) : co_await connectToFirst(endpoints, deadline);
         if (!endpoint)
         {
             die(endpoint.error());
@@ -574,6 +579,34 @@ namespace FileTransferProtocol
             lastError = error;
         }
         co_return std::unexpected(connectError(lastError, deadline, options_.connectTimeout));
+    }
+
+    asio::awaitable<std::expected<asio::ip::tcp::endpoint, RemoteIo::RemoteError>> ControlConnection::tunnelThrough(
+        std::vector<asio::ip::tcp::endpoint> const& endpoints,
+        ProxyPassage const& proxy,
+        Clock::time_point deadline
+    )
+    {
+        auto lastError = errorOf(RemoteErrorKind::Failure, "The proxy has no target to connect to");
+        bool nextTarget = true;
+        for (std::size_t index = 0u; index < proxy.targets.size() && nextTarget; ++index)
+        {
+            const auto endpoint = co_await connectToFirst(endpoints, deadline);
+            if (!endpoint)
+                co_return std::unexpected(throughProxy(endpoint.error(), proxy.route));
+            const auto tunnel =
+                co_await Proxy::handshake(transport_->socket(), proxy.route, proxy.targets[index], deadline);
+            if (!isLive() || isCancelled(co_await asio::this_coro::cancellation_state))
+                co_return std::unexpected(errorOf(RemoteErrorKind::Cancelled, "The connect was cancelled"));
+            if (tunnel)
+            {
+                tunnelTarget_ = proxy.targets[index];
+                co_return *endpoint;
+            }
+            lastError = proxyErrorOf(tunnel.error(), proxy.route);
+            nextTarget = tunnel.error().kind == Proxy::ProxyErrorKind::TargetUnreachable && Clock::now() < deadline;
+        }
+        co_return std::unexpected(std::move(lastError));
     }
 
     asio::awaitable<std::expected<TrustedCertificate, RemoteIo::RemoteError>>
@@ -842,6 +875,11 @@ namespace FileTransferProtocol
     asio::ip::tcp::endpoint ControlConnection::remoteEndpoint() const
     {
         return remote_;
+    }
+
+    std::optional<Proxy::Target> const& ControlConnection::tunnelTarget() const
+    {
+        return tunnelTarget_;
     }
 
     asio::ip::tcp::endpoint ControlConnection::localEndpoint() const

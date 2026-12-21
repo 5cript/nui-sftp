@@ -21,6 +21,7 @@
 #include <persistence/state/file_tracking_options.hpp>
 #include <persistence/state/session_options.hpp>
 #include <persistence/state_holder.hpp>
+#include <proxy/proxy_access.hpp>
 #include <shared_data/file_tracking/watch_options.hpp>
 #include <backend/rpc_helper.hpp>
 
@@ -160,7 +161,7 @@ class SessionManager
      * @brief The environment of the application and the proxy passwords, for a connect on the strand. A proxy password
      *        is asked once per proxy host, port and user in a run of the application, a refused one again.
      */
-    SecureShell::ProxyAccess proxyAccess();
+    ::Proxy::ProxyAccess proxyAccess();
 
     /**
      * @brief The password of the user of @p route: the one given before in this run, else asked of the password

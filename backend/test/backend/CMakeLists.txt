@@ -17,6 +17,7 @@ target_link_libraries(
         backend
         remote-io-test-doubles
         nui-sftp-ftp-test-support
+        proxy-test-support
         GTest::gtest
         GTest::gmock_main
         GTest::gtest_main
