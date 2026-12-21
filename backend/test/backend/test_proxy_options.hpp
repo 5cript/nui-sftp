@@ -175,7 +175,7 @@ namespace Test
 
     TEST(ProxyOptionsTests, NoProxyInASessionWinsOverASocks5Group)
     {
-        auto state =
+        const auto state =
             nlohmann::json{
                 {"proxyOptions", {{"office", officeProxy()}}},
                 {"sessions", {{"server", sshServerUsing("office")}}},
@@ -194,7 +194,7 @@ namespace Test
 
     TEST(ProxyOptionsTests, ASocks5SessionWinsOverAGroupWithoutProxy)
     {
-        auto state =
+        const auto state =
             nlohmann::json{
                 {"proxyOptions", {{"direct", {{"mode", "None"}, {"user", "group-user"}}}}},
                 {"sessions", {{"files", ftpServerUsing("direct")}}},
@@ -215,7 +215,7 @@ namespace Test
 
     TEST(ProxyOptionsTests, AnUnsetModeStaysUnsetThroughAGroupWithout)
     {
-        auto state =
+        const auto state =
             nlohmann::json{
                 {"proxyOptions", {{"default", nlohmann::json::object()}}},
                 {"sessions", {{"server", sshServerUsing("default")}}},
@@ -226,6 +226,62 @@ namespace Test
         state.resolveReferencesOf(session);
 
         EXPECT_FALSE(sshOf(session).proxyOptions.value().mode.has_value());
+    }
+
+    TEST(ProxyOptionsTests, ASessionWhoseGroupWasDeletedTakesTheDefaultGroup)
+    {
+        const auto state =
+            nlohmann::json{
+                {"proxyOptions", {{"default", officeProxy()}}},
+                {"sessions", {{"server", sshServerUsing("deleted")}}},
+            }
+                .get<Persistence::State>();
+        auto session = state.sessions.at("server");
+
+        state.resolveReferencesOf(session);
+
+        auto const& resolved = sshOf(session).proxyOptions.value();
+        EXPECT_EQ(resolved.mode, Persistence::ProxyMode::Socks5);
+        EXPECT_EQ(resolved.host, "proxy.office");
+    }
+
+    TEST(ProxyOptionsTests, SessionOverridesAreReadAndWrittenBack)
+    {
+        auto session = sshServerUsing("office");
+        session["engine"]["proxyOptions"] = {{"$ref", "office"}, {"mode", "None"}, {"port", 1090}};
+        const auto before = nlohmann::json{
+            {"proxyOptions", {{"office", officeProxy()}}},
+            {"sessions", {{"server", session}}},
+        };
+
+        const auto state = before.get<Persistence::State>();
+
+        auto const& own = sshOf(state.sessions.at("server")).proxyOptions;
+        ASSERT_TRUE(own.hasReference());
+        EXPECT_EQ(own.ref(), "office");
+        EXPECT_EQ(own.value().mode, Persistence::ProxyMode::None);
+        EXPECT_EQ(own.value().port, 1090);
+        EXPECT_FALSE(own.value().host.has_value());
+        EXPECT_EQ(
+            nlohmann::json(state)["sessions"]["server"]["engine"]["proxyOptions"], session["engine"]["proxyOptions"]
+        );
+    }
+
+    TEST(ProxyOptionsTests, AnUnknownModeInASessionIsReportedAndTheGroupModeApplies)
+    {
+        auto before = nlohmann::json(Persistence::State{});
+        before["proxyOptions"]["office"] = officeProxy();
+        before["sessions"]["server"] = sshServerUsing("office");
+        before["sessions"]["server"]["engine"]["proxyOptions"]["mode"] = "Socks4";
+
+        const auto state = before.get<Persistence::State>();
+
+        const auto unknown = Persistence::collectUnknownEnumValues(state);
+        ASSERT_EQ(unknown.size(), 1u);
+        EXPECT_EQ(Persistence::jsonPointerOf(unknown.front()).to_string(), "/sessions/server/engine/proxyOptions/mode");
+        auto session = state.sessions.at("server");
+        state.resolveReferencesOf(session);
+        EXPECT_EQ(sshOf(session).proxyOptions.value().mode, Persistence::ProxyMode::Socks5);
     }
 
     TEST(ProxyOptionsTests, AnUnknownModeIsEmptiedAndReported)

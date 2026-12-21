@@ -55,24 +55,24 @@ namespace Proxy
         }
 
         std::expected<std::optional<ProxyRoute>, std::string>
-        fromSettings(Persistence::ProxyOptions const& settings, ProxyKind kind, std::string const& targetHost)
+        fromSettings(Persistence::ProxyOptions const& options, ProxyKind kind, std::string const& targetHost)
         {
-            if (!settings.host || settings.host->empty())
+            if (!options.host || options.host->empty())
                 return std::unexpected(std::string{"The proxy settings name no proxy host"});
-            const auto port = settings.port.value_or(defaultProxyPort);
+            const auto port = options.port.value_or(defaultProxyPort);
             if (port < 1 || port > 65535)
                 return std::unexpected(fmt::format("The proxy port {} is not a number from 1 to 65535", port));
-            if (settings.bypassHosts && bypasses(*settings.bypassHosts, targetHost))
+            if (options.bypassHosts && bypasses(*options.bypassHosts, targetHost))
                 return std::nullopt;
             ProxyRoute route{};
             route.kind = kind;
-            route.host = *settings.host;
+            route.host = *options.host;
             if (route.host.size() > 2u && route.host.front() == '[' && route.host.back() == ']')
                 route.host = route.host.substr(1u, route.host.size() - 2u);
             route.port = static_cast<std::uint16_t>(port);
-            if (settings.user && !settings.user->empty())
-                route.user = settings.user;
-            route.remoteNameResolution = kind == ProxyKind::HttpConnect || settings.remoteNameResolution.value_or(true);
+            if (options.user && !options.user->empty())
+                route.user = options.user;
+            route.remoteNameResolution = kind == ProxyKind::HttpConnect || options.remoteNameResolution.value_or(true);
             route.source = std::string{settingsSource};
             return route;
         }
