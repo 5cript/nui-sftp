@@ -100,7 +100,8 @@ namespace Persistence
         State fullyResolve() const;
 
         /**
-         * @brief Fills what the session leaves unset from the inheritable options it references.
+         * @brief Fills what the session leaves unset from the inheritable options it references. A reference to a
+         * group that does not exist takes the default group.
          */
         void resolveReferencesOf(SessionOptions& session) const;
 

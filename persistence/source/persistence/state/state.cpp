@@ -91,7 +91,10 @@ namespace Persistence
             if (!target.hasReference())
                 return;
 
-            if (auto iter = source.find(target.ref()); iter != source.end())
+            auto iter = source.find(target.ref());
+            if (iter == source.end())
+                iter = source.find("default");
+            if (iter != source.end())
                 useDefaultsFrom(target, iter->second);
         };
 
