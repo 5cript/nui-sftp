@@ -10,6 +10,7 @@
 #else
 #    include <arpa/inet.h>
 #    include <glob.h>
+#    include <net/if.h>
 #    include <pwd.h>
 #    include <unistd.h>
 #endif
@@ -29,7 +30,6 @@ namespace SecureShell
     namespace
     {
         constexpr unsigned int maximumIncludeDepth = 16u;
-        constexpr std::size_t maximumJumpHops = 8u;
         constexpr std::size_t maximumLabelLength = 63u;
         constexpr std::string_view dangerousUserCharacters = "'`\";&<>|(){}$\\,";
 
@@ -43,6 +43,7 @@ namespace SecureShell
             ProxyCommand,
             ProxyJump,
             Include,
+            AddressFamily,
             Other
         };
 
@@ -132,6 +133,8 @@ namespace SecureShell
                 return Keyword::ProxyJump;
             if (name == "include")
                 return Keyword::Include;
+            if (name == "addressfamily")
+                return Keyword::AddressFamily;
             return Keyword::Other;
         }
 
@@ -279,8 +282,6 @@ namespace SecureShell
                         return -1;
                     positive = true;
                 }
-                if (end == patterns.size())
-                    break;
             }
             return positive ? 1 : 0;
         }
@@ -291,11 +292,26 @@ namespace SecureShell
             return negate ? result <= 0 : result > 0;
         }
 
+        /** @brief libssh's ssh_is_ipaddr: an IPv6 scope id counts only for an interface that exists. */
         bool isIpAddress(std::string const& host)
         {
             std::array<unsigned char, 16u> address{};
-            if (host.find(':') != std::string::npos && inet_pton(AF_INET6, host.c_str(), address.data()) == 1)
-                return true;
+            if (host.find(':') != std::string::npos)
+            {
+                auto withoutScope = host;
+                if (const auto scope = host.find('%'); scope != std::string::npos)
+                {
+#ifdef _WIN32
+                    return false;
+#else
+                    if (if_nametoindex(host.c_str() + scope + 1u) == 0u)
+                        return false;
+                    withoutScope.erase(scope);
+#endif
+                }
+                if (inet_pton(AF_INET6, withoutScope.c_str(), address.data()) == 1)
+                    return true;
+            }
             return inet_pton(AF_INET, host.c_str(), address.data()) == 1;
         }
 
@@ -386,7 +402,8 @@ namespace SecureShell
                 const long port = std::strtol(portText.c_str(), &portEnd, 10);
                 if (port < 1 || *portEnd != '\0')
                     return std::nullopt;
-                parts.port = static_cast<std::uint16_t>(port & 0xffff);
+                if (const auto masked = static_cast<std::uint16_t>(port & 0xffffu); masked != 0u)
+                    parts.port = masked;
             }
             return parts;
         }
@@ -398,9 +415,7 @@ namespace SecureShell
             ConfigReader(ConfigQuery const& query, ConfigFiles const& files)
                 : files_{files}
                 , sshDirectory_{query.sshDirectory.value_or(files.homeDirectory / ".ssh")}
-            {
-                entry_.host = query.host;
-            }
+            {}
 
             std::expected<ConfigEntry, std::string> read(ConfigQuery const& query)
             {
@@ -428,6 +443,11 @@ namespace SecureShell
           private:
             Outcome applyOptions(ConfigQuery const& query)
             {
+                const auto host = parseUri(query.host, true, true);
+                if (!host)
+                    return std::unexpected(unknown("libssh does not take the session's host"));
+                entry_.host = host->host;
+                entry_.user = host->user;
                 if (query.user)
                 {
                     seen_.insert(Keyword::User);
@@ -466,9 +486,14 @@ namespace SecureShell
             bool applyProxyJump(std::string_view value, bool apply)
             {
                 if (apply)
+                {
                     entry_.proxyJump = std::vector<JumpHop>{};
+                    proxyJumpText_.reset();
+                }
                 if (equalsIgnoringCase(value, "none"))
                     return true;
+                if (apply)
+                    proxyJumpText_ = std::string{value};
                 std::vector<JumpHop> hops{};
                 std::size_t start = 0u;
                 while (start <= value.size())
@@ -531,8 +556,8 @@ namespace SecureShell
                 if (keywordToken.empty() || keywordToken.front() == '#')
                     return {};
                 const auto keyword = keywordOf(keywordToken);
-                const bool appliedOnce = keyword == Keyword::HostName || keyword == Keyword::Port ||
-                    keyword == Keyword::User || keyword == Keyword::ProxyCommand || keyword == Keyword::ProxyJump;
+                const bool appliedOnce = keyword != Keyword::Host && keyword != Keyword::Match &&
+                    keyword != Keyword::Include && keyword != Keyword::Other;
                 if (parsing && appliedOnce)
                 {
                     if (seen_.contains(keyword))
@@ -571,9 +596,21 @@ namespace SecureShell
                             return std::unexpected(rejected("an invalid ProxyJump"));
                         return {};
                     }
+                    case Keyword::AddressFamily:
+                        return addressFamily(tokens.next(), parsing);
                     case Keyword::Other:
                         return {};
                 }
+                return {};
+            }
+
+            static Outcome addressFamily(std::string const& value, bool parsing)
+            {
+                if (value.empty())
+                    return std::unexpected(rejected("AddressFamily without a value"));
+                if (parsing && !equalsIgnoringCase(value, "any") && !equalsIgnoringCase(value, "inet") &&
+                    !equalsIgnoringCase(value, "inet6"))
+                    return std::unexpected(rejected("an invalid AddressFamily"));
                 return {};
             }
 
@@ -611,12 +648,10 @@ namespace SecureShell
                 return {Paths::nativeFromUtf8(pattern)};
 #else
                 glob_t found{};
-                if (glob(pattern.c_str(), GLOB_TILDE, nullptr, &found) != 0)
-                {
-                    globfree(&found);
-                    return {};
-                }
+                const auto result = glob(pattern.c_str(), GLOB_TILDE, nullptr, &found);
                 const std::unique_ptr<glob_t, decltype(&globfree)> owner{&found, &globfree};
+                if (result != 0)
+                    return {};
                 return std::vector<std::filesystem::path>{found.gl_pathv, found.gl_pathv + found.gl_pathc};
 #endif
             }
@@ -645,6 +680,8 @@ namespace SecureShell
                         result = false;
                         continue;
                     }
+                    if (criterion == MatchCriterion::LocalNetwork)
+                        return std::unexpected(unknown("Match localnetwork"));
                     const auto argument = tokens.next();
                     if (argument.empty())
                         return std::unexpected(rejected(fmt::format("Match {} without a value", token)));
@@ -654,10 +691,6 @@ namespace SecureShell
                         case MatchCriterion::Exec:
                             if (result)
                                 return std::unexpected(unknown("Match exec"));
-                            break;
-                        case MatchCriterion::LocalNetwork:
-                            if (result)
-                                return std::unexpected(unknown("Match localnetwork"));
                             break;
                         case MatchCriterion::OriginalHost:
                             result = false;
@@ -714,29 +747,58 @@ namespace SecureShell
                 );
             }
 
+            /**
+             * @brief libssh's ssh_path_expand_escape. Where libssh cannot expand, it keeps the value as written, which
+             *        no host check passes.
+             */
             std::expected<std::string, Failure> expandEscapes(std::string const& value) const
             {
                 std::string expanded{};
-                for (std::size_t index = 0u; index < value.size(); ++index)
+                std::size_t index = 0u;
+                while (index < value.size())
                 {
-                    if (value[index] != '%')
+                    const char character = value[index++];
+                    if (character != '%')
                     {
-                        expanded.push_back(value[index]);
+                        expanded.push_back(character);
                         continue;
                     }
-                    const char escape = ++index < value.size() ? value[index] : '\0';
-                    if (escape == '%')
-                        expanded.push_back('%');
-                    else if (escape == 'h')
-                        expanded += entry_.host;
-                    else if (escape == 'd')
-                        expanded += textOf(files_.homeDirectory);
-                    else if (escape == 'u')
-                        expanded += files_.localUser;
-                    else
-                        return std::unexpected(unknown(fmt::format("the escape %{} in a HostName", escape)));
+                    if (index == value.size())
+                        break;
+                    const char escape = value[index++];
+                    if (escape == 'C')
+                        return std::unexpected(unknown("the escape %C in a HostName"));
+                    const auto replacement = escapeValue(escape);
+                    if (!replacement)
+                        return value;
+                    expanded += *replacement;
                 }
                 return expanded;
+            }
+
+            std::optional<std::string> escapeValue(char escape) const
+            {
+                switch (escape)
+                {
+                    case '%':
+                        return std::string{"%"};
+                    case 'd':
+                        return textOf(files_.homeDirectory);
+                    case 'u':
+                        return files_.localUser;
+                    case 'l':
+                        return files_.localHostName;
+                    case 'h':
+                        return entry_.host;
+                    case 'r':
+                        return entry_.user;
+                    case 'p':
+                        return fmt::format("{}", entry_.port.value_or(22u));
+                    case 'j':
+                        return proxyJumpText_.value_or("");
+                    default:
+                        return std::nullopt;
+                }
             }
 
             void port(std::string const& value, bool parsing)
@@ -747,19 +809,33 @@ namespace SecureShell
                 const long port = std::strtol(value.c_str(), &end, 10);
                 if (end == value.c_str() || port <= 0)
                     return;
-                const auto masked = static_cast<std::uint16_t>(port & 0xffff);
+                const auto masked = static_cast<std::uint16_t>(port & 0xffffu);
                 entry_.port = masked == 0u ? std::nullopt : std::optional<std::uint16_t>{masked};
             }
 
             ConfigFiles const& files_;
             std::filesystem::path sshDirectory_;
             ConfigEntry entry_{};
+            /** @brief The ProxyJump value as written, what "%j" expands to. */
+            std::optional<std::string> proxyJumpText_{};
             std::set<Keyword> seen_{};
         };
 
-        std::string hopKey(JumpHop const& hop)
+        SessionConnection connectionOf(ConfigEntry const& entry)
         {
-            return fmt::format("{}@{}:{}", hop.user.value_or(""), hop.host, hop.port.value_or(0u));
+            const bool jumps = entry.proxyJump && !entry.proxyJump->empty();
+#ifndef _WIN32
+            if (jumps)
+            {
+                char const* const asCommand = std::getenv("OPENSSH_PROXYJUMP");
+                if (asCommand != nullptr && asCommand[0] == '1')
+                    return SessionConnection::ProxyCommand;
+                return SessionConnection::ProxyJump;
+            }
+#endif
+            if (entry.proxyCommand)
+                return SessionConnection::ProxyCommand;
+            return SessionConnection::Direct;
         }
     }
 
@@ -767,21 +843,26 @@ namespace SecureShell
     {
         ConfigFiles files{};
 #ifdef _WIN32
-        const char* profile = std::getenv("USERPROFILE");
-        const char* user = std::getenv("USERNAME");
-        if (profile == nullptr || user == nullptr)
-            return std::unexpected(std::string{"USERPROFILE or USERNAME is not set"});
-        files.homeDirectory = profile;
+        char const* const profile = std::getenv("USERPROFILE");
+        char const* const user = std::getenv("USERNAME");
+        char const* const programData = std::getenv("PROGRAMDATA");
+        if (profile == nullptr || user == nullptr || programData == nullptr)
+            return std::unexpected(std::string{"USERPROFILE, USERNAME or PROGRAMDATA is not set"});
+        files.homeDirectory = Paths::nativeFromUtf8(profile);
         files.localUser = user;
+        files.globalConfig = Paths::nativeFromUtf8(programData) / "ssh" / "ssh_config";
 #else
-        const auto* account = getpwuid(getuid());
+        auto const* const account = getpwuid(getuid());
         if (account == nullptr)
             return std::unexpected(std::string{"The account of the user running the app is unknown"});
         files.homeDirectory = account->pw_dir;
         files.localUser = account->pw_name;
         files.globalConfig = std::filesystem::path{"/etc/ssh/ssh_config"};
-        files.globalIncludeDirectory = "/etc/ssh";
 #endif
+        files.globalIncludeDirectory = "/etc/ssh";
+        std::array<char, 256u> hostName{};
+        if (gethostname(hostName.data(), static_cast<int>(hostName.size() - 1u)) == 0)
+            files.localHostName = hostName.data();
         files.userConfig = files.homeDirectory / ".ssh" / "config";
         return files;
     }
@@ -791,46 +872,9 @@ namespace SecureShell
         return ConfigReader{query, files}.read(query);
     }
 
-    std::expected<FirstHop, std::string> findFirstHop(ConfigQuery const& query, ConfigFiles const& files)
+    std::expected<SessionConnection, std::string>
+    sessionConnectionOf(ConfigQuery const& query, ConfigFiles const& files)
     {
-        const auto server = scanConfig(query, files);
-        if (!server)
-            return std::unexpected(server.error());
-        auto remaining = server->proxyJump.value_or(std::vector<JumpHop>{});
-        if (remaining.empty() && server->proxyCommand)
-            return FirstHop{.kind = FirstHop::Kind::ProxyCommand, .proxyCommand = *server->proxyCommand};
-        if (remaining.empty())
-        {
-            return FirstHop{
-                .kind = FirstHop::Kind::Server,
-                .host = server->host,
-                .port = server->port.value_or(22u),
-                .user = server->user,
-            };
-        }
-        std::set<std::string> visited{};
-        while (visited.size() < maximumJumpHops && !remaining.empty())
-        {
-            const auto hop = remaining.back();
-            remaining.pop_back();
-            if (!visited.insert(hopKey(hop)).second)
-                return std::unexpected(fmt::format("The ProxyJump chain reaches {} twice", hop.host));
-            const auto entry = scanConfig(ConfigQuery{.host = hop.host, .user = hop.user, .port = hop.port}, files);
-            if (!entry)
-                return std::unexpected(fmt::format("For the jump host {}: {}", hop.host, entry.error()));
-            if (entry->proxyJump)
-                remaining = *entry->proxyJump;
-            if (!remaining.empty())
-                continue;
-            if (entry->proxyCommand)
-                return FirstHop{.kind = FirstHop::Kind::ProxyCommand, .proxyCommand = *entry->proxyCommand};
-            return FirstHop{
-                .kind = FirstHop::Kind::JumpHost,
-                .host = entry->host,
-                .port = entry->port.value_or(22u),
-                .user = entry->user,
-            };
-        }
-        return std::unexpected(fmt::format("The ProxyJump chain is longer than {} hops", maximumJumpHops));
+        return scanConfig(query, files).transform(connectionOf);
     }
 }

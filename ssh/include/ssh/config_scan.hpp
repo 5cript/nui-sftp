@@ -35,6 +35,8 @@ namespace SecureShell
         std::filesystem::path globalIncludeDirectory{};
         /** @brief The name "Match localuser" and "%u" read. */
         std::string localUser{};
+        /** @brief The name "%l" reads. */
+        std::string localHostName{};
     };
 
     /**
@@ -89,36 +91,23 @@ namespace SecureShell
     std::expected<ConfigEntry, std::string> scanConfig(ConfigQuery const& query, ConfigFiles const& files);
 
     /**
-     * @brief The connection that starts the way to the server.
+     * @brief How libssh makes the first connection of a session.
      */
-    struct FirstHop
+    enum class SessionConnection
     {
-        enum class Kind
-        {
-            /** @brief The session connects to the server itself. */
-            Server,
-            /** @brief The session connects to a jump host first, which connects by itself. */
-            JumpHost,
-            /** @brief A ProxyCommand makes the first connection, of the server or of a jump host. */
-            ProxyCommand,
-        };
-
-        Kind kind{Kind::Server};
-        /** @brief The host to connect to after its HostName, empty for a ProxyCommand. */
-        std::string host{};
-        std::uint16_t port{22u};
-        std::optional<std::string> user{};
-        std::string proxyCommand{};
+        /** @brief libssh connects to the server itself. */
+        Direct,
+        ProxyJump,
+        ProxyCommand,
     };
 
     /**
-     * @brief Follows the ProxyJump chain from the server outwards as libssh does: each jump host reads the config for
-     *        itself, its ProxyJump replaces the hops that remain, "ProxyJump none" clears them, and its ProxyCommand
-     *        counts only when no hops remain. Jump hosts read the config with a fresh session: no options but the
-     *        hop's user and port, and Includes relative to "<home>/.ssh".
+     * @brief How libssh connects a session after its options and its own config entry. On Windows a ProxyJump counts
+     *        as direct, as libssh there has no jumps. With OPENSSH_PROXYJUMP=1 in the environment libssh runs a
+     *        ProxyJump as a ProxyCommand.
      *
-     * @return Why the first hop is not known: what scanConfig() reports, a chain that repeats a hop, or a chain
-     *         longer than libssh can follow.
+     * @return Why it is not known: what scanConfig() reports.
      */
-    std::expected<FirstHop, std::string> findFirstHop(ConfigQuery const& query, ConfigFiles const& files);
+    std::expected<SessionConnection, std::string>
+    sessionConnectionOf(ConfigQuery const& query, ConfigFiles const& files);
 }

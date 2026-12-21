@@ -65,11 +65,16 @@ namespace SecureShell::Test
             );
         }
 
-        /** @brief The decision of an entry in the notation of the cases. */
-        std::string describe(std::expected<ConfigEntry, std::string> const& entry)
+        /**
+         * @brief The decision of an entry in the notation of the cases, "PJ:none" for "ProxyJump none" unless
+         *        @p noneAsNothing, as libssh shows it with OPENSSH_PROXYJUMP=1.
+         */
+        std::string describe(std::expected<ConfigEntry, std::string> const& entry, bool noneAsNothing = false)
         {
             if (!entry)
                 return entry.error().starts_with("libssh rejects") ? "ERR" : "UNKNOWN";
+            if (entry->proxyJump && entry->proxyJump->empty() && !noneAsNothing)
+                return "PJ:none";
             if (entry->proxyJump && !entry->proxyJump->empty())
             {
                 std::string hops{};
@@ -82,18 +87,23 @@ namespace SecureShell::Test
             return "NONE";
         }
 
-        /** @brief Sets an environment variable for the lifetime of the object. */
+        /** @brief Sets an environment variable for the lifetime of the object, then restores the earlier value. */
         class ScopedEnvironment
         {
           public:
             ScopedEnvironment(char const* name, char const* value)
                 : name_{name}
             {
+                if (char const* const earlier = std::getenv(name))
+                    earlier_ = earlier;
                 ::setenv(name, value, 1);
             }
             ~ScopedEnvironment()
             {
-                ::unsetenv(name_);
+                if (earlier_)
+                    ::setenv(name_, earlier_->c_str(), 1);
+                else
+                    ::unsetenv(name_);
             }
             ScopedEnvironment(ScopedEnvironment const&) = delete;
             ScopedEnvironment(ScopedEnvironment&&) = delete;
@@ -102,6 +112,7 @@ namespace SecureShell::Test
 
           private:
             char const* name_;
+            std::optional<std::string> earlier_{};
         };
 
         std::optional<std::string> optionOf(ssh_session session, ssh_options_e option)
@@ -125,7 +136,9 @@ namespace SecureShell::Test
 
         /**
          * @brief Asks libssh with OPENSSH_PROXYJUMP=1: libssh then writes a ProxyJump as a ProxyCommand that the
-         *        getter shows, "ssh [-l user] [-p port] [-J rest] -W '[%h]:%p' host", without changing any file.
+         *        getter shows, "ssh [-l user] [-p port] [-J rest] -W '[%h]:%p' host", without changing any file. In
+         *        this mode libssh parses and checks only the first hop; the rest is compared as written. Options are
+         *        set in the app's order.
          */
         LibsshAnswer askLibssh(ConfigQuery const& query, ConfigFiles const& files)
         {
@@ -141,10 +154,10 @@ namespace SecureShell::Test
             }
             const auto sshDirectory = Paths::nativeToUtf8(query.sshDirectory.value_or(files.homeDirectory / ".ssh"));
             ssh_options_set(session.get(), SSH_OPTIONS_SSH_DIR, sshDirectory.c_str());
-            if (query.proxyJump && ssh_options_set(session.get(), SSH_OPTIONS_PROXYJUMP, query.proxyJump->c_str()) != 0)
-                return LibsshAnswer{.decision = "UNKNOWN"};
             if (query.proxyCommand)
                 ssh_options_set(session.get(), SSH_OPTIONS_PROXYCOMMAND, query.proxyCommand->c_str());
+            if (query.proxyJump && ssh_options_set(session.get(), SSH_OPTIONS_PROXYJUMP, query.proxyJump->c_str()) != 0)
+                return LibsshAnswer{.decision = "UNKNOWN"};
             if (ssh_options_parse_config(session.get(), Paths::nativeToUtf8(files.userConfig).c_str()) != 0)
                 return LibsshAnswer{.decision = "ERR"};
 
@@ -220,7 +233,7 @@ namespace SecureShell::Test
         {
             const auto entry = scanConfig(query, files);
             const auto answer = askLibssh(query, files);
-            EXPECT_EQ(describe(entry), answer.decision) << "for " << query.host;
+            EXPECT_EQ(describe(entry, true), answer.decision) << "for " << query.host;
             if (!entry)
                 return;
             EXPECT_EQ(entry->host, answer.host) << "for " << query.host;
@@ -305,7 +318,7 @@ namespace SecureShell::Test
                     {{.host = "srv.example", .expected = "PJ:top.example"}}},
                 {"proxyjump_none",
                     {{"config", "Host srv.example\n    ProxyJump none\nHost *\n    ProxyJump j1.example\n"}},
-                    {{.host = "srv.example", .expected = "NONE"},
+                    {{.host = "srv.example", .expected = "PJ:none"},
                         {.host = "other.example", .expected = "PJ:j1.example"}}},
                 {"proxycommand_none",
                     {{"config", "Host srv.example\n    ProxyCommand none\nHost *\n    ProxyJump j1.example\n"}},
@@ -475,7 +488,33 @@ namespace SecureShell::Test
                     {{"config",
                         "Host srv.example\n    ProxyJump j1.example,j2.example\nHost j2.example\n    ProxyJump none\n"}},
                     {{.host = "srv.example", .expected = "PJ:j1.example,j2.example"},
-                        {.host = "j2.example", .expected = "NONE"}}},
+                        {.host = "j2.example", .expected = "PJ:none"}}},
+                {"include_rejected_address_family",
+                    {{"config", "Include conf.d/*.conf\n"},
+                        {"conf.d/work.conf",
+                            "Host srv.example\n    AddressFamily ipv4\n    ProxyJump bastion.example\n"}},
+                    {{.host = "srv.example", .expected = "NONE"}}},
+                // libssh's keyword table maps ControlPath to "not applicable", so its missing value rejects nothing.
+                {"control_path_without_value",
+                    {{"config", "Host srv.example\n    ControlPath\n    ProxyJump bastion.example\n"}},
+                    {{.host = "srv.example", .expected = "PJ:bastion.example"}}},
+                {"address_family_without_value",
+                    {{"config", "Host other.example\n    AddressFamily\n"}},
+                    {{.host = "srv.example", .expected = "ERR"}}},
+                {"session_host_with_user_or_brackets",
+                    {{"config", "Host srv.example 2001:db8::5\n    ProxyJump bastion.example\n"}},
+                    {{.host = "alice@srv.example", .expected = "PJ:bastion.example"},
+                        {.host = "[2001:db8::5]", .expected = "PJ:bastion.example"}}},
+                // libssh connects to port 22 for a spec port that masks to 0; its generated command keeps 65536.
+                {"spec_port_out_of_range",
+                    {{"config", "Host srv.example\n    ProxyJump j1.example:65536\n"}},
+                    {{.host = "srv.example", .expected = "PJ:j1.example"}},
+                    false},
+                // libssh rejects it natively; with OPENSSH_PROXYJUMP=1 it checks only the first hop.
+                {"spec_invalid_later_hop",
+                    {{"config", "Host srv.example\n    ProxyJump j1.example,%h-jump.example\n"}},
+                    {{.host = "srv.example", .expected = "ERR"}},
+                    false},
             };
         }
     }
@@ -508,177 +547,69 @@ namespace SecureShell::Test
         }
     );
 
-    class ConfigScanChainTests : public ::testing::Test
+    class SessionConnectionTests : public ::testing::Test
     {
       protected:
-        /** @brief Writes the user config, then checks every hop's entry against libssh before following the chain. */
-        std::expected<FirstHop, std::string>
-        firstHopOf(std::string const& config, ConfigQuery query, std::vector<ConfigQuery> const& hops = {})
+        std::expected<SessionConnection, std::string> connectionFor(std::string const& config, ConfigQuery const& query)
         {
             const auto name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
-            files_ = writeCase(fmt::format("chain_{}", name), {{"config", config}});
-            for (auto const& hop : hops)
-                expectLibsshAgrees(hop, files_);
-            return findFirstHop(query, files_);
+            const auto files = writeCase(fmt::format("connection_{}", name), {{"config", config}});
+            return sessionConnectionOf(query, files);
         }
-
-        ConfigFiles files_{};
     };
 
-    TEST_F(ConfigScanChainTests, ASessionWithoutJumpsConnectsToTheServerAfterItsHostNameAndPort)
+    TEST_F(SessionConnectionTests, WithoutAJumpOrACommandLibsshConnectsDirectly)
     {
-        const auto hop = firstHopOf(
-            "Host srv\n    HostName real.example\n    Port 2201\n    User alice\n", {.host = "srv"}, {{.host = "srv"}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->kind, FirstHop::Kind::Server);
-        EXPECT_EQ(hop->host, "real.example");
-        EXPECT_EQ(hop->port, 2201u);
-        EXPECT_EQ(hop->user, "alice");
+        EXPECT_EQ(connectionFor("Host srv\n    HostName real.example\n", {.host = "srv"}), SessionConnection::Direct);
     }
 
-    TEST_F(ConfigScanChainTests, AProxyCommandOfTheServerMakesTheConnection)
+    TEST_F(SessionConnectionTests, AProxyJumpOfTheConfigIsFound)
     {
-        const auto hop = firstHopOf("Host srv\n    ProxyCommand nc %h %p\n", {.host = "srv"});
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->kind, FirstHop::Kind::ProxyCommand);
-        EXPECT_EQ(hop->proxyCommand, "nc %h %p");
-    }
-
-    TEST_F(ConfigScanChainTests, TheJumpHostsOwnEntryAddsAHop)
-    {
-        const auto hop = firstHopOf(
-            "Host srv.example\n    ProxyJump j1.example\nHost j1.example\n    ProxyJump j0.example\n",
-            {.host = "srv.example"},
-            {{.host = "j1.example"}, {.host = "j0.example"}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->kind, FirstHop::Kind::JumpHost);
-        EXPECT_EQ(hop->host, "j0.example");
-    }
-
-    TEST_F(ConfigScanChainTests, AJumpHostAliasResolvesToItsHostNamePortAndUser)
-    {
-        const auto hop = firstHopOf(
-            "Host srv\n    ProxyJump j1alias\nHost j1alias\n    HostName jump1.example\n    Port 2200\n    User test\n",
-            {.host = "srv"},
-            {{.host = "j1alias"}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->kind, FirstHop::Kind::JumpHost);
-        EXPECT_EQ(hop->host, "jump1.example");
-        EXPECT_EQ(hop->port, 2200u);
-        EXPECT_EQ(hop->user, "test");
-    }
-
-    TEST_F(ConfigScanChainTests, ThePortAndUserOfTheJumpSpecWinOverTheJumpHostsEntry)
-    {
-        const auto hop = firstHopOf(
-            "Host srv\n    ProxyJump bob@j1:2222\nHost j1\n    Port 2200\n    User test\n",
-            {.host = "srv"},
-            {{.host = "j1", .user = "bob", .port = 2222u}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->port, 2222u);
-        EXPECT_EQ(hop->user, "bob");
-    }
-
-    TEST_F(ConfigScanChainTests, AJumpHostsProxyJumpReplacesTheHopsThatRemain)
-    {
-        const auto hop = firstHopOf(
-            "Host srv\n    ProxyJump j1,j2\nHost j2\n    ProxyJump t1\n",
-            {.host = "srv"},
-            {{.host = "j2"}, {.host = "t1"}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->host, "t1");
-    }
-
-    TEST_F(ConfigScanChainTests, ProxyJumpNoneOnAJumpHostDropsTheHopsBeforeIt)
-    {
-        const auto hop = firstHopOf(
-            "Host srv\n    ProxyJump j1,j2\nHost j2\n    ProxyJump none\n", {.host = "srv"}, {{.host = "j2"}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->kind, FirstHop::Kind::JumpHost);
-        EXPECT_EQ(hop->host, "j2");
-    }
-
-    TEST_F(ConfigScanChainTests, AProxyCommandOnTheFirstJumpHostMakesTheConnection)
-    {
-        const auto hop = firstHopOf(
-            "Host srv\n    ProxyJump j1\nHost j1\n    ProxyCommand nc %h %p\n", {.host = "srv"}, {{.host = "j1"}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->kind, FirstHop::Kind::ProxyCommand);
-    }
-
-    TEST_F(ConfigScanChainTests, AProxyCommandOnAJumpHostWithHopsLeftDoesNotCount)
-    {
-        const auto hop = firstHopOf(
-            "Host srv\n    ProxyJump j1,j2\nHost j2\n    ProxyCommand nc %h %p\n", {.host = "srv"}, {{.host = "j2"}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->kind, FirstHop::Kind::JumpHost);
-        EXPECT_EQ(hop->host, "j1");
-    }
-
-    TEST_F(ConfigScanChainTests, AChainThroughThreeEntriesEndsAtTheLast)
-    {
-        const auto hop = firstHopOf(
-            "Host srv\n    ProxyJump a\nHost a\n    ProxyJump b\nHost b\n    ProxyJump c\n",
-            {.host = "srv"},
-            {{.host = "a"}, {.host = "b"}, {.host = "c"}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->host, "c");
-    }
-
-    TEST_F(ConfigScanChainTests, AJumpHostThatJumpsThroughItselfIsUnknown)
-    {
-        EXPECT_FALSE(firstHopOf("Host *\n    ProxyJump j1.example\n", {.host = "srv.example"}));
-        EXPECT_FALSE(firstHopOf("Host srv\n    ProxyJump srv\n", {.host = "srv"}));
-    }
-
-    TEST_F(ConfigScanChainTests, AChainLongerThanLibsshFollowsIsUnknown)
-    {
-        std::string config{"Host srv\n    ProxyJump h1\n"};
-        for (int index = 1; index <= 9; ++index)
-            config += fmt::format("Host h{}\n    ProxyJump h{}\n", index, index + 1);
-        const auto hop = firstHopOf(config, {.host = "srv"});
-        ASSERT_FALSE(hop);
-        EXPECT_NE(hop.error().find("longer"), std::string::npos);
-    }
-
-    TEST_F(ConfigScanChainTests, ASessionThatBypassesTheConfigStillFollowsTheJumpHostsEntries)
-    {
-        const auto hop = firstHopOf(
-            "Host srv\n    ProxyJump wrong\nHost j1\n    ProxyJump j0\n",
-            {.host = "srv", .proxyJump = "j1", .processConfig = false},
-            {{.host = "j1"}}
-        );
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->host, "j0");
-    }
-
-    TEST_F(ConfigScanChainTests, AnUnknownEntryOfAJumpHostMakesTheChainUnknown)
-    {
-        EXPECT_FALSE(
-            firstHopOf("Host srv\n    ProxyJump j1\nMatch host j1 exec \"true\"\n    User x\n", {.host = "srv"})
+        EXPECT_EQ(
+            connectionFor(
+                "Host srv\n    HostName real.example\nHost real.example\n    ProxyJump j1\n", {.host = "srv"}
+            ),
+            SessionConnection::ProxyJump
         );
     }
 
-    TEST_F(ConfigScanChainTests, JumpHostsReadIncludesRelativeToTheHomeSshDirectory)
+    TEST_F(SessionConnectionTests, TheSessionsProxyJumpOptionIsFound)
     {
-        files_ = writeCase(
-            "chain_jump_host_includes",
-            {{"config", "Include rel.conf\nHost srv\n    ProxyJump j1\n"},
-                {"rel.conf", "Host j1\n    ProxyJump from-home-ssh\n"},
-                {"other/rel.conf", "Host j1\n    ProxyJump from-ssh-dir\n"}}
+        EXPECT_EQ(connectionFor("", {.host = "srv", .proxyJump = "j1"}), SessionConnection::ProxyJump);
+    }
+
+    TEST_F(SessionConnectionTests, AProxyCommandIsFound)
+    {
+        EXPECT_EQ(
+            connectionFor("Host srv\n    ProxyCommand nc %h %p\n", {.host = "srv"}), SessionConnection::ProxyCommand
         );
-        const auto hop = findFirstHop({.host = "srv", .sshDirectory = files_.homeDirectory / ".ssh" / "other"}, files_);
-        ASSERT_TRUE(hop) << hop.error();
-        EXPECT_EQ(hop->host, "from-home-ssh");
+    }
+
+    TEST_F(SessionConnectionTests, ProxyJumpNoneConnectsDirectly)
+    {
+        EXPECT_EQ(
+            connectionFor("Host srv\n    ProxyJump none\nHost *\n    ProxyJump j1\n", {.host = "srv"}),
+            SessionConnection::Direct
+        );
+    }
+
+    TEST_F(SessionConnectionTests, ASessionThatBypassesTheConfigIgnoresItsProxyJump)
+    {
+        EXPECT_EQ(
+            connectionFor("Host srv\n    ProxyJump j1\n", {.host = "srv", .processConfig = false}),
+            SessionConnection::Direct
+        );
+    }
+
+    TEST_F(SessionConnectionTests, AnEntryTheScanCannotEvaluateIsUnknown)
+    {
+        EXPECT_FALSE(connectionFor("Match exec \"true\"\n    ProxyJump j1\n", {.host = "srv"}));
+    }
+
+    TEST_F(SessionConnectionTests, WithOpensshProxyJumpSetLibsshRunsAProxyJumpAsAProxyCommand)
+    {
+        const ScopedEnvironment proxyJumpAsCommand{"OPENSSH_PROXYJUMP", "1"};
+        EXPECT_EQ(connectionFor("Host srv\n    ProxyJump j1\n", {.host = "srv"}), SessionConnection::ProxyCommand);
     }
 }
 #endif
