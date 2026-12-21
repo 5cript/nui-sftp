@@ -395,11 +395,7 @@ namespace SecureShell
     std::chrono::microseconds callTimeoutOf(Persistence::SshOptions const& options)
     {
         constexpr auto withoutTimeout = std::chrono::seconds{30};
-        const auto timeout = std::chrono::seconds{std::max(0, options.connectTimeoutSeconds.value_or(0))} +
-            std::chrono::microseconds{std::max(0, options.connectTimeoutUSeconds.value_or(0))};
-        if (timeout == std::chrono::microseconds::zero())
-            return withoutTimeout;
-        return timeout;
+        return configuredTimeoutOf(options).value_or(withoutTimeout);
     }
 
     namespace

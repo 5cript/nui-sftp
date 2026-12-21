@@ -8,6 +8,7 @@
 #    include <winsock2.h>
 #    include <ws2tcpip.h>
 #else
+#    include <fcntl.h>
 #    include <netinet/in.h>
 #    include <netinet/tcp.h>
 #    include <sys/socket.h>
@@ -61,6 +62,11 @@ namespace SecureShell
             );
         }
 
+        std::unexpected<std::string> failure(std::string_view reason)
+        {
+            return std::unexpected(fmt::format("Failed to connect: {}", reason));
+        }
+
         std::string refusalOf(std::expected<SessionConnection, std::string> const& connection)
         {
             if (connection)
@@ -68,6 +74,16 @@ namespace SecureShell
             return fmt::format(
                 "{}. The SSH config could not be checked for them: {}", proxyWithJumpRefusal, connection.error()
             );
+        }
+
+        /** @brief The scan's answer, unless libssh holds a ProxyCommand the scan did not see. */
+        std::expected<SessionConnection, std::string>
+        confirmedByLibssh(ssh_session session, std::expected<SessionConnection, std::string> connection)
+        {
+            if (!connection || *connection != SessionConnection::Direct || !holdsProxyCommand(session))
+                return connection;
+            Log::warn("The SSH config scan found no ProxyCommand, but libssh holds one");
+            return SessionConnection::ProxyCommand;
         }
 
         void logBypass(std::expected<SessionConnection, std::string> const& connection, std::string const& host)
@@ -100,14 +116,33 @@ namespace SecureShell
         return ProxyUse::Bypass;
     }
 
-    std::chrono::microseconds connectTimeoutOf(Persistence::SshOptions const& options)
+    std::optional<std::chrono::microseconds> configuredTimeoutOf(Persistence::SshOptions const& options)
     {
-        constexpr auto withoutTimeout = std::chrono::seconds{10};
         const auto timeout = std::chrono::seconds{std::max(0, options.connectTimeoutSeconds.value_or(0))} +
             std::chrono::microseconds{std::max(0, options.connectTimeoutUSeconds.value_or(0))};
         if (timeout == std::chrono::microseconds::zero())
+            return std::nullopt;
+        return timeout;
+    }
+
+    std::chrono::milliseconds connectTimeoutOf(Persistence::SshOptions const& options)
+    {
+        constexpr auto withoutTimeout = std::chrono::seconds{10};
+        const auto timeout = std::chrono::duration_cast<std::chrono::milliseconds>(
+            configuredTimeoutOf(options).value_or(withoutTimeout)
+        );
+        if (timeout == std::chrono::milliseconds::zero())
             return withoutTimeout;
         return timeout;
+    }
+
+    bool holdsProxyCommand(ssh_session session)
+    {
+        char* command = nullptr;
+        if (ssh_options_get(session, SSH_OPTIONS_PROXYCOMMAND, &command) != SSH_OK)
+            return false;
+        ssh_string_free_char(command);
+        return true;
     }
 
     OwnedSocket::OwnedSocket(socket_t socket)
@@ -149,6 +184,25 @@ namespace SecureShell
 #endif
     }
 
+    std::expected<OwnedSocket, std::string> numberedForLibssh(OwnedSocket socket)
+    {
+        if (socket.get() <= largestLibsshSocket)
+            return socket;
+#ifndef _WIN32
+        // Atomically close-on-exec, a process spawned by another thread meanwhile would inherit it.
+        OwnedSocket lower{fcntl(socket.get(), F_DUPFD_CLOEXEC, 0)};
+        if (lower.valid() && lower.get() <= largestLibsshSocket)
+            return lower;
+#endif
+        return std::unexpected(
+            fmt::format(
+                "The connection through the proxy got the socket number {}, libssh takes numbers up to {} only",
+                socket.get(),
+                largestLibsshSocket
+            )
+        );
+    }
+
     std::expected<std::optional<ProxiedSocket>, std::string> connectThroughProxy(
         ssh_session session,
         Persistence::SshSessionOptions const& sessionOptions,
@@ -162,18 +216,18 @@ namespace SecureShell
 
         const auto sshOptions = sessionOptions.sshOptions.value();
         if (!sshOptions.bypassConfig.value_or(false) && ssh_options_parse_config(session, nullptr) != SSH_OK)
-            return std::unexpected(fmt::format("Failed to read the SSH config: {}", ssh_get_error(session)));
+            return failure(fmt::format("The SSH config could not be read: {}", ssh_get_error(session)));
         const auto host = hostOf(session);
         if (!host)
-            return std::unexpected(host.error());
+            return failure(host.error());
         const auto port = portOf(session);
         if (!port)
-            return std::unexpected(port.error());
+            return failure(port.error());
 
         auto route = Proxy::decide(proxyOptions, Proxy::Protocol::Ssh, *host, access.environment);
         if (route && !*route)
             return std::nullopt;
-        const auto connection = connectionOf(sessionOptions, sshOptions);
+        const auto connection = confirmedByLibssh(session, connectionOf(sessionOptions, sshOptions));
         const auto use = proxyUseOf(mode, connection);
         if (use == ProxyUse::Bypass)
         {
@@ -181,45 +235,43 @@ namespace SecureShell
             return std::nullopt;
         }
         if (use == ProxyUse::Refuse)
-            return std::unexpected(refusalOf(connection));
+            return failure(refusalOf(connection));
         if (!route)
-            return std::unexpected(route.error());
+            return failure(route.error());
 
         auto proxyRoute = **route;
         if (proxyRoute.user && !proxyRoute.password)
         {
-            proxyRoute.password = access.password(proxyRoute);
+            if (access.password)
+                proxyRoute.password = access.password(proxyRoute);
             if (!proxyRoute.password)
-                return std::unexpected(fmt::format("No password was given for the {}", Proxy::describe(proxyRoute)));
+                return failure(fmt::format("No password was given for the {}", Proxy::describe(proxyRoute)));
         }
 
         const auto timeout = connectTimeoutOf(sshOptions);
         const auto proxyStart = std::chrono::steady_clock::now();
         Log::info("Connecting to {}:{} through the {}", *host, *port, Proxy::describe(proxyRoute));
-        auto tunnel = Proxy::connectThroughBlocking(
-            proxyRoute,
-            Proxy::Target{.host = *host, .port = *port},
-            std::chrono::duration_cast<std::chrono::milliseconds>(timeout)
-        );
+        auto tunnel = Proxy::connectThroughBlocking(proxyRoute, Proxy::Target{.host = *host, .port = *port}, timeout);
         if (!tunnel)
         {
-            if (tunnel.error().kind == Proxy::ProxyErrorKind::AuthenticationFailed && !(*route)->password)
+            if (tunnel.error().kind == Proxy::ProxyErrorKind::AuthenticationFailed && !(*route)->password &&
+                access.passwordRefused)
                 access.passwordRefused(proxyRoute);
             return std::unexpected(
                 fmt::format("Failed to connect through the {}: {}", Proxy::describe(proxyRoute), tunnel.error().message)
             );
         }
-        OwnedSocket socket{tunnel->socket};
-        setNoDelay(socket.get(), sshOptions.noDelay.value_or(true));
+        auto socket = numberedForLibssh(OwnedSocket{tunnel->socket});
+        if (!socket)
+            return failure(socket.error());
+        setNoDelay(socket->get(), sshOptions.noDelay.value_or(true));
 
         // The password prompt is not part of the connect, libssh waits at most for what the proxy left.
         const auto timeLeft = timeout -
             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - proxyStart);
         // libssh counts in milliseconds and takes 0 as 10 s.
         if (timeLeft < std::chrono::milliseconds{1})
-            return std::unexpected(
-                fmt::format("Failed to connect: no time left after the {}", Proxy::describe(proxyRoute))
-            );
-        return ProxiedSocket{.socket = std::move(socket), .timeLeft = timeLeft};
+            return failure(fmt::format("No time left after the {}", Proxy::describe(proxyRoute)));
+        return ProxiedSocket{.socket = *std::move(socket), .timeLeft = timeLeft};
     }
 }

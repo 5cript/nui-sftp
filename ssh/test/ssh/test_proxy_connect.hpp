@@ -3,6 +3,7 @@
 #include "common_fixture.hpp"
 
 #include <proxy/support/fake_proxy.hpp>
+#include <proxy/tunnel.hpp>
 #include <ssh/proxy_connect.hpp>
 #include <ssh/sftp_session.hpp>
 
@@ -13,6 +14,7 @@
 #    include <fcntl.h>
 #    include <netinet/in.h>
 #    include <netinet/tcp.h>
+#    include <sys/resource.h>
 #    include <sys/socket.h>
 #    include <unistd.h>
 #endif
@@ -20,6 +22,7 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -152,6 +155,75 @@ namespace SecureShell::Test
         EXPECT_EQ(proxyUseOf(Persistence::ProxyMode::HttpConnect, unknown), ProxyUse::Refuse);
     }
 
+    TEST(ConnectTimeoutTests, TheConnectTimeoutCountsAsLibsshCountsIt)
+    {
+        EXPECT_EQ(connectTimeoutOf(Persistence::SshOptions{}), std::chrono::seconds{10});
+        Persistence::SshOptions seconds{};
+        seconds.connectTimeoutSeconds = 3;
+        EXPECT_EQ(connectTimeoutOf(seconds), std::chrono::seconds{3});
+        Persistence::SshOptions belowOneMillisecond{};
+        belowOneMillisecond.connectTimeoutUSeconds = 500;
+        EXPECT_EQ(connectTimeoutOf(belowOneMillisecond), std::chrono::seconds{10});
+        Persistence::SshOptions partMillisecond{};
+        partMillisecond.connectTimeoutUSeconds = 1500;
+        EXPECT_EQ(connectTimeoutOf(partMillisecond), std::chrono::milliseconds{1});
+    }
+
+    TEST(LibsshProxyCommandTests, AProxyCommandLibsshHoldsIsSeenAndNoneIsNot)
+    {
+        const std::unique_ptr<ssh_session_struct, decltype(&ssh_free)> session{ssh_new(), &ssh_free};
+        ASSERT_TRUE(session);
+        EXPECT_FALSE(holdsProxyCommand(session.get()));
+        ASSERT_EQ(ssh_options_set(session.get(), SSH_OPTIONS_PROXYCOMMAND, "nc %h %p"), SSH_OK);
+        EXPECT_TRUE(holdsProxyCommand(session.get()));
+        ASSERT_EQ(ssh_options_set(session.get(), SSH_OPTIONS_PROXYCOMMAND, "none"), SSH_OK);
+        EXPECT_FALSE(holdsProxyCommand(session.get()));
+    }
+
+#ifndef _WIN32
+    TEST(SocketNumberTests, ASocketLibsshKeepsWholeIsLeftAsItIs)
+    {
+        OwnedSocket socket{::socket(AF_INET, SOCK_STREAM, 0)};
+        ASSERT_TRUE(socket.valid());
+        const auto number = socket.get();
+        const auto kept = numberedForLibssh(std::move(socket));
+        ASSERT_TRUE(kept.has_value()) << kept.error();
+        EXPECT_EQ(kept->get(), number);
+    }
+
+    TEST(SocketNumberTests, ASocketAboveWhatLibsshKeepsWholeGetsALowerNumber)
+    {
+        rlimit limit{};
+        ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &limit), 0);
+        const auto needed = static_cast<rlim_t>(largestLibsshSocket) + 2u;
+        if (limit.rlim_max < needed)
+            GTEST_SKIP() << "The hard limit of open descriptors is below " << needed;
+        const auto saved = limit;
+        limit.rlim_cur = std::max(limit.rlim_cur, needed);
+        ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &limit), 0);
+        const auto restore = Nui::ScopeExit{[saved]() noexcept
+            {
+                setrlimit(RLIMIT_NOFILE, &saved);
+            }};
+
+        OwnedSocket low{::socket(AF_INET, SOCK_STREAM, 0)};
+        ASSERT_TRUE(low.valid());
+        OwnedSocket high{fcntl(low.get(), F_DUPFD, largestLibsshSocket + 1)};
+        ASSERT_TRUE(high.valid());
+        low.close();
+        const auto highNumber = high.get();
+
+        const auto moved = numberedForLibssh(std::move(high));
+        ASSERT_TRUE(moved.has_value()) << moved.error();
+        EXPECT_LE(moved->get(), largestLibsshSocket);
+        EXPECT_EQ(fcntl(highNumber, F_GETFD), -1) << "The socket above the limit stayed open";
+        int type = 0;
+        socklen_t length = sizeof(type);
+        EXPECT_EQ(getsockopt(moved->get(), SOL_SOCKET, SO_TYPE, &type, &length), 0);
+        EXPECT_EQ(type, SOCK_STREAM);
+    }
+#endif
+
     TEST_F(ProxyConnectTests, ASessionWorksThroughASocks5ProxyThatSendsTheBannerWithItsReply)
     {
         CREATE_SERVER_AND_JOINER(Sftp);
@@ -260,6 +332,56 @@ namespace SecureShell::Test
         ASSERT_FALSE(session.has_value());
         EXPECT_NE(session.error().find("No password was given"), std::string::npos) << session.error();
         EXPECT_EQ(proxy.connections(), 0);
+    }
+
+    TEST_F(ProxyConnectTests, AnAccessWithoutPasswordPromptDeclinesThePassword)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto script = forwardingTo(serverStartResult->port, Proxy::ProxyKind::Socks5);
+        script.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "proxysecret"};
+        Proxy::Test::FakeProxy proxy{script};
+        auto options = optionsThrough(serverStartResult->port, proxy, Persistence::ProxyMode::Socks5);
+        options.proxyOptions->user = "proxyuser";
+
+        const auto session = connectSession(
+            options,
+            ProxyAccess{
+                .environment = [](std::string const&)
+                {
+                    return std::optional<std::string>{};
+                }
+            }
+        );
+        ASSERT_FALSE(session.has_value());
+        EXPECT_NE(session.error().find("No password was given"), std::string::npos) << session.error();
+        EXPECT_EQ(proxy.connections(), 0);
+    }
+
+    TEST_F(ProxyConnectTests, APasswordTheRouteHasIsNeitherAskedForNorForgotten)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto script = forwardingTo(serverStartResult->port, Proxy::ProxyKind::Socks5);
+        script.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "proxysecret"};
+        Proxy::Test::FakeProxy proxy{script};
+        auto options = getSessionOptions(serverStartResult->port);
+        options.sshOptions->bypassConfig = true;
+        const auto withPassword = [&](std::string const& password)
+        {
+            return accessWith(
+                {{"ALL_PROXY", fmt::format("socks5h://proxyuser:{}@127.0.0.1:{}", password, proxy.port())}},
+                "asked",
+                &proxy
+            );
+        };
+
+        const auto refused = connectSession(options, withPassword("wrong"));
+        ASSERT_FALSE(refused.has_value());
+        EXPECT_NE(refused.error().find("from ALL_PROXY"), std::string::npos) << refused.error();
+        auto session = connectSession(options, withPassword("proxysecret"));
+        ASSERT_TRUE(session.has_value()) << session.error();
+        expectSftpWorks(**session);
+        EXPECT_EQ(passwordsAsked_, 0);
+        EXPECT_EQ(passwordsRefused_, 0);
     }
 
     TEST_F(ProxyConnectTests, AProxyRefusalIsReportedNamingTheProxy)
@@ -407,6 +529,50 @@ namespace SecureShell::Test
         EXPECT_NE(fcntl(socket, F_GETFD), -1) << "The session closed a file that got the number of its socket";
     }
 
+    TEST_F(ProxyConnectTests, ASocketLibsshClosedDuringTheConnectIsNotClosedAgain)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        auto script = forwardingTo(serverStartResult->port, Proxy::ProxyKind::Socks5);
+        script.greetingWithReply = false;
+        Proxy::Test::FakeProxy proxy{script};
+        Proxy::ProxyRoute route{};
+        route.host = "127.0.0.1";
+        route.port = proxy.port();
+        route.source = "settings";
+        auto tunnel = Proxy::connectThroughBlocking(
+            route, Proxy::Target{.host = "127.0.0.1", .port = serverStartResult->port}, 5s
+        );
+        ASSERT_TRUE(tunnel.has_value()) << tunnel.error().message;
+        const auto socket = tunnel->socket;
+
+        // The steps of makeSession(), with the tunnel reset before libssh's connect sees it.
+        auto session = std::make_unique<Session>([]() {});
+        auto* const libsshSession = static_cast<ssh::Session&>(*session).getCSession();
+        ASSERT_EQ(ssh_options_set(libsshSession, SSH_OPTIONS_HOST, "127.0.0.1"), SSH_OK);
+        int processConfig = 0;
+        ASSERT_EQ(ssh_options_set(libsshSession, SSH_OPTIONS_PROCESS_CONFIG, &processConfig), SSH_OK);
+        ASSERT_EQ(session->useProxiedSocket(OwnedSocket{socket}), SSH_OK);
+        proxy.cutTunnels();
+        ASSERT_NE(ssh_connect(libsshSession), SSH_OK);
+        ASSERT_EQ(ssh_get_fd(libsshSession), SSH_INVALID_SOCKET) << "libssh kept the socket of the reset tunnel";
+
+        // A file gets the lowest free number, the socket's once the free ones below it are taken.
+        const auto path = Paths::nativeToUtf8(isolateDirectory_.path() / "opened-after-the-reset");
+        std::vector<int> files{};
+        for (int attempt = 0; attempt < 1024 && (files.empty() || files.back() < socket); ++attempt)
+            files.push_back(::open(path.c_str(), O_CREAT | O_RDWR, 0600));
+        const auto closeFiles = Nui::ScopeExit{[&files]() noexcept
+            {
+                for (const auto file : files)
+                    ::close(file);
+            }};
+        ASSERT_EQ(files.back(), socket);
+        session->settleProxiedSocket();
+        session.reset();
+
+        EXPECT_NE(fcntl(socket, F_GETFD), -1) << "The session closed a file that got the number of its socket";
+    }
+
     TEST_F(ProxyConnectTests, AProxyCommandBypassesTheProxyOfTheEnvironment)
     {
         CREATE_SERVER_AND_JOINER(Sftp);
@@ -448,7 +614,8 @@ namespace SecureShell::Test
 
         const auto session = connectSession(options, accessWith({}));
         ASSERT_FALSE(session.has_value());
-        EXPECT_NE(session.error().find(proxyWithJumpRefusal), std::string::npos) << session.error();
+        EXPECT_TRUE(session.error().starts_with(fmt::format("Failed to connect: {}", proxyWithJumpRefusal)))
+            << session.error();
         EXPECT_EQ(proxy.connections(), 0);
     }
 

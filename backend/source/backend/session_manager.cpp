@@ -252,6 +252,8 @@ SessionManager::~SessionManager()
 {
     for (auto& [id, session] : sessions_)
         session->stop();
+    for (auto& [proxyAndUser, password] : proxyPasswords_)
+        SecureShell::Detail::secureWipe(password);
 }
 
 void SessionManager::shutdown()

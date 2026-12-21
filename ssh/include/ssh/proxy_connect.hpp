@@ -57,9 +57,21 @@ namespace SecureShell
         "ProxyJump or ProxyCommand due to technical limitations";
 
     /**
-     * @brief How long libssh's connect waits: the timeout @p options set, 10 s without one, as in libssh.
+     * @brief The seconds and microseconds of timeout that @p options set. Nothing when both are unset or zero.
      */
-    std::chrono::microseconds connectTimeoutOf(Persistence::SshOptions const& options);
+    std::optional<std::chrono::microseconds> configuredTimeoutOf(Persistence::SshOptions const& options);
+
+    /**
+     * @brief How long libssh's connect waits for @p options, counted as libssh does: whole milliseconds, 10 s when
+     *        that makes 0.
+     */
+    std::chrono::milliseconds connectTimeoutOf(Persistence::SshOptions const& options);
+
+    /**
+     * @brief Whether libssh connects @p session through a ProxyCommand, read after the config was parsed. With
+     *        OPENSSH_PROXYJUMP set this includes a ProxyJump.
+     */
+    bool holdsProxyCommand(ssh_session session);
 
     /**
      * @brief A socket the holder closes, unless it releases it first.
@@ -90,6 +102,15 @@ namespace SecureShell
       private:
         socket_t socket_{SSH_INVALID_SOCKET};
     };
+
+    /** @brief The largest socket number SSH_OPTIONS_FD keeps whole, libssh 0.12.2 stores only its low 16 bits. */
+    inline constexpr socket_t largestLibsshSocket = 0xffff;
+
+    /**
+     * @brief @p socket with a number libssh keeps whole: itself, or on POSIX a duplicate with the lowest free number,
+     *        the original then closed. An error when no such number is free, the socket then closed.
+     */
+    std::expected<OwnedSocket, std::string> numberedForLibssh(OwnedSocket socket);
 
     /**
      * @brief A connection to the server through a proxy, for SSH_OPTIONS_FD.
