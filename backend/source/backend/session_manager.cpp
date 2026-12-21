@@ -3,6 +3,8 @@
 #include <constants/persistence.hpp>
 #include <nui/backend/filesystem/special_paths.hpp>
 #include <backend/ftp/ftp_connect.hpp>
+#include <backend/process/environment.hpp>
+#include <ssh/key_file.hpp>
 #include <utility/algorithm/case_convert.hpp>
 #include <utility/error_message.hpp>
 #include <backend/rpc_helper.hpp>
@@ -493,6 +495,53 @@ SecureShell::HostKeySource SessionManager::hostKeySource()
     };
 }
 
+SecureShell::ProxyAccess SessionManager::proxyAccess()
+{
+    Environment environment{};
+    environment.loadFromCurrent();
+    return SecureShell::ProxyAccess{
+        .environment = [variables = std::move(environment.environment())](
+                           std::string const& name
+                       ) -> std::optional<std::string>
+        {
+            const auto found = variables.find(name);
+            if (found == variables.end() || found->second.empty())
+                return std::nullopt;
+            return found->second;
+        },
+        .password = [this](::Proxy::ProxyRoute const& route)
+        {
+            return proxyPasswordFor(route);
+        },
+        .passwordRefused = [this](::Proxy::ProxyRoute const& route)
+        {
+            const auto found = proxyPasswords_.find({route.host, route.port, route.user.value_or("")});
+            if (found == proxyPasswords_.end())
+                return;
+            SecureShell::Detail::secureWipe(found->second);
+            proxyPasswords_.erase(found);
+        },
+    };
+}
+
+std::optional<std::string> SessionManager::proxyPasswordFor(::Proxy::ProxyRoute const& route)
+{
+    auto key = std::tuple{route.host, route.port, route.user.value_or("")};
+    if (const auto found = proxyPasswords_.find(key); found != proxyPasswords_.end())
+        return found->second;
+    auto password = askPassword(
+        "proxyPassword",
+        fmt::format(
+            "Password of {} for the {}. The proxy receives it unencrypted.",
+            route.user.value_or(""),
+            ::Proxy::describe(route)
+        )
+    );
+    if (password)
+        proxyPasswords_.insert_or_assign(std::move(key), *password);
+    return password;
+}
+
 FtpConnect::TrustSource SessionManager::trustSource()
 {
     return [this](FtpConnect::TrustQuestion const& question)
@@ -571,7 +620,8 @@ SessionManager::Connect SessionManager::secureShellConnect(Persistence::SshSessi
             &askPassUserDataPassword,
             nullptr,
             hostKeySource(),
-            std::move(onConnectionLoss)
+            std::move(onConnectionLoss),
+            proxyAccess()
         )
             .transform(&SessionConnection::fromSecureShell);
     };

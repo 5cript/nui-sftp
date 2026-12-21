@@ -2,10 +2,14 @@ include(GoogleTest)
 
 find_package(Boost CONFIG REQUIRED)
 
+# The fake proxy, also used by the tests of the SSH sessions as <proxy/support/fake_proxy.hpp>.
+add_library(proxy-test-support STATIC support/fake_proxy.cpp)
+target_include_directories(proxy-test-support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(proxy-test-support PUBLIC proxy Boost::headers)
+
 add_executable(
     nui-sftp-proxy-test
     main.cpp
-    support/fake_proxy.cpp
 )
 
 target_include_directories(nui-sftp-proxy-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -14,6 +18,7 @@ target_link_libraries(
     nui-sftp-proxy-test
     PUBLIC
         proxy
+        proxy-test-support
         Boost::headers
         GTest::gtest
         GTest::gtest_main

@@ -1595,6 +1595,7 @@ passwordPrompter:
   header: "Enter Password"
   keyPhrase: "Key phrase"
   password: "Password"
+  proxyPassword: "Proxy password"
 certificateTrustPrompter:
   header: "Untrusted Certificate"
   headerKeyChanged: "Server Key Changed"

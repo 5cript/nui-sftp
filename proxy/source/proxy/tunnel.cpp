@@ -156,12 +156,9 @@ namespace Proxy
                 lastError = error;
             }
             if (Clock::now() >= deadline)
-                co_return failure(
-                    ProxyErrorKind::TimedOut, fmt::format("No connection to the {} in time", describe(route))
-                );
+                co_return failure(ProxyErrorKind::TimedOut, "No connection to the proxy in time");
             co_return failure(
-                ProxyErrorKind::NoConnection,
-                fmt::format("Could not connect to the {}: {}", describe(route), lastError.message())
+                ProxyErrorKind::NoConnection, fmt::format("Could not connect to the proxy: {}", lastError.message())
             );
         }
     }

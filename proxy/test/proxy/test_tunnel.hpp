@@ -303,7 +303,8 @@ namespace Proxy::Test
         const auto target = connectThroughTo(route, {.host = "server.example", .port = 21u});
         ASSERT_FALSE(target);
         EXPECT_EQ(target.error().kind, ProxyErrorKind::NoConnection);
-        EXPECT_NE(target.error().message.find("127.0.0.1"), std::string::npos) << target.error().message;
+        EXPECT_NE(target.error().message.find("Could not connect to the proxy"), std::string::npos)
+            << target.error().message;
     }
 
     INSTANTIATE_TEST_SUITE_P(

@@ -235,7 +235,8 @@ namespace SecureShell::Test
             nullptr,
             nullptr,
             trustingTheMockServer(),
-            []() {}
+            []() {},
+            withoutProxyVariables()
         );
 
         EXPECT_FALSE(session.has_value());
@@ -264,7 +265,8 @@ namespace SecureShell::Test
             nullptr,
             nullptr,
             trustingTheMockServer(),
-            []() {}
+            []() {},
+            withoutProxyVariables()
         );
 
         EXPECT_FALSE(session.has_value());
@@ -296,7 +298,8 @@ namespace SecureShell::Test
             nullptr,
             nullptr,
             trustingTheMockServer(),
-            []() {}
+            []() {},
+            withoutProxyVariables()
         );
 
         ASSERT_FALSE(session.has_value());
@@ -321,7 +324,8 @@ namespace SecureShell::Test
             nullptr,
             nullptr,
             trustingTheMockServer(),
-            []() {}
+            []() {},
+            withoutProxyVariables()
         );
         auto diff = std::chrono::steady_clock::now() - start;
         // 1s leniency
@@ -377,7 +381,8 @@ namespace SecureShell::Test
             nullptr,
             nullptr,
             trustingTheMockServer(),
-            []() {}
+            []() {},
+            withoutProxyVariables()
         );
         auto diff = std::chrono::steady_clock::now() - start;
         // An ignored timeout waits for the system's, a minute or more.

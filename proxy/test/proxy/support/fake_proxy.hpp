@@ -2,6 +2,7 @@
 
 #include <proxy/route.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -44,6 +45,11 @@ namespace Proxy::Test
         int refusedConnects{0};
         /** @brief "HTTP/1.1" or "HTTP/1.0". */
         std::string httpVersion{"HTTP/1.1"};
+        /**
+         * @brief A port on 127.0.0.1 every tunnel leads to, instead of the proxy's own greeting and echo. With
+         *        greetingWithReply the target's first bytes go out in the same write as the success answer.
+         */
+        std::optional<std::uint16_t> forwardTo{};
     };
 
     struct RequestedTarget
@@ -56,7 +62,8 @@ namespace Proxy::Test
 
     /**
      * @brief A SOCKS5 or HTTP CONNECT proxy on 127.0.0.1 that is its own target: after its success answer it greets
-     *        with targetGreeting and echoes what it gets. Runs on a thread of its own until destroyed.
+     *        with targetGreeting and echoes what it gets, unless it forwards. Runs on a thread of its own until
+     *        destroyed.
      */
     class FakeProxy
     {
@@ -74,6 +81,13 @@ namespace Proxy::Test
         /** @brief The tunnels it answered with success. */
         int tunnels() const;
         std::vector<RequestedTarget> requestedTargets() const;
+
+        /** @brief Waits until every forwarded tunnel ended on both sides. False when that took longer than @p timeout.
+         */
+        bool waitUntilNoTunnelIsOpen(std::chrono::milliseconds timeout) const;
+
+        /** @brief Resets the client side of every forwarded tunnel, as a proxy that went away. */
+        void cutTunnels();
 
         /** @brief Runs on the proxy's thread when a stalling proxy got a request. Set it before anyone connects. */
         void onStall(std::function<void()> callback);

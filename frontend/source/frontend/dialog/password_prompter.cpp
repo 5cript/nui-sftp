@@ -21,6 +21,8 @@ namespace
             return language->get("passwordPrompter", "password");
         if (whatFor == "keyPhrase")
             return language->get("passwordPrompter", "keyPhrase");
+        if (whatFor == "proxyPassword")
+            return language->get("passwordPrompter", "proxyPassword");
         return whatFor;
     }
 }

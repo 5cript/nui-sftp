@@ -16,6 +16,7 @@ function(add_ssh_test name secureShell outputDirectory)
         PUBLIC
             utility
             ${secureShell}
+            proxy-test-support
             GTest::gtest
             GTest::gtest_main
             Boost::filesystem
