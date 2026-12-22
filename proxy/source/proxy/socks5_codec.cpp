@@ -95,11 +95,11 @@ namespace Proxy
                 case 5u:
                     return error(ProxyErrorKind::TargetUnreachable, "that the server refused the connection");
                 case 6u:
-                    return error(ProxyErrorKind::TimedOut, "that the connection timed out");
+                    return error(ProxyErrorKind::TargetUnreachable, "that the connection timed out");
                 case 7u:
                     return error(ProxyErrorKind::Refused, "that it does not support the connect command");
                 case 8u:
-                    return error(ProxyErrorKind::Refused, "that it does not support the address type");
+                    return error(ProxyErrorKind::TargetUnreachable, "that it does not support the address type");
                 default:
                     return error(ProxyErrorKind::Refused, "with an unknown refusal");
             }

@@ -2,6 +2,7 @@
 
 #include <proxy/proxy_error.hpp>
 #include <proxy/route.hpp>
+#include <proxy/targets.hpp>
 
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -16,8 +17,6 @@
 
 namespace Proxy
 {
-    using Clock = std::chrono::steady_clock;
-
     /**
      * @brief Asks the proxy for a tunnel to @p target over @p socket, which the caller connected to the proxy and
      *        owns. Its close() and the coroutine's cancellation slot end the handshake with Cancelled, which never
@@ -31,10 +30,10 @@ namespace Proxy
      * @brief Looks up the proxy, connects to its addresses in turn, each with its share of the time left, then
      *        handshake(). Only a failed TCP connect moves on to the next address, an answer of the proxy ends the
      *        attempt. A SOCKS5 route that looks names up locally gets the target's addresses here and tries them in
-     *        turn, each through a new connection, as long as the proxy reports the last one unreachable. Names are
+     *        turn, each through a new connection, as long as the last one leaves the next a chance. Names are
      *        looked up on a thread of their own, given up at the deadline or a cancel. The cancellation slot ends
      *        every step with Cancelled, which never throws. Error messages say "the proxy", the caller names it with
-     *        describe().
+     *        describe(). Each target's handshake gets its share of the time left, see triesNextTarget().
      *
      * @param socket The caller's. Its close() ends the TCP connect and the handshake, not a look-up before them.
      *               Closed after a failure.

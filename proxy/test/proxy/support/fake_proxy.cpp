@@ -41,6 +41,7 @@ namespace Proxy::Test
         std::atomic<int> connections{0};
         std::atomic<int> tunnels{0};
         std::atomic<int> connectRequests{0};
+        std::atomic<int> stalledRequests{0};
         mutable std::mutex mutex{};
         std::vector<RequestedTarget> targets{};
         /** @brief Forwarded tunnels that have not ended on both sides, under mutex. */
@@ -61,6 +62,11 @@ namespace Proxy::Test
         {
             std::scoped_lock lock{mutex};
             targets.push_back(std::move(target));
+        }
+
+        bool stallsThisConnect()
+        {
+            return stalledRequests.fetch_add(1) < script.stalledConnects;
         }
 
         bool refusesThisConnect()
@@ -258,6 +264,8 @@ namespace Proxy::Test
                 .host = host, .port = static_cast<std::uint16_t>(port[0] << 8u | port[1]), .addressType = head[3]
             };
             record(target);
+            if (stallsThisConnect())
+                co_return co_await stallUntilClosed(socket);
             const auto reply = [](unsigned char code)
             {
                 return std::string{5, static_cast<char>(code), 0, 1, 0, 0, 0, 0, 0, 0};
@@ -291,7 +299,7 @@ namespace Proxy::Test
             std::string request{std::istreambuf_iterator<char>{stream}, {}};
             if (script.closeInHandshake)
                 co_return;
-            if (script.stall)
+            if (script.stall || stallsThisConnect())
                 co_return co_await stallUntilClosed(socket);
             if (script.login &&
                 !request.contains(

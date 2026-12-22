@@ -14,9 +14,12 @@ namespace Proxy
         AuthenticationFailed,
         /** @brief The proxy refused the tunnel, by its rules or for a reason of its own. */
         Refused,
-        /** @brief The proxy could not reach the target: no route, host unreachable, connection refused there. */
+        /**
+         * @brief The proxy could not reach the target: no route, host unreachable, connection refused or timed out
+         *        there, or an address type it does not take.
+         */
         TargetUnreachable,
-        /** @brief The deadline passed, or the proxy reported its own timeout. */
+        /** @brief The deadline passed. */
         TimedOut,
         /** @brief The proxy's answer is not what the protocol allows. */
         MalformedReply,

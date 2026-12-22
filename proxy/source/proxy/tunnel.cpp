@@ -3,6 +3,7 @@
 
 #include <proxy/http_connect_codec.hpp>
 #include <proxy/socks5_codec.hpp>
+#include <proxy/targets.hpp>
 #include <proxy/tunnel.hpp>
 
 #include <boost/asio/as_tuple.hpp>
@@ -119,20 +120,17 @@ namespace Proxy
             co_return *codec.result();
         }
 
-        bool isAddress(std::string const& host)
-        {
-            boost::system::error_code error{};
-            boost::asio::ip::make_address(host, error);
-            return !error;
-        }
-
-        /** @brief One tunnel to @p target: the proxy's addresses in turn, then the handshake. */
+        /**
+         * @brief One tunnel to @p target: the proxy's addresses in turn, then the handshake with its share of the time
+         *        left for @p targetsLeft targets.
+         */
         asio::awaitable<Result> tunnelTo(
             tcp::socket& socket,
             std::vector<tcp::endpoint> const& proxyEndpoints,
             ProxyRoute const& route,
             Target const& target,
-            Clock::time_point deadline
+            Clock::time_point deadline,
+            std::size_t targetsLeft
         )
         {
             boost::system::error_code lastError{};
@@ -148,7 +146,7 @@ namespace Proxy
                 if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
                     co_return std::unexpected(Detail::cancelledError());
                 if (!error)
-                    co_return co_await handshake(socket, route, target, deadline);
+                    co_return co_await handshake(socket, route, target, handshakeEnd(deadline, targetsLeft));
                 // Before its share ran out, only the caller's close() aborts the connect.
                 if ((error == asio::error::operation_aborted || error == asio::error::bad_descriptor) &&
                     Clock::now() < shareEnd)
@@ -208,7 +206,7 @@ namespace Proxy
             co_return closeAfter(proxyEndpoints.error());
 
         std::vector<Target> targets{target};
-        if (route.kind == ProxyKind::Socks5 && !route.remoteNameResolution && !isAddress(target.host))
+        if (looksUpLocally(route, target.host))
         {
             const auto addresses = co_await lookUp(target.host, target.port, "the server", deadline, lookup);
             if (!addresses)
@@ -222,11 +220,12 @@ namespace Proxy
         bool nextTarget = true;
         for (std::size_t index = 0u; index < targets.size() && nextTarget; ++index)
         {
-            const auto tunnel = co_await tunnelTo(socket, *proxyEndpoints, route, targets[index], deadline);
+            const auto tunnel =
+                co_await tunnelTo(socket, *proxyEndpoints, route, targets[index], deadline, targets.size() - index);
             if (tunnel)
                 co_return targets[index];
             lastError = tunnel.error();
-            nextTarget = tunnel.error().kind == ProxyErrorKind::TargetUnreachable && Clock::now() < deadline;
+            nextTarget = triesNextTarget(tunnel.error(), deadline);
         }
         co_return closeAfter(
             lastError.value_or(ProxyError{.kind = ProxyErrorKind::TimedOut, .message = "No time left"})

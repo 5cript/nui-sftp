@@ -219,9 +219,9 @@ namespace Proxy::Test
             {3, ProxyErrorKind::TargetUnreachable},
             {4, ProxyErrorKind::TargetUnreachable},
             {5, ProxyErrorKind::TargetUnreachable},
-            {6, ProxyErrorKind::TimedOut},
+            {6, ProxyErrorKind::TargetUnreachable},
             {7, ProxyErrorKind::Refused},
-            {8, ProxyErrorKind::Refused},
+            {8, ProxyErrorKind::TargetUnreachable},
             {9, ProxyErrorKind::Refused},
             {0xff, ProxyErrorKind::Refused},
         };
@@ -251,7 +251,7 @@ namespace Proxy::Test
         auto timedOut = Socks5Codec::open(socks5Route(), {.host = "192.0.2.1", .port = 21u});
         feedAll(*timedOut, noAuthentication + bytes({5, 6, 0, 1, 0, 0, 0, 0, 0, 0}));
         ASSERT_TRUE(timedOut->result());
-        EXPECT_EQ(timedOut->result()->error().kind, ProxyErrorKind::TimedOut);
+        EXPECT_EQ(timedOut->result()->error().kind, ProxyErrorKind::TargetUnreachable);
     }
 
     TEST(Socks5CodecTests, EveryAddressTypeOfTheAnswerIsTakenExactlyAndTheTargetsBytesStay)

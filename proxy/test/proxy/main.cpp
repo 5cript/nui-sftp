@@ -4,6 +4,7 @@
 #include "test_environment_url.hpp"
 #include "test_http_connect_codec.hpp"
 #include "test_socks5_codec.hpp"
+#include "test_targets.hpp"
 #include "test_tunnel.hpp"
 
 #include <gtest/gtest.h>
