@@ -31,6 +31,8 @@ namespace Proxy::Test
         ProxyKind kind{ProxyKind::Socks5};
         /** @brief Demanded from every client. */
         std::optional<FakeLogin> login{};
+        /** @brief Logins from this one on are refused even when they match, counted from 0. */
+        std::optional<int> firstRefusedLogin{};
         /** @brief The target's greeting goes out in the same write as the proxy's success answer. */
         bool greetingWithReply{true};
         /** @brief The answer goes out one byte per write. */
@@ -104,6 +106,9 @@ namespace Proxy::Test
 
         /** @brief Resets the client side of every forwarded tunnel, as a proxy that went away. */
         void cutTunnels();
+
+        /** @brief Takes no further connections, the tunnels that stand stay. */
+        void stopListening();
 
         /** @brief Runs on the proxy's thread when a stalling proxy got a request. Set it before anyone connects. */
         void onStall(std::function<void()> callback);

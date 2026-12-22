@@ -8,9 +8,15 @@
 #include <ftp/client/transfer.hpp>
 #include <proxy/support/fake_proxy.hpp>
 
+#include <boost/asio/bind_cancellation_slot.hpp>
+#include <boost/asio/cancellation_signal.hpp>
+#include <boost/asio/co_spawn.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/post.hpp>
+#include <boost/asio/use_future.hpp>
 #include <gtest/gtest.h>
 
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -28,14 +34,25 @@ namespace FileTransferProtocol::Test
     {
       protected:
         /**
-         * @brief A control connection through @p proxy to the server, which the proxy is asked for as @p host.
+         * @brief A control connection through @p proxy to the server, which the proxy is asked for as @p host, with
+         *        @p login for the proxy.
          */
-        std::shared_ptr<ControlConnection> connectedThrough(Proxy::Test::FakeProxy const& proxy, std::string host)
+        std::shared_ptr<ControlConnection> connectedThrough(
+            Proxy::Test::FakeProxy const& proxy,
+            std::string host,
+            std::optional<Proxy::Test::FakeLogin> const& login = std::nullopt
+        )
         {
             const auto connection = makeConnection();
             const std::vector<asio::ip::tcp::endpoint> endpoints{loopback(proxy.port())};
+            auto route = proxy.route();
+            if (login)
+            {
+                route.user = login->user;
+                route.password = login->password;
+            }
             ProxyPassage passage{
-                .route = proxy.route(), .targets = {Proxy::Target{.host = std::move(host), .port = server_->port()}}
+                .route = std::move(route), .targets = {Proxy::Target{.host = std::move(host), .port = server_->port()}}
             };
             const auto greeting =
                 run(connection,
@@ -73,10 +90,13 @@ namespace FileTransferProtocol::Test
         }
 
         /**
-         * @brief A proxy of @p script that refuses the data tunnel fails the data connection naming the proxy, keeps
-         *        EPSV for the session and leaves the control connection usable.
+         * @brief A proxy of @p script that refuses the data tunnel fails the data connection as @p kind naming the
+         *        proxy, keeps EPSV for the session and leaves the control connection usable.
          */
-        void expectARefusedDataTunnelKeepsExtendedPassive(Proxy::Test::FakeProxyScript script)
+        void expectARefusedDataTunnelKeepsExtendedPassive(
+            Proxy::Test::FakeProxyScript script,
+            RemoteIo::RemoteErrorKind kind
+        )
         {
             server_->addConnection(
                 Script{}
@@ -87,16 +107,15 @@ namespace FileTransferProtocol::Test
                     .reply("200 Fine")
                     .expectDisconnect()
             );
-            script.refusedConnects = 1;
-            script.firstRefusedConnect = 1;
+            const auto login = script.login;
             const Proxy::Test::FakeProxy proxy{std::move(script)};
-            const auto connection = connectedThrough(proxy, server_->address());
+            const auto connection = connectedThrough(proxy, server_->address(), login);
             const auto choice = std::make_shared<PassiveChoice>();
 
             const auto data = openData(connection, quickDataOptions(), choice);
 
             ASSERT_FALSE(data);
-            EXPECT_EQ(data.error().kind, RemoteIo::RemoteErrorKind::ProxyRefused) << data.error().toString();
+            EXPECT_EQ(data.error().kind, kind) << data.error().toString();
             EXPECT_TRUE(data.error().message.contains(Proxy::describe(proxy.route()))) << data.error().toString();
             EXPECT_FALSE(choice->extendedPassiveFailed());
             expectReply(execute(connection, command(Verb::Noop)), 200);
@@ -222,14 +241,127 @@ namespace FileTransferProtocol::Test
     {
         auto script = forwarding(Proxy::ProxyKind::Socks5);
         script.socksRefusal = 2u;
-        expectARefusedDataTunnelKeepsExtendedPassive(std::move(script));
+        script.refusedConnects = 1;
+        script.firstRefusedConnect = 1;
+        expectARefusedDataTunnelKeepsExtendedPassive(std::move(script), RemoteIo::RemoteErrorKind::ProxyRefused);
     }
 
     TEST_F(ProxyDataConnectionTests, ADataTunnelTheHttpProxyRefusesIsNoReasonToSwitchToPassive)
     {
         auto script = forwarding(Proxy::ProxyKind::HttpConnect);
         script.httpRefusal = "403 Forbidden";
-        expectARefusedDataTunnelKeepsExtendedPassive(std::move(script));
+        script.refusedConnects = 1;
+        script.firstRefusedConnect = 1;
+        expectARefusedDataTunnelKeepsExtendedPassive(std::move(script), RemoteIo::RemoteErrorKind::ProxyRefused);
+    }
+
+    TEST_F(ProxyDataConnectionTests, ADataTunnelWhoseProxyLoginIsRefusedIsNoReasonToSwitchToPassive)
+    {
+        auto script = forwarding(Proxy::ProxyKind::Socks5);
+        script.login = Proxy::Test::FakeLogin{.user = "user", .password = "secret"};
+        script.firstRefusedLogin = 1;
+        expectARefusedDataTunnelKeepsExtendedPassive(
+            std::move(script), RemoteIo::RemoteErrorKind::ProxyAuthenticationFailed
+        );
+    }
+
+    TEST_F(ProxyDataConnectionTests, AProxyThatTakesNoDataConnectionIsNoReasonToSwitchToPassive)
+    {
+        server_->addConnection(
+            Script{}
+                .reply("220 Ready")
+                .expect("EPSV")
+                .passive(DataPlan{})
+                .expect("NOOP")
+                .reply("200 Fine")
+                .expectDisconnect()
+        );
+        Proxy::Test::FakeProxy proxy{forwarding(Proxy::ProxyKind::Socks5)};
+        const auto connection = connectedThrough(proxy, server_->address());
+        proxy.stopListening();
+        const auto choice = std::make_shared<PassiveChoice>();
+
+        const auto data = openData(connection, quickDataOptions(), choice);
+
+        ASSERT_FALSE(data);
+        EXPECT_EQ(data.error().kind, RemoteIo::RemoteErrorKind::NoConnection) << data.error().toString();
+        EXPECT_TRUE(data.error().message.contains(Proxy::describe(proxy.route()))) << data.error().toString();
+        EXPECT_FALSE(choice->extendedPassiveFailed());
+        expectReply(execute(connection, command(Verb::Noop)), 200);
+        EXPECT_EQ(commandsOf(connection), (std::vector<std::string>{"EPSV", "NOOP"}));
+    }
+
+    TEST_F(ProxyDataConnectionTests, ACancelDuringTheDataTunnelsHandshakeCancelsTheOpen)
+    {
+        server_->addConnection(
+            Script{}
+                .reply("220 Ready")
+                .expect("EPSV")
+                .passive(DataPlan{})
+                .expect("NOOP")
+                .reply("200 Fine")
+                .expectDisconnect()
+        );
+        auto script = forwarding(Proxy::ProxyKind::Socks5);
+        script.stalledConnects = 1;
+        script.firstStalledConnect = 1;
+        Proxy::Test::FakeProxy proxy{script};
+        const auto connection = connectedThrough(proxy, server_->address());
+        asio::cancellation_signal cancel{};
+        // Runs on the proxy's thread once the data tunnel's request arrived.
+        proxy.onStall(
+            [&cancel, strand = connection->strand()]()
+            {
+                asio::post(
+                    strand,
+                    [&cancel]()
+                    {
+                        cancel.emit(asio::cancellation_type::terminal);
+                    }
+                );
+            }
+        );
+        const auto choice = std::make_shared<PassiveChoice>();
+
+        auto opening = asio::co_spawn(
+            connection->strand(),
+            DataConnection::open(connection, quickDataOptions(), choice),
+            asio::bind_cancellation_slot(cancel.slot(), asio::use_future)
+        );
+
+        ASSERT_EQ(opening.wait_for(20s), std::future_status::ready);
+        const auto data = opening.get();
+        ASSERT_FALSE(data);
+        EXPECT_EQ(data.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << data.error().toString();
+        EXPECT_FALSE(choice->extendedPassiveFailed());
+        expectReply(execute(connection, command(Verb::Noop)), 200);
+    }
+
+    TEST_F(ProxyDataConnectionTests, ARefusedDataTunnelFailsTheTransferNamingTheProxy)
+    {
+        server_->addConnection(
+            Script{}
+                .reply("220 Ready")
+                .expect("EPSV")
+                .passive(DataPlan{})
+                .expect("NOOP")
+                .reply("200 Fine")
+                .expectDisconnect()
+        );
+        auto script = forwarding(Proxy::ProxyKind::HttpConnect);
+        script.httpRefusal = "403 Forbidden";
+        script.refusedConnects = 1;
+        script.firstRefusedConnect = 1;
+        const Proxy::Test::FakeProxy proxy{script};
+        const auto connection = connectedThrough(proxy, server_->address());
+
+        const auto result = download(connection, {.path = "file"});
+
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().kind, RemoteIo::RemoteErrorKind::ProxyRefused) << result.error().toString();
+        EXPECT_TRUE(result.error().message.contains(Proxy::describe(proxy.route()))) << result.error().toString();
+        EXPECT_TRUE(result.error().message.contains("403")) << result.error().toString();
+        expectReply(execute(connection, command(Verb::Noop)), 200);
     }
 
     TEST_F(ProxyDataConnectionTests, ADataPortTheProxyCannotReachFallsBackToPassive)

@@ -75,13 +75,14 @@ namespace FileTransferProtocol
 
         /**
          * @brief A failed EPSV that PASV may replace: the server refused or garbled it, or its port could not be
-         *        connected, while the control connection is fine. A proxy's refusal of the tunnel or of its login is
-         *        not EPSV's fault.
+         *        connected, while the control connection is fine. A proxy that took no connection
+         *        (@p reachedNoProxy) or refused the tunnel or its login is not EPSV's fault.
          */
-        bool passiveMayFollow(ControlConnection const& control, RemoteIo::RemoteError const& error)
+        bool passiveMayFollow(ControlConnection const& control, RemoteIo::RemoteError const& error, bool reachedNoProxy)
         {
-            return control.state() == ControlState::Open && error.kind != RemoteErrorKind::Cancelled &&
-                error.kind != RemoteErrorKind::ProxyRefused && error.kind != RemoteErrorKind::ProxyAuthenticationFailed;
+            return control.state() == ControlState::Open && !reachedNoProxy &&
+                error.kind != RemoteErrorKind::Cancelled && error.kind != RemoteErrorKind::ProxyRefused &&
+                error.kind != RemoteErrorKind::ProxyAuthenticationFailed;
         }
 
         /**
@@ -148,16 +149,17 @@ namespace FileTransferProtocol
         auto data = std::make_shared<DataConnection>(Private{}, control->strand(), options);
 
         const bool extendedFailedBefore = choice && choice->extendedPassiveFailed();
+        bool extendedFailed = false;
         if (mode == ExtendedPassive::Always || (mode == ExtendedPassive::Automatic && (ipv6 || !extendedFailedBefore)))
         {
             auto extended = co_await data->openExtended(*control);
             if (extended)
                 co_return data;
-            if (mode == ExtendedPassive::Always || ipv6 || !passiveMayFollow(*control, extended.error()))
+            if (mode == ExtendedPassive::Always || ipv6 ||
+                !passiveMayFollow(*control, extended.error(), data->reachedNoProxy_))
                 co_return std::unexpected(std::move(extended).error());
-            if (choice)
-                choice->rememberExtendedPassiveFailed();
-            Log::debug("FTP: EPSV did not give a data connection, PASV from now on");
+            extendedFailed = true;
+            Log::debug("FTP: EPSV did not give a data connection, trying PASV");
         }
         if (ipv6)
             co_return std::unexpected(
@@ -166,6 +168,12 @@ namespace FileTransferProtocol
         auto passive = co_await data->openPassive(*control);
         if (!passive)
             co_return std::unexpected(std::move(passive).error());
+        // Only a PASV that worked where EPSV did not says that EPSV is at fault.
+        if (extendedFailed && choice)
+        {
+            choice->rememberExtendedPassiveFailed();
+            Log::debug("FTP: PASV gave the data connection EPSV did not, PASV from now on");
+        }
         co_return data;
     }
 
@@ -203,7 +211,7 @@ namespace FileTransferProtocol
 
     asio::awaitable<std::expected<void, RemoteIo::RemoteError>> DataConnection::connectTo(
         ControlConnection const& control,
-        std::optional<asio::ip::address> announced,
+        std::optional<asio::ip::address> trustedAddress,
         std::uint16_t port
     )
     {
@@ -212,7 +220,7 @@ namespace FileTransferProtocol
         // Through a proxy the socket goes where the control connection's did, the tunnel leads to the server.
         const auto endpoint = tunnel
             ? control.remoteEndpoint()
-            : asio::ip::tcp::endpoint{announced.value_or(control.remoteEndpoint().address()), port};
+            : asio::ip::tcp::endpoint{trustedAddress.value_or(control.remoteEndpoint().address()), port};
         boost::system::error_code ignored{};
         socket_.close(ignored);
         const auto [error] =
@@ -220,10 +228,15 @@ namespace FileTransferProtocol
         if (isCancelled(co_await asio::this_coro::cancellation_state) || closed_)
             co_return std::unexpected(cancelled());
         if (error)
+        {
+            reachedNoProxy_ = tunnel.has_value();
             co_return std::unexpected(connectFailure(error, options_.connectTimeout, tunnel));
+        }
         if (tunnel)
         {
-            const Proxy::Target target{.host = announced ? announced->to_string() : tunnel->target.host, .port = port};
+            const Proxy::Target target{
+                .host = trustedAddress ? trustedAddress->to_string() : tunnel->target.host, .port = port
+            };
             const auto handshaken = co_await Proxy::handshake(socket_, tunnel->route, target, deadline);
             if (isCancelled(co_await asio::this_coro::cancellation_state) || closed_)
                 co_return std::unexpected(cancelled());
