@@ -595,7 +595,7 @@ namespace FileTransferProtocol
             const auto endpoint = co_await connectToFirst(endpoints, deadline);
             if (!endpoint)
                 co_return std::unexpected(throughProxy(endpoint.error(), proxy.route));
-            const auto tunnel = co_await Proxy::handshake(
+            const auto handshaken = co_await Proxy::handshake(
                 transport_->socket(),
                 proxy.route,
                 proxy.targets[index],
@@ -603,13 +603,13 @@ namespace FileTransferProtocol
             );
             if (!isLive() || isCancelled(co_await asio::this_coro::cancellation_state))
                 co_return std::unexpected(errorOf(RemoteErrorKind::Cancelled, "The connect was cancelled"));
-            if (tunnel)
+            if (handshaken)
             {
-                tunnelTarget_ = proxy.targets[index];
+                tunnel_ = ProxyTunnel{.route = proxy.route, .target = proxy.targets[index]};
                 co_return *endpoint;
             }
-            lastError = proxyErrorOf(tunnel.error(), proxy.route);
-            nextTarget = Proxy::triesNextTarget(tunnel.error(), deadline);
+            lastError = proxyErrorOf(handshaken.error(), proxy.route);
+            nextTarget = Proxy::triesNextTarget(handshaken.error(), deadline);
         }
         co_return std::unexpected(std::move(lastError));
     }
@@ -882,9 +882,9 @@ namespace FileTransferProtocol
         return remote_;
     }
 
-    std::optional<Proxy::Target> const& ControlConnection::tunnelTarget() const
+    std::optional<ProxyTunnel> const& ControlConnection::tunnel() const
     {
-        return tunnelTarget_;
+        return tunnel_;
     }
 
     asio::ip::tcp::endpoint ControlConnection::localEndpoint() const

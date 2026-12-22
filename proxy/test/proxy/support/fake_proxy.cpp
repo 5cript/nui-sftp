@@ -66,7 +66,8 @@ namespace Proxy::Test
 
         bool stallsThisConnect()
         {
-            return stalledRequests.fetch_add(1) < script.stalledConnects;
+            const auto index = stalledRequests.fetch_add(1);
+            return index >= script.firstStalledConnect && index < script.firstStalledConnect + script.stalledConnects;
         }
 
         bool refusesThisConnect()

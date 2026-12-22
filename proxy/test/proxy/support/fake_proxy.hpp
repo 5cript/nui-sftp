@@ -39,8 +39,10 @@ namespace Proxy::Test
         bool closeInHandshake{false};
         /** @brief Takes the client's first request and never answers. */
         bool stall{false};
-        /** @brief Takes the first stalledConnects connect requests and never answers them. */
+        /** @brief Takes stalledConnects connect requests from firstStalledConnect on and never answers them. */
         int stalledConnects{0};
+        /** @brief The index of the first stalled connect request, counted from 0. */
+        int firstStalledConnect{0};
         /** @brief The SOCKS5 reply code for refusedConnects connect requests from firstRefusedConnect on. */
         unsigned char socksRefusal{0u};
         /** @brief The HTTP status line, "403 Forbidden", for refusedConnects connect requests from firstRefusedConnect

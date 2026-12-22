@@ -298,8 +298,8 @@ namespace FileTransferProtocol::Test
         ASSERT_TRUE(noop) << noop.error().toString();
         EXPECT_EQ(noop->code, 200);
         EXPECT_EQ(connection->remoteEndpoint(), loopback(proxy.port()));
-        ASSERT_TRUE(connection->tunnelTarget());
-        EXPECT_EQ(connection->tunnelTarget()->host, server_->address());
+        ASSERT_TRUE(connection->tunnel());
+        EXPECT_EQ(connection->tunnel()->target.host, server_->address());
         EXPECT_EQ(proxy.tunnels(), 1);
         const auto requested = proxy.requestedTargets();
         ASSERT_EQ(requested.size(), 1u);
@@ -386,8 +386,8 @@ namespace FileTransferProtocol::Test
             connectThrough(connection, {loopback(proxy.port())}, passage(proxy, {unreachable, server()}));
 
         ASSERT_TRUE(greeting) << greeting.error().toString();
-        ASSERT_TRUE(connection->tunnelTarget());
-        EXPECT_EQ(connection->tunnelTarget()->host, server_->address());
+        ASSERT_TRUE(connection->tunnel());
+        EXPECT_EQ(connection->tunnel()->target.host, server_->address());
         EXPECT_EQ(proxy.connections(), 2);
         const auto requested = proxy.requestedTargets();
         ASSERT_EQ(requested.size(), 2u);
@@ -661,8 +661,8 @@ namespace FileTransferProtocol::Test
         );
 
         ASSERT_TRUE(greeting) << greeting.error().toString();
-        ASSERT_TRUE(connection->tunnelTarget());
-        EXPECT_EQ(connection->tunnelTarget()->host, server_->address());
+        ASSERT_TRUE(connection->tunnel());
+        EXPECT_EQ(connection->tunnel()->target.host, server_->address());
         EXPECT_EQ(proxy.connections(), 2);
     }
 
