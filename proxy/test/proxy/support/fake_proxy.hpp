@@ -41,11 +41,15 @@ namespace Proxy::Test
         bool stall{false};
         /** @brief Takes the first stalledConnects connect requests and never answers them. */
         int stalledConnects{0};
-        /** @brief The SOCKS5 reply code for the first refusedConnects connect requests. */
+        /** @brief The SOCKS5 reply code for refusedConnects connect requests from firstRefusedConnect on. */
         unsigned char socksRefusal{0u};
-        /** @brief The HTTP status line, "403 Forbidden", for the first refusedConnects connect requests. */
+        /** @brief The HTTP status line, "403 Forbidden", for refusedConnects connect requests from firstRefusedConnect
+         * on.
+         */
         std::string httpRefusal{};
         int refusedConnects{0};
+        /** @brief The index of the first refused connect request, counted from 0. */
+        int firstRefusedConnect{0};
         /** @brief "HTTP/1.1" or "HTTP/1.0". */
         std::string httpVersion{"HTTP/1.1"};
         /**

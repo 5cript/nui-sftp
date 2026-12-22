@@ -127,7 +127,7 @@ namespace FileTransferProtocol
     SyncLimits loginLimitsFor(PoolOptions const& pool)
     {
         return SyncLimits{
-            .backstop = 2 * (lookupsFor(pool.proxy) * pool.resolveTimeout + pool.control.connectTimeout) +
+            .backstop = 2 * (lookupsFor(pool.proxy, pool.host) * pool.resolveTimeout + pool.control.connectTimeout) +
                 loginReplies * pool.control.commandTimeout,
             .drain = std::chrono::seconds{1},
         };

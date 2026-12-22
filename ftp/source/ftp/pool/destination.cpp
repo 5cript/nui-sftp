@@ -1,10 +1,10 @@
 #include <ftp/pool/destination.hpp>
 #include <ftp/client/without_throwing.hpp>
+#include <proxy/targets.hpp>
 #include "../client/client_support.hpp"
 
 #include <boost/asio/cancel_after.hpp>
 #include <boost/asio/co_spawn.hpp>
-#include <boost/asio/ip/address.hpp>
 #include <boost/asio/this_coro.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <fmt/format.h>
@@ -62,19 +62,6 @@ namespace FileTransferProtocol
             co_return std::move(found);
         }
 
-        bool isAddress(std::string const& host)
-        {
-            boost::system::error_code error{};
-            std::ignore = asio::ip::make_address(host, error);
-            return !error;
-        }
-
-        /** @brief The proxy is given addresses, which are looked up here. */
-        bool looksUpTheServer(Proxy::ProxyRoute const& route, std::string const& host)
-        {
-            return route.kind == Proxy::ProxyKind::Socks5 && !route.remoteNameResolution && !isAddress(host);
-        }
-
         bool sameTarget(Proxy::Target const& first, Proxy::Target const& second)
         {
             return first.host == second.host && first.port == second.port;
@@ -90,9 +77,9 @@ namespace FileTransferProtocol
         return !first.proxy || std::ranges::is_permutation(first.proxy->targets, second.proxy->targets, sameTarget);
     }
 
-    int lookupsFor(std::optional<Proxy::ProxyRoute> const& proxy)
+    int lookupsFor(std::optional<Proxy::ProxyRoute> const& proxy, std::string const& host)
     {
-        if (proxy && proxy->kind == Proxy::ProxyKind::Socks5 && !proxy->remoteNameResolution)
+        if (proxy && Proxy::looksUpLocally(*proxy, host))
             return 2;
         return 1;
     }
@@ -113,11 +100,10 @@ namespace FileTransferProtocol
             co_return Destination{.endpoints = std::move(*found)};
         }
 
-        const auto proxyName = fmt::format("the {}", Proxy::describe(*proxy));
-        auto proxyEndpoints = co_await lookUp(resolver, proxy->host, proxy->port, timeout, proxyName);
+        auto proxyEndpoints = co_await lookUp(resolver, proxy->host, proxy->port, timeout, "the proxy");
         if (!proxyEndpoints)
             co_return std::unexpected(Detail::throughProxy(std::move(proxyEndpoints).error(), *proxy));
-        if (!looksUpTheServer(*proxy, host))
+        if (!Proxy::looksUpLocally(*proxy, host))
             co_return Destination{
                 .endpoints = std::move(*proxyEndpoints),
                 .proxy = ProxyPassage{.route = std::move(*proxy), .targets = {{.host = std::move(host), .port = port}}},

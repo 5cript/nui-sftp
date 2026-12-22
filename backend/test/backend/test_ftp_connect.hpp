@@ -1186,6 +1186,58 @@ namespace Test
         EXPECT_EQ(forgotten, std::vector<std::string>{"proxyuser"});
     }
 
+    TEST_F(FtpConnectTests, APasswordTheRouteHasIsNeitherAskedForNorForgotten)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        const Proxy::Test::FakeProxy proxy{
+            {.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "right"}, .forwardToRequested = true}
+        };
+        environmentWith("ftp_proxy", fmt::format("socks5h://proxyuser:wrong@127.0.0.1:{}", proxy.port()));
+        int asked = 0;
+        proxyAccess_.password = [&asked](Proxy::ProxyRoute const&) -> std::optional<std::string>
+        {
+            ++asked;
+            return "right";
+        };
+        int forgotten = 0;
+        proxyAccess_.passwordRefused = [&forgotten](Proxy::ProxyRoute const&)
+        {
+            ++forgotten;
+        };
+
+        const auto connected = connect(session(), neverAsked());
+
+        ASSERT_FALSE(connected);
+        EXPECT_NE(connected.error().find("The proxy refused the login"), std::string::npos) << connected.error();
+        EXPECT_EQ(asked, 0);
+        EXPECT_EQ(forgotten, 0);
+    }
+
+    TEST_F(FtpConnectTests, AProxyPasswordRefusedInTheLoginOfAnAnonymousSessionIsForgotten)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        const Proxy::Test::FakeProxy proxy{
+            {.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "right"}, .forwardToRequested = true}
+        };
+        proxyAccess_.password = [](Proxy::ProxyRoute const&) -> std::optional<std::string>
+        {
+            return "wrong";
+        };
+        std::vector<std::string> forgotten{};
+        proxyAccess_.passwordRefused = [&forgotten](Proxy::ProxyRoute const& route)
+        {
+            forgotten.push_back(route.user.value_or(""));
+        };
+
+        const auto connected = connect(throughProxy(session(std::nullopt), proxy, "proxyuser"), neverAsked());
+
+        ASSERT_FALSE(connected);
+        EXPECT_NE(connected.error().find("The proxy refused the login"), std::string::npos) << connected.error();
+        EXPECT_EQ(forgotten, std::vector<std::string>{"proxyuser"});
+    }
+
     TEST_F(FtpConnectTests, ADeclinedProxyPasswordConnectsNothing)
     {
         using namespace FtpConnectTesting;

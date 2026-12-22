@@ -69,7 +69,7 @@ namespace FileTransferProtocol
     {
         Proxy::ProxyRoute route{};
         /**
-         * @brief What the proxy is asked to connect to, in turn while it reports one unreachable: the server's name,
+         * @brief What the proxy is asked to connect to, in turn while one leaves the next a chance: the server's name,
          *        or its addresses when they were looked up here.
          */
         std::vector<Proxy::Target> targets{};
@@ -169,16 +169,16 @@ namespace FileTransferProtocol
          * @param endpoints The server's addresses, the proxy's with @p proxy.
          * @param implicitTls Makes the TLS handshake before the greeting, within the connect timeout.
          * @param proxy Asks the proxy for a tunnel right after the TCP connect, within the connect timeout. Only a
-         *        failed TCP connect moves on to the next address of the proxy, its answer ends the attempt. The next
-         *        target is tried through a new connection while the proxy reports the last one unreachable.
+         *        failed TCP connect moves on to the next address of the proxy, its answer ends the attempt. Each
+         *        target's handshake gets its share of the time left, the next target is tried through a new
+         *        connection while Proxy::triesNextTarget() allows it.
          * @return The 220 greeting. NoConnection when no endpoint accepted, TimedOut past the connect timeout,
          *         Cancelled by close(), also one before connect(), or a cancelled wait, the replyError() of any other
          *         greeting. With implicitTls TrustRequired for a certificate to ask about, the replyError() of a
          *         negative reply the server sent in plaintext instead, and NoSecureConnection for any other failure
-         *         of the handshake, a greeting in plaintext included. With @p proxy ProxyRefused and
-         *         ProxyAuthenticationFailed for what the proxy answered, the errors of the tunnel but Cancelled naming
-         *         the proxy.
-         *         The connection is Dead after an error, Closed after close().
+         *         of the handshake, a greeting in plaintext included. With @p proxy ProxyRefused,
+         *         ProxyTargetUnreachable and ProxyAuthenticationFailed for what the proxy answered, the errors of the
+         * tunnel but Cancelled naming the proxy. The connection is Dead after an error, Closed after close().
          */
         boost::asio::awaitable<std::expected<Reply, RemoteIo::RemoteError>> connect(
             std::vector<boost::asio::ip::tcp::endpoint> endpoints,

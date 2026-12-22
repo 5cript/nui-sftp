@@ -404,9 +404,7 @@ namespace FtpConnect
             auto decided =
                 Proxy::decide(session.proxyOptions.value(), Proxy::Protocol::Ftp, session.host, access.environment);
             if (!decided)
-                return std::unexpected(
-                    fmt::format("The proxy for the FTP server {} cannot be used: {}.", session.host, decided.error())
-                );
+                return std::unexpected(fmt::format("{}.", decided.error()));
             if (!*decided)
                 return ProxyChoice{};
             auto route = **std::move(decided);
@@ -822,6 +820,10 @@ namespace FtpConnect
                     fmt::format("The FTP server {} ended the connection during the login", server), error.message
                 );
             case RemoteErrorKind::ProxyRefused:
+                return withReason(
+                    fmt::format("The proxy refused the connection to the FTP server {}", server), error.message
+                );
+            case RemoteErrorKind::ProxyTargetUnreachable:
                 return withReason(
                     fmt::format("The FTP server {} could not be reached through the proxy", server), error.message
                 );

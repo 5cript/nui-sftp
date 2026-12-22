@@ -5,6 +5,7 @@
 #include <ftp/protocol/reply_code.hpp>
 #include <ftp/protocol/reply_error.hpp>
 #include <log/log.hpp>
+#include <proxy/targets.hpp>
 #include <proxy/tunnel.hpp>
 #include "client_support.hpp"
 
@@ -594,8 +595,12 @@ namespace FileTransferProtocol
             const auto endpoint = co_await connectToFirst(endpoints, deadline);
             if (!endpoint)
                 co_return std::unexpected(throughProxy(endpoint.error(), proxy.route));
-            const auto tunnel =
-                co_await Proxy::handshake(transport_->socket(), proxy.route, proxy.targets[index], deadline);
+            const auto tunnel = co_await Proxy::handshake(
+                transport_->socket(),
+                proxy.route,
+                proxy.targets[index],
+                Proxy::handshakeEnd(deadline, proxy.targets.size() - index)
+            );
             if (!isLive() || isCancelled(co_await asio::this_coro::cancellation_state))
                 co_return std::unexpected(errorOf(RemoteErrorKind::Cancelled, "The connect was cancelled"));
             if (tunnel)
@@ -604,7 +609,7 @@ namespace FileTransferProtocol
                 co_return *endpoint;
             }
             lastError = proxyErrorOf(tunnel.error(), proxy.route);
-            nextTarget = tunnel.error().kind == Proxy::ProxyErrorKind::TargetUnreachable && Clock::now() < deadline;
+            nextTarget = Proxy::triesNextTarget(tunnel.error(), deadline);
         }
         co_return std::unexpected(std::move(lastError));
     }

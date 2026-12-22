@@ -3,6 +3,7 @@
 #include <ftp/client/control_connection.hpp>
 #include <ftp/client/login.hpp>
 #include <ftp/engine/resolver.hpp>
+#include <ftp/pool/destination.hpp>
 #include <ftp/pool/pool.hpp>
 #include <ftp/support/scripted_ftp_server.hpp>
 #include <proxy/support/fake_proxy.hpp>
@@ -17,12 +18,16 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -40,6 +45,82 @@ namespace FileTransferProtocol::Test
             return {asio::ip::address_v4::loopback(), port};
         }
 
+        /**
+         * @brief What the test's lookups find, and which ran. Shared with the resolver's threads, which may outlive
+         *        the test: ftp.test is the server, proxy.test is 127.0.0.1, an address is itself.
+         */
+        struct LookupTable
+        {
+            /** @brief Hanging lookups end once @p releasedWhen is ready. */
+            explicit LookupTable(std::shared_future<void> releasedWhen)
+                : released{std::move(releasedWhen)}
+            {}
+
+            std::shared_future<void> released{};
+            std::mutex mutex{};
+            std::vector<std::string> lookedUp{};
+            std::string serverAddress{};
+            /** @brief The address a host's first lookup finds, later ones find the usual. */
+            std::map<std::string, std::string> firstAnswers{};
+            /** @brief Hosts whose lookups wait until the test ends. */
+            std::set<std::string> hangingHosts{};
+
+            void answerFirst(std::string host, std::string address)
+            {
+                std::scoped_lock lock{mutex};
+                firstAnswers.insert_or_assign(std::move(host), std::move(address));
+            }
+
+            void hang(std::string host)
+            {
+                std::scoped_lock lock{mutex};
+                hangingHosts.insert(std::move(host));
+            }
+
+            ResolveResult lookUp(std::string const& host, std::uint16_t port)
+            {
+                std::unique_lock lock{mutex};
+                lookedUp.push_back(host);
+                if (hangingHosts.contains(host))
+                {
+                    lock.unlock();
+                    released.wait();
+                    return std::unexpected(
+                        RemoteIo::RemoteError{.kind = RemoteErrorKind::NoConnection, .message = "The test ended"}
+                    );
+                }
+                const auto address = addressOf(host);
+                if (!address)
+                    return std::unexpected(
+                        RemoteIo::RemoteError{
+                            .kind = RemoteErrorKind::NoConnection, .message = fmt::format("No such host: {}", host)
+                        }
+                    );
+                return Endpoints{{asio::ip::make_address(*address), port}};
+            }
+
+          private:
+            /** @brief Under mutex. */
+            std::optional<std::string> addressOf(std::string const& host)
+            {
+                if (const auto first = firstAnswers.find(host); first != firstAnswers.end())
+                {
+                    auto address = first->second;
+                    firstAnswers.erase(first);
+                    return address;
+                }
+                if (host == "ftp.test")
+                    return serverAddress;
+                if (host == "proxy.test")
+                    return std::string{"127.0.0.1"};
+                boost::system::error_code error{};
+                std::ignore = asio::ip::make_address(host, error);
+                if (error)
+                    return std::nullopt;
+                return host;
+            }
+        };
+
         /** @brief A proxy that forwards each tunnel to the target it was asked for. */
         Proxy::Test::FakeProxyScript forwarding(Proxy::ProxyKind kind)
         {
@@ -55,10 +136,13 @@ namespace FileTransferProtocol::Test
             auto started = ScriptedFtpServer::start();
             ASSERT_TRUE(started) << started.error();
             server_ = std::move(started).value();
+            std::scoped_lock lock{lookups_->mutex};
+            lookups_->serverAddress = server_->address();
         }
 
         void TearDown() override
         {
+            releaseLookups_.set_value();
             for (auto const& connection : connections_)
                 connection->close();
             pool_.reset();
@@ -67,10 +151,11 @@ namespace FileTransferProtocol::Test
                 ADD_FAILURE() << failure;
         }
 
-        std::shared_ptr<ControlConnection> makeConnection()
+        std::shared_ptr<ControlConnection> makeConnection(std::chrono::milliseconds connectTimeout = 10s)
         {
             auto connection = ControlConnection::create(
-                threads_.get_executor(), ControlConnectionOptions{.connectTimeout = 10s, .commandTimeout = 10s}
+                threads_.get_executor(),
+                ControlConnectionOptions{.connectTimeout = connectTimeout, .commandTimeout = 10s}
             );
             connections_.push_back(connection);
             return connection;
@@ -134,21 +219,24 @@ namespace FileTransferProtocol::Test
             );
         }
 
-        /** @brief A pool on the server named "ftp.test", whose lookups the test answers and counts. */
-        std::shared_ptr<Pool> makePool(Proxy::ProxyRoute route)
+        /**
+         * @brief A pool on the server named "ftp.test", whose lookups the test answers and counts.
+         *
+         * @param adjust Changes the options before the pool takes them.
+         */
+        std::shared_ptr<Pool> makePool(Proxy::ProxyRoute route, std::function<void(PoolOptions&)> const& adjust = {})
         {
-            pool_ = Pool::create(
-                asio::make_strand(threads_.get_executor()),
-                resolver_,
-                PoolOptions{
-                    .host = "ftp.test",
-                    .port = server_->port(),
-                    .proxy = std::move(route),
-                    .login = {.credentials = {.user = "user", .password = "password"}},
-                    .control = {.connectTimeout = 10s, .commandTimeout = 10s},
-                    .transferConnections = 1u,
-                }
-            );
+            PoolOptions options{
+                .host = "ftp.test",
+                .port = server_->port(),
+                .proxy = std::move(route),
+                .login = {.credentials = {.user = "user", .password = "password"}},
+                .control = {.connectTimeout = 10s, .commandTimeout = 10s},
+                .transferConnections = 1u,
+            };
+            if (adjust)
+                adjust(options);
+            pool_ = Pool::create(asio::make_strand(threads_.get_executor()), resolver_, std::move(options));
             return pool_;
         }
 
@@ -162,8 +250,8 @@ namespace FileTransferProtocol::Test
 
         std::vector<std::string> lookedUp()
         {
-            std::scoped_lock lock{lookupMutex_};
-            return lookedUp_;
+            std::scoped_lock lock{lookups_->mutex};
+            return lookups_->lookedUp;
         }
 
         static Script loginThenDisconnect()
@@ -184,17 +272,13 @@ namespace FileTransferProtocol::Test
         asio::thread_pool threads_{2};
         std::unique_ptr<ScriptedFtpServer> server_{};
         std::vector<std::shared_ptr<ControlConnection>> connections_{};
-        std::mutex lookupMutex_{};
-        std::vector<std::string> lookedUp_{};
+        std::promise<void> releaseLookups_{};
+        std::shared_ptr<LookupTable> lookups_ = std::make_shared<LookupTable>(releaseLookups_.get_future().share());
         std::shared_ptr<Resolver> resolver_ = std::make_shared<Resolver>(
             ResolverOptions{},
-            [this](std::string const& host, std::uint16_t port) -> ResolveResult
+            [lookups = lookups_](std::string const& host, std::uint16_t port) -> ResolveResult
             {
-                std::scoped_lock lock{lookupMutex_};
-                lookedUp_.push_back(host);
-                if (host == "ftp.test")
-                    return Endpoints{{asio::ip::make_address(server_->address()), port}};
-                return Endpoints{{asio::ip::make_address(host), port}};
+                return lookups->lookUp(host, port);
             }
         );
         std::shared_ptr<Pool> pool_{};
@@ -418,9 +502,209 @@ namespace FileTransferProtocol::Test
         const auto login = start(pool);
 
         ASSERT_FALSE(login);
-        EXPECT_EQ(login.error().kind, RemoteErrorKind::ProxyRefused) << login.error().toString();
+        EXPECT_EQ(login.error().kind, RemoteErrorKind::ProxyTargetUnreachable) << login.error().toString();
         EXPECT_EQ(lookedUp().size(), 1u);
         EXPECT_EQ(proxy.connections(), 1);
+    }
+
+    TEST_F(ProxyConnectTests, AServerAtAnAddressTheProxyCannotReachIsLookedUpAgainWhenLookedUpHere)
+    {
+        server_->addConnection(loginThenDisconnect());
+        const Proxy::Test::FakeProxy proxy{forwarding(Proxy::ProxyKind::Socks5)};
+        auto route = proxy.route();
+        route.remoteNameResolution = false;
+        // Nothing listens there, so the proxy answers that the server refused the connection.
+        lookups_->answerFirst("ftp.test", "::1");
+        const auto pool = makePool(route);
+
+        const auto login = start(pool);
+
+        ASSERT_TRUE(login) << login.error().toString();
+        EXPECT_EQ(lookedUp(), (std::vector<std::string>{"127.0.0.1", "ftp.test", "127.0.0.1", "ftp.test"}));
+        const auto requested = proxy.requestedTargets();
+        ASSERT_EQ(requested.size(), 2u);
+        EXPECT_EQ(requested[0].host, "::1");
+        EXPECT_EQ(requested[1].host, server_->address());
+    }
+
+    TEST_F(ProxyConnectTests, AProxyThatTakesNoConnectionIsLookedUpAgain)
+    {
+        server_->addConnection(loginThenDisconnect());
+        auto script = forwarding(Proxy::ProxyKind::Socks5);
+        script.names = {{"ftp.test", server_->address()}};
+        const Proxy::Test::FakeProxy proxy{script};
+        auto route = proxy.route();
+        route.host = "proxy.test";
+        lookups_->answerFirst("proxy.test", "::1");
+        const auto pool = makePool(route);
+
+        const auto login = start(pool);
+
+        ASSERT_TRUE(login) << login.error().toString();
+        EXPECT_EQ(lookedUp(), (std::vector<std::string>{"proxy.test", "proxy.test"}));
+        EXPECT_EQ(proxy.connections(), 1);
+    }
+
+    TEST_F(ProxyConnectTests, AFailedLookupOfTheProxyNamesTheProxy)
+    {
+        const Proxy::Test::FakeProxy proxy{forwarding(Proxy::ProxyKind::Socks5)};
+        auto route = proxy.route();
+        route.host = "nosuch.test";
+        const auto pool = makePool(route);
+
+        const auto login = start(pool);
+
+        ASSERT_FALSE(login);
+        EXPECT_EQ(login.error().kind, RemoteErrorKind::NoConnection) << login.error().toString();
+        EXPECT_TRUE(
+            login.error().message.starts_with(fmt::format("Failed to connect through the {}", Proxy::describe(route)))
+        ) << login.error().message;
+        EXPECT_EQ(lookedUp(), std::vector<std::string>{"nosuch.test"});
+        EXPECT_EQ(proxy.connections(), 0);
+    }
+
+    TEST_F(ProxyConnectTests, ALookupOfTheProxyThatTakesTooLongNamesTheProxyOnce)
+    {
+        const Proxy::Test::FakeProxy proxy{forwarding(Proxy::ProxyKind::Socks5)};
+        auto route = proxy.route();
+        route.host = "hang.test";
+        lookups_->hang("hang.test");
+        const auto pool = makePool(
+            route,
+            [](PoolOptions& options)
+            {
+                options.resolveTimeout = 200ms;
+            }
+        );
+
+        const auto login = start(pool);
+
+        ASSERT_FALSE(login);
+        EXPECT_EQ(login.error().kind, RemoteErrorKind::TimedOut) << login.error().toString();
+        EXPECT_EQ(
+            login.error().message,
+            fmt::format(
+                "Failed to connect through the {}: The lookup of the proxy took too long", Proxy::describe(route)
+            )
+        );
+        EXPECT_EQ(proxy.connections(), 0);
+    }
+
+    TEST_F(ProxyConnectTests, AServerGivenByItsAddressIsNotLookedUpForTheProxy)
+    {
+        server_->addConnection(loginThenDisconnect());
+        const Proxy::Test::FakeProxy proxy{forwarding(Proxy::ProxyKind::Socks5)};
+        auto route = proxy.route();
+        route.remoteNameResolution = false;
+        const auto pool = makePool(
+            route,
+            [this](PoolOptions& options)
+            {
+                options.host = server_->address();
+            }
+        );
+
+        const auto login = start(pool);
+
+        ASSERT_TRUE(login) << login.error().toString();
+        EXPECT_EQ(lookedUp(), std::vector<std::string>{"127.0.0.1"});
+        const auto requested = proxy.requestedTargets();
+        ASSERT_EQ(requested.size(), 1u);
+        EXPECT_EQ(requested.front().host, server_->address());
+    }
+
+    TEST_F(ProxyConnectTests, AProxyThatDemandsALoginOfARouteWithoutUserFailsItsAuthentication)
+    {
+        for (const auto kind : {Proxy::ProxyKind::Socks5, Proxy::ProxyKind::HttpConnect})
+        {
+            auto script = forwarding(kind);
+            script.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "right"};
+            const Proxy::Test::FakeProxy proxy{script};
+            const auto connection = makeConnection();
+
+            const auto greeting = connectThrough(connection, {loopback(proxy.port())}, passage(proxy, {server()}));
+
+            ASSERT_FALSE(greeting);
+            EXPECT_EQ(greeting.error().kind, RemoteErrorKind::ProxyAuthenticationFailed) << greeting.error().toString();
+        }
+    }
+
+    TEST_F(ProxyConnectTests, AHandshakeThatOutlastsTheConnectTimeoutNamesTheProxy)
+    {
+        auto script = forwarding(Proxy::ProxyKind::Socks5);
+        script.stall = true;
+        const Proxy::Test::FakeProxy proxy{script};
+        const auto connection = makeConnection(300ms);
+        const auto start = std::chrono::steady_clock::now();
+
+        const auto greeting = connectThrough(connection, {loopback(proxy.port())}, passage(proxy, {server()}));
+
+        ASSERT_FALSE(greeting);
+        EXPECT_EQ(greeting.error().kind, RemoteErrorKind::TimedOut) << greeting.error().toString();
+        EXPECT_NE(greeting.error().message.find(Proxy::describe(proxy.route())), std::string::npos)
+            << greeting.error().message;
+        EXPECT_GE(std::chrono::steady_clock::now() - start, 300ms);
+    }
+
+    TEST_F(ProxyConnectTests, ATargetTheProxyNeverReachesLeavesTheNextTargetItsShareOfTheTime)
+    {
+        server_->addConnection(Script{}.reply("220 Ready").expectDisconnect());
+        auto script = forwarding(Proxy::ProxyKind::Socks5);
+        script.stalledConnects = 1;
+        const Proxy::Test::FakeProxy proxy{script};
+        const auto connection = makeConnection(1s);
+
+        const auto greeting = connectThrough(
+            connection,
+            {loopback(proxy.port())},
+            passage(proxy, {{.host = "192.0.2.1", .port = server_->port()}, server()})
+        );
+
+        ASSERT_TRUE(greeting) << greeting.error().toString();
+        ASSERT_TRUE(connection->tunnelTarget());
+        EXPECT_EQ(connection->tunnelTarget()->host, server_->address());
+        EXPECT_EQ(proxy.connections(), 2);
+    }
+
+    TEST(DestinationTests, TheSameAddressesAndTargetsInAnyOrderAreTheSameDestination)
+    {
+        const auto endpoint = [](std::string const& address)
+        {
+            return boost::asio::ip::tcp::endpoint{boost::asio::ip::make_address(address), 21u};
+        };
+        const auto passage = [](std::vector<std::string> const& hosts)
+        {
+            ProxyPassage result{};
+            for (auto const& host : hosts)
+                result.targets.push_back({.host = host, .port = 21u});
+            return result;
+        };
+        const Destination direct{.endpoints = {endpoint("192.0.2.1"), endpoint("192.0.2.2")}};
+        const Destination proxied{
+            .endpoints = {endpoint("192.0.2.1")}, .proxy = passage({"198.51.100.1", "198.51.100.2"})
+        };
+
+        EXPECT_TRUE(sameDestination(direct, {.endpoints = {endpoint("192.0.2.2"), endpoint("192.0.2.1")}}));
+        EXPECT_FALSE(sameDestination(direct, {.endpoints = {endpoint("192.0.2.1")}}));
+        EXPECT_FALSE(sameDestination(direct, {.endpoints = direct.endpoints, .proxy = passage({})}));
+        EXPECT_TRUE(sameDestination(
+            proxied, {.endpoints = proxied.endpoints, .proxy = passage({"198.51.100.2", "198.51.100.1"})}
+        ));
+        EXPECT_FALSE(sameDestination(proxied, {.endpoints = proxied.endpoints, .proxy = passage({"198.51.100.1"})}));
+        EXPECT_FALSE(sameDestination(
+            proxied, {.endpoints = proxied.endpoints, .proxy = passage({"198.51.100.1", "198.51.100.3"})}
+        ));
+        EXPECT_FALSE(sameDestination(proxied, {.endpoints = {endpoint("192.0.2.2")}, .proxy = proxied.proxy}));
+    }
+
+    TEST(DestinationTests, OnlyALocallyLookedUpServerTakesASecondLookup)
+    {
+        const Proxy::ProxyRoute remote{.host = "proxy"};
+        const Proxy::ProxyRoute local{.host = "proxy", .remoteNameResolution = false};
+        EXPECT_EQ(lookupsFor(std::nullopt, "ftp.test"), 1);
+        EXPECT_EQ(lookupsFor(remote, "ftp.test"), 1);
+        EXPECT_EQ(lookupsFor(local, "ftp.test"), 2);
+        EXPECT_EQ(lookupsFor(local, "192.0.2.1"), 1);
     }
 }
 

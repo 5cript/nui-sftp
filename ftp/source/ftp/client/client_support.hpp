@@ -59,10 +59,12 @@ namespace FileTransferProtocol::Detail
                 return RemoteIo::RemoteErrorKind::TimedOut;
             case Proxy::ProxyErrorKind::Cancelled:
                 return RemoteIo::RemoteErrorKind::Cancelled;
-            case Proxy::ProxyErrorKind::Refused:
             case Proxy::ProxyErrorKind::TargetUnreachable:
-            case Proxy::ProxyErrorKind::MalformedReply:
+                return RemoteIo::RemoteErrorKind::ProxyTargetUnreachable;
             case Proxy::ProxyErrorKind::InvalidRequest:
+                return RemoteIo::RemoteErrorKind::Failure;
+            case Proxy::ProxyErrorKind::Refused:
+            case Proxy::ProxyErrorKind::MalformedReply:
                 break;
         }
         return RemoteIo::RemoteErrorKind::ProxyRefused;

@@ -71,7 +71,8 @@ namespace Proxy::Test
 
         bool refusesThisConnect()
         {
-            return connectRequests.fetch_add(1) < script.refusedConnects;
+            const auto index = connectRequests.fetch_add(1);
+            return index >= script.firstRefusedConnect && index < script.firstRefusedConnect + script.refusedConnects;
         }
 
         asio::awaitable<void> write(tcp::socket& socket, std::string bytes)

@@ -53,8 +53,10 @@ namespace RemoteIo
         NoSecureConnection,
         ProtocolViolation,
         AuthenticationFailed,
-        // The proxy refused the tunnel or reported the server unreachable, by its answer.
+        // The proxy refused the tunnel by its answer.
         ProxyRefused,
+        // The proxy reported the server unreachable.
+        ProxyTargetUnreachable,
         // The proxy refused its login, or demands one and none was given.
         ProxyAuthenticationFailed,
         Failure,
@@ -81,6 +83,7 @@ namespace RemoteIo
         ProtocolViolation,
         AuthenticationFailed,
         ProxyRefused,
+        ProxyTargetUnreachable,
         ProxyAuthenticationFailed,
         Failure
     )

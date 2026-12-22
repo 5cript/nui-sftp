@@ -34,9 +34,9 @@ namespace FileTransferProtocol
     bool sameDestination(Destination const& first, Destination const& second);
 
     /**
-     * @brief How many lookups lookUpDestination() makes at most with @p proxy, each within its timeout.
+     * @brief How many lookups lookUpDestination() makes at most for @p host with @p proxy, each within its timeout.
      */
-    int lookupsFor(std::optional<Proxy::ProxyRoute> const& proxy);
+    int lookupsFor(std::optional<Proxy::ProxyRoute> const& proxy, std::string const& host);
 
     /**
      * @brief Looks up where the server at @p host and @p port is reached: its addresses, or with @p proxy the
