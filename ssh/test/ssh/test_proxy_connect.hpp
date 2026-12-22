@@ -54,13 +54,13 @@ namespace SecureShell::Test
          * @brief An environment of @p variables, and @p password as the answer of every password prompt, which also
          *        notes how many connections @p proxy had accepted by then.
          */
-        ProxyAccess accessWith(
+        Proxy::ProxyAccess accessWith(
             std::map<std::string, std::string> variables,
             std::optional<std::string> password = std::nullopt,
             Proxy::Test::FakeProxy const* proxy = nullptr
         )
         {
-            return ProxyAccess{
+            return Proxy::ProxyAccess{
                 .environment = [variables = std::move(variables)](std::string const& name) -> std::optional<std::string>
                 {
                     const auto found = variables.find(name);
@@ -85,7 +85,7 @@ namespace SecureShell::Test
         }
 
         std::expected<std::unique_ptr<Session>, std::string>
-        connectSession(Persistence::SshSessionOptions const& options, ProxyAccess const& access)
+        connectSession(Persistence::SshSessionOptions const& options, Proxy::ProxyAccess const& access)
         {
             return makeSession(
                 options,
@@ -345,7 +345,7 @@ namespace SecureShell::Test
 
         const auto session = connectSession(
             options,
-            ProxyAccess{
+            Proxy::ProxyAccess{
                 .environment = [](std::string const&)
                 {
                     return std::optional<std::string>{};

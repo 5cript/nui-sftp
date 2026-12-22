@@ -53,6 +53,12 @@ namespace RemoteIo
         NoSecureConnection,
         ProtocolViolation,
         AuthenticationFailed,
+        // The proxy refused the tunnel by its answer.
+        ProxyRefused,
+        // The proxy reported the server unreachable.
+        ProxyTargetUnreachable,
+        // The proxy refused its login, or demands one and none was given.
+        ProxyAuthenticationFailed,
         Failure,
     };
     BOOST_DESCRIBE_ENUM(
@@ -76,6 +82,9 @@ namespace RemoteIo
         NoSecureConnection,
         ProtocolViolation,
         AuthenticationFailed,
+        ProxyRefused,
+        ProxyTargetUnreachable,
+        ProxyAuthenticationFailed,
         Failure
     )
 

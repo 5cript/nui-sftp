@@ -13,6 +13,7 @@ add_library(
         name_lookup.cpp
         route.cpp
         socks5_codec.cpp
+        targets.cpp
         tunnel.cpp
 )
 

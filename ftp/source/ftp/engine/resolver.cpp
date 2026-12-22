@@ -274,13 +274,15 @@ namespace FileTransferProtocol
         );
         if (error)
             return std::unexpected(
-                errorOf(RemoteErrorKind::NoConnection, fmt::format("Could not look up the server: {}", error.message()))
+                errorOf(RemoteErrorKind::NoConnection, fmt::format("Could not look up {}: {}", host, error.message()))
             );
         Endpoints endpoints{};
         for (auto const& entry : results)
             endpoints.push_back(entry.endpoint());
         if (endpoints.empty())
-            return std::unexpected(errorOf(RemoteErrorKind::NoConnection, "The lookup found no address of the server"));
+            return std::unexpected(
+                errorOf(RemoteErrorKind::NoConnection, fmt::format("The lookup found no address of {}", host))
+            );
         return endpoints;
     }
 }

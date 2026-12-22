@@ -3,6 +3,7 @@
 #include <persistence/state/proxy_options.hpp>
 #include <persistence/state/session_options.hpp>
 #include <proxy/decide.hpp>
+#include <proxy/proxy_access.hpp>
 #include <proxy/route.hpp>
 #include <ssh/config_scan.hpp>
 
@@ -17,22 +18,6 @@
 
 namespace SecureShell
 {
-    /**
-     * @brief What makeSession() needs from its caller to reach a server through a proxy.
-     */
-    struct ProxyAccess
-    {
-        /** @brief The application's environment, read for the mode "From environment variables". */
-        Proxy::EnvironmentLookup environment{};
-        /**
-         * @brief The password for a route with a user and no password of its own, asked before anything connects.
-         *        Nothing when the user declined.
-         */
-        std::function<std::optional<std::string>(Proxy::ProxyRoute const&)> password{};
-        /** @brief The proxy refused the password that password() gave for the route. */
-        std::function<void(Proxy::ProxyRoute const&)> passwordRefused{};
-    };
-
     /**
      * @brief What a session with a proxy does, given how libssh connects it.
      */
@@ -132,6 +117,6 @@ namespace SecureShell
     std::expected<std::optional<ProxiedSocket>, std::string> connectThroughProxy(
         ssh_session session,
         Persistence::SshSessionOptions const& sessionOptions,
-        ProxyAccess const& access
+        Proxy::ProxyAccess const& access
     );
 }

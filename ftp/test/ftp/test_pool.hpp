@@ -5,6 +5,7 @@
 #include <ftp/engine/resolver.hpp>
 #include <ftp/pool/pool.hpp>
 #include <ftp/support/scripted_ftp_server.hpp>
+#include <proxy/support/fake_proxy.hpp>
 
 #include <boost/asio/bind_cancellation_slot.hpp>
 #include <boost/asio/cancellation_signal.hpp>
@@ -1440,5 +1441,59 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(leaseFrom(waitFor(waiting)).name(), "C0");
         EXPECT_EQ(pool->health(), PoolHealth::Healthy);
         EXPECT_EQ(connectionsAccepted(), 2u);
+    }
+
+    /**
+     * @brief A pool on ftp.test behind a fake proxy that forwards to the server, refusing one login after the first.
+     */
+    class PoolThroughProxyTests : public PoolTests
+    {
+      protected:
+        /**
+         * @brief C0 is cut during use, the proxy refuses the login after it as @p script says, the next login goes
+         *        through and the session lives on.
+         */
+        void expectTheSessionOutlivesARefusedLogin(Proxy::Test::FakeProxyScript script)
+        {
+            server_->addConnection(loginThenResetOn("NOOP"));
+            server_->addConnection(loginThenDisconnect());
+            script.forwardToRequested = true;
+            script.names = {{"ftp.test", server_->address()}};
+            script.firstRefusedConnect = 1;
+            script.refusedConnects = 1;
+            proxy_ = std::make_unique<Proxy::Test::FakeProxy>(script);
+            setEndpoints({{asio::ip::make_address("127.0.0.1"), proxy_->port()}});
+            auto poolOptions = options();
+            poolOptions.port = server_->port();
+            poolOptions.proxy = proxy_->route();
+            poolOptions.reloginBackoff = 10ms;
+            const auto pool = startedPool(std::move(poolOptions));
+            auto lease = leaseFrom(run(pool->acquireCommand()));
+            ASSERT_FALSE(execute(lease, Verb::Noop)) << "the reset connection answered";
+            auto waiting = spawn(pool->acquireCommand());
+
+            giveBack(lease);
+
+            const auto again = leaseFrom(waitFor(waiting));
+            EXPECT_EQ(again.name(), "C0");
+            EXPECT_EQ(pool->health(), PoolHealth::Healthy);
+            EXPECT_TRUE(losses_->recorded().empty());
+            EXPECT_EQ(proxy_->connections(), 3);
+            EXPECT_EQ(connectionsAccepted(), 2u);
+        }
+
+        std::unique_ptr<Proxy::Test::FakeProxy> proxy_{};
+    };
+
+    TEST_F(PoolThroughProxyTests, AServerTheProxyCannotReachForAMomentDoesNotEndTheSession)
+    {
+        expectTheSessionOutlivesARefusedLogin({.kind = Proxy::ProxyKind::Socks5, .socksRefusal = 5u});
+    }
+
+    TEST_F(PoolThroughProxyTests, ARefusalOfTheProxyForAMomentDoesNotEndTheSession)
+    {
+        expectTheSessionOutlivesARefusedLogin(
+            {.kind = Proxy::ProxyKind::HttpConnect, .httpRefusal = "503 Service Unavailable"}
+        );
     }
 }

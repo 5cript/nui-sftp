@@ -455,7 +455,8 @@ namespace Proxy::Test
             {asio::ip::make_address("2001:db8::10"), 21u},
         };
 
-        std::expected<Target, ProxyError> connectLocally(FakeProxy const& proxy)
+        std::expected<Target, ProxyError>
+        connectLocally(FakeProxy const& proxy, std::chrono::milliseconds time = generousTime)
         {
             auto route = proxy.route();
             route.remoteNameResolution = false;
@@ -464,7 +465,7 @@ namespace Proxy::Test
                     socket,
                     route,
                     {.host = "server.test", .port = 21u},
-                    Clock::now() + generousTime,
+                    Clock::now() + time,
                     lookupOf({{"server.test", serverAddresses}})
                 )
             );
@@ -502,5 +503,27 @@ namespace Proxy::Test
         ASSERT_FALSE(result);
         EXPECT_EQ(result.error().kind, ProxyErrorKind::Refused);
         EXPECT_EQ(proxy.connections(), 1);
+    }
+
+    TEST_F(LocalNameLookupTests, AnAddressTypeTheProxyDoesNotTakeLeavesTheNextAddress)
+    {
+        FakeProxy proxy{{.kind = ProxyKind::Socks5, .socksRefusal = 8u, .refusedConnects = 1}};
+        const auto result = connectLocally(proxy);
+        ASSERT_TRUE(result) << result.error().message;
+        EXPECT_EQ(result->host, "2001:db8::10");
+        expectWorkingTunnel();
+    }
+
+    TEST_F(LocalNameLookupTests, AnAddressTheProxyNeverReachesLeavesTheNextItsShareOfTheTime)
+    {
+        const std::chrono::milliseconds time{1000};
+        FakeProxy proxy{{.kind = ProxyKind::Socks5, .stalledConnects = 1}};
+        const auto start = Clock::now();
+        const auto result = connectLocally(proxy, time);
+        ASSERT_TRUE(result) << result.error().message;
+        EXPECT_EQ(result->host, "2001:db8::10");
+        EXPECT_GE(Clock::now() - start, time / 2);
+        expectWorkingTunnel();
+        EXPECT_EQ(proxy.requestedTargets().size(), 2u);
     }
 }

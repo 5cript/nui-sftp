@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -38,11 +39,17 @@ namespace Proxy::Test
         bool closeInHandshake{false};
         /** @brief Takes the client's first request and never answers. */
         bool stall{false};
-        /** @brief The SOCKS5 reply code for the first refusedConnects connect requests. */
+        /** @brief Takes the first stalledConnects connect requests and never answers them. */
+        int stalledConnects{0};
+        /** @brief The SOCKS5 reply code for refusedConnects connect requests from firstRefusedConnect on. */
         unsigned char socksRefusal{0u};
-        /** @brief The HTTP status line, "403 Forbidden", for the first refusedConnects connect requests. */
+        /** @brief The HTTP status line, "403 Forbidden", for refusedConnects connect requests from firstRefusedConnect
+         * on.
+         */
         std::string httpRefusal{};
         int refusedConnects{0};
+        /** @brief The index of the first refused connect request, counted from 0. */
+        int firstRefusedConnect{0};
         /** @brief "HTTP/1.1" or "HTTP/1.0". */
         std::string httpVersion{"HTTP/1.1"};
         /**
@@ -50,6 +57,13 @@ namespace Proxy::Test
          *        greetingWithReply the target's first bytes go out in the same write as the success answer.
          */
         std::optional<std::uint16_t> forwardTo{};
+        /**
+         * @brief Every tunnel leads to the target it was asked for, as a real proxy's. A target it cannot connect to
+         *        gets SOCKS5 reply 5 or HTTP 502.
+         */
+        bool forwardToRequested{false};
+        /** @brief The address each name stands for with forwardToRequested, the proxy's own name lookup. */
+        std::map<std::string, std::string> names{};
     };
 
     struct RequestedTarget

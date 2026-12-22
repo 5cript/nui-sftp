@@ -28,6 +28,7 @@ function(add_file_transfer_protocol_library name remoteIo)
             ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/engine/supply_ring.cpp
             ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/engine/task_gate.cpp
             ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/engine/work_counter.cpp
+            ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/pool/destination.cpp
             ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/pool/lease.cpp
             ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/pool/pool.cpp
             ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/protocol/command.cpp
@@ -58,6 +59,7 @@ function(add_file_transfer_protocol_library name remoteIo)
         PUBLIC
             ${remoteIo}
             character-set
+            proxy
             fmt::fmt
             Boost::headers
             OpenSSL::SSL

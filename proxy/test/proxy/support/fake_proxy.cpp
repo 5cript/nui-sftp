@@ -21,7 +21,9 @@
 #include <istream>
 #include <mutex>
 #include <set>
+#include <string>
 #include <thread>
+#include <tuple>
 
 namespace Proxy::Test
 {
@@ -39,6 +41,7 @@ namespace Proxy::Test
         std::atomic<int> connections{0};
         std::atomic<int> tunnels{0};
         std::atomic<int> connectRequests{0};
+        std::atomic<int> stalledRequests{0};
         mutable std::mutex mutex{};
         std::vector<RequestedTarget> targets{};
         /** @brief Forwarded tunnels that have not ended on both sides, under mutex. */
@@ -61,9 +64,15 @@ namespace Proxy::Test
             targets.push_back(std::move(target));
         }
 
+        bool stallsThisConnect()
+        {
+            return stalledRequests.fetch_add(1) < script.stalledConnects;
+        }
+
         bool refusesThisConnect()
         {
-            return connectRequests.fetch_add(1) < script.refusedConnects;
+            const auto index = connectRequests.fetch_add(1);
+            return index >= script.firstRefusedConnect && index < script.firstRefusedConnect + script.refusedConnects;
         }
 
         asio::awaitable<void> write(tcp::socket& socket, std::string bytes)
@@ -103,10 +112,39 @@ namespace Proxy::Test
             }
         }
 
-        asio::awaitable<void> forward(tcp::socket& client, std::string answer)
+        bool forwards() const
+        {
+            return script.forwardTo || script.forwardToRequested;
+        }
+
+        /** @brief Where a forwarded tunnel to @p target leads, nothing for a name the proxy does not know. */
+        std::optional<tcp::endpoint> destinationOf(RequestedTarget const& target) const
+        {
+            if (script.forwardTo)
+                return tcp::endpoint{asio::ip::make_address("127.0.0.1"), *script.forwardTo};
+            const auto named = script.names.find(target.host);
+            const auto host = named == script.names.end() ? target.host : named->second;
+            boost::system::error_code error{};
+            const auto address = asio::ip::make_address(host, error);
+            if (error)
+                return std::nullopt;
+            return tcp::endpoint{address, target.port};
+        }
+
+        /** @brief Answers @p client with @p refusal when the target cannot be reached, else forwards. */
+        asio::awaitable<void>
+        forward(tcp::socket& client, std::string answer, std::string refusal, RequestedTarget target)
         {
             tcp::socket server{context};
-            co_await server.async_connect({asio::ip::make_address("127.0.0.1"), *script.forwardTo}, use_awaitable);
+            const auto destination = destinationOf(target);
+            boost::system::error_code connectError{asio::error::host_not_found};
+            if (destination)
+                std::tie(connectError) = co_await server.async_connect(*destination, asio::as_tuple(use_awaitable));
+            if (connectError)
+            {
+                co_await write(client, std::move(refusal));
+                co_return;
+            }
             tunnels.fetch_add(1);
             {
                 std::scoped_lock lock{mutex};
@@ -141,10 +179,11 @@ namespace Proxy::Test
             co_await (pipe(client, server) || pipe(server, client));
         }
 
-        asio::awaitable<void> succeed(tcp::socket& socket, std::string answer)
+        asio::awaitable<void>
+        succeed(tcp::socket& socket, std::string answer, std::string refusal, RequestedTarget target)
         {
-            if (script.forwardTo)
-                co_return co_await forward(socket, std::move(answer));
+            if (forwards())
+                co_return co_await forward(socket, std::move(answer), std::move(refusal), std::move(target));
             tunnels.fetch_add(1);
             if (script.greetingWithReply)
                 co_await write(socket, answer + std::string{targetGreeting});
@@ -222,13 +261,22 @@ namespace Proxy::Test
             }
             std::array<unsigned char, 2> port{};
             co_await asio::async_read(socket, asio::buffer(port), use_awaitable);
-            record({.host = host, .port = static_cast<std::uint16_t>(port[0] << 8u | port[1]), .addressType = head[3]});
+            const RequestedTarget target{
+                .host = host, .port = static_cast<std::uint16_t>(port[0] << 8u | port[1]), .addressType = head[3]
+            };
+            record(target);
+            if (stallsThisConnect())
+                co_return co_await stallUntilClosed(socket);
+            const auto reply = [](unsigned char code)
+            {
+                return std::string{5, static_cast<char>(code), 0, 1, 0, 0, 0, 0, 0, 0};
+            };
             if (refusesThisConnect())
             {
-                co_await write(socket, std::string{5, static_cast<char>(script.socksRefusal), 0, 1, 0, 0, 0, 0, 0, 0});
+                co_await write(socket, reply(script.socksRefusal));
                 co_return;
             }
-            co_await succeed(socket, std::string{5, 0, 0, 1, 127, 0, 0, 1, 0x04, 0x38});
+            co_await succeed(socket, std::string{5, 0, 0, 1, 127, 0, 0, 1, 0x04, 0x38}, reply(5u), target);
         }
 
         asio::awaitable<void> serveHttp(tcp::socket& socket)
@@ -243,15 +291,16 @@ namespace Proxy::Test
             auto host = authority.substr(0, colon);
             if (host.starts_with('['))
                 host = host.substr(1, host.size() - 2u);
-            record(
-                {.host = host,
-                    .port = static_cast<std::uint16_t>(std::stoi(authority.substr(colon + 1u))),
-                    .addressType = 0}
-            );
+            const RequestedTarget target{
+                .host = host,
+                .port = static_cast<std::uint16_t>(std::stoi(authority.substr(colon + 1u))),
+                .addressType = 0
+            };
+            record(target);
             std::string request{std::istreambuf_iterator<char>{stream}, {}};
             if (script.closeInHandshake)
                 co_return;
-            if (script.stall)
+            if (script.stall || stallsThisConnect())
                 co_return co_await stallUntilClosed(socket);
             if (script.login &&
                 !request.contains(
@@ -272,7 +321,12 @@ namespace Proxy::Test
                 co_await write(socket, script.httpVersion + " " + script.httpRefusal + "\r\nContent-Length: 0\r\n\r\n");
                 co_return;
             }
-            co_await succeed(socket, script.httpVersion + " 200 Connection established\r\nProxy-agent: fake\r\n\r\n");
+            co_await succeed(
+                socket,
+                script.httpVersion + " 200 Connection established\r\nProxy-agent: fake\r\n\r\n",
+                script.httpVersion + " 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n",
+                target
+            );
         }
 
         asio::awaitable<void> serve(tcp::socket socket)

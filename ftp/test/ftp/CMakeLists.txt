@@ -66,6 +66,7 @@ function(add_ftp_test name ftpLibrary remoteIoLibrary outputDirectory)
             ${name}-support
             ${ftpLibrary}
             ${remoteIoLibrary}
+            proxy-test-support
             GTest::gtest
             GTest::gtest_main
     )

@@ -424,7 +424,7 @@ namespace SecureShell
         std::vector<PasswordCacheEntry>* pwCache,
         HostKeySource const& askAboutHostKey,
         std::function<void()> onConnectionLoss,
-        ProxyAccess const& proxyAccess
+        Proxy::ProxyAccess const& proxyAccess
     )
     {
         auto session = std::make_unique<Session>(std::move(onConnectionLoss));
