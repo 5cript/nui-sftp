@@ -1,6 +1,7 @@
 #pragma once
 
 #include "test_proxy_connect.hpp"
+#include "test_transfer_conformance.hpp"
 #include "test_upload.hpp"
 
 #include <ftp/client/data_connection.hpp>
@@ -404,4 +405,171 @@ namespace FileTransferProtocol::Test
         EXPECT_TRUE(result.error().message.contains("Bad IP connecting")) << result.error().toString();
         expectReply(execute(connection, command(Verb::Noop)), 200);
     }
+
+#ifndef _WIN32
+    /**
+     * @brief Transfers against every selected server through a fake proxy of @p kind, which forwards to the server as
+     *        a real proxy does: each data connection a tunnel of its own.
+     */
+    template <Proxy::ProxyKind kind>
+    class TransferThroughProxyConformance : public TransferConformance
+    {
+      protected:
+        std::expected<LoginResult, RemoteIo::RemoteError>
+        login(std::shared_ptr<ControlConnection> const& connection, LoginOptions loginOptions) override
+        {
+            const std::vector<asio::ip::tcp::endpoint> endpoints{loopback(proxy_.port())};
+            ProxyPassage passage{
+                .route = proxy_.route(), .targets = {Proxy::Target{.host = endpoint_.address, .port = port()}}
+            };
+            return onStrand(
+                connection,
+                [connection, endpoints, loginOptions = std::move(loginOptions), passage = std::move(passage)]()
+                    -> asio::awaitable<std::expected<LoginResult, RemoteIo::RemoteError>>
+                {
+                    co_return co_await logIn(connection, endpoints, loginOptions, passage);
+                }
+            );
+        }
+
+        /**
+         * @brief Uploads and downloads in turn, each data connection resuming the control connection's TLS session
+         *        where the server does that.
+         */
+        void expectTransfersThroughTheProxy()
+        {
+            const auto resumes = mode() != TlsMode::None && profile_.expectations.resumesDataSessions;
+            constexpr int rounds = 3;
+            for (int round = 0; round < rounds; ++round)
+            {
+                const auto name = fmt::format("proxied-{}.bin", round);
+                const auto content = uploadContent(100'000u + static_cast<std::size_t>(round));
+                const auto uploaded = upload({.path = pathOf(name)}, content);
+                ASSERT_TRUE(uploaded) << name << ": " << uploaded.error().toString();
+                EXPECT_EQ(uploaded->resumedSession, resumes) << name;
+                const auto downloaded = download({.path = pathOf(name), .expectedSize = content.size()});
+                ASSERT_TRUE(downloaded) << name << ": " << downloaded.error().toString();
+                EXPECT_TRUE(downloaded->content == content) << name;
+                EXPECT_EQ(downloaded->result.resumedSession, resumes) << name;
+            }
+            // A TLS login was refused its certificate once before, through a tunnel of its own.
+            const auto controlTunnels = mode() == TlsMode::None ? 1 : 2;
+            EXPECT_EQ(proxy_.tunnels(), controlTunnels + 2 * rounds);
+            for (auto const& requested : proxy_.requestedTargets())
+                EXPECT_EQ(requested.host, endpoint_.address);
+        }
+
+        /**
+         * @brief An upload cut through the proxy is reported as cut, although the server may take it as complete,
+         *        and continues with REST.
+         */
+        void expectACutUploadIsNotComplete()
+        {
+            const auto content = uploadContent(4u << 20u);
+            const auto path = pathOf("cut.bin");
+            constexpr std::size_t written = 1u << 20u;
+            const auto cut = onStrand(
+                connection_,
+                [session = session_, path, content]() -> asio::awaitable<UploadOutcome>
+                {
+                    auto started = co_await Upload::start(session, {.path = path}, transferOptions());
+                    if (!started)
+                        co_return std::unexpected(std::move(started).error());
+                    auto const upload = std::move(started).value();
+                    constexpr std::size_t chunkSize = 256u * 1024u;
+                    for (std::size_t offset = 0u; offset < written; offset += chunkSize)
+                    {
+                        if (auto sent = co_await upload->write(asio::buffer(content.data() + offset, chunkSize));
+                            !sent)
+                            co_return std::unexpected(std::move(sent).error());
+                    }
+                    upload->abort();
+                    co_return co_await upload->finish();
+                }
+            );
+            ASSERT_FALSE(cut);
+            EXPECT_EQ(cut.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << cut.error().toString();
+            ASSERT_NO_FATAL_FAILURE(expectUsableLogin());
+            const auto sizeReply = execute(Command{.verb = Verb::Size, .argument = path});
+            ASSERT_TRUE(sizeReply) << sizeReply.error().toString();
+            const auto kept = parseSizeReply(*sizeReply);
+            ASSERT_TRUE(kept) << kept.error().toString();
+            EXPECT_LE(*kept, written);
+            const auto rest = upload({.path = path, .offset = *kept}, content.substr(*kept));
+            ASSERT_TRUE(rest) << rest.error().toString();
+            ASSERT_NO_FATAL_FAILURE(expectDownload({.path = path, .expectedSize = content.size()}, content));
+        }
+
+      private:
+        static Proxy::Test::FakeProxyScript script()
+        {
+            auto proxyScript = forwarding(kind);
+            // An upload's data connection and a TLS one wait for the client to speak first.
+            proxyScript.greetingWithReply = false;
+            return proxyScript;
+        }
+
+      protected:
+        Proxy::Test::FakeProxy proxy_{script()};
+    };
+
+    class Socks5TransferConformance : public TransferThroughProxyConformance<Proxy::ProxyKind::Socks5>
+    {};
+
+    class HttpTransferConformance : public TransferThroughProxyConformance<Proxy::ProxyKind::HttpConnect>
+    {};
+
+    TEST_P(Socks5TransferConformance, TransfersThroughTheProxy)
+    {
+        expectTransfersThroughTheProxy();
+    }
+
+    TEST_P(Socks5TransferConformance, ACutUploadThroughTheProxyIsNotComplete)
+    {
+        expectACutUploadIsNotComplete();
+    }
+
+    TEST_P(HttpTransferConformance, TransfersThroughTheProxy)
+    {
+        expectTransfersThroughTheProxy();
+    }
+
+    TEST_P(HttpTransferConformance, ACutUploadThroughTheProxyIsNotComplete)
+    {
+        expectACutUploadIsNotComplete();
+    }
+
+    namespace
+    {
+        std::string proxyConformanceName(::testing::TestParamInfo<std::tuple<std::string, TlsMode>> const& info)
+        {
+            const auto mode = std::get<1>(info.param);
+            if (mode == TlsMode::Explicit)
+                return std::get<0>(info.param) + "Explicit";
+            if (mode == TlsMode::Implicit)
+                return std::get<0>(info.param) + "Implicit";
+            return std::get<0>(info.param) + "Plain";
+        }
+    }
+
+    INSTANTIATE_TEST_SUITE_P(
+        Conformance,
+        Socks5TransferConformance,
+        ::testing::Combine(
+            ::testing::ValuesIn(selectedServers()),
+            ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
+        ),
+        proxyConformanceName
+    );
+
+    INSTANTIATE_TEST_SUITE_P(
+        Conformance,
+        HttpTransferConformance,
+        ::testing::Combine(
+            ::testing::ValuesIn(selectedServers()),
+            ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
+        ),
+        proxyConformanceName
+    );
+#endif
 }

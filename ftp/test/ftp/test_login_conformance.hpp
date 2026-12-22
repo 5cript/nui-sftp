@@ -108,7 +108,10 @@ namespace FileTransferProtocol::Test
             return connection;
         }
 
-        std::expected<LoginResult, RemoteIo::RemoteError>
+        /**
+         * @brief Logs @p connection in to the server, a fixture of tests through a proxy goes through it.
+         */
+        virtual std::expected<LoginResult, RemoteIo::RemoteError>
         login(std::shared_ptr<ControlConnection> const& connection, LoginOptions loginOptions)
         {
             const std::vector<boost::asio::ip::tcp::endpoint> endpoints{
