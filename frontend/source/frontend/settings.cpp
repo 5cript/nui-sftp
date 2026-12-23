@@ -950,8 +950,15 @@ void Settings::onChange()
     loadState(
         *impl_->stateHolder,
         impl_->confirmDialog,
-        [this](bool, Persistence::State const&)
+        [this](bool success, Persistence::State const&)
         {
+            if (!success)
+            {
+                // Saving would replace a configuration that could not be read.
+                impl_->saveInProgress = false;
+                Nui::globalEventContext.executeActiveEventsImmediately();
+                return;
+            }
             applySettingsToState(impl_->stateHolder->stateCache());
             save();
         },
