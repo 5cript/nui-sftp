@@ -810,11 +810,14 @@ SessionManager::connectRequestOf(nlohmann::json const& parameters, std::shared_p
                             }
                         );
                 }
-                Log::info("Connecting to ssh server with parameters: {}", parameters.dump(4));
                 return engineOptionsOf<Persistence::SshSessionOptions>(parameters)
                     .transform(
                         [this, &passwordDeclined](Persistence::SshSessionOptions sessionOptions)
                         {
+                            // Not logged as a whole, a ProxyCommand may hold a password.
+                            Log::info(
+                                "Connecting to SSH server {}:{}", sessionOptions.host, sessionOptions.port.value_or(22)
+                            );
                             auto sftpOptions = sessionOptions.sftpOptions.value();
                             return ConnectRequest{
                                 .engine = Persistence::TerminalEngineType::ssh,
