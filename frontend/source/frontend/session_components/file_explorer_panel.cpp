@@ -213,7 +213,7 @@ namespace
                     .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                     .pageSize = uiOptions.fileGridPageSize,
                     .texts = fileExplorerTexts(),
-                    .origin = NuiFileExplorer::SideOrigin::Local,
+                    .showOrigin = true,
                 },
                 {
                     .pathBarOnTop = uiOptions.fileGridPathBarOnTop,
@@ -234,7 +234,7 @@ namespace
                     .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                     .pageSize = uiOptions.fileGridPageSize,
                     .texts = fileExplorerTexts(),
-                    .origin = NuiFileExplorer::SideOrigin::Remote,
+                    .showOrigin = true,
                 },
                 std::make_unique<LocalSideModel>(
                     uiOptions, confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
@@ -271,7 +271,7 @@ namespace
                 .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                 .pageSize = uiOptions.fileGridPageSize,
                 .texts = fileExplorerTexts(),
-                .origin = NuiFileExplorer::SideOrigin::Local,
+                .showOrigin = true,
             },
             std::make_unique<LocalSideModel>(
                 uiOptions, confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
@@ -622,12 +622,16 @@ Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
 }
 
 void FileExplorerPanel::onDrop(
-    bool isLocalSide,
+    Ids::SideId const& targetSide,
     std::vector<SharedData::DroppedItem> entries,
     std::optional<std::string> const& subdir,
     NuiFileExplorer::DropAction suggested
 )
 {
+    auto* const side = impl_->fileGrid.findSide(targetSide);
+    if (!side)
+        return Log::error("Files were dropped on an unknown side '{}'.", targetSide.value());
+
     std::vector<NuiFileExplorer::Item> items;
     items.reserve(entries.size());
     std::transform(
@@ -640,8 +644,8 @@ void FileExplorerPanel::onDrop(
         }
     );
 
-    if (isLocalSide)
-        return localSideModel().onDropOnSide(items, subdir, suggested);
+    if (side->identity().origin == NuiFileExplorer::SideOrigin::Local)
+        return side->model().onDropOnSide(items, subdir, suggested);
     localSideModel().onTransfer(items, subdir);
 }
 

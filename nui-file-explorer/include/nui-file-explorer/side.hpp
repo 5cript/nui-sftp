@@ -2,6 +2,7 @@
 
 #include <nui-file-explorer/item.hpp>
 #include <nui-file-explorer/flavor.hpp>
+#include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/side_model_interface.hpp>
 #include <nui-file-explorer/item_with_internals.hpp>
 #include <nui-file-explorer/side/side_settings.hpp>
@@ -47,6 +48,11 @@ namespace NuiFileExplorer
         void initialize(Side* otherSide);
 
         ISideModel& model();
+
+        /**
+         * @brief Tells this side from all others. Stays the same for as long as the side lives.
+         */
+        SideIdentity identity() const;
 
         /**
          * @brief Pulls items from model and displays them.
@@ -254,7 +260,7 @@ namespace NuiFileExplorer
 
         /**
          * @brief Puts @p items on this side's clipboard, @p cut moves them when they are pasted on this side. Only a
-         *        side that accepts drops on itself can cut.
+         *        side that can move items within itself can cut.
          */
         void copyToClipboard(std::vector<Item> items, bool cut);
 

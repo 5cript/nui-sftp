@@ -73,8 +73,8 @@ nlohmann::json droppedFilesMessage(nlohmann::json const& request, std::vector<Sh
         {"entries", entries},
         {"dropMetadata", request.value("dropMetadata", "")},
     };
-    if (request.contains("isLeft"))
-        message["isLeft"] = request["isLeft"];
+    if (request.contains("sideId"))
+        message["sideId"] = request["sideId"];
     if (request.contains("subdir"))
         message["subdir"] = request["subdir"];
     if (request.contains("copy"))

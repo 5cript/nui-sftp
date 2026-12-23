@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ids/ids.hpp>
 #include <persistence/state/session_options.hpp>
 #include <persistence/state/ui_options.hpp>
 #include <shared_data/directory_entry.hpp>
@@ -117,12 +118,14 @@ class FileExplorerPanel
     Nui::ElementRenderer makeFileExplorerElement();
 
     /**
-     * @brief Handles files dropped from the desktop that the backend read the paths of. Drops onto the local side
-     *        are moved or copied there, @p suggested says which the modifier keys asked for; drops onto the remote
+     * @brief Handles files dropped from the desktop that the backend read the paths of. Drops onto a local side
+     *        are moved or copied there, @p suggested says which the modifier keys asked for; drops onto a remote
      *        side are uploaded.
+     *
+     * @param targetSide The side the files were dropped on. Nothing happens when it is not of this file explorer.
      */
     void onDrop(
-        bool isLocalSide,
+        Ids::SideId const& targetSide,
         std::vector<SharedData::DroppedItem> entries,
         std::optional<std::string> const& subdir,
         NuiFileExplorer::DropAction suggested

@@ -196,7 +196,7 @@ class Session
 
     /** @brief Handles files dropped from the desktop, see FileExplorerPanel::onDrop. */
     void onDrop(
-        bool isLocalSide,
+        Ids::SideId const& targetSide,
         std::vector<SharedData::DroppedItem> entries,
         std::optional<std::string> const& subdir,
         NuiFileExplorer::DropAction suggested
