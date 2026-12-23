@@ -5,6 +5,8 @@ import {Fixture, shellSession, skipOnboarding, sshSession, Suite, trustHostKeys}
 import type {FileGrid} from "../framework/index.ts";
 
 const fileName = "notes.txt";
+const directoryName = "photos";
+const addToFavorites = "Add to Favorites";
 
 const localEntries = [
     "Cut",
@@ -40,18 +42,20 @@ async function assertMenuLists(fileGrid: FileGrid, entries: string[]): Promise<v
         assert.ok(labels.includes(entry), `the menu lists ${entry}: ${labels.join(", ")}`);
 }
 
-/** An application connected to an SSH server, both sides of its file explorer list a home with the file. */
+/** An application connected to an SSH server, both sides of its file explorer list a home with the file and the directory. */
 class ConnectedToServer extends Fixture {
     fileGrid!: FileGrid;
 
     override async setup(): Promise<void> {
         const server = await this.startSshServer();
         await server.writeFile(`${server.homeDirectory}/${fileName}`, "text\n");
+        await server.run(["mkdir", `${server.homeDirectory}/${directoryName}`]);
         const home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
             configuration.sessions["test server"] = sshSession(home, server);
         });
         fs.writeFileSync(path.join(home.directory, fileName), "text\n");
+        fs.mkdirSync(path.join(home.directory, directoryName));
         await trustHostKeys(home, server);
         const application = await this.startApplication({home});
         const fileGrid = await (await application.connect()).fileGrid();
@@ -87,6 +91,16 @@ new Suite("Context menu of the file explorer").define((suite) => {
     suite.test(ConnectedToServer, "a remote item has its entries", async ({fileGrid}) => {
         await fileGrid.openRemoteMenu(fileName);
         await assertMenuLists(fileGrid, remoteEntries);
+    });
+
+    suite.test(ConnectedToServer, "a local directory can also be added to the favorites", async ({fileGrid}) => {
+        await fileGrid.openLocalMenu(directoryName);
+        await assertMenuLists(fileGrid, [...localEntries, ...uploadEntries, addToFavorites]);
+    });
+
+    suite.test(ConnectedToServer, "a remote directory can also be added to the favorites", async ({fileGrid}) => {
+        await fileGrid.openRemoteMenu(directoryName);
+        await assertMenuLists(fileGrid, [...remoteEntries, addToFavorites]);
     });
 
     suite.test(OpenLocalShell, "a local item in a local shell session has its entries", async ({fileGrid}) => {
