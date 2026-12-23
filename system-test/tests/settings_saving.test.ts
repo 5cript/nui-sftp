@@ -348,4 +348,43 @@ new Suite("Saving the settings").define((suite) => {
         assert.equal(saved.sessions.first.engine.port, 1081);
         assert.equal(await fixture.isMarkedInvalid(portSetting), true);
     });
+
+    suite.test(OpenSettingsWithServers, "a server opened while a change is saved keeps its settings", async (fixture) => {
+        const {page} = fixture.application;
+        const expected = fixture.home.readConfiguration().sessions;
+        await fixture.showInheritable();
+        await fixture.groupsOf(pageSizeSetting).select("default");
+        const calls = await page.holdBackendCalls("StateHolder::load");
+
+        const saved = await fixture.configurationAfter(async () => {
+            await fixture.typeNumber(pageSizeSetting, "555");
+            await calls.waitForHeld(1);
+            await page.byTestId("settings-section", {session: "second"}).click();
+            await calls.waitForHeld(2);
+            await calls.release();
+        });
+
+        assert.equal(saved.queueOptions.default.liveQueuePageSize, 555);
+        assert.deepEqual(saved.sessions, expected);
+        await fixture.waitForFieldValue(hostSetting, "second.test");
+    });
+
+    suite.test(OpenSettingsWithServers, "a server that is left before its settings are shown keeps them", async (fixture) => {
+        const {page} = fixture.application;
+        await fixture.showServer("first");
+        const expected = fixture.home.readConfiguration().sessions;
+        const calls = await page.holdBackendCalls("StateHolder::load");
+        await fixture.configurationAfter(async () => {
+            await page.byTestId("settings-section", {session: "second"}).click();
+            await calls.waitForHeld(2);
+            await page.byTestId("settings-section", {session: "first"}).click();
+            await calls.waitForHeld(3);
+            await calls.release();
+        });
+
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(portSetting, "2221"));
+
+        expected.first.engine.port = 2221;
+        assert.deepEqual(saved.sessions, expected);
+    });
 });

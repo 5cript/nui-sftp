@@ -80,9 +80,10 @@ class Settings
     void save();
 
     /**
-     * @brief Applies the edits of the session to the cache and writes the session into a freshly loaded state.
+     * @brief Applies the edits of the session in the editor to the cache and writes the session into a freshly loaded
+     *        state. Does nothing while the editor holds no session.
      */
-    void saveSession(std::string const& sessionId);
+    void saveLoadedSession();
     void onSaveComplete(std::optional<std::string> const& error);
     void applySettingsToState(Persistence::State& state);
 
@@ -95,8 +96,7 @@ class Settings
     void loadHistoryOptionsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);
     void loadSessionFromState(std::string const& sessionId);
 
-    void applySessionOptionsToState();
-    void applySessionToState(std::string const& sessionId);
+    void applyLoadedSessionToState();
     void applyReferencesToState();
 
     void reloadInheritables();
