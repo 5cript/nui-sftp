@@ -5,7 +5,17 @@
         "icon": "document-text",
         "description": {
             "en_US": "journalctl and the classic log files.",
-            "de_DE": "journalctl und die klassischen Logdateien."
+            "de_DE": "journalctl und die klassischen Logdateien.",
+            "fr_FR": "journalctl et les fichiers journaux classiques.",
+            "es_ES": "journalctl y los archivos de registro clásicos.",
+            "zh_CN": "journalctl 和传统日志文件。",
+            "ja_JP": "journalctlと従来のログファイル。",
+            "pt_BR": "journalctl e os arquivos de log clássicos.",
+            "ru_RU": "journalctl и классические файлы журналов.",
+            "it_IT": "journalctl e i classici file di log.",
+            "pl_PL": "journalctl i klasyczne pliki logów.",
+            "ko_KR": "journalctl과 전통적인 로그 파일입니다.",
+            "uk_UA": "journalctl і класичні файли журналів."
         }
     },
     "snippets": [

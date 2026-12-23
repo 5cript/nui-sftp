@@ -5,7 +5,17 @@
         "icon": "product",
         "description": {
             "en_US": "Package management on Arch Linux and its derivatives.",
-            "de_DE": "Paketverwaltung unter Arch Linux und Ableitungen."
+            "de_DE": "Paketverwaltung unter Arch Linux und Ableitungen.",
+            "fr_FR": "Gestion des paquets sur Arch Linux et ses dérivés.",
+            "es_ES": "Gestión de paquetes en Arch Linux y sus derivados.",
+            "zh_CN": "Arch Linux 及其衍生版上的软件包管理。",
+            "ja_JP": "Arch Linuxとその派生ディストリビューションでのパッケージ管理。",
+            "pt_BR": "Gerenciamento de pacotes no Arch Linux e derivados.",
+            "ru_RU": "Управление пакетами в Arch Linux и производных системах.",
+            "it_IT": "Gestione dei pacchetti su Arch Linux e derivate.",
+            "pl_PL": "Zarządzanie pakietami w Arch Linux i pochodnych.",
+            "ko_KR": "Arch Linux 및 파생 배포판의 패키지 관리입니다.",
+            "uk_UA": "Керування пакунками в Arch Linux та похідних дистрибутивах."
         }
     },
     "snippets": [

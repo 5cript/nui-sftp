@@ -5,7 +5,17 @@
         "icon": "product",
         "description": {
             "en_US": "Package management on Fedora, RHEL and their relatives.",
-            "de_DE": "Paketverwaltung unter Fedora, RHEL und Verwandten."
+            "de_DE": "Paketverwaltung unter Fedora, RHEL und Verwandten.",
+            "fr_FR": "Gestion des paquets sur Fedora, RHEL et leurs dérivés.",
+            "es_ES": "Gestión de paquetes en Fedora, RHEL y sus derivados.",
+            "zh_CN": "Fedora、RHEL 及其相关发行版上的软件包管理。",
+            "ja_JP": "Fedora、RHEL、およびその系列でのパッケージ管理。",
+            "pt_BR": "Gerenciamento de pacotes no Fedora, no RHEL e derivados.",
+            "ru_RU": "Управление пакетами в Fedora, RHEL и родственных системах.",
+            "it_IT": "Gestione dei pacchetti su Fedora, RHEL e distribuzioni affini.",
+            "pl_PL": "Zarządzanie pakietami w Fedorze, RHEL i pokrewnych.",
+            "ko_KR": "Fedora, RHEL 및 관련 배포판의 패키지 관리입니다.",
+            "uk_UA": "Керування пакунками у Fedora, RHEL та споріднених системах."
         }
     },
     "snippets": [

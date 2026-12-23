@@ -5,7 +5,17 @@
         "icon": "process",
         "description": {
             "en_US": "Start, stop and inspect services and timers.",
-            "de_DE": "Dienste und Timer starten, stoppen und untersuchen."
+            "de_DE": "Dienste und Timer starten, stoppen und untersuchen.",
+            "fr_FR": "Démarrer, arrêter et inspecter les services et les minuteurs.",
+            "es_ES": "Iniciar, detener e inspeccionar servicios y temporizadores.",
+            "zh_CN": "启动、停止和检查服务与定时器。",
+            "ja_JP": "サービスとタイマーの起動、停止、確認。",
+            "pt_BR": "Iniciar, parar e inspecionar serviços e timers.",
+            "ru_RU": "Запуск, остановка и проверка служб и таймеров.",
+            "it_IT": "Avviare, arrestare e ispezionare servizi e timer.",
+            "pl_PL": "Uruchamianie, zatrzymywanie i sprawdzanie usług i timerów.",
+            "ko_KR": "서비스와 타이머를 시작, 중지, 확인합니다.",
+            "uk_UA": "Запуск, зупинка та перевірка служб і таймерів."
         }
     },
     "snippets": [

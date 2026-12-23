@@ -5,7 +5,17 @@
         "icon": "internet-browser",
         "description": {
             "en_US": "Test and reload the configuration, read the logs.",
-            "de_DE": "Konfiguration testen und neu laden, Logs lesen."
+            "de_DE": "Konfiguration testen und neu laden, Logs lesen.",
+            "fr_FR": "Tester et recharger la configuration, lire les journaux.",
+            "es_ES": "Probar y recargar la configuración, leer los registros.",
+            "zh_CN": "测试并重新加载配置，查看日志。",
+            "ja_JP": "設定のテストと再読み込み、ログの確認。",
+            "pt_BR": "Testar e recarregar a configuração, ler os logs.",
+            "ru_RU": "Проверка и перезагрузка конфигурации, чтение журналов.",
+            "it_IT": "Testare e ricaricare la configurazione, leggere i log.",
+            "pl_PL": "Testowanie i przeładowanie konfiguracji, odczyt logów.",
+            "ko_KR": "구성을 테스트하고 다시 불러오며, 로그를 읽습니다.",
+            "uk_UA": "Перевірка й перезавантаження конфігурації, читання журналів."
         }
     },
     "snippets": [

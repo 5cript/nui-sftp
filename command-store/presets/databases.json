@@ -5,7 +5,17 @@
         "icon": "database",
         "description": {
             "en_US": "PostgreSQL and MySQL or MariaDB administration on the server.",
-            "de_DE": "PostgreSQL- und MySQL- oder MariaDB-Verwaltung auf dem Server."
+            "de_DE": "PostgreSQL- und MySQL- oder MariaDB-Verwaltung auf dem Server.",
+            "fr_FR": "Administration de PostgreSQL et MySQL ou MariaDB sur le serveur.",
+            "es_ES": "Administración de PostgreSQL y MySQL o MariaDB en el servidor.",
+            "zh_CN": "服务器上的 PostgreSQL 以及 MySQL 或 MariaDB 管理。",
+            "ja_JP": "サーバー上のPostgreSQLおよびMySQL、MariaDBの管理。",
+            "pt_BR": "Administração de PostgreSQL e MySQL ou MariaDB no servidor.",
+            "ru_RU": "Администрирование PostgreSQL, MySQL и MariaDB на сервере.",
+            "it_IT": "Amministrazione di PostgreSQL e MySQL o MariaDB sul server.",
+            "pl_PL": "Administracja PostgreSQL oraz MySQL lub MariaDB na serwerze.",
+            "ko_KR": "서버의 PostgreSQL, MySQL, MariaDB 관리입니다.",
+            "uk_UA": "Адміністрування PostgreSQL та MySQL або MariaDB на сервері."
         }
     },
     "snippets": [

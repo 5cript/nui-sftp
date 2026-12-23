@@ -5,7 +5,17 @@
         "icon": "product",
         "description": {
             "en_US": "Package management on Alpine Linux, also inside containers.",
-            "de_DE": "Paketverwaltung unter Alpine Linux, auch in Containern."
+            "de_DE": "Paketverwaltung unter Alpine Linux, auch in Containern.",
+            "fr_FR": "Gestion des paquets sur Alpine Linux, y compris dans des conteneurs.",
+            "es_ES": "Gestión de paquetes en Alpine Linux, también dentro de contenedores.",
+            "zh_CN": "Alpine Linux 上的软件包管理，也适用于容器内。",
+            "ja_JP": "Alpine Linuxでのパッケージ管理（コンテナー内を含む）。",
+            "pt_BR": "Gerenciamento de pacotes no Alpine Linux, também dentro de contêineres.",
+            "ru_RU": "Управление пакетами в Alpine Linux, в том числе внутри контейнеров.",
+            "it_IT": "Gestione dei pacchetti su Alpine Linux, anche nei container.",
+            "pl_PL": "Zarządzanie pakietami w Alpine Linux, także w kontenerach.",
+            "ko_KR": "Alpine Linux의 패키지 관리입니다. 컨테이너 안에서도 사용합니다.",
+            "uk_UA": "Керування пакунками в Alpine Linux, також усередині контейнерів."
         }
     },
     "snippets": [

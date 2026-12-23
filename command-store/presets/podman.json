@@ -5,7 +5,17 @@
         "icon": "it-instance",
         "description": {
             "en_US": "Daemonless containers and pods with Podman.",
-            "de_DE": "Container und Pods ohne Daemon mit Podman."
+            "de_DE": "Container und Pods ohne Daemon mit Podman.",
+            "fr_FR": "Conteneurs et pods sans démon avec Podman.",
+            "es_ES": "Contenedores y pods sin daemon con Podman.",
+            "zh_CN": "使用 Podman 运行无守护进程的容器和 Pod。",
+            "ja_JP": "Podmanによるデーモンレスのコンテナーとポッド。",
+            "pt_BR": "Contêineres e pods sem daemon com o Podman.",
+            "ru_RU": "Контейнеры и поды без демона с помощью Podman.",
+            "it_IT": "Container e pod senza demone con Podman.",
+            "pl_PL": "Kontenery i pody bez demona w Podmanie.",
+            "ko_KR": "Podman을 사용하는 데몬 없는 컨테이너와 파드입니다.",
+            "uk_UA": "Контейнери та поди без демона з Podman."
         }
     },
     "snippets": [

@@ -5,7 +5,17 @@
         "icon": "shipping-status",
         "description": {
             "en_US": "Inspect, enter and clean up containers and images.",
-            "de_DE": "Container und Images untersuchen, betreten und aufräumen."
+            "de_DE": "Container und Images untersuchen, betreten und aufräumen.",
+            "fr_FR": "Inspecter les conteneurs et les images, y entrer et les nettoyer.",
+            "es_ES": "Inspeccionar, acceder y limpiar contenedores e imágenes.",
+            "zh_CN": "检查、进入和清理容器与镜像。",
+            "ja_JP": "コンテナーとイメージの調査、接続、整理。",
+            "pt_BR": "Inspecionar, acessar e limpar contêineres e imagens.",
+            "ru_RU": "Просмотр контейнеров и образов, вход в контейнеры и очистка.",
+            "it_IT": "Ispezionare, aprire e ripulire container e immagini.",
+            "pl_PL": "Przeglądanie, wchodzenie do środka i sprzątanie kontenerów oraz obrazów.",
+            "ko_KR": "컨테이너와 이미지를 확인하고, 접속하고, 정리합니다.",
+            "uk_UA": "Огляд контейнерів та образів, вхід у них і очищення."
         }
     },
     "snippets": [

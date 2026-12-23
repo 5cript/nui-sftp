@@ -5,7 +5,17 @@
         "icon": "documents",
         "description": {
             "en_US": "Find what fills the disk and where files are.",
-            "de_DE": "Herausfinden, was die Platte füllt und wo Dateien liegen."
+            "de_DE": "Herausfinden, was die Platte füllt und wo Dateien liegen.",
+            "fr_FR": "Trouver ce qui remplit le disque et où sont les fichiers.",
+            "es_ES": "Averiguar qué llena el disco y dónde están los archivos.",
+            "zh_CN": "查找占满磁盘的内容以及文件所在位置。",
+            "ja_JP": "ディスク容量を消費しているものやファイルの場所の調査。",
+            "pt_BR": "Descobrir o que está enchendo o disco e onde os arquivos estão.",
+            "ru_RU": "Узнать, чем занят диск и где находятся файлы.",
+            "it_IT": "Trovare cosa riempie il disco e dove si trovano i file.",
+            "pl_PL": "Znajdowanie tego, co zapełnia dysk, i położenia plików.",
+            "ko_KR": "디스크를 차지하는 항목과 파일 위치를 찾습니다.",
+            "uk_UA": "Пошук того, що заповнює диск, і того, де лежать файли."
         }
     },
     "snippets": [

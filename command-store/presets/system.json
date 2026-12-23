@@ -5,7 +5,17 @@
         "icon": "it-host",
         "description": {
             "en_US": "Host name, time, and restarting or shutting down the machine.",
-            "de_DE": "Hostname, Zeit sowie Neustart und Herunterfahren der Maschine."
+            "de_DE": "Hostname, Zeit sowie Neustart und Herunterfahren der Maschine.",
+            "fr_FR": "Nom d'hôte, heure, redémarrage et arrêt de la machine.",
+            "es_ES": "Nombre del host, hora y reinicio o apagado de la máquina.",
+            "zh_CN": "主机名、时间，以及重启或关闭机器。",
+            "ja_JP": "ホスト名、時刻、マシンの再起動とシャットダウン。",
+            "pt_BR": "Nome do host, horário e reinício ou desligamento da máquina.",
+            "ru_RU": "Имя хоста, время, перезагрузка и выключение машины.",
+            "it_IT": "Nome host, ora e riavvio o spegnimento della macchina.",
+            "pl_PL": "Nazwa hosta, czas oraz ponowne uruchamianie lub wyłączanie maszyny.",
+            "ko_KR": "호스트 이름, 시간, 컴퓨터 다시 시작 또는 종료입니다.",
+            "uk_UA": "Ім'я хоста, час, перезапуск і вимкнення машини."
         }
     },
     "snippets": [

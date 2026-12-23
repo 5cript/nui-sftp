@@ -90,8 +90,9 @@ namespace
             ASSERT_TRUE(preset.has_value());
             EXPECT_TRUE(presetNames.insert(preset->name).second) << "duplicate preset " << preset->name;
             EXPECT_FALSE(preset->icon.empty());
-            EXPECT_TRUE(preset->descriptions.contains("en_US"));
-            EXPECT_TRUE(preset->descriptions.contains("de_DE"));
+            for (auto const* language :
+                 {"en_US", "de_DE", "fr_FR", "es_ES", "zh_CN", "ja_JP", "pt_BR", "ru_RU", "it_IT", "pl_PL", "ko_KR", "uk_UA"})
+                EXPECT_TRUE(preset->descriptions.contains(language)) << language;
 
             std::set<std::string> snippetNames{};
             for (auto const& snippet : preset->snippets)

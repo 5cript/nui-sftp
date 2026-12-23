@@ -5,7 +5,17 @@
         "icon": "attachment-zip-file",
         "description": {
             "en_US": "Pack, unpack and stream tar and zip archives.",
-            "de_DE": "tar- und zip-Archive packen, entpacken und streamen."
+            "de_DE": "tar- und zip-Archive packen, entpacken und streamen.",
+            "fr_FR": "Créer, extraire et diffuser en flux des archives tar et zip.",
+            "es_ES": "Empaquetar, extraer y transmitir archivos tar y zip.",
+            "zh_CN": "打包、解包以及流式处理 tar 和 zip 归档。",
+            "ja_JP": "tarとzipのアーカイブの作成、展開、ストリーム処理。",
+            "pt_BR": "Compactar, extrair e transmitir arquivos tar e zip.",
+            "ru_RU": "Упаковка, распаковка и потоковая передача архивов tar и zip.",
+            "it_IT": "Comprimere, estrarre e trasmettere in streaming archivi tar e zip.",
+            "pl_PL": "Pakowanie, rozpakowywanie i przesyłanie strumieniowe archiwów tar i zip.",
+            "ko_KR": "tar 및 zip 압축 파일을 묶고, 풀고, 스트리밍합니다.",
+            "uk_UA": "Пакування, розпакування та потокове передавання архівів tar і zip."
         }
     },
     "snippets": [

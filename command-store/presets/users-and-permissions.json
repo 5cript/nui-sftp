@@ -5,7 +5,17 @@
         "icon": "user-settings",
         "description": {
             "en_US": "Accounts, groups, ownership and sudo rights.",
-            "de_DE": "Konten, Gruppen, Besitzer und sudo-Rechte."
+            "de_DE": "Konten, Gruppen, Besitzer und sudo-Rechte.",
+            "fr_FR": "Comptes, groupes, propriété des fichiers et droits sudo.",
+            "es_ES": "Cuentas, grupos, propietarios y permisos de sudo.",
+            "zh_CN": "账户、组、所有权和 sudo 权限。",
+            "ja_JP": "アカウント、グループ、所有権、sudo権限。",
+            "pt_BR": "Contas, grupos, propriedade de arquivos e direitos de sudo.",
+            "ru_RU": "Учётные записи, группы, владельцы и права sudo.",
+            "it_IT": "Account, gruppi, proprietà dei file e diritti sudo.",
+            "pl_PL": "Konta, grupy, własność i uprawnienia sudo.",
+            "ko_KR": "계정, 그룹, 소유권, sudo 권한입니다.",
+            "uk_UA": "Облікові записи, групи, власники та права sudo."
         }
     },
     "snippets": [
