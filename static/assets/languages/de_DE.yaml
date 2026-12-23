@@ -920,6 +920,8 @@ settings:
     strictHostKeyCheck: "Hostschlüssel strikt prüfen"
     proxyCommand: "Proxy Befehl"
     proxyJump: "Proxy Jump"
+    proxyCommandUnavailable: "Proxy Befehl ist unter Windows nicht verfügbar. Sitzungen mit einem Proxy Befehl, etwa von einem anderen System, verbinden hier erst, wenn er ausgeschaltet ist."
+    proxyJumpUnavailable: "Proxy Jump ist unter Windows nicht verfügbar. Sitzungen mit Proxy Jump, etwa von einem anderen System, verbinden hier ohne die Jump Hosts."
     gssapiServerIdentity: "GSSAPI Serveridentität"
     gssapiClientIdentity: "GSSAPI Clientidentität"
     gssapiDelegateCredentials: "GSSAPI Anmeldeinformationen delegieren"

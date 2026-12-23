@@ -28,6 +28,8 @@ const session = settingsOf("session");
 const sessionType = "setting-session-sessionOptions-terminalEngineType";
 const languageSetting = "setting-general-general-localization-language";
 const ftpPort = "setting-session-ftpSessionOptions-port";
+const jump = "setting-session-sshOptions-proxyJump";
+const command = "setting-session-sshOptions-proxyCommand";
 
 /** A session on a server that no test connects to. */
 function serverSession(type: "ssh" | "ftp", engine: Record<string, unknown> = {}) {
@@ -221,6 +223,24 @@ new Suite("Proxy settings").define((suite) => {
         const [refused] = await settings.proxyNotices(session.mode, 1);
         assert.equal(refused!.style, "danger");
         assert.match(refused!.text, /only connect if its server is covered by Hosts Without Proxy/);
+    });
+
+    // The tests run on Linux. On Windows, where libssh has neither, both are disabled and say so.
+    suite.test(SessionsWithAProxy, "Proxy Jump and Proxy Command can be set, which the proxy settings tell about", async (fixture) => {
+        const {settings} = fixture.application;
+        await settings.showSession(sessionName);
+        await fixture.change(() => settings.toggle(command));
+        await fixture.change(() => settings.enter(command, "nc %h %p"));
+        await settings.proxyNotices(session.mode, 1);
+        await fixture.change(() => settings.toggle(command));
+        await settings.proxyNotices(session.mode, 0);
+        await fixture.change(() => settings.toggle(jump));
+        await fixture.change(() => settings.enter(jump, "bastion.test"));
+        await settings.proxyNotices(session.mode, 1);
+        await settings.waitForNotice(null);
+
+        const written = fixture.home.readConfiguration().sessions[sessionName].engine.sshOptions;
+        assert.deepEqual(written, {$ref: "default", proxyJump: "bastion.test"});
     });
 
     suite.test(OpenSettings, "a proxy without a host says that sessions will not connect", async (fixture) => {

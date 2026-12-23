@@ -1,5 +1,6 @@
 #include <ssh/proxy_connect.hpp>
 #include <log/log.hpp>
+#include <persistence/state/ssh_jumps.hpp>
 #include <proxy/tunnel.hpp>
 
 #include <fmt/format.h>
@@ -114,6 +115,26 @@ namespace SecureShell
         if (mode == Persistence::ProxyMode::Socks5 || mode == Persistence::ProxyMode::HttpConnect)
             return ProxyUse::Refuse;
         return ProxyUse::Bypass;
+    }
+
+    std::vector<std::string> unavailableJumpWarnings(
+        std::string const& host,
+        Persistence::SshOptions const& options,
+        Paths::LocalPlatform platform
+    )
+    {
+        if (Persistence::hasSshJumps(platform))
+            return {};
+        std::vector<std::string> warnings{};
+        if (Persistence::isJumpSet(options.proxyCommand))
+            warnings.push_back(
+                fmt::format("Proxy Command is not available on Windows, {} cannot be connected to with it", host)
+            );
+        if (Persistence::isJumpSet(options.proxyJump))
+            warnings.push_back(
+                fmt::format("Proxy Jump is not available on Windows, {} is connected to without its jump hosts", host)
+            );
+        return warnings;
     }
 
     std::optional<std::chrono::microseconds> configuredTimeoutOf(Persistence::SshOptions const& options)

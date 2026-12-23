@@ -2,6 +2,9 @@
 #include <frontend/settings/nullopt_reset.hpp>
 #include <frontend/settings/optional_converters.hpp>
 #include <frontend/settings/setting_helper.hpp>
+#include <frontend/settings/setting_notice.hpp>
+#include <paths/local_path_segment.hpp>
+#include <persistence/state/ssh_jumps.hpp>
 #include <utility/enum_string_convert.hpp>
 
 #include <nui/frontend/elements.hpp>
@@ -13,6 +16,7 @@ SshOptions::SshOptions(
     MultiInputDialog& multiInputDialog
 )
     : factory_{factory.forGroup(groupKey)}
+    , jumpsAvailable_{Persistence::hasSshJumps(Paths::defaultLocalPlatform())}
     , sshDirectory{
         factory_.identity({"sshOptions", "sshDirectory"}),
         PathSettingType::Directory,
@@ -90,11 +94,13 @@ SshOptions::SshOptions(
         factory_.identity({"sshOptions", "proxyCommand"}),
         onChange,
         nulloptReset(proxyCommand, onChange),
+        &jumpsAvailable_,
     }
     , proxyJump{
         factory_.identity({"sshOptions", "proxyJump"}),
         onChange,
         nulloptReset(proxyJump, onChange),
+        &jumpsAvailable_,
     }
     , gssapiServerIdentity{
         factory_.identity({"sshOptions", "gssapiServerIdentity"}),
@@ -266,7 +272,9 @@ Nui::ElementRenderer SshOptions::render()
         compressionLevel(),
         strictHostKeyCheck(),
         proxyCommand(),
+        jumpNotice("proxyCommandUnavailable"),
         proxyJump(),
+        jumpNotice("proxyJumpUnavailable"),
         gssapiServerIdentity(),
         gssapiClientIdentity(),
         gssapiDelegateCredentials(),
@@ -278,5 +286,14 @@ Nui::ElementRenderer SshOptions::render()
         environment(),
         localeEnv(),
         identities()
+    );
+}
+
+Nui::ElementRenderer SshOptions::jumpNotice(char const* textKey) const
+{
+    if (jumpsAvailable_.value())
+        return Nui::nil();
+    return settingNotice(
+        ScriptNuiComponents::StyleVariant::Primary, language->getObserved("settings", "sshOptions", textKey)
     );
 }

@@ -19,6 +19,10 @@ struct SshOptions : public GroupKeys
      * @brief Creates the identities of the settings below.
      */
     SettingFactory factory_;
+    /**
+     * @brief Whether the ProxyJump and ProxyCommand settings can be set, which they cannot on Windows.
+     */
+    Nui::Observed<bool> jumpsAvailable_;
 
   public:
     PathSetting<true> sshDirectory;
@@ -59,5 +63,8 @@ struct SshOptions : public GroupKeys
     Nui::ElementRenderer render();
 
   private:
+    /** @brief The notice why a jump setting cannot be set, nothing where it can. */
+    Nui::ElementRenderer jumpNotice(char const* textKey) const;
+
     std::function<void()> onChange_;
 };

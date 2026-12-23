@@ -1,6 +1,6 @@
 #include <frontend/settings/proxy_notices.hpp>
 
-#include <utility/algorithm/case_convert.hpp>
+#include <persistence/state/ssh_jumps.hpp>
 
 namespace
 {
@@ -91,7 +91,12 @@ std::vector<ProxyNotice> proxyNotices(ProxyFacts const& facts)
     return {};
 }
 
-bool isJumpSet(std::optional<std::string> const& option)
+bool jumpCounts(
+    Paths::LocalPlatform platform,
+    std::optional<std::string> const& proxyJump,
+    std::optional<std::string> const& proxyCommand
+)
 {
-    return option && !option->empty() && Utility::Algorithm::caseInsensitiveCompare(*option, "none") != 0;
+    return Persistence::hasSshJumps(platform) &&
+        (Persistence::isJumpSet(proxyJump) || Persistence::isJumpSet(proxyCommand));
 }

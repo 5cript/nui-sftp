@@ -1,5 +1,6 @@
 #pragma once
 
+#include <paths/local_path_segment.hpp>
 #include <persistence/state/proxy_options.hpp>
 #include <shared_data/proxy_environment.hpp>
 
@@ -69,7 +70,7 @@ struct ProxyFacts
     bool hasUser{false};
     bool hasBypassHosts{false};
     bool remoteNameResolution{true};
-    /** @brief The SSH options of the session set a ProxyJump or ProxyCommand. */
+    /** @brief A ProxyJump or ProxyCommand of the session decides about the proxy, see jumpCounts(). */
     bool hasJump{false};
 };
 
@@ -79,6 +80,11 @@ struct ProxyFacts
 std::vector<ProxyNotice> proxyNotices(ProxyFacts const& facts);
 
 /**
- * @brief Whether @p option, a ProxyJump or ProxyCommand, applies. "none" turns it off.
+ * @brief Whether one of the SSH options @p proxyJump and @p proxyCommand decides about the proxy. On Windows neither
+ *        does: without jumps there the proxy carries the connection, and a ProxyCommand fails with or without it.
  */
-bool isJumpSet(std::optional<std::string> const& option);
+bool jumpCounts(
+    Paths::LocalPlatform platform,
+    std::optional<std::string> const& proxyJump,
+    std::optional<std::string> const& proxyCommand
+);
