@@ -624,7 +624,7 @@ namespace FileTransferProtocol
 
     void FtpFileStream::endTransfer()
     {
-        // The last holder gives the connection back: the ABOR below, or a coroutine of the stream that still runs on
+        // The last holder gives the connection back: the abort below, or a coroutine of the stream that still runs on
         // the connection, a transfer that was starting included. Nothing else may send commands there before.
         const auto transfer = std::exchange(transfer_, nullptr);
         if (!transfer)

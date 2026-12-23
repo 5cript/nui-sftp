@@ -378,7 +378,7 @@ namespace FileTransferProtocol
             }
             content.append(piece.data(), *read);
         }
-        // The rest is not wanted, the connection drains behind the ABOR.
+        // The rest is not wanted, the connection drains behind the abort.
         download->abort();
         co_return content;
     }
