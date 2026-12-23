@@ -493,7 +493,6 @@ void Session::registerRpcCreateChannel()
                     if (!verify.hasValueDeep("termios"))
                         return;
                     Log::info("Creating pty channel for session '{}'", self->id_.value());
-                    Log::info("Session options: {}", parameters["engineOptions"].dump());
                     Log::info("Termios: {}", parameters["termios"].dump());
 
                     const auto sessionOptions = parameters["engineOptions"].get<Persistence::SshSessionOptions>();

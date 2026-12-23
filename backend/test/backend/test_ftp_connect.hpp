@@ -14,6 +14,7 @@
 #include <persistence/state_holder.hpp>
 #include <remote_io/remote_file_system.hpp>
 #include <utility/temporary_directory.hpp>
+#include "error_log_capture.hpp"
 #include "nui_env.hpp"
 #include "test_environment.hpp"
 
@@ -1998,6 +1999,22 @@ namespace Test
         ASSERT_TRUE(secureShell) << secureShell.error();
         EXPECT_EQ(secureShell->engine, Persistence::TerminalEngineType::ssh);
         EXPECT_TRUE(secureShell->connect);
+    }
+
+    TEST_F(FtpSessionManagerTests, AnSshConnectCallLogsTheServerButNotTheProxyCommand)
+    {
+        Persistence::SshSessionOptions options{};
+        options.host = "ssh.example";
+        options.port = 2222;
+        options.sshOptions.value().proxyCommand = "tunnel --password s3cret %h %p";
+        const auto passwordDeclined = std::make_shared<bool>(false);
+        const LogCapture messages{spdlog::level::trace};
+
+        const auto request = manager_->connectRequestOf({{"engineOptions", options}}, passwordDeclined);
+
+        ASSERT_TRUE(request) << request.error();
+        EXPECT_EQ(messages.mentioning("ssh.example:2222"), 1u);
+        EXPECT_EQ(messages.mentioning("s3cret"), 0u);
     }
 
     TEST_F(FtpSessionManagerTests, TheShutdownStopsAnFtpLoginThatRuns)
