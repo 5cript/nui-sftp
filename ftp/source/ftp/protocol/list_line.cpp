@@ -416,6 +416,24 @@ namespace FileTransferProtocol::Detail
         }
 
         /**
+         * @brief Where the name of a DOS line starts whose "<DIR>" or size is @p kind. IIS starts every name 31 columns
+         *        after the date, so spaces from there on belong to the name. In any other layout the name starts at its
+         *        first letter.
+         *
+         * @return std::string_view::npos for a line without a name.
+         */
+        std::size_t dosNameStartOf(std::string_view line, Token const& date, Token const& kind, bool isDirectory)
+        {
+            constexpr std::size_t nameColumn = 31u;
+            constexpr std::size_t spacesAfterDirectory = 10u;
+            const auto firstLetter = line.find_first_not_of(' ', kind.end);
+            const auto start = kind.end + (isDirectory ? spacesAfterDirectory : 1u);
+            if (firstLetter != std::string_view::npos && start == date.end + nameColumn && start < firstLetter)
+                return start;
+            return firstLetter;
+        }
+
+        /**
          * @brief Reads a line of the DOS format of IIS: date, time, "<DIR>" or the size, then the name.
          */
         std::optional<ListingLine> readDosLine(std::string_view line, std::span<Token const> tokens)
@@ -439,7 +457,7 @@ namespace FileTransferProtocol::Detail
                 if (!entry.size)
                     return std::nullopt;
             }
-            const auto nameStart = line.find_first_not_of(' ', tokens[2u].end);
+            const auto nameStart = dosNameStartOf(line, tokens[0u], tokens[2u], entry.type == FileType::Directory);
             if (nameStart == std::string_view::npos)
                 return std::nullopt;
             entry.name = std::string{line.substr(nameStart)};

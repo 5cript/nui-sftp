@@ -1,0 +1,11 @@
+10-01-26  11:34AM       <DIR>            two spaces
+10-01-26  11:34AM                    8  leading space.txt
+10-01-26  11:34AM                    7 .hidden
+12-23-26  10:43PM                    0 dangling-link
+12-23-26  10:43PM                    0 link-to-plain.txt
+12-23-26  10:43PM       <DIR>          link-to-subdir
+10-01-26  11:34AM                    7 name with spaces.txt
+01-02-20  03:04AM                    4 old.txt
+10-01-26  11:34AM                   11 plain.txt
+10-01-26  11:34AM       <DIR>          subdir
+10-01-26  11:34AM                    5 ünïcödé-名前.txt
