@@ -693,6 +693,44 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(dataEndAfterDisconnect(connection), std::optional<std::string>{"reset"});
     }
 
+    TEST_F(UploadTests, TlsUploadTheServerDoesNotEndByItselfIsAbortedLater)
+    {
+        // The server does not look at its data connection, so it misses the reset.
+        auto script = securedPrefix();
+        storeWith(script, DataPlan{}.tls().hold(), "150 Ok to send data.")
+            .beginData()
+            .abortSequence(AbortReplies::ProftpdTlsLike)
+            .stopData()
+            .expect("PWD")
+            .reply(currentDirectory)
+            .expect("NOOP")
+            .reply("200 Fine")
+            .expectDisconnect();
+        const auto tls = settings();
+        const auto connection = securedWith(std::move(script), tls, quickAbortOptions());
+        const TransferSession session{
+            .control = connection,
+            .passiveChoice = std::make_shared<PassiveChoice>(),
+            .tls = tls,
+        };
+        const auto finished =
+            run(connection,
+                [session]() -> asio::awaitable<UploadOutcome>
+                {
+                    auto started = co_await Upload::start(session, {.path = "file"}, quickTransferOptions());
+                    if (!started)
+                        co_return std::unexpected(std::move(started).error());
+                    auto const upload = std::move(started).value();
+                    const std::string content(4096u, 'c');
+                    if (auto written = co_await upload->write(asio::buffer(content)); !written)
+                        co_return std::unexpected(std::move(written).error());
+                    upload->abort();
+                    co_return co_await upload->finish();
+                });
+        expectUploadError(finished, RemoteIo::RemoteErrorKind::Cancelled);
+        expectReply(execute(connection, command(Verb::Noop)), 200);
+    }
+
     TEST_F(UploadTests, TlsUploadCancelledWithItsFirstPieceIsReset)
     {
         // A clean end behind bytes that went out would make the server take the cut file for a complete one.

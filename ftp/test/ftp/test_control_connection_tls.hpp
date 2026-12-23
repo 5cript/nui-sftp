@@ -1095,6 +1095,113 @@ namespace FileTransferProtocol::Test
         expectReply(noop, 200);
     }
 
+    TEST_F(ControlConnectionTlsTests, AbortBeforeThePreliminaryReplyGivesTheServerTheWholeDelay)
+    {
+        // The server takes longer than the delay to its 150, and only from there on it can end the transfer.
+        constexpr auto abortDelay = std::chrono::milliseconds{200};
+        server_->addConnection(
+            explicitTls()
+                .expect("RETR", "file")
+                .awaitRelease("aborted")
+                .delay(abortDelay)
+                .checkpoint("opening")
+                .awaitRelease("open")
+                .reply("150 Opening")
+                .expect("ABOR")
+                .checkpoint("ABOR came")
+                .reply("426 Transfer aborted")
+                .reply("225 No transfer to ABOR.")
+                .expect("PWD")
+                .reply(currentDirectory)
+                .expect("NOOP")
+                .reply("200 Fine")
+                .expectDisconnect()
+        );
+        auto options = relaxedOptions();
+        options.abortDelay = abortDelay;
+        const auto connection = makeConnection(options);
+        connect(connection);
+        ASSERT_TRUE(startTls(connection, settings()));
+        run(connection,
+            [connection]() -> asio::awaitable<void>
+            {
+                const auto retrieve = connection->send(command(Verb::Retrieve, "file")).value();
+                connection->abort(*retrieve);
+                co_return;
+            });
+        server_->release("aborted");
+        ASSERT_TRUE(server_->waitForCheckpoint("opening"));
+        const auto opened = std::chrono::steady_clock::now();
+        server_->release("open");
+        ASSERT_TRUE(server_->waitForCheckpoint("ABOR came"));
+        EXPECT_GE(std::chrono::steady_clock::now() - opened, abortDelay);
+        expectReply(execute(connection, command(Verb::Noop)), 200);
+    }
+
+    TEST_F(ControlConnectionTlsTests, NeitherASecondAbortNorASecondPreliminaryReplyPutsAborOff)
+    {
+        server_->addConnection(
+            explicitTls()
+                .expect("RETR", "file")
+                .reply("150 Opening")
+                .awaitRelease("again")
+                .reply("150 Still opening")
+                .expect("ABOR")
+                .expect("PWD")
+                .expectDisconnect()
+        );
+        auto options = relaxedOptions();
+        options.abortDelay = 300ms;
+        const auto connection = makeSequentialConnection(options);
+        connect(connection);
+        ASSERT_TRUE(startTls(connection, settings()));
+        const auto closing = std::make_shared<asio::steady_timer>(connection->strand());
+        run(connection,
+            [connection, closing, abortDelay = options.abortDelay]() -> asio::awaitable<void>
+            {
+                const auto retrieve = connection->send(command(Verb::Retrieve, "file")).value();
+                std::ignore = co_await retrieve->nextReply();
+                connection->abort(*retrieve);
+                // Due right behind the ABOR of the first abort, and before one that was put off: timers run in order.
+                closing->expires_after(abortDelay);
+                closing->async_wait(
+                    [connection](boost::system::error_code)
+                    {
+                        connection->close();
+                    }
+                );
+                connection->abort(*retrieve);
+            });
+        server_->release("again");
+        EXPECT_TRUE(server_->waitUntilDisconnected());
+        EXPECT_TRUE(hasEntry(server_->transcript(), TranscriptEntry::Kind::Command, "ABOR"));
+    }
+
+    TEST_F(ControlConnectionTlsTests, UntilIdleLeavesTimeForTheDelayOfAnAbort)
+    {
+        // The delay alone is longer than the wait lasts without an abort.
+        server_->addConnection(
+            explicitTls().expect("RETR", "file").reply("150 Opening").expect("ABOR").expect("PWD").expectDisconnect()
+        );
+        auto options = relaxedOptions();
+        options.commandTimeout = 1s;
+        options.drainTimeout = 100ms;
+        options.abortDelay = 1300ms;
+        const auto connection = makeConnection(options);
+        connect(connection);
+        ASSERT_TRUE(startTls(connection, settings()));
+        run(connection,
+            [connection]() -> asio::awaitable<void>
+            {
+                const auto retrieve = connection->send(command(Verb::Retrieve, "file")).value();
+                std::ignore = co_await retrieve->nextReply();
+                connection->abort(*retrieve);
+                co_await connection->untilIdle();
+            });
+        EXPECT_TRUE(server_->waitUntilDisconnected());
+        EXPECT_TRUE(hasEntry(server_->transcript(), TranscriptEntry::Kind::Command, "ABOR"));
+    }
+
     TEST_F(ControlConnectionTlsTests, DroppingTheLastOwnerDuringATlsReadClosesTheConnection)
     {
         server_->addConnection(explicitTls().expectDisconnect());
