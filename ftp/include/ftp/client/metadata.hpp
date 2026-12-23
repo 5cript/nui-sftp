@@ -206,8 +206,8 @@ namespace FileTransferProtocol
 
     /**
      * @brief Removes what is at @p path without recursing: removeFile(), then removeDirectory() where the lookup
-     *        behind the refused DELE found a directory. A refusal that the lookup could not explain stays the
-     *        refusal, no RMD follows it.
+     *        behind the refused DELE found a directory, also where the refusal says that it was denied. A refusal that
+     *        the lookup could not explain stays the refusal, no RMD follows it.
      *
      * @return Errors as for removeFile() for what is no directory, as for removeDirectory() for a directory.
      */

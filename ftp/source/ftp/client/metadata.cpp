@@ -850,6 +850,13 @@ namespace FileTransferProtocol
         if (removed)
             co_return std::expected<void, RemoteIo::RemoteError>{};
         auto& refusal = removed.error();
+        // IIS denies the DELE of a directory like the one of a file that may not be deleted.
+        if (!refusal.entry && refusal.error.protocolCode != 0 &&
+            refusal.error.kind == RemoteErrorKind::PermissionDenied)
+        {
+            if (auto found = co_await lstatPath(session, path); found)
+                refusal.entry = std::move(*found);
+        }
         if (refusal.entry && refusal.entry->type == FileType::Directory)
             co_return co_await removeDirectory(std::move(session), std::move(path));
         co_return std::unexpected(std::move(refusal.error));

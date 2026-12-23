@@ -408,11 +408,39 @@ namespace FileTransferProtocol::Test
     TEST_P(FtpFileSystemTests, RemovingStopsAtTheFirstFailure)
     {
         auto script = loggedInScript();
-        script.expect("DELE", "/dir/a").reply("550 /dir/a: Permission denied").expectDisconnect();
+        script.expect("DELE", "/dir/a").reply("550 /dir/a: Permission denied");
+        listsIn(script, "/dir", std::string{listedFile}).expectDisconnect();
         connect(std::move(script));
 
         const auto removed = later(RemoteIo::RemoveAll{.paths = {remote("/dir/a"), remote("/dir/b")}});
         ASSERT_FALSE(removed) << "removed a file the server refused";
+        EXPECT_EQ(removed.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied) << removed.error().toString();
+    }
+
+    TEST_P(FtpFileSystemTests, AnEmptyDirectoryWhoseDeleteIsDeniedIsRemoved)
+    {
+        // IIS refuses the DELE of a directory like the one of a file that may not be deleted.
+        auto script = loggedInScript();
+        script.expect("DELE", "/dir/b").reply("550 Access is denied. ");
+        listsIn(script, "/dir", "12-23-26  10:41PM       <DIR>          b\r\n");
+        enters(script, "/dir");
+        script.expect("RMD", "/dir/b").reply("250 RMD command successful.").expectDisconnect();
+        connect(std::move(script));
+
+        const auto removed = later(RemoteIo::RemoveAll{.paths = {remote("/dir/b")}});
+        EXPECT_TRUE(removed) << removed.error().toString();
+    }
+
+    TEST_P(FtpFileSystemTests, ADeniedDeleteThatNoLookupExplainsStaysDenied)
+    {
+        auto script = loggedInScript();
+        script.expect("DELE", "/dir/a").reply("550 Access is denied. ");
+        // The lookup cannot tell what /dir/a is: no RMD follows.
+        script.expect("CWD", "/dir").reply("550 The system cannot find the file specified. ").expectDisconnect();
+        connect(std::move(script));
+
+        const auto removed = later(RemoteIo::RemoveAll{.paths = {remote("/dir/a")}});
+        ASSERT_FALSE(removed) << "removed what the server refused to delete";
         EXPECT_EQ(removed.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied) << removed.error().toString();
     }
 
