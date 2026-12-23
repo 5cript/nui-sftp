@@ -144,7 +144,9 @@ namespace FileTransferProtocol
          * @brief Ends a download or a listing that is cut short. Closes at once, unless serverMayBeInHandshake(): then
          *        it closes with the server's first bytes or its end, which the server sends only once its handshake
          *        ended, or past the inactivity timeout. A read under way is that wait and ends as Cancelled then,
-         *        without one the connection keeps itself until it closed.
+         *        without one the connection keeps itself until it closed. Over TLS it closes with a reset: a server
+         *        that still sends would find a FIN before it, and proftpd ends the login when it writes TLS data behind
+         *        one.
          */
         void closeOnceAnswered();
 
@@ -154,7 +156,8 @@ namespace FileTransferProtocol
         void close();
 
         /**
-         * @brief Closes with a TCP reset, so a server cannot take a cut upload for a complete one.
+         * @brief Closes with a TCP reset, so a server cannot take a cut upload for a complete one and stops sending at
+         *        once.
          */
         void reset();
 
@@ -203,6 +206,10 @@ namespace FileTransferProtocol
         connectTo(boost::asio::ip::tcp::endpoint endpoint);
         RemoteIo::RemoteError
         transferError(boost::system::error_code error, bool timedOut, std::string_view operation) const;
+        /**
+         * @brief Ends the connection of data that is cut short, see closeOnceAnswered().
+         */
+        void closeCut();
         /**
          * @brief Closes where the server answered, else starts the wait for its answer.
          */

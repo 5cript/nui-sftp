@@ -994,9 +994,9 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(dataEndAfterDisconnect(connection), std::nullopt);
     }
 
-    TEST_F(DownloadTlsTests, TlsDownloadAbortedInItsDataIsEndedByTheCloseAlone)
+    TEST_F(DownloadTlsTests, TlsDownloadAbortedInItsDataIsEndedByTheResetAlone)
     {
-        // The server sends on when the close comes. An ABOR beside it can crash proftpd, which ends the login.
+        // The server sends on when the reset comes. An ABOR beside it can crash proftpd, which ends the login.
         auto script = securedPrefix();
         retrieveWith(script, DataPlan{}.tls().sendForever(), "150 Here it comes")
             .beginData()
@@ -1026,6 +1026,39 @@ namespace FileTransferProtocol::Test
         ASSERT_FALSE(finished);
         EXPECT_EQ(finished.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << finished.error().toString();
         expectReply(execute(connection, command(Verb::Noop)), 200);
+    }
+
+    TEST_F(DownloadTlsTests, TlsDownloadCutWithNothingUnreadIsReset)
+    {
+        // The system resets a connection closed with unread bytes, but without them a FIN goes first. proftpd ends the
+        // login when it writes TLS data behind a FIN.
+        auto script = securedPrefix();
+        retrieveWith(script, DataPlan{}.tls().stallAfter("abc"), "150 Here it comes")
+            .beginData()
+            .awaitData()
+            .reply("426 Transfer aborted. Data connection closed")
+            .expect("NOOP")
+            .reply("200 Fine")
+            .expectDisconnect();
+        const auto tls = settings();
+        const auto connection = securedWith(std::move(script), tls);
+        const TransferSession session{
+            .control = connection,
+            .passiveChoice = std::make_shared<PassiveChoice>(),
+            .tls = tls,
+        };
+        auto const started = startDownload(session, quickTransferOptions());
+        ASSERT_TRUE(started);
+        const auto first = readUpTo(connection, started, 3u);
+        ASSERT_TRUE(first) << first.error().toString();
+        run(connection,
+            [started]() -> asio::awaitable<void>
+            {
+                started->abort();
+                co_return;
+            });
+        expectReply(execute(connection, command(Verb::Noop)), 200);
+        EXPECT_EQ(dataEndAfterDisconnect(connection), std::optional<std::string>{"reset"});
     }
 
     TEST_F(DownloadTlsTests, TlsEndWithoutCloseNotifyAndTheWholeSizeIsComplete)
