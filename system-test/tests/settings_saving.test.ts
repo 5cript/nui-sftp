@@ -11,6 +11,7 @@ const lineHeightSetting = "setting-inheritable-terminalOptions-lineHeight";
 const letterSpacingSetting = "setting-inheritable-terminalOptions-letterSpacing";
 const quitCharacterSetting = "setting-inheritable-termios-cc-VQUIT";
 const hostSetting = "setting-session-sessionOptions-host";
+const sessionConcurrencySetting = "setting-session-sftpOptions-concurrency";
 const portSetting = "setting-session-sessionOptions-port";
 const sessionFilePermissionsSetting = "setting-session-sftpOptions-downloadOptions-customFilePermissions";
 const tooLarge = "99999";
@@ -162,6 +163,7 @@ class OpenSettingsWithServers extends OpenSettings {
     protected readonly ports: Record<string, number> = {first: 1081, second: 1082};
 
     protected override configure(configuration: Configuration, home: Home): void {
+        super.configure(configuration, home);
         const noServer = {user: "test", privateKeyFile: "/nowhere/key", publicKeyFile: "/nowhere/key.pub"} as Parameters<typeof sshSession>[1];
         for (const [name, port] of Object.entries(this.ports))
             configuration.sessions[name] = sshSession(home, noServer, {host: `${name}.test`, port});
@@ -460,5 +462,20 @@ new Suite("Saving the settings").define((suite) => {
             assert.equal(await fixture.fieldValue(filePermissionsSetting), text);
             assert.equal(await fixture.isMarkedInvalid(filePermissionsSetting), false);
         }
+    });
+
+    suite.test(OpenSettingsWithServers, "an invalid number of a server is no longer marked once its group is changed", async (fixture) => {
+        await fixture.showServer("first");
+        await fixture.expandGroupOf(sessionConcurrencySetting);
+        const before = await fixture.configurationAfter(() => fixture.toggle(sessionConcurrencySetting));
+        await fixture.configurationAfter(() => fixture.typeNumber(sessionConcurrencySetting, tooLarge));
+        assert.equal(await fixture.isMarkedInvalid(sessionConcurrencySetting), true);
+
+        const saved = await fixture.configurationAfter(() => fixture.groupsOf(sessionConcurrencySetting).select("work"));
+
+        const {concurrency} = before.sessions.first.engine.sftpOptions;
+        assert.equal(saved.sessions.first.engine.sftpOptions.concurrency, concurrency);
+        assert.equal(await fixture.fieldValue(sessionConcurrencySetting), String(concurrency));
+        assert.equal(await fixture.isMarkedInvalid(sessionConcurrencySetting), false);
     });
 });
