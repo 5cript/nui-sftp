@@ -100,8 +100,6 @@ RemoteSideModel::contextMenuItems(
 
     auto items = renameAndDeleteMenuItems(selectedItems);
 
-    std::ranges::move(favoriteMenuItems(selectedItems), std::back_inserter(items));
-
     // "Open" variants on the remote side ultimately route the downloaded file through the
     // local Opener (xdg-desktop-portal / ShellExecute), so gate them on the same capability
     // the LocalSideModel probes at startup.
@@ -179,6 +177,11 @@ RemoteSideModel::contextMenuItems(
             language->get("fileExplorer", "contextMenu", "openWithAndWatchHint")
         ),
         Snc::PopupMenu::separator(),
+    };
+
+    items.insert(items.end(), baseItems.begin(), baseItems.end());
+    std::ranges::move(favoriteMenuItems(selectedItems), std::back_inserter(items));
+    items.push_back(
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "properties"),
             Ui5Icons::detail_view(),
@@ -187,10 +190,8 @@ RemoteSideModel::contextMenuItems(
                 onProperties(selectedItems.front());
             },
             !singleItem
-        ),
-    };
-
-    items.insert(items.end(), baseItems.begin(), baseItems.end());
+        )
+    );
     return items;
 }
 

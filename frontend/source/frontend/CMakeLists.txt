@@ -336,6 +336,7 @@ nui_prepare_emscripten_target(
         "${CMAKE_SOURCE_DIR}/static/styles/sync_dialog.css"
         "${CMAKE_SOURCE_DIR}/static/styles/sidebar.css"
         "${CMAKE_SOURCE_DIR}/static/styles/toolbar.css"
+        "${CMAKE_SOURCE_DIR}/static/styles/file_explorer_menu.css"
         "${CMAKE_SOURCE_DIR}/static/styles/local_shell_tab.css"
         "${CMAKE_SOURCE_DIR}/static/styles/terminal_toolbar.css"
         "${CMAKE_SOURCE_DIR}/static/styles/file_tracking_panel.css"
