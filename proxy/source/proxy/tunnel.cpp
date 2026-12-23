@@ -40,12 +40,19 @@ namespace Proxy
             return std::max(deadline - Clock::now(), Clock::duration::zero());
         }
 
+        /** @brief The caller's close() ended the operation. Windows has further codes for it than the abort. */
+        bool closedByCaller(tcp::socket const& socket, boost::system::error_code error)
+        {
+            return !socket.is_open() || error == asio::error::operation_aborted || error == asio::error::bad_descriptor;
+        }
+
         /** @brief Why a read or write of the handshake failed. */
-        ProxyError handshakeError(boost::system::error_code error, Clock::time_point deadline)
+        ProxyError
+        handshakeError(tcp::socket const& socket, boost::system::error_code error, Clock::time_point deadline)
         {
             if (Clock::now() >= deadline)
                 return {.kind = ProxyErrorKind::TimedOut, .message = "The proxy did not answer in time"};
-            if (error == asio::error::operation_aborted || error == asio::error::bad_descriptor)
+            if (closedByCaller(socket, error))
                 return {.kind = ProxyErrorKind::Cancelled, .message = "The connection to the proxy was closed"};
             if (error == asio::error::eof)
                 return {
@@ -67,7 +74,7 @@ namespace Proxy
             if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
                 co_return std::unexpected(Detail::cancelledError());
             if (error)
-                co_return std::unexpected(handshakeError(error, deadline));
+                co_return std::unexpected(handshakeError(socket, error, deadline));
             co_return Result{};
         }
 
@@ -85,7 +92,7 @@ namespace Proxy
                 if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
                     co_return std::unexpected(Detail::cancelledError());
                 if (error)
-                    co_return std::unexpected(handshakeError(error, deadline));
+                    co_return std::unexpected(handshakeError(socket, error, deadline));
                 codec.feed({chunk.data(), count});
             }
             co_return *codec.result();
@@ -104,10 +111,10 @@ namespace Proxy
                 if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
                     co_return std::unexpected(Detail::cancelledError());
                 if (peekError)
-                    co_return std::unexpected(handshakeError(peekError, deadline));
+                    co_return std::unexpected(handshakeError(socket, peekError, deadline));
                 // Asio reports the end as eof; a peek of nothing would otherwise loop without end.
                 if (peeked == 0u)
-                    co_return std::unexpected(handshakeError(asio::error::eof, deadline));
+                    co_return std::unexpected(handshakeError(socket, asio::error::eof, deadline));
                 const auto take = codec.consume({chunk.data(), peeked});
                 const auto [readError, read] = co_await asio::async_read(
                     socket, asio::buffer(chunk.data(), take), asio::cancel_after(timeLeft(deadline), useTuple)
@@ -115,7 +122,7 @@ namespace Proxy
                 if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
                     co_return std::unexpected(Detail::cancelledError());
                 if (readError)
-                    co_return std::unexpected(handshakeError(readError, deadline));
+                    co_return std::unexpected(handshakeError(socket, readError, deadline));
             }
             co_return *codec.result();
         }
@@ -148,8 +155,7 @@ namespace Proxy
                 if (!error)
                     co_return co_await handshake(socket, route, target, handshakeEnd(deadline, targetsLeft));
                 // Before its share ran out, only the caller's close() aborts the connect.
-                if ((error == asio::error::operation_aborted || error == asio::error::bad_descriptor) &&
-                    Clock::now() < shareEnd)
+                if (closedByCaller(socket, error) && Clock::now() < shareEnd)
                     co_return failure(ProxyErrorKind::Cancelled, "The connection to the proxy was closed");
                 lastError = error;
             }

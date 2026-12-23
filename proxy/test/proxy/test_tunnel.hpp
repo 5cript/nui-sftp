@@ -246,7 +246,7 @@ namespace Proxy::Test
         );
         const auto result = handshakeThrough(proxy, proxy.route(), generousTime);
         ASSERT_FALSE(result);
-        EXPECT_EQ(result.error().kind, ProxyErrorKind::Cancelled);
+        EXPECT_EQ(result.error().kind, ProxyErrorKind::Cancelled) << result.error().message;
     }
 
     TEST_P(TunnelTests, ACancelThroughTheSlotEndsTheHandshakeWithoutThrowing)
