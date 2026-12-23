@@ -760,6 +760,7 @@ settings:
   cannotDeleteDefaultGroupKeyHeader: "Standard Vererbungs ID kann nicht gelöscht werden"
   cannotDeleteDefaultGroupKeyText: "Die Standard Vererbungs ID 'default' kann nicht gelöscht werden."
   numberSetting:
+    validationErrorNotANumber: "Wert ist keine Zahl."
     validationErrorTooSmall: "Wert ist zu klein. Minimalwert ist {}."
     validationErrorTooLarge: "Wert ist zu groß. Maximalwert ist {}."
     validationErrorStep: "Wert entspricht nicht dem Schritt von {}."

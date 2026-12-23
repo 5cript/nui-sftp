@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <string>
 #include <sstream>
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <memory>
@@ -115,43 +116,40 @@ class NumberSetting : public Setting<Disengageable, ValueType>
      */
     using ParsedType = std::conditional_t<std::is_floating_point_v<ValueType>, ValueType, long long>;
 
-    ParsedType parseValue(std::string const& valueString)
+    /**
+     * @brief The number the text stands for, nothing when it is not a number as a whole.
+     */
+    std::optional<ParsedType> parseValue(std::string const& text) const
     {
-        try
+        const auto base = args_.numberBase.value_or(NumberBase::Decimal);
+        const auto hasOctalPrefix = base == NumberBase::Octal && (text.starts_with("0o") || text.starts_with("0O"));
+
+        std::istringstream stream{hasOctalPrefix ? text.substr(2) : text};
+        if (base == NumberBase::Octal)
+            stream >> std::oct;
+        else if (base == NumberBase::Hexadecimal)
+            stream >> std::hex;
+
+        ParsedType result{};
+        if (!(stream >> result))
+            return std::nullopt;
+        if (!stream.eof() && !(stream >> std::ws).eof())
+            return std::nullopt;
+        if constexpr (std::is_floating_point_v<ParsedType>)
         {
-            switch (args_.numberBase.value_or(NumberBase::Decimal))
-            {
-                default:
-                    [[fallthrough]];
-                case NumberBase::Decimal:
-                {
-                    ParsedType result{};
-                    std::stringstream ss(valueString);
-                    ss >> result;
-                    return result;
-                }
-                case NumberBase::Hexadecimal:
-                {
-                    return static_cast<ParsedType>(std::stoll(valueString, nullptr, 16));
-                }
-                case NumberBase::Octal:
-                {
-                    if (valueString.starts_with("0o") || valueString.starts_with("0O"))
-                        return static_cast<ParsedType>(std::stoll(valueString.substr(2), nullptr, 8));
-                    return static_cast<ParsedType>(std::stoll(valueString, nullptr, 8));
-                }
-            }
+            if (!std::isfinite(result))
+                return std::nullopt;
         }
-        catch (const std::exception& e)
-        {
-            Log::error("Failed to parse number from input event: {}", e.what());
-            return ParsedType{};
-        }
+        return result;
     }
 
     std::string /* empty is all valid */ checkValidity(std::string const& value)
     {
-        const auto parsed = parseValue(value);
+        const auto number = parseValue(value);
+        if (!number)
+            return language->get("settings", "numberSetting", "validationErrorNotANumber");
+
+        const auto parsed = *number;
         const auto minValue = args_.minValue.value_or(std::numeric_limits<ValueType>::lowest());
         const auto maxValue = args_.maxValue.value_or(std::numeric_limits<ValueType>::max());
 
@@ -258,21 +256,12 @@ class NumberSetting : public Setting<Disengageable, ValueType>
             .onChange =
                 [this, type](auto const& state, Nui::WebApi::Event const& event)
             {
-                const auto valueUnsanitized = static_cast<ValueType>(parseValue(state));
-                // this->value(
-                //     std::clamp(
-                //         valueUnsanitized,
-                //         args_.minValue.value_or(std::numeric_limits<ValueType>::lowest()),
-                //         args_.maxValue.value_or(std::numeric_limits<ValueType>::max())
-                //     )
-                // );
+                const auto number = parseValue(state);
                 // A pasted value or a spin button comes without a key.
                 updateValidity(event.target());
                 this->valueIsValid_ = event.target().call<bool>("checkValidity");
-                if (this->valueIsValid_)
-                {
-                    this->value(valueUnsanitized);
-                }
+                if (this->valueIsValid_ && number)
+                    this->value(static_cast<ValueType>(*number));
                 onChange_();
             },
             .dontUpdateValue = true,

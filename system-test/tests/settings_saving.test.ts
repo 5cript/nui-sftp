@@ -6,6 +6,8 @@ const inheritableSection = "Inheritable Settings";
 const pageSizeSetting = "setting-inheritable-queueOptions-liveQueuePageSize";
 const startPausedSetting = "setting-inheritable-queueOptions-startInPausedState";
 const filePermissionsSetting = "setting-inheritable-sftpOptions-downloadOptions-customFilePermissions";
+const connectTimeoutSetting = "setting-inheritable-sshOptions-connectTimeoutSeconds";
+const lineHeightSetting = "setting-inheritable-terminalOptions-lineHeight";
 const letterSpacingSetting = "setting-inheritable-terminalOptions-letterSpacing";
 const quitCharacterSetting = "setting-inheritable-termios-cc-VQUIT";
 const hostSetting = "setting-session-sessionOptions-host";
@@ -117,6 +119,7 @@ class OpenSettings extends Fixture {
         const {page} = this.application;
         await page.element(`[id="${settingId}"] .script-nui-text-input`).click();
         await page.press("Control+A");
+        await page.press("Backspace");
         await page.type(value);
         await page.press("Tab");
     }
@@ -408,5 +411,40 @@ new Suite("Saving the settings").define((suite) => {
         home.writeConfiguration(readable);
         const saved = await fixture.configurationAfter(() => fixture.typeNumber(pageSizeSetting, "556"));
         assert.equal(saved.queueOptions.default.liveQueuePageSize, 556);
+    });
+
+    for (const {description, text} of [{description: "an emptied field", text: ""}, {description: "a number with letters behind it", text: "12abc"}]) {
+        suite.test(OpenSettings, `${description} leaves the saved number`, async (fixture) => {
+            await fixture.showInheritable();
+            await fixture.groupsOf(connectTimeoutSetting).select("default");
+
+            const saved = await fixture.configurationAfter(() => fixture.typeNumber(connectTimeoutSetting, text));
+
+            assert.equal(saved.sshOptions.default.connectTimeoutSeconds, 11);
+            assert.equal(await fixture.isMarkedInvalid(connectTimeoutSetting), true);
+        });
+    }
+
+    suite.test(OpenSettings, "emptied file permissions leave the saved ones", async (fixture) => {
+        await fixture.showInheritable();
+        await fixture.groupsOf(filePermissionsSetting).select("default");
+        await fixture.configurationAfter(() => fixture.toggle(filePermissionsSetting));
+        const before = await fixture.configurationAfter(() => fixture.typeNumber(filePermissionsSetting, "0640"));
+
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(filePermissionsSetting, ""));
+
+        assert.deepEqual(saved.sftpOptions, before.sftpOptions);
+    });
+
+    suite.test(OpenSettings, "a number with decimal places is saved", async (fixture) => {
+        await fixture.showInheritable();
+        await fixture.groupsOf(lineHeightSetting).select("default");
+
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(lineHeightSetting, "1.5"));
+        assert.equal(saved.terminalOptions.default.lineHeight, 1.5);
+
+        const afterInvalid = await fixture.configurationAfter(() => fixture.typeNumber(lineHeightSetting, "1,7"));
+        assert.equal(afterInvalid.terminalOptions.default.lineHeight, 1.5);
+        assert.equal(await fixture.isMarkedInvalid(lineHeightSetting), true);
     });
 });

@@ -760,6 +760,7 @@ settings:
   cannotDeleteDefaultGroupKeyHeader: "Cannot Delete Default Inheritance ID"
   cannotDeleteDefaultGroupKeyText: "The default inheritance ID 'default' cannot be deleted."
   numberSetting:
+    validationErrorNotANumber: "Value is not a number."
     validationErrorTooSmall: "Value is too small. Minimum value is {}."
     validationErrorTooLarge: "Value is too large. Maximum value is {}."
     validationErrorStep: "Value does not conform to step of {}."
