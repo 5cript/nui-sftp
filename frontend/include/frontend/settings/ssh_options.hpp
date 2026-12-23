@@ -20,9 +20,13 @@ struct SshOptions : public GroupKeys
      */
     SettingFactory factory_;
     /**
-     * @brief Whether the ProxyJump and ProxyCommand settings can be set, which they cannot on Windows.
+     * @brief Whether ProxyJump and ProxyCommand work, which they do not on Windows.
      */
     Nui::Observed<bool> jumpsAvailable_;
+    /**
+     * @brief Whether the ProxyCommand can be set. Where it does not work, only "none" over an inherited one is of use.
+     */
+    Nui::Observed<bool> proxyCommandEditable_;
 
   public:
     PathSetting<true> sshDirectory;

@@ -17,6 +17,7 @@ SshOptions::SshOptions(
 )
     : factory_{factory.forGroup(groupKey)}
     , jumpsAvailable_{Persistence::hasSshJumps(Paths::defaultLocalPlatform())}
+    , proxyCommandEditable_{jumpsAvailable_.value()}
     , sshDirectory{
         factory_.identity({"sshOptions", "sshDirectory"}),
         PathSettingType::Directory,
@@ -94,7 +95,7 @@ SshOptions::SshOptions(
         factory_.identity({"sshOptions", "proxyCommand"}),
         onChange,
         nulloptReset(proxyCommand, onChange),
-        &jumpsAvailable_,
+        &proxyCommandEditable_,
     }
     , proxyJump{
         factory_.identity({"sshOptions", "proxyJump"}),
@@ -241,6 +242,7 @@ void SshOptions::assumeDefaultsFrom(Persistence::SshOptions const& state)
     compressionLevel.inherit(state.compressionLevel);
     strictHostKeyCheck.inherit(state.strictHostKeyCheck);
     proxyCommand.inherit(state.proxyCommand);
+    proxyCommandEditable_ = jumpsAvailable_.value() || Persistence::isJumpSet(state.proxyCommand);
     proxyJump.inherit(state.proxyJump);
     gssapiServerIdentity.inherit(state.gssapiServerIdentity);
     gssapiClientIdentity.inherit(state.gssapiClientIdentity);

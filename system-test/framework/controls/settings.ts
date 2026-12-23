@@ -202,6 +202,26 @@ export class Settings {
         return this.owner.page.evaluate(`document.querySelector(${field}).value`);
     }
 
+    /** Whether the switch and the field of a setting can be used. */
+    async usable(settingId: string, options: WaitOptions = {}): Promise<{switch: boolean; field: boolean}> {
+        const setting = await this.expandGroupOf(settingId, options);
+        const row = JSON.stringify(setting);
+        return this.owner.page.evaluate(`(() => {
+            const row = document.querySelector(${row});
+            return {
+                switch: !row.querySelector(${JSON.stringify(switchSelector)}).disabled,
+                field: !row.querySelector("input").disabled,
+            };
+        })()`);
+    }
+
+    /** The notice right below a setting, null without one. */
+    async noticeBelow(settingId: string, options: WaitOptions = {}): Promise<string | null> {
+        const setting = await this.expandGroupOf(settingId, options);
+        const [text] = await this.owner.page.element(`${setting} + * ${byTestId(noticeId)}`).texts();
+        return text ?? null;
+    }
+
     /** The option the select of a setting shows, also when it inherits the value. */
     choice(settingId: string): Promise<string> {
         const select = JSON.stringify(`${byAttribute("id", settingId)} ${selectSelector}`);
