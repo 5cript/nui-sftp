@@ -5,7 +5,17 @@
         "icon": "shield",
         "description": {
             "en_US": "ufw, firewalld, nftables and fail2ban.",
-            "de_DE": "ufw, firewalld, nftables und fail2ban."
+            "de_DE": "ufw, firewalld, nftables und fail2ban.",
+            "fr_FR": "ufw, firewalld, nftables et fail2ban.",
+            "es_ES": "ufw, firewalld, nftables y fail2ban.",
+            "zh_CN": "ufw、firewalld、nftables 和 fail2ban。",
+            "ja_JP": "ufw、firewalld、nftables、fail2ban。",
+            "pt_BR": "ufw, firewalld, nftables e fail2ban.",
+            "ru_RU": "ufw, firewalld, nftables и fail2ban.",
+            "it_IT": "ufw, firewalld, nftables e fail2ban.",
+            "pl_PL": "ufw, firewalld, nftables i fail2ban.",
+            "ko_KR": "ufw, firewalld, nftables, fail2ban입니다.",
+            "uk_UA": "ufw, firewalld, nftables і fail2ban."
         }
     },
     "snippets": [

@@ -5,7 +5,17 @@
         "icon": "display",
         "description": {
             "en_US": "GNU Screen sessions, background jobs and serial consoles.",
-            "de_DE": "GNU-Screen-Sitzungen, Hintergrundjobs und serielle Konsolen."
+            "de_DE": "GNU-Screen-Sitzungen, Hintergrundjobs und serielle Konsolen.",
+            "fr_FR": "Sessions GNU Screen, tâches en arrière-plan et consoles série.",
+            "es_ES": "Sesiones de GNU Screen, tareas en segundo plano y consolas serie.",
+            "zh_CN": "GNU Screen 会话、后台任务和串口控制台。",
+            "ja_JP": "GNU Screenのセッション、バックグラウンドジョブ、シリアルコンソール。",
+            "pt_BR": "Sessões do GNU Screen, tarefas em segundo plano e consoles seriais.",
+            "ru_RU": "Сеансы GNU Screen, фоновые задачи и последовательные консоли.",
+            "it_IT": "Sessioni GNU Screen, job in background e console seriali.",
+            "pl_PL": "Sesje GNU Screen, zadania w tle i konsole szeregowe.",
+            "ko_KR": "GNU Screen 세션, 백그라운드 작업, 직렬 콘솔입니다.",
+            "uk_UA": "Сеанси GNU Screen, фонові завдання та послідовні консолі."
         }
     },
     "snippets": [

@@ -5,7 +5,17 @@
         "icon": "screen-split-two",
         "description": {
             "en_US": "Keep sessions running on the server and come back to them later.",
-            "de_DE": "Sitzungen auf dem Server weiterlaufen lassen und später zurückkehren."
+            "de_DE": "Sitzungen auf dem Server weiterlaufen lassen und später zurückkehren.",
+            "fr_FR": "Garder des sessions actives sur le serveur et y revenir plus tard.",
+            "es_ES": "Mantener sesiones activas en el servidor y volver a ellas más tarde.",
+            "zh_CN": "让会话在服务器上持续运行，之后再重新连接。",
+            "ja_JP": "サーバー上でセッションを実行したままにし、後で再開。",
+            "pt_BR": "Manter sessões em execução no servidor e voltar a elas depois.",
+            "ru_RU": "Сохранять сеансы на сервере и возвращаться к ним позже.",
+            "it_IT": "Mantenere le sessioni attive sul server e riprenderle in seguito.",
+            "pl_PL": "Utrzymywanie sesji działających na serwerze i powracanie do nich później.",
+            "ko_KR": "서버에서 세션을 계속 실행하고 나중에 다시 접속합니다.",
+            "uk_UA": "Залишайте сеанси запущеними на сервері та повертайтеся до них пізніше."
         }
     },
     "snippets": [

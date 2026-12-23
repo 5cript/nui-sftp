@@ -5,7 +5,17 @@
         "icon": "date-time",
         "description": {
             "en_US": "Scheduled jobs in crontabs and cron directories.",
-            "de_DE": "Geplante Aufgaben in Crontabs und Cron-Verzeichnissen."
+            "de_DE": "Geplante Aufgaben in Crontabs und Cron-Verzeichnissen.",
+            "fr_FR": "Tâches planifiées dans les crontabs et les répertoires cron.",
+            "es_ES": "Tareas programadas en crontabs y directorios de cron.",
+            "zh_CN": "crontab 和 cron 目录中的计划任务。",
+            "ja_JP": "crontabとcronディレクトリの定期実行ジョブ。",
+            "pt_BR": "Tarefas agendadas em crontabs e diretórios do cron.",
+            "ru_RU": "Запланированные задания в crontab и каталогах cron.",
+            "it_IT": "Attività pianificate nei crontab e nelle cartelle di cron.",
+            "pl_PL": "Zaplanowane zadania w crontabach i katalogach cron.",
+            "ko_KR": "crontab과 cron 디렉터리의 예약 작업입니다.",
+            "uk_UA": "Заплановані завдання в таблицях crontab і каталогах cron."
         }
     },
     "snippets": [

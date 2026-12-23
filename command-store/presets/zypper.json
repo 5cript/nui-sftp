@@ -5,7 +5,17 @@
         "icon": "product",
         "description": {
             "en_US": "Package management on openSUSE and SUSE Linux Enterprise.",
-            "de_DE": "Paketverwaltung unter openSUSE und SUSE Linux Enterprise."
+            "de_DE": "Paketverwaltung unter openSUSE und SUSE Linux Enterprise.",
+            "fr_FR": "Gestion des paquets sur openSUSE et SUSE Linux Enterprise.",
+            "es_ES": "Gestión de paquetes en openSUSE y SUSE Linux Enterprise.",
+            "zh_CN": "openSUSE 和 SUSE Linux Enterprise 上的软件包管理。",
+            "ja_JP": "openSUSEとSUSE Linux Enterpriseでのパッケージ管理。",
+            "pt_BR": "Gerenciamento de pacotes no openSUSE e no SUSE Linux Enterprise.",
+            "ru_RU": "Управление пакетами в openSUSE и SUSE Linux Enterprise.",
+            "it_IT": "Gestione dei pacchetti su openSUSE e SUSE Linux Enterprise.",
+            "pl_PL": "Zarządzanie pakietami w openSUSE i SUSE Linux Enterprise.",
+            "ko_KR": "openSUSE 및 SUSE Linux Enterprise의 패키지 관리입니다.",
+            "uk_UA": "Керування пакунками в openSUSE та SUSE Linux Enterprise."
         }
     },
     "snippets": [

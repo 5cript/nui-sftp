@@ -5,7 +5,17 @@
         "icon": "cloud",
         "description": {
             "en_US": "kubectl for contexts, pods, logs, rollouts and port forwarding.",
-            "de_DE": "kubectl für Kontexte, Pods, Logs, Rollouts und Portweiterleitung."
+            "de_DE": "kubectl für Kontexte, Pods, Logs, Rollouts und Portweiterleitung.",
+            "fr_FR": "kubectl pour les contextes, pods, journaux, déploiements et redirections de port.",
+            "es_ES": "kubectl para contextos, pods, registros, despliegues y reenvío de puertos.",
+            "zh_CN": "用 kubectl 处理上下文、Pod、日志、发布和端口转发。",
+            "ja_JP": "コンテキスト、ポッド、ログ、ロールアウト、ポートフォワーディングのためのkubectl。",
+            "pt_BR": "kubectl para contextos, pods, logs, rollouts e encaminhamento de portas.",
+            "ru_RU": "kubectl: контексты, поды, журналы, развёртывания и проброс портов.",
+            "it_IT": "kubectl per contesti, pod, log, rollout e inoltro delle porte.",
+            "pl_PL": "kubectl do kontekstów, podów, logów, wdrożeń i przekierowania portów.",
+            "ko_KR": "컨텍스트, 파드, 로그, 롤아웃, 포트 포워딩을 위한 kubectl입니다.",
+            "uk_UA": "kubectl для контекстів, подів, журналів, розгортань і переадресації портів."
         }
     },
     "snippets": [

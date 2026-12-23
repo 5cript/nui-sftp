@@ -5,7 +5,17 @@
         "icon": "product",
         "description": {
             "en_US": "Package management on Debian and Ubuntu.",
-            "de_DE": "Paketverwaltung unter Debian und Ubuntu."
+            "de_DE": "Paketverwaltung unter Debian und Ubuntu.",
+            "fr_FR": "Gestion des paquets sur Debian et Ubuntu.",
+            "es_ES": "Gestión de paquetes en Debian y Ubuntu.",
+            "zh_CN": "Debian 和 Ubuntu 上的软件包管理。",
+            "ja_JP": "DebianとUbuntuでのパッケージ管理。",
+            "pt_BR": "Gerenciamento de pacotes no Debian e no Ubuntu.",
+            "ru_RU": "Управление пакетами в Debian и Ubuntu.",
+            "it_IT": "Gestione dei pacchetti su Debian e Ubuntu.",
+            "pl_PL": "Zarządzanie pakietami w Debianie i Ubuntu.",
+            "ko_KR": "Debian 및 Ubuntu의 패키지 관리입니다.",
+            "uk_UA": "Керування пакунками в Debian та Ubuntu."
         }
     },
     "snippets": [

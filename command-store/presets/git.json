@@ -5,7 +5,17 @@
         "icon": "source-code",
         "description": {
             "en_US": "Everyday repository work on the server.",
-            "de_DE": "Alltägliche Arbeit mit Repositories auf dem Server."
+            "de_DE": "Alltägliche Arbeit mit Repositories auf dem Server.",
+            "fr_FR": "Travail courant sur les dépôts du serveur.",
+            "es_ES": "Trabajo diario con repositorios en el servidor.",
+            "zh_CN": "服务器上的日常仓库操作。",
+            "ja_JP": "サーバー上の日常的なリポジトリ作業。",
+            "pt_BR": "Trabalho diário com repositórios no servidor.",
+            "ru_RU": "Повседневная работа с репозиторием на сервере.",
+            "it_IT": "Il lavoro quotidiano sui repository sul server.",
+            "pl_PL": "Codzienna praca z repozytorium na serwerze.",
+            "ko_KR": "서버에서 자주 하는 저장소 작업입니다.",
+            "uk_UA": "Щоденна робота з репозиторіями на сервері."
         }
     },
     "snippets": [

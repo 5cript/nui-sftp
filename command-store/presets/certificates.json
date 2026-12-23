@@ -5,7 +5,17 @@
         "icon": "locked",
         "description": {
             "en_US": "Check, create and renew TLS certificates with openssl and certbot.",
-            "de_DE": "TLS-Zertifikate mit openssl und certbot prüfen, erstellen und erneuern."
+            "de_DE": "TLS-Zertifikate mit openssl und certbot prüfen, erstellen und erneuern.",
+            "fr_FR": "Vérifier, créer et renouveler des certificats TLS avec openssl et certbot.",
+            "es_ES": "Comprobar, crear y renovar certificados TLS con openssl y certbot.",
+            "zh_CN": "使用 openssl 和 certbot 检查、创建和续期 TLS 证书。",
+            "ja_JP": "opensslとcertbotによるTLS証明書の確認、作成、更新。",
+            "pt_BR": "Verificar, criar e renovar certificados TLS com openssl e certbot.",
+            "ru_RU": "Проверка, создание и обновление сертификатов TLS с помощью openssl и certbot.",
+            "it_IT": "Controllare, creare e rinnovare certificati TLS con openssl e certbot.",
+            "pl_PL": "Sprawdzanie, tworzenie i odnawianie certyfikatów TLS za pomocą openssl i certbot.",
+            "ko_KR": "openssl과 certbot으로 TLS 인증서를 확인, 생성, 갱신합니다.",
+            "uk_UA": "Перевірка, створення та поновлення сертифікатів TLS за допомогою openssl і certbot."
         }
     },
     "snippets": [

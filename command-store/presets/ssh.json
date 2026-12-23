@@ -5,7 +5,17 @@
         "icon": "key",
         "description": {
             "en_US": "Keys, tunnels, jump hosts and known hosts.",
-            "de_DE": "Schlüssel, Tunnel, Jump-Hosts und bekannte Hosts."
+            "de_DE": "Schlüssel, Tunnel, Jump-Hosts und bekannte Hosts.",
+            "fr_FR": "Clés, tunnels, hôtes de rebond et hôtes connus.",
+            "es_ES": "Claves, túneles, hosts de salto y hosts conocidos.",
+            "zh_CN": "密钥、隧道、跳板主机和已知主机。",
+            "ja_JP": "鍵、トンネル、踏み台ホスト、known hosts。",
+            "pt_BR": "Chaves, túneis, jump hosts e hosts conhecidos.",
+            "ru_RU": "Ключи, туннели, промежуточные хосты и known hosts.",
+            "it_IT": "Chiavi, tunnel, jump host e host conosciuti.",
+            "pl_PL": "Klucze, tunele, hosty pośredniczące i znane hosty.",
+            "ko_KR": "키, 터널, 점프 호스트, known hosts입니다.",
+            "uk_UA": "Ключі, тунелі, проміжні хости та відомі хости."
         }
     },
     "snippets": [

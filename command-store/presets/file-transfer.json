@@ -5,7 +5,17 @@
         "icon": "upload",
         "description": {
             "en_US": "rsync, scp and downloads between machines.",
-            "de_DE": "rsync, scp und Downloads zwischen Rechnern."
+            "de_DE": "rsync, scp und Downloads zwischen Rechnern.",
+            "fr_FR": "rsync, scp et téléchargements entre machines.",
+            "es_ES": "rsync, scp y descargas entre máquinas.",
+            "zh_CN": "rsync、scp 以及机器之间的下载。",
+            "ja_JP": "rsync、scp、マシン間のダウンロード。",
+            "pt_BR": "rsync, scp e downloads entre máquinas.",
+            "ru_RU": "rsync, scp и скачивание файлов между машинами.",
+            "it_IT": "rsync, scp e download tra macchine.",
+            "pl_PL": "rsync, scp i pobieranie między maszynami.",
+            "ko_KR": "컴퓨터 간의 rsync, scp, 다운로드입니다.",
+            "uk_UA": "rsync, scp і завантаження між машинами."
         }
     },
     "snippets": [

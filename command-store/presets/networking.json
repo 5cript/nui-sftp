@@ -5,7 +5,17 @@
         "icon": "world",
         "description": {
             "en_US": "Addresses, ports, DNS and HTTP checks.",
-            "de_DE": "Adressen, Ports, DNS und HTTP-Prüfungen."
+            "de_DE": "Adressen, Ports, DNS und HTTP-Prüfungen.",
+            "fr_FR": "Adresses, ports, DNS et contrôles HTTP.",
+            "es_ES": "Direcciones, puertos, DNS y comprobaciones HTTP.",
+            "zh_CN": "地址、端口、DNS 和 HTTP 检查。",
+            "ja_JP": "アドレス、ポート、DNS、HTTPの確認。",
+            "pt_BR": "Endereços, portas, DNS e verificações HTTP.",
+            "ru_RU": "Проверка адресов, портов, DNS и HTTP.",
+            "it_IT": "Indirizzi, porte, DNS e controlli HTTP.",
+            "pl_PL": "Adresy, porty, DNS i sprawdzanie HTTP.",
+            "ko_KR": "주소, 포트, DNS, HTTP를 확인합니다.",
+            "uk_UA": "Адреси, порти, DNS та перевірки HTTP."
         }
     },
     "snippets": [

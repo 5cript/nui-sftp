@@ -5,7 +5,17 @@
         "icon": "org-chart",
         "description": {
             "en_US": "Start, update and debug the services of a compose project.",
-            "de_DE": "Dienste eines Compose-Projekts starten, aktualisieren und debuggen."
+            "de_DE": "Dienste eines Compose-Projekts starten, aktualisieren und debuggen.",
+            "fr_FR": "Démarrer, mettre à jour et déboguer les services d'un projet compose.",
+            "es_ES": "Iniciar, actualizar y depurar los servicios de un proyecto de compose.",
+            "zh_CN": "启动、更新和调试 compose 项目的服务。",
+            "ja_JP": "composeプロジェクトのサービスの起動、更新、デバッグ。",
+            "pt_BR": "Iniciar, atualizar e depurar os serviços de um projeto compose.",
+            "ru_RU": "Запуск, обновление и отладка служб проекта compose.",
+            "it_IT": "Avviare, aggiornare ed eseguire il debug dei servizi di un progetto compose.",
+            "pl_PL": "Uruchamianie, aktualizowanie i debugowanie usług projektu compose.",
+            "ko_KR": "compose 프로젝트의 서비스를 시작, 업데이트, 디버깅합니다.",
+            "uk_UA": "Запуск, оновлення та налагодження служб проєкту compose."
         }
     },
     "snippets": [
