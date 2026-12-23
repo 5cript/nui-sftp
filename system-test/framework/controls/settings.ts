@@ -7,12 +7,15 @@ const openButtonId = "open-settings";
 const closeButtonId = "close-settings";
 const openAttribute = "data-test-open";
 const loadedAttribute = "data-test-loaded";
+/** The session configuration whose values the page shows, empty while they load. */
+const loadedSessionAttribute = "data-test-loaded-session";
 const groupHeaderId = "settings-group-header";
 const collapsedAttribute = "data-test-collapsed";
 /** One per section in the side panel of the settings, those of the session configurations carry their name. */
 const sectionId = "settings-section";
 /** What the section with the option groups is called in the side panel. */
 const inheritableSectionText = "Inheritable Settings";
+const generalSectionText = "General Settings";
 /** The notices the proxy settings show, their data-test-style the style of the strip. */
 const proxyNoticeId = "proxy-notice";
 const deleteSessionButtonId = "delete-session";
@@ -157,9 +160,15 @@ export class Settings {
         await this.owner.page.element(byTestId(sectionId), inheritableSectionText).click(options);
     }
 
-    /** Shows the section of a session configuration. */
+    /** Shows the section with the general settings, in English. */
+    async showGeneral(options: WaitOptions = {}): Promise<void> {
+        await this.owner.page.element(byTestId(sectionId), generalSectionText).click(options);
+    }
+
+    /** Shows the section of a session configuration and resolves once it shows the values of that one. */
     async showSession(name: string, options: WaitOptions = {}): Promise<void> {
         await this.owner.page.byTestId(sectionId, {session: name}).click(options);
+        await this.owner.page.byTestId(overlayId).waitForAttribute(loadedSessionAttribute, name, options);
     }
 
     /** Adds a tag to a setting that is a list of tags, which saves it. Expands the group around it like toggle(). */
@@ -179,6 +188,12 @@ export class Settings {
     async tagsAreEditable(settingId: string): Promise<boolean> {
         const tags = this.owner.page.element(`${byAttribute("id", settingId)} ${tagBoxSelector}`);
         return !(await tags.hasAttribute("inert"));
+    }
+
+    /** What the empty field of a setting asks for. */
+    fieldPlaceholder(settingId: string): Promise<string> {
+        const field = JSON.stringify(`${byAttribute("id", settingId)} input:not([type="checkbox"])`);
+        return this.owner.page.evaluate(`document.querySelector(${field}).placeholder`);
     }
 
     /** What the field of a setting shows, also when it inherits the value. */

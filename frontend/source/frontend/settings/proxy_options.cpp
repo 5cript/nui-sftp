@@ -175,7 +175,10 @@ ProxyOptions::ProxyOptions(
           factory_.identity({"proxyOptions", "bypassHosts"}),
           onChange,
           nulloptReset(bypassHosts, onChange),
-          language->get("settings", "proxyOptions", "bypassHostsPlaceholder")
+          []()
+          {
+              return language->get("settings", "proxyOptions", "bypassHostsPlaceholder");
+          }
       }
     , session_{session}
 {

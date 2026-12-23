@@ -290,6 +290,26 @@ new Suite("Proxy settings").define((suite) => {
         );
     });
 
+    suite.test(SessionsWithAProxy, "the list of hosts without proxy keeps its hosts and follows the language", async (fixture) => {
+        const {settings} = fixture.application;
+        await settings.showSession(sessionName);
+        await fixture.change(() => settings.toggle(session.bypassHosts));
+        await fixture.change(() => settings.addTag(session.bypassHosts, "example.test"));
+        assert.equal(await settings.fieldPlaceholder(session.bypassHosts), "Add a host, then press Enter");
+
+        // Leaving a session's settings saves it.
+        await fixture.change(() => settings.showGeneral());
+        await fixture.change(() => settings.choose(languageSetting, "Deutsch"));
+        await settings.showSession(sessionName);
+        assert.equal(await settings.fieldPlaceholder(session.bypassHosts), "Host eingeben, dann Enter drücken");
+        const shown = await settings.tags(session.bypassHosts);
+        assert.ok(shown.includes("example.test"));
+
+        await fixture.change(() => settings.addTag(session.bypassHosts, "10.0.0.0/8"));
+        assert.deepEqual(await settings.tags(session.bypassHosts), [...shown, "10.0.0.0/8"]);
+        assert.deepEqual(fixture.home.readConfiguration().sessions[sessionName].engine.proxyOptions.bypassHosts, [...shown, "10.0.0.0/8"]);
+    });
+
     suite.test(OpenSettings, "an environment without proxy variables is said to have none", async (fixture) => {
         const {settings} = fixture.application;
         await settings.showInheritable();

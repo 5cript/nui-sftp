@@ -173,6 +173,8 @@ struct Settings::Implementation
 
     Nui::Observed<bool> wasInitiallyLoaded{false};
     Nui::Observed<bool> initialLoadDone{false};
+    /** @brief The session whose values the page shows, empty while they load. */
+    TEST_ONLY(Nui::Observed<std::string> loadedSession{};)
 
     // Tracks whether the user has modified any setting that only takes effect
     // after an app restart. The baseline is captured each time the settings
@@ -1033,6 +1035,7 @@ Nui::ElementRenderer Settings::operator()()
             TEST_ID("settings")
             TEST_ATTRIBUTE("open", impl_->events->settingsOpen)
             TEST_ATTRIBUTE("loaded", impl_->initialLoadDone)
+            TEST_ATTRIBUTE("loaded-session", impl_->loadedSession)
             class_ = "settings-page-background-blocker",
             style = observe(impl_->events->settingsOpen)
                 .generate(
@@ -1291,6 +1294,7 @@ void Settings::activateSession(std::string const& sessionId)
     saveLoadedSession();
     impl_->activeSection = Section::Session;
     impl_->activeSession = sessionId;
+    TEST_ONLY(impl_->loadedSession = std::string{};)
     loadSessionFromState(sessionId);
 }
 
@@ -1313,6 +1317,7 @@ void Settings::loadSessionFromState(std::string const& sessionId)
             impl_->currentSessionOptions.loadFromState(sessionIter->second, true);
             impl_->loadedSession = sessionId;
             reloadInheritance();
+            TEST_ONLY(impl_->loadedSession = sessionId;)
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
     );

@@ -5,12 +5,16 @@
 
 #include <script-nui-components/tag_box.hpp>
 
+#include <utility/language.hpp>
+
 #include <nui/event_system/event_context.hpp>
 #include <nui/event_system/listen.hpp>
 #include <nui/frontend/attributes/impl/attribute_factory.hpp>
 #include <nui/frontend/elements/div.hpp>
 
 #include <concepts>
+#include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,36 +36,38 @@ class TagSetting : public Setting<Disengageable, std::vector<std::string>>
     using SettingBase::stateWithInheritance_;
 
     /**
-     * @param placeholder Shown in the field for the next tag.
+     * @param placeholder Shown in the field for the next tag, asked for again when the language changes.
      */
     TagSetting(
         SettingIdentity identity,
         std::invocable auto&& onChange,
         std::invocable auto&& resetAction,
-        std::string placeholder
+        std::function<std::string()> placeholder
     )
         : SettingBase{
               std::move(identity),
               std::forward<decltype(onChange)>(onChange),
               std::forward<decltype(resetAction)>(resetAction)
           }
-        , tagBox_{{
-              .placeholder = std::move(placeholder),
-              .onChange =
-                  [this](ListType const& tags)
-              {
-                  this->value(tagEntriesOf(tags));
-                  onChange_();
-              },
-          }}
+        , placeholder_{std::move(placeholder)}
+        , tagBox_{makeTagBox({})}
         , stateListener_{Nui::smartListen(
               stateWithInheritance_,
               [this](ListType const& list)
               {
-                  if (tagBox_.tags() == list)
+                  if (tagBox_.value()->tags() == list)
                       return;
-                  tagBox_.tags(list);
+                  tagBox_.value()->tags(list);
                   // Runs after the event processing, so the new tags need a flush of their own.
+                  Nui::globalEventContext.executeActiveEventsImmediately();
+              }
+          )}
+        , languageListener_{language->listenToLanguageChange(
+              [this](std::string const&)
+              {
+                  // The component takes its placeholder once. The old one lives on until the page shows the new one.
+                  replacedTagBox_ = tagBox_.value();
+                  tagBox_ = makeTagBox(replacedTagBox_->tags());
                   Nui::globalEventContext.executeActiveEventsImmediately();
               }
           )}
@@ -75,7 +81,11 @@ class TagSetting : public Setting<Disengageable, std::vector<std::string>>
         // clang-format off
         return div{}(
             SettingBase::label(std::move(labelText)),
-            tagBox_({observeEngagedToBool("inert"_attr)}),
+            div{}(
+                observe(tagBox_).generate([this](std::shared_ptr<ScriptNuiComponents::TagBox> const& tagBox) {
+                    return (*tagBox)({observeEngagedToBool("inert"_attr)});
+                })
+            ),
             reset(),
             help()
         );
@@ -83,6 +93,23 @@ class TagSetting : public Setting<Disengageable, std::vector<std::string>>
     }
 
   private:
-    ScriptNuiComponents::TagBox tagBox_;
+    std::shared_ptr<ScriptNuiComponents::TagBox> makeTagBox(ListType tags)
+    {
+        return std::make_shared<ScriptNuiComponents::TagBox>(ScriptNuiComponents::TagBox::Options{
+            .initialTags = std::move(tags),
+            .placeholder = placeholder_(),
+            .onChange =
+                [this](ListType const& changed)
+            {
+                this->value(tagEntriesOf(changed));
+                onChange_();
+            },
+        });
+    }
+
+    std::function<std::string()> placeholder_;
+    std::shared_ptr<ScriptNuiComponents::TagBox> replacedTagBox_{};
+    Nui::Observed<std::shared_ptr<ScriptNuiComponents::TagBox>> tagBox_;
     Nui::ListenRemover<Nui::Observed<ListType>> stateListener_;
+    LanguageChangeListener languageListener_;
 };
