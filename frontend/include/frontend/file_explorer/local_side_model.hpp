@@ -81,6 +81,7 @@ class LocalSideModel
     void onDropExternal(
         std::vector<NuiFileExplorer::Item> const& items,
         std::optional<std::string> const& subDir,
+        NuiFileExplorer::DropAction suggested,
         bool issueWebkitWarning
     ) override;
     NuiFileExplorer::SideActions actionsOnSide() const override
@@ -132,9 +133,9 @@ class LocalSideModel
      */
     void onOpenInFileManager(NuiFileExplorer::Item const& item);
 
-    NuiFileExplorer::SideOrigin origin() const override
+    SideOrigin origin() const override
     {
-        return NuiFileExplorer::SideOrigin::Local;
+        return SideOrigin::Local;
     }
     SharedData::OpenerCapabilities openerCapabilities() const override
     {

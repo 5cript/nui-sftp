@@ -41,6 +41,10 @@ namespace NuiFileExplorer
         SideId id{generateSideId()};
         SideSettings settings;
         Side* otherSide{nullptr};
+        /**
+         * @brief Finds a side of the same file grid by its id, nullptr when it is none of it.
+         */
+        std::function<Side*(SideId const&)> findSide{};
         std::unique_ptr<ISideModel> model;
 
         Nui::Observed<std::vector<ItemWithInternals>> items{};
@@ -50,6 +54,7 @@ namespace NuiFileExplorer
         Nui::Observed<std::pair<SortCriterion, bool>> sorting{{SortCriterion::Name, true}};
         Nui::Observed<bool> showHiddenFiles{false};
         Nui::Observed<Texts> texts{};
+        Nui::Observed<std::string> originLabel{};
         Nui::Observed<std::string> originHost{};
         Nui::Observed<std::optional<OriginWarning>> originWarning{};
 
@@ -348,6 +353,7 @@ namespace NuiFileExplorer
             , tileSize{this->settings.tileSize}
             , showHiddenFiles{this->settings.showHiddenFiles}
             , texts{this->settings.texts}
+            , originLabel{this->settings.origin ? this->settings.origin->label : std::string{}}
             , pageSize{std::max(1, this->settings.pageSize)}
         {
             newItemMenu.setOnOpen(

@@ -642,26 +642,11 @@ void LocalSideModel::confirmUploads(
 void LocalSideModel::onDropExternal(
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir,
-    bool issueWebkitWarning
+    NuiFileExplorer::DropAction suggested,
+    bool /*issueWebkitWarning*/
 )
 {
-    if (issueWebkitWarning && STRINGIZE_EXPANDED(BROWSER_ENGINE) == "webkitgtk"s)
-    {
-        confirmDialog_->open({
-            .styleVariant = ScriptNuiComponents::StyleVariant::Primary,
-            .headerText = language->get("sessionFrontend", "externalDropWebkitWarningTitle"),
-            .text = language->get("sessionFrontend", "externalDropWebkitWarningText"),
-            .buttons = ConfirmDialog::Button::Ok,
-            .onClose = lifetime_.guarded(
-                [this, items, subDir](std::optional<ConfirmDialog::Button>)
-                {
-                    onDropExternal(items, subDir, false);
-                }
-            ),
-        });
-    }
-    else
-        onTransfer(items, subDir);
+    onDropOnSide(items, subDir, suggested);
 }
 
 std::expected<std::vector<SharedData::LocalCopyEntry>, Paths::PathError> LocalSideModel::localCopyCandidates(

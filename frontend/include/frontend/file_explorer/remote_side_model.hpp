@@ -75,15 +75,16 @@ class RemoteSideModel
     void onDropExternal(
         std::vector<NuiFileExplorer::Item> const& items,
         std::optional<std::string> const& subDir,
+        NuiFileExplorer::DropAction suggested,
         bool issueWebkitWarning
     ) override;
     void onRename(NuiFileExplorer::Item const& item) override;
     void onProperties(NuiFileExplorer::Item const& item) override;
     void onError(NuiFileExplorer::Error const& error) override;
 
-    NuiFileExplorer::SideOrigin origin() const override
+    SideOrigin origin() const override
     {
-        return NuiFileExplorer::SideOrigin::Remote;
+        return SideOrigin::Remote;
     }
     void navigateTo(std::filesystem::path const& path) override;
     void setLocalModel(LocalSideModel* model);

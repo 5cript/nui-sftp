@@ -18,7 +18,7 @@ namespace NuiFileExplorer
     class TableFlavor : public FlavorImplementation
     {
       public:
-        TableFlavor(Side& impl, Side* otherSide);
+        explicit TableFlavor(Side& impl);
         ~TableFlavor();
         Nui::ElementRenderer operator()() override;
 

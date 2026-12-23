@@ -39,7 +39,7 @@ namespace NuiFileExplorer
             Tiles
         };
 
-        IconFlavor(Side& impl, Side* otherSide, Layout layout);
+        IconFlavor(Side& impl, Layout layout);
         ~IconFlavor();
         IconFlavor(const IconFlavor&) = delete;
         IconFlavor& operator=(const IconFlavor&) = delete;
