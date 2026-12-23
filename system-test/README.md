@@ -234,7 +234,7 @@ await trustHostKeys(home, server);
 | `home.readConfiguration()`, `home.editConfiguration(change)`, `home.writeConfiguration(configuration)` | The configuration file as JSON, to change while no application runs on the home. |
 | `skipOnboarding(configuration)` | No tour of the first start. |
 | `shellSession(options?)` | A local shell, the cheapest session: it needs no server. |
-| `ftpSession(server)` | A session on an FTP server of the test over plain FTP, as its user. It asks for the password at each connect: `answerPasswordPrompt(application, server.password)` between `sessions.beginConnect()` and `session.waitUntilOpen()`. |
+| `ftpSession(server)` | A session on an FTP server of the test over plain FTP, as its user. It asks for the password at each connect: `answerPasswordPrompt(application, server.password)` between `sessions.beginConnect()` and `session.waitUntilOpen()`. A connect that asks for several passwords, such as one through a proxy with a user, names the prompt it means: `answerPasswordPrompt(application, password, {about: "The proxy receives it unencrypted"})`. |
 | `sshSession(home, server, address?)` | A session on an SSH server of the test with its key pair. Its SSH directory is `.ssh` of the home, which holds its known hosts. `address` is where it connects to instead of the server itself, a relay for example. |
 | `terminalLayout()` | A saved layout for `configuration.sessionLayouts.ssh`, `.shell` or `.ftp`: the terminal alone. |
 | `trustHostKeys(home, server, address?)` | Writes the host keys of the server into the known hosts of the home. Without it the application asks about the key. Known hosts go by the address, so a session through a relay needs the relay here as well. |
@@ -364,6 +364,9 @@ HTTP Basic), without it every client gets through. Both refuse a tunnel to port 
 of one FTP session come from the same address, which vsftpd requires. Squid writes the tunnels it opened to
 `/var/log/squid/access.log` in its container, Dante to its output. The file helpers of a server (`writeFile`, `run`
 and the others) are for the SSH and FTP servers: the proxies' images have no home for their login user.
+
+A relay in front of a proxy (`startRelay(proxy)`) counts the connections that go through it, and `drop()` takes the
+server away from a session behind it. The session or the environment variable names the relay then.
 
 ## Files
 
