@@ -2,6 +2,8 @@
 
 #include <ids/ids.hpp>
 
+#include <fmt/format.h>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,7 +22,7 @@ namespace NuiFileExplorer
      */
     inline std::string sideDragTypeOf(Ids::SideId const& id)
     {
-        return std::string{Detail::sideDragTypePrefix} + id.value();
+        return fmt::format("{}{}", Detail::sideDragTypePrefix, id.value());
     }
 
     /**
