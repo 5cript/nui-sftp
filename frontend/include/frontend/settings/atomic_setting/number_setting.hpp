@@ -18,11 +18,14 @@
 #include <nui/frontend/attributes/step.hpp>
 #include <nui/frontend/attributes/value.hpp>
 #include <nui/frontend/attributes/pattern.hpp>
+#include <nui/frontend/attributes/reference.hpp>
+#include <nui/frontend/dom/basic_element.hpp>
 
 #include <algorithm>
 #include <string>
 #include <sstream>
 #include <iomanip>
+#include <memory>
 
 template <typename ValueType, bool Disengageable = false>
 class NumberSetting : public Setting<Disengageable, ValueType>
@@ -94,6 +97,14 @@ class NumberSetting : public Setting<Disengageable, ValueType>
             help()
         );
         // clang-format on
+    }
+
+  protected:
+    void discardInvalidInput() override
+    {
+        SettingBase::discardInvalidInput();
+        if (const auto input = input_.lock())
+            input->val().template call<void>("setCustomValidity", std::string{});
     }
 
   private:
@@ -215,6 +226,7 @@ class NumberSetting : public Setting<Disengageable, ValueType>
             .value = stateWithInheritance_,
             .attributes =
                 {
+                    reference = input_,
                     observeEngagedToBool(disabled),
                     pattern = validationPattern,
                     onKeyUp =
@@ -250,4 +262,5 @@ class NumberSetting : public Setting<Disengageable, ValueType>
 
   private:
     ConstructionArgs args_;
+    std::weak_ptr<Nui::Dom::BasicElement> input_{};
 };
