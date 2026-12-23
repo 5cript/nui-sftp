@@ -16,7 +16,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace SecureShell
 {
@@ -44,10 +43,10 @@ namespace SecureShell
         "ProxyJump or ProxyCommand due to technical limitations";
 
     /**
-     * @brief What a connect to @p host does with a ProxyJump or ProxyCommand of @p options where libssh has none, one
-     *        warning for each that is set. The values are left out, a command may hold a password.
+     * @brief What a connect to @p host does with a ProxyJump or ProxyCommand of @p options where libssh has none,
+     *        nothing without either. The values are left out, a command may hold a password.
      */
-    std::vector<std::string> unavailableJumpWarnings(
+    std::optional<std::string> unavailableJumpWarning(
         std::string const& host,
         Persistence::SshOptions const& options,
         Paths::LocalPlatform platform

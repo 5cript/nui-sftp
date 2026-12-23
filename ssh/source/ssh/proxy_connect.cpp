@@ -117,24 +117,22 @@ namespace SecureShell
         return ProxyUse::Bypass;
     }
 
-    std::vector<std::string> unavailableJumpWarnings(
+    std::optional<std::string> unavailableJumpWarning(
         std::string const& host,
         Persistence::SshOptions const& options,
         Paths::LocalPlatform platform
     )
     {
         if (Persistence::hasSshJumps(platform))
-            return {};
-        std::vector<std::string> warnings{};
+            return std::nullopt;
+        // Decides also over a ProxyJump: the connect fails.
         if (Persistence::isJumpSet(options.proxyCommand))
-            warnings.push_back(
-                fmt::format("Proxy Command is not available on Windows, {} cannot be connected to with it", host)
-            );
+            return fmt::format("Proxy Command is not available on Windows, {} cannot be connected to with it", host);
         if (Persistence::isJumpSet(options.proxyJump))
-            warnings.push_back(
-                fmt::format("Proxy Jump is not available on Windows, {} is connected to without its jump hosts", host)
+            return fmt::format(
+                "Proxy Jump is not available on Windows, {} is connected to without its jump hosts", host
             );
-        return warnings;
+        return std::nullopt;
     }
 
     std::optional<std::chrono::microseconds> configuredTimeoutOf(Persistence::SshOptions const& options)

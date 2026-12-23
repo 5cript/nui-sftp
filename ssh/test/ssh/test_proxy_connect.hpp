@@ -174,22 +174,26 @@ namespace SecureShell::Test
         Persistence::SshOptions options{};
         options.proxyJump = "bastion.test";
         options.proxyCommand = "connect --password secret";
-        EXPECT_TRUE(unavailableJumpWarnings("server.test", options, Paths::LocalPlatform::Posix).empty());
+        EXPECT_FALSE(unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Posix));
 
-        const auto warnings = unavailableJumpWarnings("server.test", options, Paths::LocalPlatform::Windows);
-        ASSERT_EQ(warnings.size(), 2u);
-        EXPECT_TRUE(warnings[0].starts_with("Proxy Command is not available on Windows")) << warnings[0];
-        EXPECT_FALSE(warnings[0].contains("secret")) << warnings[0];
-        EXPECT_TRUE(warnings[1].starts_with("Proxy Jump is not available on Windows")) << warnings[1];
+        const auto both = unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Windows);
+        ASSERT_TRUE(both);
+        EXPECT_TRUE(both->starts_with("Proxy Command is not available on Windows")) << *both;
+        EXPECT_FALSE(both->contains("secret")) << *both;
+
+        options.proxyCommand = "none";
+        const auto jump = unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Windows);
+        ASSERT_TRUE(jump);
+        EXPECT_TRUE(jump->starts_with("Proxy Jump is not available on Windows")) << *jump;
     }
 
     TEST(UnavailableJumpTests, NoneAndNothingAreNoReasonToWarn)
     {
         Persistence::SshOptions options{};
-        EXPECT_TRUE(unavailableJumpWarnings("server.test", options, Paths::LocalPlatform::Windows).empty());
+        EXPECT_FALSE(unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Windows));
         options.proxyJump = "None";
         options.proxyCommand = "none";
-        EXPECT_TRUE(unavailableJumpWarnings("server.test", options, Paths::LocalPlatform::Windows).empty());
+        EXPECT_FALSE(unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Windows));
     }
 
     TEST(LibsshProxyCommandTests, AProxyCommandLibsshHoldsIsSeenAndNoneIsNot)
