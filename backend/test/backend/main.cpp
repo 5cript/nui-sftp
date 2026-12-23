@@ -1,3 +1,4 @@
+#include <utility/death_test_core_dumps.hpp>
 #include <utility/process_temporary_directory.hpp>
 #include "nui_env.hpp"
 
@@ -114,6 +115,7 @@ int main(int argc, char** argv)
     temporaryRoot = processTemporary.path();
 
     ::testing::InitGoogleTest(&argc, argv);
+    Utility::disableCoreDumpsInDeathTestChild();
     // The death tests start threads, so their child has to be a process of its own from the start.
     ::testing::FLAGS_gtest_death_test_style = "threadsafe";
     ::testing::AddGlobalTestEnvironment(new Test::NuiEnvGuard{});
