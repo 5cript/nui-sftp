@@ -497,6 +497,18 @@ void Main::registerInitialWarningGetter()
     );
 }
 
+namespace
+{
+    std::string localPlatformName()
+    {
+#ifdef NUI_SFTP_TEST_INJECTIONS
+        if (char const* const name = std::getenv("NUI_SFTP_TEST_LOCAL_PLATFORM"))
+            return name;
+#endif
+        return Paths::compiledLocalPlatform() == Paths::LocalPlatform::Windows ? "windows" : "posix";
+    }
+}
+
 void Main::registerVersionGetter()
 {
     hub_.registerFunction(
@@ -510,8 +522,7 @@ void Main::registerVersionGetter()
                     {"version", VERSION},
                     {"gitTag", GIT_TAG},
                     {"gitBranch", GIT_BRANCH},
-                    {"localPlatform",
-                     Paths::compiledLocalPlatform() == Paths::LocalPlatform::Windows ? "windows" : "posix"},
+                    {"localPlatform", localPlatformName()},
                     {"browserEngine", browserEngineDescription()},
                 }
             );

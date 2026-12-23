@@ -439,6 +439,10 @@ namespace SecureShell
             sshOptions.tryAgentForAuthentication ? sshOptions.tryAgentForAuthentication.value() : false;
 #endif
 
+        if (const auto warning =
+                unavailableJumpWarning(sessionOptions.host, sshOptions, Paths::compiledLocalPlatform()))
+            Log::warn("{}", *warning);
+
         std::optional<std::string> lastAttemptedAppliedOption = "";
         // Only verifyHostKey() sets it: a sequence that ends before it leaves the key unchecked, not passed.
         bool hostKeyPassed = false;

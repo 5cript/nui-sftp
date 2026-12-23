@@ -38,3 +38,11 @@ struct SettingNotice
  * @param notices The notices, in any order.
  */
 Nui::ElementRenderer settingNotice(Nui::Observed<int>& value, std::vector<SettingNotice> notices);
+
+/**
+ * @brief Like the other settingNotice(), for a notice that always shows.
+ */
+Nui::ElementRenderer settingNotice(
+    ScriptNuiComponents::StyleVariant styleVariant,
+    Nui::StateTransformer<ScriptNuiComponents::StateTransformers::TextNode> text
+);

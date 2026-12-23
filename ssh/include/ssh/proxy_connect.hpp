@@ -1,5 +1,6 @@
 #pragma once
 
+#include <paths/local_path_segment.hpp>
 #include <persistence/state/proxy_options.hpp>
 #include <persistence/state/session_options.hpp>
 #include <proxy/decide.hpp>
@@ -40,6 +41,16 @@ namespace SecureShell
     inline constexpr std::string_view proxyWithJumpRefusal =
         "SOCKS5 and HTTP CONNECT proxies cannot be combined with "
         "ProxyJump or ProxyCommand due to technical limitations";
+
+    /**
+     * @brief What a connect to @p host does with a ProxyJump or ProxyCommand of @p options where libssh has none,
+     *        nothing without either. The values are left out, a command may hold a password.
+     */
+    std::optional<std::string> unavailableJumpWarning(
+        std::string const& host,
+        Persistence::SshOptions const& options,
+        Paths::LocalPlatform platform
+    );
 
     /**
      * @brief The seconds and microseconds of timeout that @p options set. Nothing when both are unset or zero.

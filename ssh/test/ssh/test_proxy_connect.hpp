@@ -169,6 +169,33 @@ namespace SecureShell::Test
         EXPECT_EQ(connectTimeoutOf(partMillisecond), std::chrono::milliseconds{1});
     }
 
+    TEST(UnavailableJumpTests, OnlyWindowsWarnsAboutAJumpAndNamesNoCommand)
+    {
+        Persistence::SshOptions options{};
+        options.proxyJump = "bastion.test";
+        options.proxyCommand = "connect --password secret";
+        EXPECT_FALSE(unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Posix));
+
+        const auto both = unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Windows);
+        ASSERT_TRUE(both);
+        EXPECT_TRUE(both->starts_with("Proxy Command is not available on Windows")) << *both;
+        EXPECT_FALSE(both->contains("secret")) << *both;
+
+        options.proxyCommand = "none";
+        const auto jump = unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Windows);
+        ASSERT_TRUE(jump);
+        EXPECT_TRUE(jump->starts_with("Proxy Jump is not available on Windows")) << *jump;
+    }
+
+    TEST(UnavailableJumpTests, NoneAndNothingAreNoReasonToWarn)
+    {
+        Persistence::SshOptions options{};
+        EXPECT_FALSE(unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Windows));
+        options.proxyJump = "None";
+        options.proxyCommand = "none";
+        EXPECT_FALSE(unavailableJumpWarning("server.test", options, Paths::LocalPlatform::Windows));
+    }
+
     TEST(LibsshProxyCommandTests, AProxyCommandLibsshHoldsIsSeenAndNoneIsNot)
     {
         const std::unique_ptr<ssh_session_struct, decltype(&ssh_free)> session{ssh_new(), &ssh_free};

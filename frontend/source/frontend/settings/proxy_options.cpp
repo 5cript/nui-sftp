@@ -320,8 +320,11 @@ ProxyFacts ProxyOptions::facts() const
         return facts;
     }
     facts.protocols = ProxyProtocols::Ssh;
-    facts.hasJump = isJumpSet(session_->sshOptions->proxyJump.effectiveValue().value()) ||
-        isJumpSet(session_->sshOptions->proxyCommand.effectiveValue().value());
+    facts.hasJump = jumpCounts(
+        Paths::defaultLocalPlatform(),
+        session_->sshOptions->proxyJump.effectiveValue().value(),
+        session_->sshOptions->proxyCommand.effectiveValue().value()
+    );
     return facts;
 }
 

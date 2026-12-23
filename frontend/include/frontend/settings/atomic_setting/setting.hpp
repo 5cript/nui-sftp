@@ -61,6 +61,7 @@ class Setting
      * @brief Constructs the setting and registers it in the settings search for its whole lifetime.
      *
      * @param identity Where the setting lives and which language keys describe it.
+     * @param externalDisengage While false the setting cannot be edited or switched on, only switched off.
      */
     Setting(
         SettingIdentity identity,
@@ -250,6 +251,26 @@ class Setting
                );
     }
 
+    /**
+     * @brief The attributes of the switch, which is disabled while it could only switch on what cannot be set.
+     */
+    std::vector<Nui::Attribute> switchAttributes()
+    {
+        using namespace Nui::Attributes;
+
+        if (!externalDisengage_)
+            return {};
+        return {
+            disabled = observe(engaged_, *externalDisengage_)
+                .generate(
+                    [](bool engaged, bool externalDisengage)
+                    {
+                        return !engaged && !externalDisengage;
+                    }
+                )
+        };
+    }
+
     Nui::ElementRenderer label(auto&& label)
     {
         using namespace Nui::Attributes;
@@ -268,6 +289,7 @@ class Setting
             return Nui::Elements::fragment(
                 ScriptNuiComponents::switch_({
                     .isChecked = engaged_,
+                    .attributes = switchAttributes(),
                     .onChange =
                         [this](bool, Nui::WebApi::MouseEvent const&)
                     {

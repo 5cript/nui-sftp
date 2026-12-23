@@ -28,6 +28,8 @@ const session = settingsOf("session");
 const sessionType = "setting-session-sessionOptions-terminalEngineType";
 const languageSetting = "setting-general-general-localization-language";
 const ftpPort = "setting-session-ftpSessionOptions-port";
+const jump = "setting-session-sshOptions-proxyJump";
+const command = "setting-session-sshOptions-proxyCommand";
 
 /** A session on a server that no test connects to. */
 function serverSession(type: "ssh" | "ftp", engine: Record<string, unknown> = {}) {
@@ -90,6 +92,20 @@ class SessionsWithAProxy extends OpenSettings {
         configuration.sessions[sessionName] = serverSession("ssh");
         configuration.sessions["files"] = serverSession("ftp");
         configuration.sessions["jumping"] = serverSession("ssh", {sshOptions: {$ref: "default", proxyJump: "bastion.test"}});
+    }
+}
+
+/** The page of Windows, where libssh has no ProxyJump and ProxyCommand. Both are set, as on another system. */
+class SettingsOnWindows extends OpenSettings {
+    protected override configure(configuration: Configuration): void {
+        configuration.sshOptions = {default: {}, commanding: {proxyCommand: "nc %h %p"}};
+        configuration.sessions[sessionName] = serverSession("ssh");
+        configuration.sessions["jumping"] = serverSession("ssh", {sshOptions: {$ref: "default", proxyJump: "bastion.test"}});
+        configuration.sessions["inheriting"] = serverSession("ssh", {sshOptions: {$ref: "commanding"}});
+    }
+
+    protected override environment(): Record<string, string> {
+        return {NUI_SFTP_TEST_LOCAL_PLATFORM: "windows"};
     }
 }
 
@@ -221,6 +237,59 @@ new Suite("Proxy settings").define((suite) => {
         const [refused] = await settings.proxyNotices(session.mode, 1);
         assert.equal(refused!.style, "danger");
         assert.match(refused!.text, /only connect if its server is covered by Hosts Without Proxy/);
+    });
+
+    suite.test(SessionsWithAProxy, "Proxy Jump and Proxy Command can be set, which the proxy settings tell about", async (fixture) => {
+        const {settings} = fixture.application;
+        await settings.showSession(sessionName);
+        await fixture.change(() => settings.toggle(command));
+        await fixture.change(() => settings.enter(command, "nc %h %p"));
+        await settings.proxyNotices(session.mode, 1);
+        await fixture.change(() => settings.toggle(command));
+        await settings.proxyNotices(session.mode, 0);
+        await fixture.change(() => settings.toggle(jump));
+        await fixture.change(() => settings.enter(jump, "bastion.test"));
+        await settings.proxyNotices(session.mode, 1);
+        await settings.waitForNotice(null);
+
+        const written = fixture.home.readConfiguration().sessions[sessionName].engine.sshOptions;
+        assert.deepEqual(written, {$ref: "default", proxyJump: "bastion.test"});
+    });
+
+    suite.test(SettingsOnWindows, "Proxy Jump and Proxy Command cannot be set on Windows and say so", async (fixture) => {
+        const {settings} = fixture.application;
+        await settings.showSession(sessionName);
+        for (const setting of [command, jump])
+            assert.deepEqual(await settings.usable(setting), {switch: false, field: false});
+        assert.match((await settings.noticeBelow(command))!, /^Proxy Command is not available on Windows/);
+        assert.match((await settings.noticeBelow(jump))!, /^Proxy Jump is not available on Windows/);
+    });
+
+    suite.test(SettingsOnWindows, "a Proxy Jump of another system can be switched off on Windows", async (fixture) => {
+        const {settings} = fixture.application;
+        await settings.showSession("jumping");
+        assert.equal(await settings.fieldText(jump), "bastion.test");
+        assert.deepEqual(await settings.usable(jump), {switch: true, field: false});
+        await fixture.change(() => settings.toggle(jump));
+        assert.deepEqual(await settings.usable(jump), {switch: false, field: false});
+        assert.deepEqual(fixture.home.readConfiguration().sessions["jumping"].engine.sshOptions, {$ref: "default"});
+    });
+
+    suite.test(SettingsOnWindows, "a session on Windows turns an inherited Proxy Command off with none", async (fixture) => {
+        const {settings} = fixture.application;
+        const written = () => fixture.home.readConfiguration().sessions["inheriting"].engine.sshOptions;
+        await settings.showSession("inheriting");
+        assert.equal(await settings.fieldText(command), "nc %h %p");
+        assert.deepEqual(await settings.usable(command), {switch: true, field: false});
+
+        await fixture.change(() => settings.toggle(command));
+        assert.deepEqual(await settings.usable(command), {switch: true, field: true});
+        await fixture.change(() => settings.enter(command, "none"));
+        assert.deepEqual(written(), {$ref: "commanding", proxyCommand: "none"});
+
+        await fixture.change(() => settings.toggle(command));
+        assert.deepEqual(written(), {$ref: "commanding"});
+        assert.deepEqual(await settings.usable(command), {switch: true, field: false});
     });
 
     suite.test(OpenSettings, "a proxy without a host says that sessions will not connect", async (fixture) => {

@@ -52,7 +52,10 @@ return div{
   `data-test-name="..."`. The value is anything a Nui attribute takes, an `Observed` keeps the attribute current.
   An `Observed<bool>` renders the attribute while it is true and removes it while it is false.
 - `TEST_ONLY(...)` keeps a declaration or statements that only feed a test attribute.
-- Without the option all three expand to nothing, a normal build has no trace of them. For that the attribute macros
+- The backend reports the platform in `NUI_SFTP_TEST_LOCAL_PLATFORM` ("windows" or "posix") to the frontend instead of
+  its own. That shows the settings of Windows on Linux; local paths follow it too, so it suits tests of the settings
+  only.
+- Without the option the three macros expand to nothing, a normal build has no trace of them. For that the attribute macros
   bring their own comma: none follows them.
 
 Tests address elements by these attributes, not by classes, so a change of the styles does not break them. Where

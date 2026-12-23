@@ -947,6 +947,8 @@ settings:
     strictHostKeyCheck: "Strict Host Key Verification"
     proxyCommand: "Proxy Command"
     proxyJump: "Proxy Jump"
+    proxyCommandUnavailable: "Proxy Command is not available on Windows. Sessions that use one, set on another system for example, do not connect here. Switch it off, or enter \"none\" in a session that inherits it."
+    proxyJumpUnavailable: "Proxy Jump is not available on Windows. Sessions that use one, set on another system for example, connect here without the jump hosts."
     gssapiServerIdentity: "GSSAPI Server Identity"
     gssapiClientIdentity: "GSSAPI Client Identity"
     gssapiDelegateCredentials: "Delegate GSSAPI Credentials"

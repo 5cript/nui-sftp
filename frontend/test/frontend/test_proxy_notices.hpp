@@ -154,10 +154,17 @@ namespace ProxyNoticesTest
 
     TEST(ProxyNoticesTests, NoneAndAnEmptyTextAreNoJump)
     {
-        EXPECT_FALSE(isJumpSet(std::nullopt));
-        EXPECT_FALSE(isJumpSet(""));
-        EXPECT_FALSE(isJumpSet("None"));
-        EXPECT_TRUE(isJumpSet("alice@bastion"));
+        constexpr auto posix = Paths::LocalPlatform::Posix;
+        EXPECT_FALSE(jumpCounts(posix, std::nullopt, std::nullopt));
+        EXPECT_FALSE(jumpCounts(posix, "", ""));
+        EXPECT_FALSE(jumpCounts(posix, "None", "none"));
+        EXPECT_TRUE(jumpCounts(posix, "alice@bastion", std::nullopt));
+        EXPECT_TRUE(jumpCounts(posix, "none", "nc %h %p"));
+    }
+
+    TEST(ProxyNoticesTests, NoJumpDecidesAboutTheProxyOnWindows)
+    {
+        EXPECT_FALSE(jumpCounts(Paths::LocalPlatform::Windows, "alice@bastion", "nc %h %p"));
     }
 
     TEST(TagEntriesTests, TagsAreSplitAtCommasWithoutBlanksAndRepetitions)
