@@ -24,8 +24,10 @@ const chromiumArgumentsVariable = "NUI_CEF_ARGUMENTS";
 const headlessSwitch = "--ozone-platform=headless";
 const screenSizeSwitch = "--ozone-override-screen-size";
 const locale = "en_US.UTF-8";
-/** The language list and the SSH agent of whoever runs the tests must not reach a test. */
-const removedVariables = ["LANGUAGE", "SSH_AUTH_SOCK"];
+/** The language list, the SSH agent and the proxies of whoever runs the tests must not reach a test. */
+const removedVariables = [
+    "LANGUAGE", "SSH_AUTH_SOCK", "all_proxy", "ALL_PROXY", "ftp_proxy", "FTP_PROXY", "no_proxy", "NO_PROXY",
+];
 /** The frontend logs this once it is usable. */
 const setupCompleteLine = "Setup is complete";
 const readinessPollMilliseconds = 10;
