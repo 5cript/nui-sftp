@@ -95,11 +95,14 @@ NuiFileExplorer::Texts fileExplorerTexts()
             },
         .origin =
             {
-                .local = language->get("fileExplorer", "origin", "local"),
-                .remote = language->get("fileExplorer", "origin", "remote"),
                 .showOnThisSide = language->get("fileExplorer", "origin", "showOnThisSide"),
             },
     };
+}
+
+std::string sideOriginLabel(SideOrigin origin)
+{
+    return language->get("fileExplorer", "origin", origin == SideOrigin::Local ? "local" : "remote");
 }
 
 std::string fileExplorerErrorText(NuiFileExplorer::Error const& error)

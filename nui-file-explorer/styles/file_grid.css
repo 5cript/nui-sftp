@@ -375,8 +375,7 @@
     translate: 0 -50%;
 }
 
-.nui-file-grid-origin-local,
-.nui-file-grid-origin-remote {
+.nui-file-grid-origin {
     --nui-file-grid-origin-color: var(--nui-file-grid-origin-accent, var(--nui-file-grid-color));
     color: var(--nui-file-grid-origin-color);
     border: 1px solid color-mix(in srgb, var(--nui-file-grid-origin-color) 60%, transparent);

@@ -12,8 +12,8 @@
 
 namespace NuiFileExplorer
 {
-    TableFlavor::TableFlavor(Side& side, Side* otherSide)
-        : FlavorImplementation{side, otherSide}
+    TableFlavor::TableFlavor(Side& side)
+        : FlavorImplementation{side}
         , columnPixelWidths_{std::vector<std::optional<int>>(columnCount, std::nullopt)}
         , resizeObserver_{Nui::val::global("ResizeObserver")
                   .new_(

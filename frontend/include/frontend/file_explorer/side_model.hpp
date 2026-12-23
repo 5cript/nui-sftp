@@ -6,6 +6,7 @@
 #include <frontend/dialog/archive_transfer_dialog.hpp>
 #include <frontend/file_explorer/name_rejection.hpp>
 #include <frontend/file_explorer/overwrite_decisions.hpp>
+#include <frontend/file_explorer/side_origin.hpp>
 #include <frontend/file_explorer/side_paths.hpp>
 #include <frontend/terminal/file_engine.hpp>
 #include <frontend/test_injections.hpp>
@@ -81,6 +82,16 @@ class SideModel
     SideModel& operator=(const SideModel&) = delete;
     SideModel(SideModel&&) = default;
     SideModel& operator=(SideModel&&) = default;
+
+    /**
+     * @brief Which machine this side shows.
+     */
+    virtual SideOrigin origin() const = 0;
+
+    NuiFileExplorer::SideKind kind() const override
+    {
+        return sideKindOf(origin());
+    }
 
     void engine(std::shared_ptr<FileEngine> fileEngine);
     std::shared_ptr<FileEngine> engine();
@@ -359,7 +370,7 @@ class SideModel
      */
     char const* languageGroup() const
     {
-        return origin() == NuiFileExplorer::SideOrigin::Local ? "localSideModel" : "remoteSideModel";
+        return origin() == SideOrigin::Local ? "localSideModel" : "remoteSideModel";
     }
 
     /**

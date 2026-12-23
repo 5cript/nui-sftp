@@ -645,13 +645,26 @@ void RemoteSideModel::enqueueDownloads(std::vector<SharedData::BulkDownloadEntry
 void RemoteSideModel::onDropExternal(
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir,
+    NuiFileExplorer::DropAction suggested,
     bool issueWebkitWarning
 )
 {
-    // Not implemented yet.
-    (void)items;
-    (void)subDir;
-    (void)issueWebkitWarning;
+    if (!localModel_)
+        return Log::error("Cannot upload dropped items: local model is not set");
+    if (!issueWebkitWarning)
+        return localModel_->onTransfer(items, subDir);
+    confirmDialog_->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Primary,
+        .headerText = language->get("sessionFrontend", "externalDropWebkitWarningTitle"),
+        .text = language->get("sessionFrontend", "externalDropWebkitWarningText"),
+        .buttons = ConfirmDialog::Button::Ok,
+        .onClose = lifetime_.guarded(
+            [this, items, subDir, suggested](std::optional<ConfirmDialog::Button>)
+            {
+                onDropExternal(items, subDir, suggested, false);
+            }
+        ),
+    });
 }
 
 void RemoteSideModel::onTransfer(

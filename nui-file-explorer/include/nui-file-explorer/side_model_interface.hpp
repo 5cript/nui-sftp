@@ -4,7 +4,7 @@
 #include <nui-file-explorer/drop_action.hpp>
 #include <nui-file-explorer/error.hpp>
 #include <nui-file-explorer/flavor.hpp>
-#include <nui-file-explorer/side_identity.hpp>
+#include <nui-file-explorer/side_kind.hpp>
 #include <nui-file-explorer/places_provider_interface.hpp>
 #include <nui-file-explorer/favorites_provider_interface.hpp>
 #include <nui/event_system/observed_value.hpp>
@@ -51,9 +51,9 @@ namespace NuiFileExplorer
         virtual void setItemUpdateFunction(std::function<void(bool, bool)> doUpdate) = 0;
 
         /**
-         * @brief Which machine this side shows.
+         * @brief What this side shows.
          */
-        virtual SideOrigin origin() const = 0;
+        virtual SideKind kind() const = 0;
 
         /**
          * @brief Navigate to the given (full) path.
@@ -119,7 +119,7 @@ namespace NuiFileExplorer
         virtual void onProperties(Item const& item) = 0;
 
         /**
-         * @brief Triggered when items are requested to be downloaded / uploaded.
+         * @brief Triggered when items of this side are requested to go to the other side, which is of another kind.
          *
          * @param subDir Where the items go below the directory the other side shows: a child directory, ".." for
          *        its parent, nothing for the directory itself (see transferTargetOf).
@@ -127,15 +127,18 @@ namespace NuiFileExplorer
         virtual void onTransfer(std::vector<Item> const& items, std::optional<std::string> const& subDir) = 0;
 
         /**
-         * @brief Triggered when items are requested to be downloaded / uploaded via drop.
+         * @brief Items from the desktop were dropped on this side.
          *
-         * @param subDir Where the items go, as for @ref onTransfer.
+         * @param items Known by their absolute path on this machine only, see Item::dropped.
+         * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
+         * @param suggested What the modifier keys held during the drop ask for.
          * @param issueWebkitWarning Whether to show a warning that dropping external items is not fully supported on
          * WebKit-based engines due to technical limitations and bugs.
          */
         virtual void onDropExternal(
             std::vector<Item> const& items,
             std::optional<std::string> const& subDir,
+            DropAction suggested,
             bool issueWebkitWarning
         ) = 0;
 
