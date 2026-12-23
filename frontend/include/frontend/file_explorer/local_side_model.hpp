@@ -83,9 +83,9 @@ class LocalSideModel
         std::optional<std::string> const& subDir,
         bool issueWebkitWarning
     ) override;
-    bool acceptsDropOnSide() const override
+    NuiFileExplorer::SideActions actionsOnSide() const override
     {
-        return true;
+        return {.move = true, .copy = true};
     }
 
     /**
@@ -132,9 +132,9 @@ class LocalSideModel
      */
     void onOpenInFileManager(NuiFileExplorer::Item const& item);
 
-    bool isLeft() const override
+    NuiFileExplorer::SideOrigin origin() const override
     {
-        return true;
+        return NuiFileExplorer::SideOrigin::Local;
     }
     SharedData::OpenerCapabilities openerCapabilities() const override
     {

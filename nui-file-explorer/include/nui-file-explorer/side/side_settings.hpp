@@ -1,12 +1,10 @@
 #pragma once
 
 #include <nui-file-explorer/flavor.hpp>
-#include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/texts.hpp>
 #include <nui-file-explorer/tile_size.hpp>
 
 #include <functional>
-#include <optional>
 #include <string>
 
 namespace NuiFileExplorer
@@ -52,9 +50,9 @@ namespace NuiFileExplorer
         Texts texts{};
 
         /**
-         * @brief Shows the origin chip and card when set. The user and host are set through
-         * Side::originHost.
+         * @brief Shows the origin of the side in the path bar and on top of Places. The user and host are set
+         * through Side::originHost.
          */
-        std::optional<SideOrigin> origin{std::nullopt};
+        bool showOrigin = false;
     };
 }

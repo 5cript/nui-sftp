@@ -527,13 +527,13 @@ std::string Session::layoutId() const
 }
 
 void Session::onDrop(
-    bool isLocalSide,
+    Ids::SideId const& targetSide,
     std::vector<SharedData::DroppedItem> entries,
     std::optional<std::string> const& subdir,
     NuiFileExplorer::DropAction suggested
 )
 {
-    impl_->fileExplorerPanel.onDrop(isLocalSide, std::move(entries), subdir, suggested);
+    impl_->fileExplorerPanel.onDrop(targetSide, std::move(entries), subdir, suggested);
 }
 
 auto Session::makeChannelElement() -> Nui::ElementRenderer

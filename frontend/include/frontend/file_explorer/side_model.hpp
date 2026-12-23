@@ -365,6 +365,14 @@ class SideModel
     }
 
     /**
+     * @brief The group of the language files with the texts of this kind of side.
+     */
+    char const* languageGroup() const
+    {
+        return origin() == NuiFileExplorer::SideOrigin::Local ? "localSideModel" : "remoteSideModel";
+    }
+
+    /**
      * @brief Asks for a new name of @p item and renames it at @p from, next to itself. Refuses an item that names no
      *        path.
      */
@@ -372,20 +380,12 @@ class SideModel
     void promptRename(NuiFileExplorer::Item const& item, std::expected<PathT, Paths::PathError> const& from)
     {
         if (!from)
-            return showPathRefused(
-                language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renameFailed"), from.error()
-            );
+            return showPathRefused(language->get(languageGroup(), "renameFailed"), from.error());
 
         inputDialog_->open({
-            .whatFor = language->get(isLeft() ? "localSideModel" : "remoteSideModel", "rename"),
-            .prompt = fmt::format(
-                fmt::runtime(language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renamePrompt")),
-                item.name
-            ),
-            .headerText = fmt::format(
-                fmt::runtime(language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renameWithItem")),
-                item.name
-            ),
+            .whatFor = language->get(languageGroup(), "rename"),
+            .prompt = fmt::format(fmt::runtime(language->get(languageGroup(), "renamePrompt")), item.name),
+            .headerText = fmt::format(fmt::runtime(language->get(languageGroup(), "renameWithItem")), item.name),
             .initialValue = item.name,
             .isPassword = false,
             .onConfirm = lifetime_.guarded(
@@ -396,7 +396,7 @@ class SideModel
                     const auto directory = from.parent();
                     if (!directory)
                         return showPathRefused(
-                            language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renameFailed"),
+                            language->get(languageGroup(), "renameFailed"),
                             Paths::PathError{
                                 .reason = Paths::PathRejection::EscapesRoot, .input = FileExplorer::pathText(from)
                             }
@@ -424,16 +424,9 @@ class SideModel
 
         const bool isDirectory = type == NuiFileExplorer::Item::Type::Directory;
         inputDialog_->open({
-            .whatFor = language->get(
-                isLeft() ? "localSideModel" : "remoteSideModel", isDirectory ? "newDirectory" : "newFile"
-            ),
-            .prompt = language->get(
-                isLeft() ? "localSideModel" : "remoteSideModel",
-                isDirectory ? "enterNewDirectoryName" : "enterNewFileName"
-            ),
-            .headerText = language->get(
-                isLeft() ? "localSideModel" : "remoteSideModel", isDirectory ? "createNewDirectory" : "createNewFile"
-            ),
+            .whatFor = language->get(languageGroup(), isDirectory ? "newDirectory" : "newFile"),
+            .prompt = language->get(languageGroup(), isDirectory ? "enterNewDirectoryName" : "enterNewFileName"),
+            .headerText = language->get(languageGroup(), isDirectory ? "createNewDirectory" : "createNewFile"),
             .isPassword = false,
             .onConfirm = lifetime_.guarded(
                 [this, create = std::move(create)](std::optional<std::string> const& name)
@@ -443,8 +436,7 @@ class SideModel
                     const auto directory = FileExplorer::parsePath<PathT>(listedPath_.generic_string());
                     if (!directory)
                         return showPathRefused(
-                            language->get(isLeft() ? "localSideModel" : "remoteSideModel", "createItemFailedTitle"),
-                            directory.error()
+                            language->get(languageGroup(), "createItemFailedTitle"), directory.error()
                         );
                     const auto path = FileExplorer::childOf(*directory, std::string_view{*name});
                     if (!path)
@@ -488,11 +480,9 @@ class SideModel
                 );
                 confirmDialog_->open({
                     .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                    .headerText = language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renameFailed"),
+                    .headerText = language->get(languageGroup(), "renameFailed"),
                     .text = fmt::format(
-                        fmt::runtime(
-                            language->get(isLeft() ? "localSideModel" : "remoteSideModel", "failedToRenameItem")
-                        ),
+                        fmt::runtime(language->get(languageGroup(), "failedToRenameItem")),
                         FileExplorer::pathText(from),
                         FileExplorer::pathText(to),
                         reason

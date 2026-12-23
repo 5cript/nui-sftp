@@ -2,6 +2,7 @@
 
 #include <nui-file-explorer/flavor.hpp>
 #include <nui-file-explorer/side.hpp>
+#include <nui-file-explorer/side_identity.hpp>
 #include <nui/utility/move_detector.hpp>
 
 #include <nui/frontend/element_renderer.hpp>
@@ -44,6 +45,11 @@ namespace NuiFileExplorer
 
         Side& leftSide();
         Side* rightSide();
+
+        /**
+         * @brief The side with the given id, nullptr when it is none of this grid.
+         */
+        Side* findSide(Ids::SideId const& id);
 
         ISideModel& leftModel();
         ISideModel* rightModel();

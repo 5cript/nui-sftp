@@ -45,8 +45,12 @@ namespace NuiFileExplorer
         return held("ctrlKey") || held("altKey") ? DropAction::Copy : DropAction::Move;
     }
 
-    std::optional<DropEventResult>
-    extractDropEvent(Nui::WebApi::DragEvent event, ISideModel& sideModel, std::optional<Item> const& droppedOnItem)
+    std::optional<DropEventResult> extractDropEvent(
+        Nui::WebApi::DragEvent event,
+        Ids::SideId const& sideId,
+        ISideModel& sideModel,
+        std::optional<Item> const& droppedOnItem
+    )
     {
         auto dataTransferOpt = event.dataTransfer();
         if (!dataTransferOpt.has_value())
@@ -71,7 +75,7 @@ namespace NuiFileExplorer
         {
             nlohmann::json msg = {
                 {"type", "filedrop"},
-                {"isLeft", sideModel.isLeft()},
+                {"sideId", sideId},
                 {"dropMetadata", sideModel.dropMetadata()},
                 {"copy", suggestedDropAction(event, true) == DropAction::Copy},
             };
@@ -90,7 +94,7 @@ namespace NuiFileExplorer
             (STRINGIZE_EXPANDED(BROWSER_ENGINE) == "wkwebview"s || STRINGIZE_EXPANDED(BROWSER_ENGINE) == "cef"s))
         {
             nlohmann::json claim = {
-                {"isLeft", sideModel.isLeft()},
+                {"sideId", sideId},
                 {"dropMetadata", sideModel.dropMetadata()},
                 {"names", droppedFileNames(files)},
                 {"copy", suggestedDropAction(event, true) == DropAction::Copy},
@@ -238,10 +242,8 @@ namespace NuiFileExplorer
             {
                 const auto jsonData = dataTransferOpt->getData("application/json");
                 auto info = Nui::JSON::parse(jsonData);
-                if (info.hasOwnProperty("isLeft"))
-                {
-                    result.isInternalDropFromLeftSide = info["isLeft"].as<bool>();
-                }
+                if (info.hasOwnProperty("sideId"))
+                    result.sourceSide = Ids::makeSideId(info["sideId"].as<std::string>());
             }
             catch (std::exception const& e)
             {

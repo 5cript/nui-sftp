@@ -136,6 +136,7 @@ namespace NuiFileExplorer
     {
         impl_->leftSide.initialize(&impl_->rightSide.value());
         impl_->rightSide->initialize(&impl_->leftSide);
+        impl_->showSwapped(false);
 
         const auto swapByUser = [impl = impl_.get()]()
         {
@@ -167,6 +168,16 @@ namespace NuiFileExplorer
     Side* FileGrid::rightSide()
     {
         return impl_->rightSide ? &impl_->rightSide.value() : nullptr;
+    }
+
+    Side* FileGrid::findSide(Ids::SideId const& id)
+    {
+        for (auto* side : {&impl_->leftSide, rightSide()})
+        {
+            if (side && side->identity().id == id)
+                return side;
+        }
+        return nullptr;
     }
 
     void FileGrid::onUneventfulClick()

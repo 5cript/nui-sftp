@@ -81,9 +81,9 @@ class RemoteSideModel
     void onProperties(NuiFileExplorer::Item const& item) override;
     void onError(NuiFileExplorer::Error const& error) override;
 
-    bool isLeft() const override
+    NuiFileExplorer::SideOrigin origin() const override
     {
-        return false;
+        return NuiFileExplorer::SideOrigin::Remote;
     }
     void navigateTo(std::filesystem::path const& path) override;
     void setLocalModel(LocalSideModel* model);
