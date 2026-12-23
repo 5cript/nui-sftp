@@ -292,16 +292,34 @@ namespace FileTransferProtocol
         close();
     }
 
+    asio::awaitable<boost::system::error_code>
+    DataConnection::shutDownTls(std::chrono::steady_clock::time_point deadline)
+    {
+        const auto left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        const auto [error] = co_await tls_->async_shutdown(asio::cancel_after(left, useTuple));
+        co_return failedStreamAsError(error, 0u, tls_->native_handle());
+    }
+
     asio::awaitable<std::expected<void, RemoteIo::RemoteError>> DataConnection::finishUpload()
     {
         if (closed_)
             co_return std::unexpected(cancelled());
         if (tls_)
         {
-            // Waits for the server's close_notify, which it sends once it took everything.
-            const auto [shutdownError] =
-                co_await tls_->async_shutdown(asio::cancel_after(options_.inactivityTimeout, useTuple));
-            const auto error = failedStreamAsError(shutdownError, 0u, tls_->native_handle());
+            const auto deadline = std::chrono::steady_clock::now() + options_.inactivityTimeout;
+            // The server's close_notify counts as received, so this only sends ours.
+            SSL_set_shutdown(tls_->native_handle(), SSL_RECEIVED_SHUTDOWN);
+            auto error = co_await shutDownTls(deadline);
+            if (!error && !isCancelled(co_await asio::this_coro::cancellation_state) && !closed_)
+            {
+                // IIS answers neither the close_notify nor the upload before the FIN.
+                boost::system::error_code ignored{};
+                socket_.shutdown(asio::ip::tcp::socket::shutdown_send, ignored);
+                // Now waits for the server's close_notify, which it sends once it took everything.
+                SSL_set_shutdown(tls_->native_handle(), SSL_SENT_SHUTDOWN);
+                error = co_await shutDownTls(deadline);
+            }
             if (isCancelled(co_await asio::this_coro::cancellation_state) || closed_)
                 co_return std::unexpected(cancelled());
             close();
