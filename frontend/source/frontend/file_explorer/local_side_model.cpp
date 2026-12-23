@@ -1158,8 +1158,6 @@ LocalSideModel::contextMenuItems(
         items.push_back(Snc::PopupMenu::separator());
     }
 
-    std::ranges::move(favoriteMenuItems(selectedItems), std::back_inserter(items));
-
     const auto singleFile =
         singleItem && !selectedItems.front().isParentLink && !selectedItems.front().isDirectoryLike();
     const auto remainingItems = std::vector<NuiFileExplorer::ContextMenuItem>{
@@ -1200,6 +1198,11 @@ LocalSideModel::contextMenuItems(
             !singleItem || !openerCaps_.canOpenInFileManager
         ),
         Snc::PopupMenu::separator(),
+    };
+
+    items.insert(items.end(), remainingItems.begin(), remainingItems.end());
+    std::ranges::move(favoriteMenuItems(selectedItems), std::back_inserter(items));
+    items.push_back(
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "properties"),
             Ui5Icons::detail_view(),
@@ -1208,10 +1211,8 @@ LocalSideModel::contextMenuItems(
                 onProperties(selectedItems.front());
             },
             !singleItem
-        ),
-    };
-
-    items.insert(items.end(), remainingItems.begin(), remainingItems.end());
+        )
+    );
     return items;
 }
 
