@@ -51,6 +51,15 @@ export class ConfirmDialog {
         return this.owner.page.element(buttonSelectorOf(button));
     }
 
+    /** Waits until the button has the focus: the dialog gives it to the answer it suggests. */
+    async waitForFocus(button: ConfirmButton, options: WaitOptions = {}): Promise<void> {
+        await this.owner.page.waitFor(
+            `document.querySelector(${JSON.stringify(buttonSelectorOf(button))})?.contains(document.activeElement)`,
+            `the focus on ${button}`,
+            options,
+        );
+    }
+
     /**
      * Presses a button once the dialog shows it and waits until the dialog is gone, or asks the next question: a way
      * out that asks about several documents asks the next one at once, about the same document again too.

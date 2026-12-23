@@ -5,7 +5,7 @@ import path from "node:path";
 import {DevToolsConnection} from "./devtools_connection.ts";
 import type {ConnectOptions} from "./devtools_connection.ts";
 import {mentionPattern} from "./expectations.ts";
-import {TimeoutError} from "./utility.ts";
+import {TimeoutError, withTimeout} from "./utility.ts";
 
 /** How long waits and clicks wait unless told otherwise. */
 export const defaultPageTimeoutMilliseconds = 5_000;
@@ -16,6 +16,8 @@ const rendererCrash = "the renderer process of the page crashed";
 /** The buttons of a mouse a test clicks with, and their bit in the buttons that are held. */
 const mouseButtonBits = {left: 1, right: 2} as const;
 export type MouseButton = keyof typeof mouseButtonBits;
+/** How far the mouse moves with the button held to start a drag: more than a click may wobble. */
+const dragStartDistance = 10;
 
 /** The bits of the modifiers of a key press. */
 const modifierBits: Record<string, number> = {Alt: 1, Control: 2, Meta: 4, Shift: 8};
@@ -285,6 +287,39 @@ export class Page {
         await this.connection.send("Input.dispatchMouseEvent", {type, x, y, button, buttons, clickCount: type === "mouseMoved" ? 0 : 1});
     }
 
+    /**
+     * Presses the left mouse button at a place of the viewport and moves the mouse until the browser starts a drag,
+     * which it then leaves to the test: to go on with sendDragEvent and to end with endDrag. Resolves its data.
+     */
+    async beginDrag(x: number, y: number, timeoutMilliseconds: number): Promise<object> {
+        await this.connection.send("Input.setInterceptDrags", {enabled: true});
+        let stopListening = (): void => {};
+        const started = new Promise<object>((resolve) => {
+            stopListening = this.connection.on("Input.dragIntercepted", ({data}) => resolve(data));
+        });
+        try {
+            await this.mouseDownAt(x, y);
+            await this.moveHeldMouseTo(x + dragStartDistance, y + dragStartDistance);
+            return await withTimeout(started, timeoutMilliseconds, `the start of a drag at ${x}, ${y}`);
+        } catch (error) {
+            await this.endDrag(x, y);
+            throw error;
+        } finally {
+            stopListening();
+        }
+    }
+
+    /** Sends an event of a drag that beginDrag started, with modifiers held: ["Control"]. */
+    async sendDragEvent(type: "dragEnter" | "dragOver" | "drop", x: number, y: number, data: object, held: string[] = []): Promise<void> {
+        await this.connection.send("Input.dispatchDragEvent", {type, x, y, data, modifiers: modifierBitsOf(held)});
+    }
+
+    /** Releases the mouse button of a drag that beginDrag started. */
+    async endDrag(x: number, y: number): Promise<void> {
+        await this.mouseUpAt(x, y);
+        await this.connection.send("Input.setInterceptDrags", {enabled: false});
+    }
+
     /** Resolves after two frames of the page: what a frame started has been drawn. */
     async nextFrames(): Promise<void> {
         await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
@@ -374,6 +409,42 @@ export class Page {
     }
 }
 
+/** What the cursor shows during a drag. "none" drops nothing. */
+export type DropEffect = "copy" | "move" | "link" | "none";
+
+/** A drag that is under way, see PageElement.startDrag(). */
+export class Drag {
+    private readonly page: Page;
+    private readonly data: object;
+    private position: {x: number; y: number};
+    private held: string[] = [];
+
+    constructor(page: Page, data: object, position: {x: number; y: number}) {
+        this.page = page;
+        this.data = data;
+        this.position = position;
+    }
+
+    /** Moves the drag over the target, with modifiers held: ["Control"]. Resolves what the cursor shows there. */
+    async over(target: PageElement, held: string[] = []): Promise<DropEffect> {
+        this.position = await target.actionPoint("drag onto");
+        this.held = held;
+        await this.send("dragEnter");
+        await this.send("dragOver");
+        return this.page.evaluate<DropEffect>("__systemTest.dropEffect()");
+    }
+
+    /** Lets go where the drag is. */
+    async drop(): Promise<void> {
+        await this.send("drop");
+        await this.page.endDrag(this.position.x, this.position.y);
+    }
+
+    private send(type: "dragEnter" | "dragOver" | "drop"): Promise<void> {
+        return this.page.sendDragEvent(type, this.position.x, this.position.y, this.data, this.held);
+    }
+}
+
 /** An element of the page that is looked up anew by everything that is done with it. */
 export class PageElement {
     private readonly page: Page;
@@ -410,19 +481,13 @@ export class PageElement {
 
     /** Clicks with the real mouse once the element is visible, enabled, not covered and no longer moving. */
     async click(options: WaitOptions = {}, button: MouseButton = "left"): Promise<void> {
-        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
-        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
-        if (!point.ok)
-            throw new TimeoutError(`waited ${timeout} ms to click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        const point = await this.actionPoint("click", options);
         await this.page.clickAt(point.x, point.y, button);
     }
 
     /** Double clicks with the real mouse once the element can be clicked, see click(). */
     async doubleClick(options: WaitOptions = {}): Promise<void> {
-        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
-        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
-        if (!point.ok)
-            throw new TimeoutError(`waited ${timeout} ms to double click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        const point = await this.actionPoint("double click", options);
         await this.page.doubleClickAt(point.x, point.y);
     }
 
@@ -440,22 +505,37 @@ export class PageElement {
         })()`);
     }
 
+    /** Starts a drag of this element with the real mouse. Fails when the page does not let it be dragged. */
+    async startDrag(options: WaitOptions = {}): Promise<Drag> {
+        const point = await this.actionPoint("drag", options);
+        const data = await this.page.beginDrag(point.x, point.y, options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds);
+        return new Drag(this.page, data, point);
+    }
+
+    /** Drags this element onto the target and lets go there, see Drag.over(). Resolves what the cursor showed. */
+    async dragOnto(target: PageElement, held: string[] = []): Promise<DropEffect> {
+        const drag = await this.startDrag();
+        const effect = await drag.over(target, held);
+        await drag.drop();
+        return effect;
+    }
+
     /**
-     * Drags this element onto the target with drag events made in the page, the mouse stays where it is. Both have to
-     * be in the page. Resolves what the cursor would show: "move", "copy" or "none", which drops nothing.
+     * The element's center once it is visible, enabled, not covered and no longer moving.
+     *
+     * @param action Names what it is for in the error of a timeout.
      */
-    dragOnto(target: PageElement, modifiers: {ctrlKey?: boolean} = {}): Promise<string> {
-        return this.page.evaluate<string>(
-            `__systemTest.dragOnto(${this.specText()}, ${target.specText()}, ${JSON.stringify(modifiers)})`,
-        );
+    async actionPoint(action: string, options: WaitOptions = {}): Promise<{x: number; y: number}> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
+        if (!point.ok)
+            throw new TimeoutError(`waited ${timeout} ms to ${action} ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        return {x: point.x, y: point.y};
     }
 
     /** Moves the real mouse onto the element's center once it is visible, not covered and no longer moving. */
     async hover(options: WaitOptions = {}): Promise<void> {
-        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
-        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
-        if (!point.ok)
-            throw new TimeoutError(`waited ${timeout} ms to hover ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        const point = await this.actionPoint("hover", options);
         await this.page.moveMouseTo(point.x, point.y);
     }
 

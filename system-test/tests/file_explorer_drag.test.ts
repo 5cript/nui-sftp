@@ -1,13 +1,25 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {confirmDialog, Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
+import {confirmDialog, Fixture, skipOnboarding, sleep, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
 import type {Application, FileGrid} from "../framework/index.ts";
 
 const localFile = "local.txt";
 const localDirectory = "local folder";
 const remoteFile = "remote.txt";
 const remoteDirectory = "remote folder";
+
+const fileTimeoutMilliseconds = 5_000;
+const filePollMilliseconds = 20;
+
+/** Waits until the file has the text. */
+async function waitForFile(file: string, text: string): Promise<void> {
+    const deadline = Date.now() + fileTimeoutMilliseconds;
+    const read = (): string | null => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+    while (read() !== text && Date.now() < deadline)
+        await sleep(filePollMilliseconds);
+    assert.equal(read(), text);
+}
 
 /** An application with a session on an SSH server. Each side lists a file and a directory with names of its own. */
 class ConnectedToServer extends Fixture {
@@ -44,23 +56,28 @@ class ConnectedToServer extends Fixture {
     }
 }
 
-new Suite("Drag and drop in the file explorer").define((suite) => {
+new Suite("Drag and drop, cut and paste in the file explorer").define((suite) => {
     suite.test(ConnectedToServer, "a local file dropped on a local directory moves there", async ({application, fileGrid, localHome}) => {
         await fileGrid.localItem(localFile).click();
 
         assert.equal(await fileGrid.localItem(localFile).dragOnto(fileGrid.localItem(localDirectory)), "move");
+        await confirmDialog(application).waitForFocus("yes");
         await confirmDialog(application).press("yes");
 
         await fileGrid.localItem(localFile).waitForCount(0);
         assert.equal(fs.readFileSync(path.join(localHome, localDirectory, localFile), "utf8"), "local\n");
     });
 
-    suite.test(ConnectedToServer, "a local file dragged with Ctrl is copied", async ({application, fileGrid}) => {
+    suite.test(ConnectedToServer, "a local file dragged with Ctrl is copied", async ({application, fileGrid, localHome}) => {
         await fileGrid.localItem(localFile).click();
         const target = fileGrid.localItem(localDirectory);
 
-        assert.equal(await fileGrid.localItem(localFile).dragOnto(target, {ctrlKey: true}), "copy");
-        await confirmDialog(application).press("cancel");
+        assert.equal(await fileGrid.localItem(localFile).dragOnto(target, ["Control"]), "copy");
+        await confirmDialog(application).waitForFocus("no");
+        await confirmDialog(application).press("no");
+
+        await waitForFile(path.join(localHome, localDirectory, localFile), "local\n");
+        assert.ok(fs.existsSync(path.join(localHome, localFile)));
     });
 
     suite.test(ConnectedToServer, "a local file dropped on the remote side is uploaded", async ({application, fileGrid}) => {
@@ -92,12 +109,48 @@ new Suite("Drag and drop in the file explorer").define((suite) => {
         await fileGrid.remoteItem(localFile).waitForCount(1);
     });
 
+    suite.test(ConnectedToServer, "a cut local file pasted into a local directory moves there", async ({application, fileGrid, localHome}) => {
+        await fileGrid.localItem(localFile).click();
+        await application.page.press("Control+x");
+        await fileGrid.localItem(localDirectory).click();
+        await application.page.press("Control+v");
+
+        await fileGrid.localItem(localFile).waitForCount(0);
+        await waitForFile(path.join(localHome, localDirectory, localFile), "local\n");
+    });
+
+    suite.test(ConnectedToServer, "a copied local file pasted on the remote side is uploaded", async ({application, fileGrid, localHome}) => {
+        await fileGrid.localItem(localFile).click();
+        await application.page.press("Control+c");
+        await fileGrid.remoteItem(remoteFile).click();
+        await application.page.press("Control+v");
+        await confirmDialog(application).press("yes");
+
+        await fileGrid.remoteItem(localFile).waitForCount(1);
+        assert.ok(fs.existsSync(path.join(localHome, localFile)));
+    });
+
+    suite.test(ConnectedToServer, "a copied remote file pasted on the local side is downloaded", async ({application, fileGrid, localHome}) => {
+        await fileGrid.remoteItem(remoteFile).click();
+        await application.page.press("Control+c");
+        await fileGrid.localItem(localFile).click();
+        await application.page.press("Control+v");
+        await confirmDialog(application).press("yes");
+
+        await fileGrid.localItem(remoteFile).waitForCount(1);
+        await waitForFile(path.join(localHome, remoteFile), "remote\n");
+    });
+
     suite.test(ConnectedToServer, "the file explorer of another session takes no items", async (fixture) => {
         const {fileGrid} = fixture;
-        await fileGrid.localItem(localFile).click();
         const other = await fixture.connect();
+        await fileGrid.session.select();
+        await fileGrid.localItem(localFile).click();
 
-        assert.equal(await fileGrid.localItem(localFile).dragOnto(other.localItem(localDirectory)), "none");
-        assert.equal(await fileGrid.localItem(localFile).dragOnto(other.remoteItem(remoteDirectory)), "none");
+        const drag = await fileGrid.localItem(localFile).startDrag();
+        await other.session.selectDuringDrag();
+        assert.equal(await drag.over(other.localItem(localDirectory)), "none");
+        assert.equal(await drag.over(other.remoteItem(remoteDirectory)), "none");
+        await drag.drop();
     });
 });
