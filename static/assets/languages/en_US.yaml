@@ -1914,6 +1914,16 @@ backend:
     containsHome: "Nothing was deleted. '{}' is or contains the home directory '{}'."
     windowsName: "Nothing was deleted. The server uses Windows paths, where '{}' could name a different item."
     notVerified: "Nothing was deleted because the server did not answer in time whether '{}' contains the home directory."
+  proxyVariable:
+    unsupportedScheme: "The proxy in {} cannot be used: the scheme '{}' is not supported (socks5, socks5h, socks and http are). Choose \"No proxy\" to connect directly."
+    unreadableScheme: "The proxy in {} cannot be used: the scheme is not supported (socks5, socks5h, socks and http are). Choose \"No proxy\" to connect directly."
+    slashInCredentials: "The proxy in {} cannot be used: a / in the user name or password has to be written as %2F."
+    userEncoding: "The proxy in {} cannot be used: the user name has a broken percent encoding."
+    passwordEncoding: "The proxy in {} cannot be used: the password has a broken percent encoding."
+    ipv6WithoutBracket: "The proxy in {} cannot be used: an IPv6 address misses its closing bracket."
+    textAfterIpv6: "The proxy in {} cannot be used: unexpected text after the IPv6 address."
+    noHost: "The proxy in {} cannot be used: there is no host."
+    invalidPort: "The proxy in {} cannot be used: the port is not a number from 1 to 65535."
   rename:
     targetExists: "An item with this name already exists."
     invalidName: "The new name must be a plain name in the same directory."

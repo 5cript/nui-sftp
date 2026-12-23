@@ -44,7 +44,8 @@ namespace Proxy
                     {
                         return std::optional<ProxyRoute>{std::move(route)};
                     }
-                );
+                )
+                .transform_error(&ProxyUrlError::toString);
         }
 
         std::expected<std::optional<ProxyRoute>, std::string>

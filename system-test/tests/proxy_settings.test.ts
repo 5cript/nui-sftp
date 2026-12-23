@@ -26,6 +26,7 @@ function settingsOf(scope: Scope) {
 const group = settingsOf("inheritable");
 const session = settingsOf("session");
 const sessionType = "setting-session-sessionOptions-terminalEngineType";
+const languageSetting = "setting-general-general-localization-language";
 const ftpPort = "setting-session-ftpSessionOptions-port";
 
 /** A session on a server that no test connects to. */
@@ -107,6 +108,12 @@ class ProxyEnvironment extends OpenSettings {
 
     protected override environment(): Record<string, string> {
         return {ALL_PROXY: "socks5h://user:secret@all.test:1081", ftp_proxy: "socks4://user:secret@files.test", NO_PROXY: "localhost"};
+    }
+}
+
+class FtpProxyEnvironment extends ProxyEnvironment {
+    protected override configure(configuration: Configuration): void {
+        configuration.sessions[sessionName] = serverSession("ftp");
     }
 }
 
@@ -258,13 +265,29 @@ new Suite("Proxy settings").define((suite) => {
         const [ssh, ftp, exceptions] = await settings.proxyNotices(group.mode, 3);
         assert.equal(ssh!.text, "SSH, SFTP: socks5h://user:***@all.test:1081 (from ALL_PROXY)");
         assert.equal(ftp!.style, "danger");
-        assert.match(ftp!.text, /^FTP: The proxy in ftp_proxy cannot be used: /);
+        assert.equal(
+            ftp!.text,
+            "FTP: The proxy in ftp_proxy cannot be used: the scheme 'socks4' is not supported (socks5, socks5h, socks and http are). " +
+                'Choose "No proxy" to connect directly.',
+        );
         assert.equal(exceptions!.text, "SSH, SFTP, FTP: connects directly to localhost");
         assert.equal((await fixture.application.page.evaluate<string>("document.documentElement.outerHTML")).includes("secret"), false);
 
         await settings.showSession(sessionName);
         const [own] = await settings.proxyNotices(session.mode, 2);
         assert.equal(own!.text, ssh!.text);
+    });
+
+    suite.test(FtpProxyEnvironment, "why a proxy variable cannot be used is told in the user's language", async (fixture) => {
+        const {settings} = fixture.application;
+        await fixture.change(() => settings.choose(languageSetting, "Deutsch"));
+        await settings.showSession(sessionName);
+        const [notice] = await settings.proxyNotices(session.mode, 2);
+        assert.equal(
+            notice!.text,
+            "FTP: Der Proxy in ftp_proxy kann nicht verwendet werden: Das Schema 'socks4' wird nicht unterstützt (nur socks5, socks5h, socks und http). " +
+                'Wählen Sie "Kein Proxy", um direkt zu verbinden.',
+        );
     });
 
     suite.test(OpenSettings, "an environment without proxy variables is said to have none", async (fixture) => {

@@ -3,6 +3,8 @@
 #include <proxy/environment_report.hpp>
 #include <proxy/environment_url.hpp>
 
+#include <utility/localized_message.hpp>
+
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -59,8 +61,10 @@ namespace Proxy::Test
         ASSERT_TRUE(report.ssh);
         EXPECT_EQ(report.ssh->name, "all_proxy");
         EXPECT_TRUE(report.ssh->url.empty());
-        ASSERT_TRUE(report.ssh->problem);
-        EXPECT_NE(report.ssh->problem->find("all_proxy"), std::string::npos);
+        EXPECT_EQ(
+            report.ssh->problem,
+            Utility::localizedMessage("backend.proxyVariable.unsupportedScheme", "all_proxy", "socks4")
+        );
     }
 
     TEST(EnvironmentReportTests, NoPasswordIsInTheReport)
@@ -81,6 +85,8 @@ namespace Proxy::Test
         {
             const auto json = nlohmann::json(reportOf({{"ALL_PROXY", value}})).dump();
             EXPECT_EQ(json.find("cret"), std::string::npos) << json;
+            if (const auto route = parseProxyUrl(value, "ALL_PROXY"); !route)
+                EXPECT_EQ(route.error().toString().find("cret"), std::string::npos) << route.error().toString();
         }
     }
 
@@ -91,9 +97,10 @@ namespace Proxy::Test
             const auto report = reportOf({{"ALL_PROXY", value}});
             ASSERT_TRUE(report.ssh);
             EXPECT_TRUE(report.ssh->url.empty()) << report.ssh->url;
-            ASSERT_TRUE(report.ssh->problem);
-            EXPECT_NE(report.ssh->problem->find("%2F"), std::string::npos) << *report.ssh->problem;
-            EXPECT_EQ(report.ssh->problem->find("user:"), std::string::npos) << *report.ssh->problem;
+            EXPECT_EQ(
+                report.ssh->problem,
+                Utility::localizedMessage("backend.proxyVariable.slashInCredentials", "ALL_PROXY")
+            );
         }
     }
 

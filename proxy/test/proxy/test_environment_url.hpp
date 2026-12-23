@@ -2,7 +2,13 @@
 
 #include <proxy/environment_url.hpp>
 
+#include <utility/localized_message.hpp>
+
 #include <gtest/gtest.h>
+
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Proxy::Test
 {
@@ -93,11 +99,11 @@ namespace Proxy::Test
     {
         const auto user = parseProxyUrl("http://secretuser%4@proxy", "ALL_PROXY");
         ASSERT_FALSE(user);
-        EXPECT_EQ(user.error().find("secretuser"), std::string::npos);
+        EXPECT_EQ(user.error().toString().find("secretuser"), std::string::npos);
 
         const auto password = parseProxyUrl("http://me:secret%zz@proxy", "ALL_PROXY");
         ASSERT_FALSE(password);
-        EXPECT_EQ(password.error().find("secret"), std::string::npos);
+        EXPECT_EQ(password.error().toString().find("secret"), std::string::npos);
     }
 
     TEST(EnvironmentUrlTests, UnsupportedSchemesNameTheVariableAndTheWayOut)
@@ -106,8 +112,8 @@ namespace Proxy::Test
         {
             const auto route = parseProxyUrl(value, "ALL_PROXY");
             ASSERT_FALSE(route) << value;
-            EXPECT_NE(route.error().find("ALL_PROXY"), std::string::npos) << route.error();
-            EXPECT_NE(route.error().find("No proxy"), std::string::npos) << route.error();
+            EXPECT_NE(route.error().toString().find("ALL_PROXY"), std::string::npos) << route.error().toString();
+            EXPECT_NE(route.error().toString().find("No proxy"), std::string::npos) << route.error().toString();
         }
     }
 
@@ -119,6 +125,33 @@ namespace Proxy::Test
         EXPECT_FALSE(parseProxyUrl("socks5://proxy:0", "ALL_PROXY"));
         EXPECT_FALSE(parseProxyUrl("socks5://proxy:65536", "ALL_PROXY"));
         EXPECT_FALSE(parseProxyUrl("socks5://proxy:12ab", "ALL_PROXY"));
+    }
+
+    TEST(EnvironmentUrlTests, EveryRefusalTellsItsReasonAndNamesTheVariable)
+    {
+        using enum ProxyUrlError::Reason;
+        const std::vector<std::pair<std::string, ProxyUrlError::Reason>> refusals{
+            {"socks4://proxy", UnsupportedScheme},
+            {"user:x://proxy", UnreadableScheme},
+            {"socks5://user:1/2@proxy", SlashInCredentials},
+            {"socks5://%zz@proxy", UserEncoding},
+            {"socks5://user:%zz@proxy", PasswordEncoding},
+            {"socks5://[::1", Ipv6WithoutBracket},
+            {"socks5://[::1]x", TextAfterIpv6},
+            {"socks5://:1080", NoHost},
+            {"socks5://proxy:0", InvalidPort},
+        };
+        for (auto const& [value, reason] : refusals)
+        {
+            const auto route = parseProxyUrl(value, "ALL_PROXY");
+            ASSERT_FALSE(route) << value;
+            EXPECT_EQ(route.error().reason, reason) << value;
+            EXPECT_TRUE(route.error().toString().starts_with("The proxy in ALL_PROXY cannot be used: ")) << value;
+            const auto localized = Utility::parseLocalizedMessage(route.error().toLocalizedMessage());
+            EXPECT_TRUE(localized.key.starts_with("backend.proxyVariable.")) << value;
+            ASSERT_FALSE(localized.arguments.empty()) << value;
+            EXPECT_EQ(localized.arguments.front(), "ALL_PROXY") << value;
+        }
     }
 
     TEST(EnvironmentUrlTests, AnEmptyPortTakesTheDefaultAsWithCurl)

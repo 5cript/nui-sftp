@@ -28,6 +28,7 @@ target_link_libraries(
         persistence
         shared-data
         Threads::Threads
+        utility
 )
 
 if (WIN32)

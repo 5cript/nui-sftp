@@ -90,7 +90,13 @@ namespace
     std::string noticeText(ProxyNotice const& notice)
     {
         std::vector<std::string> arguments{protocolsLabel(notice.protocols)};
-        arguments.insert(arguments.end(), notice.arguments.begin(), notice.arguments.end());
+        if (notice.kind == ProxyNotice::Kind::EnvironmentUnusable)
+        {
+            for (auto const& problem : notice.arguments)
+                arguments.push_back(language->translate(problem));
+        }
+        else
+            arguments.insert(arguments.end(), notice.arguments.begin(), notice.arguments.end());
         return formatWithArguments(noticePattern(notice.kind), arguments);
     }
 

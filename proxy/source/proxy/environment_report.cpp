@@ -15,7 +15,7 @@ namespace Proxy
                         if (const auto route = parseProxyUrl(variable.value, variable.name))
                             report.url = withoutPassword(variable.value);
                         else
-                            report.problem = route.error();
+                            report.problem = route.error().toLocalizedMessage();
                         return report;
                     }
                 );

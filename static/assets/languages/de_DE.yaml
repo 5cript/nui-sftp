@@ -1912,6 +1912,16 @@ backend:
     containsHome: "Es wurde nichts gelöscht. '{}' ist oder enthält das Heimatverzeichnis '{}'."
     windowsName: "Es wurde nichts gelöscht. Der Server verwendet Windows-Pfade, unter denen '{}' ein anderes Element bezeichnen könnte."
     notVerified: "Es wurde nichts gelöscht, weil der Server nicht rechtzeitig beantwortet hat, ob '{}' das Heimatverzeichnis enthält."
+  proxyVariable:
+    unsupportedScheme: "Der Proxy in {} kann nicht verwendet werden: Das Schema '{}' wird nicht unterstützt (nur socks5, socks5h, socks und http). Wählen Sie \"Kein Proxy\", um direkt zu verbinden."
+    unreadableScheme: "Der Proxy in {} kann nicht verwendet werden: Das Schema wird nicht unterstützt (nur socks5, socks5h, socks und http). Wählen Sie \"Kein Proxy\", um direkt zu verbinden."
+    slashInCredentials: "Der Proxy in {} kann nicht verwendet werden: Ein / im Benutzernamen oder Passwort muss als %2F geschrieben werden."
+    userEncoding: "Der Proxy in {} kann nicht verwendet werden: Die Prozentkodierung des Benutzernamens ist fehlerhaft."
+    passwordEncoding: "Der Proxy in {} kann nicht verwendet werden: Die Prozentkodierung des Passworts ist fehlerhaft."
+    ipv6WithoutBracket: "Der Proxy in {} kann nicht verwendet werden: Einer IPv6 Adresse fehlt die schließende Klammer."
+    textAfterIpv6: "Der Proxy in {} kann nicht verwendet werden: Nach der IPv6 Adresse steht unerwarteter Text."
+    noHost: "Der Proxy in {} kann nicht verwendet werden: Der Host fehlt."
+    invalidPort: "Der Proxy in {} kann nicht verwendet werden: Der Port ist keine Zahl von 1 bis 65535."
   rename:
     targetExists: "Ein Element mit diesem Namen existiert bereits."
     invalidName: "Der neue Name muss ein einfacher Name im selben Verzeichnis sein."

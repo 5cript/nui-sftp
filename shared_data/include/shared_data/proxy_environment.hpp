@@ -15,7 +15,7 @@ namespace SharedData
         std::string name{};
         /** @brief The value with "***" for its password. Empty with a problem. */
         std::string url{};
-        /** @brief Why no session can use the value, without its credentials. */
+        /** @brief Why no session can use the value, without its credentials. Built with Utility::localizedMessage. */
         std::optional<std::string> problem{std::nullopt};
     };
     BOOST_DESCRIBE_STRUCT(ProxyVariable, (), (name, url, problem))
