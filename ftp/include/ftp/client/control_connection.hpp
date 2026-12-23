@@ -40,8 +40,8 @@ namespace FileTransferProtocol
          */
         std::chrono::milliseconds drainTimeout{5'000};
         /**
-         * @brief How long a server gets over TLS to end a transfer whose data connection the client ended, before ABOR
-         *        goes out for it, see ControlConnection::abort().
+         * @brief How long a server gets over TLS to end an aborted transfer by itself, before ABOR goes out for it, see
+         *        ControlConnection::abort().
          */
         std::chrono::milliseconds abortDelay{5'000};
         /** @brief Quiet time after which a line with another code ends a multi-line reply, see ReplyFramer::settle().
@@ -183,10 +183,11 @@ namespace FileTransferProtocol
         void limitFinalReply(PendingCommand& pending, std::chrono::milliseconds timeout);
 
         /**
-         * @brief Ends @p transfer, whose data connection the caller ended. Without TLS ABOR goes out at once. Over TLS
-         *        the end of the data ends the transfer, ABOR follows only when no final reply came within the abort
-         *        delay, counted from the preliminary reply when that is still to come. Nothing once the transfer or the
-         *        connection ended.
+         * @brief Ends @p transfer, whose data connection the caller ended or closes once the server answered on it, see
+         *        DataConnection::closeOnceAnswered(). Without TLS ABOR goes out at once. Over TLS the end of the data
+         *        ends the transfer, ABOR follows only when no final reply came within the abort delay. That delay
+         *        counts from this call, or from the preliminary reply when that is still to come, and replaces the
+         *        limit of limitFinalReply(). Nothing once the transfer or the connection ended.
          */
         void abort(PendingCommand& transfer);
 
@@ -293,6 +294,11 @@ namespace FileTransferProtocol
         RemoteIo::RemoteError readError(boost::system::error_code error) const;
         void writeNext();
         void sendAbort();
+        /**
+         * @brief Sends ABOR for @p transfer after the abort delay. That delay and the drain behind it limit the
+         *        transfer from now on, a limit of its own could end the connection before they are over.
+         */
+        void planAbort(PendingCommand& transfer);
         std::deque<std::shared_ptr<PendingCommand>>::iterator nextToWrite();
         /**
          * @brief The transfer commands may go into: every written command has its first reply and one is a transfer.

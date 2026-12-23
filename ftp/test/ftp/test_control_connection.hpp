@@ -40,7 +40,7 @@ namespace FileTransferProtocol::Test
         /** @brief Generous, so only the tests about time see a timeout, also under the sanitizers. */
         ControlConnectionOptions relaxedOptions()
         {
-            return ControlConnectionOptions{.connectTimeout = 10s, .commandTimeout = 10s};
+            return ControlConnectionOptions{.connectTimeout = 10s, .commandTimeout = 10s, .abortDelay = 60s};
         }
 
         /** @brief The reply to PWD, the marker the connection writes behind ABOR into a transfer. */
@@ -151,9 +151,10 @@ namespace FileTransferProtocol::Test
         /**
          * @brief A connection on one thread, its handlers that are ready together run in the order they got ready.
          */
-        std::shared_ptr<ControlConnection> makeSequentialConnection()
+        std::shared_ptr<ControlConnection>
+        makeSequentialConnection(ControlConnectionOptions const& options = relaxedOptions())
         {
-            return makeConnectionOn(sequentialPool_.get_executor(), relaxedOptions());
+            return makeConnectionOn(sequentialPool_.get_executor(), options);
         }
 
         std::shared_ptr<ControlConnection>
