@@ -39,6 +39,11 @@ namespace FileTransferProtocol
          *        connection as Dead.
          */
         std::chrono::milliseconds drainTimeout{5'000};
+        /**
+         * @brief How long a server gets over TLS to end a transfer whose data connection the client ended, before ABOR
+         *        goes out for it, see ControlConnection::abort().
+         */
+        std::chrono::milliseconds abortDelay{5'000};
         /** @brief Quiet time after which a line with another code ends a multi-line reply, see ReplyFramer::settle().
          */
         std::chrono::milliseconds settleTime{200};
@@ -72,6 +77,10 @@ namespace FileTransferProtocol
      * ABOR into a transfer is followed by PWD as a marker. Servers answer the two with two replies in either order,
      * with one, or with none; the final replies before the 257 of PWD go to the transfer and ABOR: the first to the
      * transfer, the last to ABOR, a single one to both. The drain ends at the marker's reply within drainTimeout.
+     *
+     * abort() sends ABOR over TLS only to a server that did not end the transfer by itself. proftpd 1.3.8 looks for
+     * ABOR in the bytes on the socket, which it cannot read over TLS: it then runs ABOR inside the transfer, frees the
+     * reply it still has to send and can crash.
      *
      * TLS starts before the greeting (implicit) or after a 234 to AUTH TLS (explicit, RFC 4217), and stays to the end:
      * a close sends close_notify, CCC is never sent. The certificate is checked during the handshake, so no command
@@ -174,9 +183,18 @@ namespace FileTransferProtocol
         void limitFinalReply(PendingCommand& pending, std::chrono::milliseconds timeout);
 
         /**
+         * @brief Ends @p transfer, whose data connection the caller ended. Without TLS ABOR goes out at once. Over TLS
+         *        the end of the data ends the transfer, ABOR follows only when no final reply came within the abort
+         *        delay, counted from the preliminary reply when that is still to come. Nothing once the transfer or the
+         *        connection ended.
+         */
+        void abort(PendingCommand& transfer);
+
+        /**
          * @brief Waits until no command is queued or owes its final reply, the drain of an ABOR included, or the
          *        connection ended. For a connection nobody holds anymore: one that is still busy after the command
-         *        timeout plus the drain timeout ends as Dead, a transfer nobody finishes has no deadline of its own.
+         *        timeout plus the drain timeout, over TLS the abort delay as well, ends as Dead, a transfer nobody
+         *        finishes has no deadline of its own.
          *        On strand().
          */
         boost::asio::awaitable<void> untilIdle();
@@ -274,6 +292,7 @@ namespace FileTransferProtocol
          */
         RemoteIo::RemoteError readError(boost::system::error_code error) const;
         void writeNext();
+        void sendAbort();
         std::deque<std::shared_ptr<PendingCommand>>::iterator nextToWrite();
         /**
          * @brief The transfer commands may go into: every written command has its first reply and one is a transfer.

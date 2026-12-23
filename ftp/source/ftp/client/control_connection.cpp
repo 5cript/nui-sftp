@@ -719,7 +719,8 @@ namespace FileTransferProtocol
     asio::awaitable<void> ControlConnection::untilIdle()
     {
         // A transfer nobody finishes or aborts has no deadline, and whoever waits here holds no command anymore.
-        const auto limit = Clock::now() + options_.commandTimeout + options_.drainTimeout;
+        const auto abortDelay = transport_->secured() ? options_.abortDelay : std::chrono::milliseconds{0};
+        const auto limit = Clock::now() + options_.commandTimeout + abortDelay + options_.drainTimeout;
         while (isLive() && (!queued_.empty() || !awaiting_.empty()))
         {
             if (Clock::now() < limit)
@@ -749,6 +750,31 @@ namespace FileTransferProtocol
         pending.finalDeadline_ = Clock::now() + timeout;
         pending.deadline_ = pending.finalDeadline_;
         armDeadline();
+    }
+
+    void ControlConnection::abort(PendingCommand& transfer)
+    {
+        assert(strand_.running_in_this_thread() && "ControlConnection::abort() runs on the strand of the connection");
+        if (state_ != ControlState::Open || transfer.stage() == PendingCommand::Stage::Completed)
+            return;
+        if (!transport_->secured())
+        {
+            sendAbort();
+            return;
+        }
+        if (transfer.abortRequested_)
+            return;
+        transfer.abortRequested_ = true;
+        if (!transfer.answered())
+            return;
+        transfer.abortAt_ = Clock::now() + options_.abortDelay;
+        armDeadline();
+    }
+
+    void ControlConnection::sendAbort()
+    {
+        if (const auto sent = enqueue(Command{.verb = Verb::Abort}); !sent)
+            Log::debug("FTP: ABOR could not be sent");
     }
 
     void ControlConnection::close()
@@ -935,7 +961,11 @@ namespace FileTransferProtocol
             return;
         }
         if (preliminary)
+        {
             pending->deadline_ = deadlineAfterPreliminary(*pending);
+            if (pending->abortRequested_ && !pending->abortAt_)
+                pending->abortAt_ = Clock::now() + options_.abortDelay;
+        }
         else
         {
             awaiting_.pop_front();
@@ -1145,8 +1175,11 @@ namespace FileTransferProtocol
         std::optional<Clock::time_point> earliest{};
         for (auto const& pending : awaiting_)
         {
-            if (pending->deadline_ && (!earliest || *pending->deadline_ < *earliest))
-                earliest = pending->deadline_;
+            for (auto const& due : {pending->deadline_, pending->abortAt_})
+            {
+                if (due && (!earliest || *due < *earliest))
+                    earliest = due;
+            }
         }
         if (earliest == armedDeadline_)
             return;
@@ -1181,12 +1214,25 @@ namespace FileTransferProtocol
                 return pending->deadline_ && *pending->deadline_ <= now;
             }
         );
-        if (late == awaiting_.end())
+        if (late != awaiting_.end())
         {
-            armDeadline();
+            die(errorOf(RemoteErrorKind::TimedOut, fmt::format("No reply to {} came in time", nameOf(**late))));
             return;
         }
-        die(errorOf(RemoteErrorKind::TimedOut, fmt::format("No reply to {} came in time", nameOf(**late))));
+        const auto stillRunning = std::ranges::find_if(
+            awaiting_,
+            [now](std::shared_ptr<PendingCommand> const& pending)
+            {
+                return pending->abortAt_ && *pending->abortAt_ <= now;
+            }
+        );
+        if (stillRunning != awaiting_.end())
+        {
+            Log::debug("FTP: The server did not end {} with its data connection", nameOf(**stillRunning));
+            (*stillRunning)->abortAt_.reset();
+            sendAbort();
+        }
+        armDeadline();
     }
 
     void ControlConnection::armSettle()

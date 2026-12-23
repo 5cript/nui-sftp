@@ -120,7 +120,7 @@ namespace FileTransferProtocol
          * @brief The next bytes, 0 once the data ended, then finish() tells whether the download is complete. After a
          *        drop for a pause the transfer continues with REST at the bytes read so far.
          *
-         * @return The data connection's error, after which the transfer is aborted with ABOR, or the error of the
+         * @return The data connection's error, after which the transfer is aborted, or the error of the
          *         new start after a drop.
          */
         boost::asio::awaitable<std::expected<std::size_t, RemoteIo::RemoteError>>
@@ -148,7 +148,7 @@ namespace FileTransferProtocol
 
         /**
          * @brief Ends the download as cancelled: closes the data connection as DataConnection::closeOnceAnswered()
-         *        does and sends ABOR, the control connection drains behind it and stays usable. Reads and finish()
+         *        does and aborts the transfer, see ControlConnection::abort(). The login stays usable. Reads and finish()
          *        fail as Cancelled from then on, a first read under way once the server answered on the data
          *        connection.
          */
@@ -195,13 +195,13 @@ namespace FileTransferProtocol
          */
         void takePause();
         /**
-         * @brief Closes the data connection of a paused download and sends ABOR, the login stays.
+         * @brief drop() for a paused download, the login stays.
          */
         void dropForPause();
         /**
-         * @brief Closes the data connection and sends ABOR, the next read starts the transfer again.
+         * @brief Closes the data connection and aborts the transfer, the next read starts it again.
          */
-        void drop(std::string_view why);
+        void drop();
 
         TransferSession session_;
         DownloadRequest request_;
@@ -302,9 +302,10 @@ namespace FileTransferProtocol
         boost::asio::awaitable<std::expected<UploadResult, RemoteIo::RemoteError>> finish();
 
         /**
-         * @brief Ends the upload as failed: resets the data connection and sends ABOR, or ends an upload cut before
-         *        any byte cleanly, see endData(). A final reply that comes after it never completes the upload, not
-         *        even a 226, nor one a running finish() waits for: the server may keep the partial file.
+         * @brief Ends the upload as failed: resets the data connection and aborts the transfer, see
+         *        ControlConnection::abort(), or ends an upload cut before any byte cleanly, see endData(). A final
+         *        reply that comes after it never completes the upload, not even a 226, nor one a running finish()
+         *        waits for: the server may keep the partial file.
          */
         void abort();
 
@@ -352,7 +353,7 @@ namespace FileTransferProtocol
      *
      * @param command The listing command, without an argument for the working directory.
      * @return The listing. Errors as for Download::start(); the data connection's error, after which the transfer is
-     *         aborted with ABOR; the replyError() of a negative final reply; TimedOut when no final reply came, which
+     *         aborted; the replyError() of a negative final reply; TimedOut when no final reply came, which
      *         a listing without a size cannot prove complete; Truncated for TLS data that ended without close_notify.
      */
     boost::asio::awaitable<std::expected<Listing, RemoteIo::RemoteError>>

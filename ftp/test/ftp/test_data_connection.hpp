@@ -476,9 +476,10 @@ namespace FileTransferProtocol::Test
         /**
          * @brief A TLS control connection with a NOOP behind the handshake, so its tickets were read.
          */
-        std::shared_ptr<ControlConnection> securedConnection(TlsConnectionSettings const& tls)
+        std::shared_ptr<ControlConnection>
+        securedConnection(TlsConnectionSettings const& tls, ControlConnectionOptions const& options = relaxedOptions())
         {
-            const auto connection = makeConnection();
+            const auto connection = makeConnection(options);
             connect(connection);
             const auto trusted = startTls(connection, tls);
             EXPECT_TRUE(trusted) << trusted.error().toString();

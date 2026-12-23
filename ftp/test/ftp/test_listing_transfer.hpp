@@ -225,7 +225,8 @@ namespace FileTransferProtocol::Test
 
     TEST_F(ListingTransferTests, ATlsListingCancelledBeforeItsFirstByteClosesWithTheServersAnswer)
     {
-        // Nothing comes on the data connection, the read waits for the cancel. The server ends the data for the ABOR.
+        // Nothing comes on the data connection, the read waits for the cancel. The server ends the data only
+        // for the ABOR.
         auto script = securedPrefix();
         script.expect("EPSV")
             .passive(DataPlan{}.tls().stallAfter(""))
@@ -240,7 +241,7 @@ namespace FileTransferProtocol::Test
             .reply("200 Fine")
             .expectDisconnect();
         const auto tls = settings();
-        const auto connection = securedWith(std::move(script), tls);
+        const auto connection = securedWith(std::move(script), tls, quickAbortOptions());
         const TransferSession session{
             .control = connection,
             .passiveChoice = std::make_shared<PassiveChoice>(),

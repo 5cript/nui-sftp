@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -524,7 +525,7 @@ namespace FileTransferProtocol::Test
 
     TEST_F(UploadTests, TlsUploadAbortedBeforeItsFirstByteEndsCleanlyWithoutAbort)
     {
-        // The server may still be in the data handshake, a reset there costs the session on proftpd.
+        // The server may still be in the data handshake, which a reset would fail.
         auto script = securedPrefix();
         storeWith(script, DataPlan{}.tls().expectUpload(0u), "150 Ok to send data.")
             .beginData()
@@ -582,7 +583,7 @@ namespace FileTransferProtocol::Test
 
     TEST_F(UploadTests, TlsUploadAbortedBeforeItsFirstByteLimitsTheFinalReply)
     {
-        // No ABOR follows the clean end, whose drain would end the wait for a final reply that never comes.
+        // Nothing aborts the transfer behind the clean end, which would end the wait for a reply that never comes.
         auto script = securedPrefix();
         storeWith(script, DataPlan{}.tls().expectUpload(0u), "150 Ok to send data.").beginData().awaitData().stall();
         const auto tls = settings();
@@ -598,13 +599,12 @@ namespace FileTransferProtocol::Test
 
     TEST_F(UploadTests, TlsUploadAbortedWhileItsDataEndsIsResetAndNotComplete)
     {
-        // The server took the empty upload by then, its 226 comes among the replies to the ABOR.
+        // The server took the empty upload by then, its 226 does not complete the aborted one.
         auto script = securedPrefix();
         storeWith(script, DataPlan{}.tls().expectUpload(0u), "150 Ok to send data.")
             .beginData()
-            .abortSequence(AbortReplies::ProftpdTlsLike)
-            .expect("PWD")
-            .reply(currentDirectory)
+            .awaitData()
+            .reply("226 Transfer complete.")
             .expect("NOOP")
             .reply("200 Fine")
             .expectDisconnect();
@@ -637,6 +637,62 @@ namespace FileTransferProtocol::Test
         expectReply(execute(connection, command(Verb::Noop)), 200);
     }
 
+    TEST_F(UploadTests, TlsUploadAbortedBehindItsDataIsEndedByTheResetAlone)
+    {
+        // The server reads on when the reset comes. An ABOR beside it can crash proftpd, which ends the login.
+        const std::string content(4096u, 'c');
+        auto const arrived = std::make_shared<std::promise<void>>();
+        auto arrival = arrived->get_future();
+        auto script = securedPrefix();
+        storeWith(
+            script,
+            DataPlan{}.tls().expectUpload(
+                1u << 20u,
+                [arrived, missing = content.size()](std::string_view bytes) mutable
+                {
+                    missing -= bytes.size();
+                    if (missing == 0u)
+                        arrived->set_value();
+                }
+            ),
+            "150 Ok to send data."
+        )
+            .beginData()
+            .awaitData()
+            .reply("426 Transfer aborted. Data connection closed")
+            .expect("NOOP")
+            .reply("200 Fine")
+            .expectDisconnect();
+        const auto tls = settings();
+        const auto connection = securedWith(std::move(script), tls);
+        const TransferSession session{
+            .control = connection,
+            .passiveChoice = std::make_shared<PassiveChoice>(),
+            .tls = tls,
+        };
+        auto const upload =
+            run(connection,
+                [session, content]() -> asio::awaitable<std::shared_ptr<Upload>>
+                {
+                    auto started = co_await Upload::start(session, {.path = "file"}, quickTransferOptions());
+                    if (!started || !co_await (*started)->write(asio::buffer(content)))
+                        co_return nullptr;
+                    co_return std::move(started).value();
+                });
+        ASSERT_TRUE(upload);
+        ASSERT_EQ(arrival.wait_for(20s), std::future_status::ready);
+        const auto finished =
+            run(connection,
+                [upload]() -> asio::awaitable<UploadOutcome>
+                {
+                    upload->abort();
+                    co_return co_await upload->finish();
+                });
+        expectUploadError(finished, RemoteIo::RemoteErrorKind::Cancelled);
+        expectReply(execute(connection, command(Verb::Noop)), 200);
+        EXPECT_EQ(dataEndAfterDisconnect(connection), std::optional<std::string>{"reset"});
+    }
+
     TEST_F(UploadTests, TlsUploadCancelledWithItsFirstPieceIsReset)
     {
         // A clean end behind bytes that went out would make the server take the cut file for a complete one.
@@ -644,9 +700,7 @@ namespace FileTransferProtocol::Test
         storeWith(script, DataPlan{}.tls().expectUpload(1u << 20u), "150 Ok to send data.")
             .beginData()
             .awaitData()
-            .abortSequence(AbortReplies::ProftpdTlsLike)
-            .expect("PWD")
-            .reply(currentDirectory)
+            .reply("426 Transfer aborted. Data connection closed")
             .expect("NOOP")
             .reply("200 Fine")
             .expectDisconnect();
