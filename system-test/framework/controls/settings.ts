@@ -151,6 +151,11 @@ export class Settings {
         return setting;
     }
 
+    /** Shows the section of a session configuration in the open settings. */
+    async showSession(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.owner.page.byTestId(sectionId, {session: name}).click(options);
+    }
+
     /**
      * Deletes a session configuration in the open settings: shows its section, presses its delete button and
      * confirms. Resolves once the settings no longer list it. The application saves the change, which the toolbar
