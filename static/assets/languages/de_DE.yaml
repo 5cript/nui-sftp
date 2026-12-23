@@ -1108,7 +1108,7 @@ settings:
     minimumTlsVersionSearchTags: "FTPS, TLS, SSL, Verschlüsselung, Sicherheit"
   proxyOptions:
     mode: "Proxy"
-    modeHelpText: "Wie die Verbindungen von SSH, SFTP und FTP Sitzungen ihren Server erreichen. Aus Umgebungsvariablen nimmt den Proxy aus ftp_proxy (nur FTP) oder all_proxy und verbindet ohne sie, oder zu einem Host in no_proxy, direkt. Ein Proxy Jump oder Proxy Befehl, auch aus der SSH Konfigurationsdatei, wird statt dieses Proxys verwendet. Kein Proxy verbindet immer direkt. SOCKS5 und HTTP CONNECT verwenden den hier angegebenen Proxy. Sie lassen sich nicht mit Proxy Jump oder Proxy Befehl aus den SSH Optionen oder der SSH Konfigurationsdatei kombinieren."
+    modeHelpText: "Wie die Verbindungen von SSH, SFTP und FTP Sitzungen ihren Server erreichen. Aus Umgebungsvariablen nimmt den Proxy aus ftp_proxy (nur FTP) oder all_proxy und verbindet ohne sie, oder zu einem Host in no_proxy, direkt. Ein Proxy Jump oder Proxy Befehl, auch aus der SSH Konfigurationsdatei, wird statt dieses Proxys verwendet. Kein Proxy verwendet keinen, auch nicht den aus Umgebungsvariablen. SOCKS5 und HTTP CONNECT verwenden den hier angegebenen Proxy. Sie lassen sich nicht mit Proxy Jump oder Proxy Befehl aus den SSH Optionen oder der SSH Konfigurationsdatei kombinieren."
     modeSearchTags: "SOCKS, SOCKS5, HTTP, CONNECT, Tunnel, all_proxy, ftp_proxy, no_proxy, Umgebung"
     modeEnvironment: "Aus Umgebungsvariablen"
     modeNone: "Kein Proxy"
@@ -1918,8 +1918,10 @@ backend:
     slashInCredentials: "Der Proxy in {} kann nicht verwendet werden: Ein / im Benutzernamen oder Passwort muss als %2F geschrieben werden."
     userEncoding: "Der Proxy in {} kann nicht verwendet werden: Die Prozentkodierung des Benutzernamens ist fehlerhaft."
     passwordEncoding: "Der Proxy in {} kann nicht verwendet werden: Die Prozentkodierung des Passworts ist fehlerhaft."
+    colonInUser: "Der Proxy in {} kann nicht verwendet werden: Der Benutzername enthält einen kodierten Doppelpunkt. Vor dem Passwort muss er als : geschrieben werden."
     ipv6WithoutBracket: "Der Proxy in {} kann nicht verwendet werden: Einer IPv6 Adresse fehlt die schließende Klammer."
     textAfterIpv6: "Der Proxy in {} kann nicht verwendet werden: Nach der IPv6 Adresse steht unerwarteter Text."
+    unreadableHost: "Der Proxy in {} kann nicht verwendet werden: Der Host enthält : oder %. Benutzername und Passwort müssen mit @ enden, eine IPv6 Adresse braucht Klammern."
     noHost: "Der Proxy in {} kann nicht verwendet werden: Der Host fehlt."
     invalidPort: "Der Proxy in {} kann nicht verwendet werden: Der Port ist keine Zahl von 1 bis 65535."
   rename:

@@ -22,8 +22,11 @@ namespace Proxy
             SlashInCredentials,
             UserEncoding,
             PasswordEncoding,
+            ColonInUser,
             Ipv6WithoutBracket,
             TextAfterIpv6,
+            /** @brief A colon outside of brackets or a percent sign: the credentials may be in there. */
+            UnreadableHost,
             NoHost,
             InvalidPort,
         };

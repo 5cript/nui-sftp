@@ -7,7 +7,6 @@
 #include <gtest/gtest.h>
 
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace Proxy::Test
@@ -130,25 +129,36 @@ namespace Proxy::Test
     TEST(EnvironmentUrlTests, EveryRefusalTellsItsReasonAndNamesTheVariable)
     {
         using enum ProxyUrlError::Reason;
-        const std::vector<std::pair<std::string, ProxyUrlError::Reason>> refusals{
-            {"socks4://proxy", UnsupportedScheme},
-            {"user:x://proxy", UnreadableScheme},
-            {"socks5://user:1/2@proxy", SlashInCredentials},
-            {"socks5://%zz@proxy", UserEncoding},
-            {"socks5://user:%zz@proxy", PasswordEncoding},
-            {"socks5://[::1", Ipv6WithoutBracket},
-            {"socks5://[::1]x", TextAfterIpv6},
-            {"socks5://:1080", NoHost},
-            {"socks5://proxy:0", InvalidPort},
+        struct Refusal
+        {
+            std::string value;
+            ProxyUrlError::Reason reason;
+            std::string key;
         };
-        for (auto const& [value, reason] : refusals)
+        const std::vector<Refusal> refusals{
+            {"socks4://proxy", UnsupportedScheme, "unsupportedScheme"},
+            {"user:x://proxy", UnreadableScheme, "unreadableScheme"},
+            {"://proxy", UnreadableScheme, "unreadableScheme"},
+            {"socks5://user:1/2@proxy", SlashInCredentials, "slashInCredentials"},
+            {"socks5://%zz@proxy", UserEncoding, "userEncoding"},
+            {"socks5://user:%zz@proxy", PasswordEncoding, "passwordEncoding"},
+            {"socks5://user%3Asecret@proxy", ColonInUser, "colonInUser"},
+            {"socks5://[::1", Ipv6WithoutBracket, "ipv6WithoutBracket"},
+            {"socks5://[::1]x", TextAfterIpv6, "textAfterIpv6"},
+            {"socks5://::1:3128", UnreadableHost, "unreadableHost"},
+            {"user:secret:proxy", UnreadableHost, "unreadableHost"},
+            {"user%3Asecret%40proxy:3128", UnreadableHost, "unreadableHost"},
+            {"socks5://:1080", NoHost, "noHost"},
+            {"socks5://proxy:0", InvalidPort, "invalidPort"},
+        };
+        for (auto const& [value, reason, key] : refusals)
         {
             const auto route = parseProxyUrl(value, "ALL_PROXY");
             ASSERT_FALSE(route) << value;
             EXPECT_EQ(route.error().reason, reason) << value;
             EXPECT_TRUE(route.error().toString().starts_with("The proxy in ALL_PROXY cannot be used: ")) << value;
             const auto localized = Utility::parseLocalizedMessage(route.error().toLocalizedMessage());
-            EXPECT_TRUE(localized.key.starts_with("backend.proxyVariable.")) << value;
+            EXPECT_EQ(localized.key, "backend.proxyVariable." + key) << value;
             ASSERT_FALSE(localized.arguments.empty()) << value;
             EXPECT_EQ(localized.arguments.front(), "ALL_PROXY") << value;
         }

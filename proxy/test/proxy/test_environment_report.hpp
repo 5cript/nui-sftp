@@ -80,6 +80,13 @@ namespace Proxy::Test
                 "socks5://user:1234cret/x@proxy",
                 "socks5://user:cret/x@proxy",
                 "user:cret://x@proxy",
+                "socks5://user:secret:proxy:1080",
+                "user:secret:proxy:3128",
+                "http://user:secret%40proxy:3128",
+                "user%3Asecret%40proxy:3128",
+                "proxy:3128:user:secret",
+                "proxy:secret:user:12345",
+                "http://user%3Asecret@proxy:3128",
             }
         )
         {

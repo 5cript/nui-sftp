@@ -105,10 +105,15 @@ namespace Proxy
                     return "the user name has a broken percent encoding";
                 case PasswordEncoding:
                     return "the password has a broken percent encoding";
+                case ColonInUser:
+                    return "the user name has an encoded colon, the one before the password has to be written as :";
                 case Ipv6WithoutBracket:
                     return "an IPv6 address misses its closing bracket";
                 case TextAfterIpv6:
                     return "unexpected text after the IPv6 address";
+                case UnreadableHost:
+                    return "the host has a : or %, user name and password have to end with @, an IPv6 address needs "
+                           "brackets";
                 case NoHost:
                     return "there is no host";
                 case InvalidPort:
@@ -142,10 +147,14 @@ namespace Proxy
                 return Utility::localizedMessage("backend.proxyVariable.userEncoding", variable);
             case Reason::PasswordEncoding:
                 return Utility::localizedMessage("backend.proxyVariable.passwordEncoding", variable);
+            case Reason::ColonInUser:
+                return Utility::localizedMessage("backend.proxyVariable.colonInUser", variable);
             case Reason::Ipv6WithoutBracket:
                 return Utility::localizedMessage("backend.proxyVariable.ipv6WithoutBracket", variable);
             case Reason::TextAfterIpv6:
                 return Utility::localizedMessage("backend.proxyVariable.textAfterIpv6", variable);
+            case Reason::UnreadableHost:
+                return Utility::localizedMessage("backend.proxyVariable.unreadableHost", variable);
             case Reason::NoHost:
                 return Utility::localizedMessage("backend.proxyVariable.noHost", variable);
             case Reason::InvalidPort:
@@ -170,7 +179,7 @@ namespace Proxy
         const auto scheme = std::ranges::find(schemes, std::string_view{schemeName}, &Scheme::name);
         if (scheme == std::ranges::end(schemes))
         {
-            if (!std::ranges::all_of(schemeName, isSchemeCharacter))
+            if (schemeName.empty() || !std::ranges::all_of(schemeName, isSchemeCharacter))
                 return unusable(UnreadableScheme);
             return std::unexpected(
                 ProxyUrlError{
@@ -197,6 +206,8 @@ namespace Proxy
             auto user = percentDecoded(credentials.substr(0, colon));
             if (!user)
                 return unusable(UserEncoding);
+            if (user->contains(':'))
+                return unusable(ColonInUser);
             if (!user->empty())
                 route.user = std::move(*user);
             if (colon != std::string_view::npos)
@@ -224,6 +235,8 @@ namespace Proxy
         {
             const auto colon = rest.rfind(':');
             route.host = std::string{rest.substr(0, colon)};
+            if (route.host.find_first_of(":%") != std::string::npos)
+                return unusable(UnreadableHost);
             portText = colon == std::string_view::npos ? std::string_view{} : rest.substr(colon + 1u);
         }
         if (route.host.empty())

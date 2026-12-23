@@ -1136,7 +1136,7 @@ settings:
     minimumTlsVersionSearchTags: "ftps, tls, ssl, encryption, security"
   proxyOptions:
     mode: "Proxy"
-    modeHelpText: "How the connections of SSH, SFTP and FTP sessions reach their server. From environment variables takes the proxy from ftp_proxy (FTP only) or all_proxy and connects directly without them, or to a host in no_proxy. A Proxy Jump or Proxy Command, also one from the SSH configuration file, is used instead of that proxy. No proxy always connects directly. SOCKS5 and HTTP CONNECT use the proxy given here. They cannot be combined with Proxy Jump or Proxy Command of the SSH options or the SSH configuration file."
+    modeHelpText: "How the connections of SSH, SFTP and FTP sessions reach their server. From environment variables takes the proxy from ftp_proxy (FTP only) or all_proxy and connects directly without them, or to a host in no_proxy. A Proxy Jump or Proxy Command, also one from the SSH configuration file, is used instead of that proxy. No proxy uses none, not even one from environment variables. SOCKS5 and HTTP CONNECT use the proxy given here. They cannot be combined with Proxy Jump or Proxy Command of the SSH options or the SSH configuration file."
     modeSearchTags: "socks, socks5, http, connect, tunnel, all_proxy, ftp_proxy, no_proxy, environment"
     modeEnvironment: "From environment variables"
     modeNone: "No proxy"
@@ -1920,8 +1920,10 @@ backend:
     slashInCredentials: "The proxy in {} cannot be used: a / in the user name or password has to be written as %2F."
     userEncoding: "The proxy in {} cannot be used: the user name has a broken percent encoding."
     passwordEncoding: "The proxy in {} cannot be used: the password has a broken percent encoding."
+    colonInUser: "The proxy in {} cannot be used: the user name has an encoded colon. The one before the password has to be written as :."
     ipv6WithoutBracket: "The proxy in {} cannot be used: an IPv6 address misses its closing bracket."
     textAfterIpv6: "The proxy in {} cannot be used: unexpected text after the IPv6 address."
+    unreadableHost: "The proxy in {} cannot be used: the host has a : or %. User name and password have to end with @, an IPv6 address needs brackets."
     noHost: "The proxy in {} cannot be used: there is no host."
     invalidPort: "The proxy in {} cannot be used: the port is not a number from 1 to 65535."
   rename:
