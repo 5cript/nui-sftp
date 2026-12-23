@@ -102,5 +102,9 @@ namespace FileTransferProtocol
         std::optional<std::chrono::steady_clock::time_point> deadline_{};
         /** @brief Set by ControlConnection::limitFinalReply(), a preliminary reply after it does not lift it. */
         std::optional<std::chrono::steady_clock::time_point> finalDeadline_{};
+        /** @brief ControlConnection::abort() waits for the server to end this transfer by itself. */
+        bool abortRequested_{false};
+        /** @brief When ABOR goes out for it, nothing before its preliminary reply and once ABOR was sent. */
+        std::optional<std::chrono::steady_clock::time_point> abortAt_{};
     };
 }

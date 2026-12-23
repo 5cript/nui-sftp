@@ -207,18 +207,6 @@ namespace FileTransferProtocol
         }
 
         /**
-         * @brief Writes ABOR into the running transfer of @p command, the control connection takes the replies up to
-         *        its marker. Nothing once the transfer or the connection ended.
-         */
-        void abortTransfer(ControlConnection& control, PendingCommand const& command, std::string_view what)
-        {
-            if (control.state() != ControlState::Open || command.stage() == PendingCommand::Stage::Completed)
-                return;
-            if (const auto abortSent = control.send(Command{.verb = Verb::Abort}); !abortSent)
-                Log::debug("FTP: ABOR could not be sent for {}", what);
-        }
-
-        /**
          * @brief The final reply of @p command once its data ended: @p early when it came before the end, else the
          *        one that comes within @p timeout.
          *
@@ -329,7 +317,7 @@ namespace FileTransferProtocol
                     .finalReplyTimeout = options.finalReplyTimeout,
                 };
                 if (endStartedData(verb, end))
-                    abortTransfer(*control, **command, "a cancelled transfer");
+                    control->abort(**command);
                 co_return std::unexpected(cancelled());
             }
 
@@ -346,7 +334,7 @@ namespace FileTransferProtocol
             {
                 // The server went on, the data must not flow unprotected.
                 data->reset();
-                abortTransfer(*control, **command, "a transfer without TLS");
+                control->abort(**command);
                 co_return std::unexpected(std::move(secured).error());
             }
             co_return StartedTransfer{.data = data, .command = std::move(command).value(), .first = std::move(*first)};
@@ -575,14 +563,14 @@ namespace FileTransferProtocol
     void Download::dropForPause()
     {
         Log::debug("FTP: Dropped the data connection of a paused download");
-        drop("a paused download");
+        drop();
     }
 
-    void Download::drop(std::string_view why)
+    void Download::drop()
     {
         dropped_ = true;
         data_->closeOnceAnswered();
-        abortTransfer(*session_.control, *retrieve_, why);
+        session_.control->abort(*retrieve_);
     }
 
     std::expected<void, RemoteIo::RemoteError> Download::seek(std::uint64_t position)
@@ -593,7 +581,7 @@ namespace FileTransferProtocol
         if (position == request_.offset + bytes_)
             return std::expected<void, RemoteIo::RemoteError>{};
         if (!dropped_)
-            drop("a seek");
+            drop();
         request_.offset = position;
         bytes_ = 0u;
         dataEnded_ = false;
@@ -608,7 +596,7 @@ namespace FileTransferProtocol
         aborted_ = true;
         pauseTimer_.cancel();
         data_->closeOnceAnswered();
-        abortTransfer(*session_.control, *retrieve_, "a failed download");
+        session_.control->abort(*retrieve_);
     }
 
     Upload::Upload(
@@ -778,9 +766,9 @@ namespace FileTransferProtocol
         if (aborted_)
             return;
         aborted_ = true;
-        // An ABOR beside a clean end can make proftpd answer with garbage in its 426, the server answers it as any end.
+        // The server answers a clean end like any other end of the data, there is no transfer left to abort.
         if (endData())
-            abortTransfer(*session_.control, *store_, "an aborted upload");
+            session_.control->abort(*store_);
     }
 
     std::shared_ptr<DataConnection> const& Upload::dataConnection() const
@@ -829,7 +817,7 @@ namespace FileTransferProtocol
             if (!read)
             {
                 data->closeOnceAnswered();
-                abortTransfer(*control, *started->command, "a failed listing");
+                control->abort(*started->command);
                 co_return std::unexpected(read.error());
             }
             ended = *read == 0u;

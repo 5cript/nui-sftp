@@ -875,10 +875,24 @@ namespace FileTransferProtocol::Test
         /**
          * @brief A TLS control connection whose tickets were read, @p rest scripted behind its handshake and NOOP.
          */
-        std::shared_ptr<ControlConnection> securedWith(Script script, TlsConnectionSettings const& tls)
+        std::shared_ptr<ControlConnection> securedWith(
+            Script script,
+            TlsConnectionSettings const& tls,
+            ControlConnectionOptions const& options = relaxedOptions()
+        )
         {
             server_->addConnection(std::move(script));
-            return securedConnection(tls);
+            return securedConnection(tls, options);
+        }
+
+        /**
+         * @brief For a server that does not end a transfer with its data connection, so ABOR follows soon.
+         */
+        static ControlConnectionOptions quickAbortOptions()
+        {
+            auto options = relaxedOptions();
+            options.abortDelay = std::chrono::milliseconds{100};
+            return options;
         }
 
         Script securedPrefix()
@@ -937,8 +951,8 @@ namespace FileTransferProtocol::Test
 
     TEST_F(DownloadTlsTests, TlsDownloadCancelledBehindItsHandshakeClosesWithTheServersAnswer)
     {
-        // The 150 stays out, so the start waits with its data handshake done until the cancel. The ABOR goes out
-        // with the 150, and the server ends the data connection for it.
+        // The 150 stays out, so the start waits with its data handshake done until the cancel. The server sends
+        // nothing behind the 150, so ABOR follows, and the server ends the data connection for it.
         auto script = securedPrefix();
         script.expect("EPSV")
             .passive(DataPlan{}.tls().stallAfter(""))
@@ -954,7 +968,7 @@ namespace FileTransferProtocol::Test
             .reply("200 Fine")
             .expectDisconnect();
         const auto tls = settings();
-        const auto connection = securedWith(std::move(script), tls);
+        const auto connection = securedWith(std::move(script), tls, quickAbortOptions());
         const TransferSession session{
             .control = connection,
             .passiveChoice = std::make_shared<PassiveChoice>(),
@@ -978,6 +992,40 @@ namespace FileTransferProtocol::Test
         server_->release("cancelled");
         expectReply(execute(connection, command(Verb::Noop)), 200);
         EXPECT_EQ(dataEndAfterDisconnect(connection), std::nullopt);
+    }
+
+    TEST_F(DownloadTlsTests, TlsDownloadAbortedInItsDataIsEndedByTheCloseAlone)
+    {
+        // The server sends on when the close comes. An ABOR beside it can crash proftpd, which ends the login.
+        auto script = securedPrefix();
+        retrieveWith(script, DataPlan{}.tls().sendForever(), "150 Here it comes")
+            .beginData()
+            .awaitData()
+            .reply("426 Transfer aborted. Data connection closed")
+            .expect("NOOP")
+            .reply("200 Fine")
+            .expectDisconnect();
+        const auto tls = settings();
+        const auto connection = securedWith(std::move(script), tls);
+        const TransferSession session{
+            .control = connection,
+            .passiveChoice = std::make_shared<PassiveChoice>(),
+            .tls = tls,
+        };
+        auto const started = startDownload(session, quickTransferOptions());
+        ASSERT_TRUE(started);
+        const auto first = readUpTo(connection, started, 1u);
+        ASSERT_TRUE(first) << first.error().toString();
+        const auto finished =
+            run(connection,
+                [started]() -> asio::awaitable<std::expected<TransferResult, RemoteIo::RemoteError>>
+                {
+                    started->abort();
+                    co_return co_await started->finish();
+                });
+        ASSERT_FALSE(finished);
+        EXPECT_EQ(finished.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << finished.error().toString();
+        expectReply(execute(connection, command(Verb::Noop)), 200);
     }
 
     TEST_F(DownloadTlsTests, TlsEndWithoutCloseNotifyAndTheWholeSizeIsComplete)
@@ -1059,9 +1107,8 @@ namespace FileTransferProtocol::Test
         auto script = securedPrefix();
         retrieveWith(script, DataPlan{}.tls({.requireResumption = true}).stallAfter("abc"), "150 Opening (7 bytes)")
             .beginData()
-            .abortSequence(AbortReplies::ProftpdTlsLike)
-            .expect("PWD")
-            .reply(currentDirectory)
+            .awaitData()
+            .reply("426 Transfer aborted. Data connection closed")
             .checkpoint("drained")
             .expect("EPSV")
             .passive(DataPlan{}.tls({.refuseResumption = true}))
@@ -1129,17 +1176,19 @@ namespace FileTransferProtocol::Test
         expectReply(execute(connection, command(Verb::Noop)), 200);
     }
 
-    TEST_F(DownloadTlsTests, FailedDataHandshakeAbortsTheTransfer)
+    TEST_F(DownloadTlsTests, FailedDataHandshakeKeepsTheLogin)
     {
         auto script = securedPrefix();
         retrieveWith(script, DataPlan{}.tls({.insteadOfHandshake = fatalAlert()}), "150 Here it comes")
             .beginData()
-            .abortSequence(AbortReplies::ProftpdTlsLike)
-            .expect("PWD")
-            .reply(currentDirectory)
+            .awaitData()
+            .reply("425 Unable to build data connection: Operation not permitted")
+            .expect("NOOP")
+            .reply("200 Fine")
             .expectDisconnect();
         const auto tls = settings();
         const auto connection = securedWith(std::move(script), tls);
         expectDownloadError(download(connection, {.path = "file"}, tls), RemoteIo::RemoteErrorKind::NoSecureConnection);
+        expectReply(execute(connection, command(Verb::Noop)), 200);
     }
 }
