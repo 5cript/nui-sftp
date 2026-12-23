@@ -15,6 +15,7 @@
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/attributes.hpp>
 
+#include <algorithm>
 #include <memory>
 
 std::unique_ptr<LanguageProvider> language{nullptr};
@@ -24,6 +25,7 @@ static std::unique_ptr<FrontendEvents> frontendEvents{};
 static std::unique_ptr<ThemeController> themeController{};
 static std::unique_ptr<MainPage> mainPage{};
 static std::unique_ptr<Nui::Dom::Dom> dom{};
+static std::unique_ptr<LanguageChangeListener> documentLanguageListener{};
 
 namespace
 {
@@ -36,6 +38,13 @@ namespace
             std::string key = keys[i].as<std::string>();
             Log::debug("Key: '{}'", key);
         }
+    }
+
+    /** @brief The browser picks the glyphs of characters shared by Chinese, Japanese and Korean by this. */
+    void setDocumentLanguage(std::string languageCode)
+    {
+        std::ranges::replace(languageCode, '_', '-');
+        Nui::val::global("document")["documentElement"].set("lang", languageCode);
     }
 }
 
@@ -81,6 +90,10 @@ void loadState()
                         );
 
                         Log::info("Language file loaded.");
+                        setDocumentLanguage(language->currentLanguage());
+                        documentLanguageListener = std::make_unique<LanguageChangeListener>(
+                            language->listenToLanguageChange(setDocumentLanguage)
+                        );
                         Log::info("Creating main page.");
                         mainPage =
                             std::make_unique<MainPage>(persistence.get(), frontendEvents.get(), *themeController);
