@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nui-file-explorer/flavor.hpp>
+#include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/texts.hpp>
 #include <nui-file-explorer/tile_size.hpp>
 
@@ -10,15 +11,6 @@
 
 namespace NuiFileExplorer
 {
-    /**
-     * @brief Which machine a side shows, labelled in the path bar and on top of Places.
-     */
-    enum class SideOrigin
-    {
-        Local,
-        Remote
-    };
-
     /**
      * @brief A warning about the machine a side shows, for something it cannot do that users would expect.
      */
