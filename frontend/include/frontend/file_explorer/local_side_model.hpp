@@ -73,10 +73,9 @@ class LocalSideModel
      *        is refused before anything is uploaded.
      */
     void onUploadAndWatch(NuiFileExplorer::Item const& item, std::optional<std::string> const& subDir);
-    std::vector<NuiFileExplorer::ContextMenuItem>
-    contextMenuItems(
+    std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
-        std::vector<NuiFileExplorer::Item> const& otherSideSelectedItems
+        std::optional<NuiFileExplorer::OtherSide> const& otherSide
     ) override;
     void onDropExternal(
         std::vector<NuiFileExplorer::Item> const& items,

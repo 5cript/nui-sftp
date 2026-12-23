@@ -606,8 +606,8 @@ void FileExplorerPanel::setUploadsNeedUnsafeFastMode(bool value)
 
 void FileExplorerPanel::setOnSynchronize(std::function<void(std::filesystem::path, std::filesystem::path)> onSync)
 {
-    localFileGridSide().setOnSynchronize(onSync);
-    if (auto* remote = remoteFileGridSide(); remote)
+    localSideModel().setOnSynchronize(onSync);
+    if (auto* remote = remoteSideModel(); remote)
         remote->setOnSynchronize(std::move(onSync));
 }
 

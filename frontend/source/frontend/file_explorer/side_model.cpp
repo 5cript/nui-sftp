@@ -10,6 +10,7 @@
 #include <ui5-sap-icons/icons/add-favorite.hpp>
 #include <ui5-sap-icons/icons/delete.hpp>
 #include <ui5-sap-icons/icons/edit.hpp>
+#include <ui5-sap-icons/icons/synchronize.hpp>
 #include <ui5-sap-icons/icons/unfavorite.hpp>
 
 #include <algorithm>
@@ -120,6 +121,61 @@ SideModel::favoriteMenuItems(std::vector<NuiFileExplorer::Item> const& selectedI
             )
         ),
         ScriptNuiComponents::PopupMenu::separator(),
+    };
+}
+
+NuiFileExplorer::Item const* SideModel::onlyDirectoryOf(std::vector<NuiFileExplorer::Item> const& items)
+{
+    if (items.size() != 1)
+        return nullptr;
+    auto const& item = items.front();
+    return item.isDirectoryLike() && !item.isParentLink && item.nameIsValidUtf8 ? &item : nullptr;
+}
+
+void SideModel::setOnSynchronize(std::function<void(std::filesystem::path, std::filesystem::path)> callback)
+{
+    onSynchronize_ = std::move(callback);
+}
+
+std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
+    std::vector<NuiFileExplorer::Item> const& selectedItems,
+    std::optional<NuiFileExplorer::OtherSide> const& otherSide
+)
+{
+    namespace Snc = ScriptNuiComponents;
+
+    if (!onSynchronize_ || !otherSide)
+        return {};
+
+    const auto label = language->get("fileExplorer", "contextMenu", "synchronize");
+    auto const* const own = onlyDirectoryOf(selectedItems);
+    auto const* const other = onlyDirectoryOf(otherSide->selectedItems);
+    if (!own || !other)
+        return {
+            Snc::PopupMenu::separator(),
+            Snc::PopupMenu::item(
+                label,
+                Ui5Icons::synchronize(),
+                {},
+                /*disabled=*/true,
+                /*shortcut=*/{},
+                language->get("fileExplorer", "contextMenu", "synchronizeHint")
+            ),
+        };
+
+    const auto isLocal = origin() == SideOrigin::Local;
+    return {
+        Snc::PopupMenu::separator(),
+        Snc::PopupMenu::item(
+            label,
+            Ui5Icons::synchronize(),
+            lifetime_.guarded(
+                [this, localPath = (isLocal ? own : other)->fullPath, remotePath = (isLocal ? other : own)->fullPath]()
+                {
+                    onSynchronize_(localPath, remotePath);
+                }
+            )
+        ),
     };
 }
 

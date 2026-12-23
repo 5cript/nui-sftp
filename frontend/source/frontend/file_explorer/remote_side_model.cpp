@@ -90,10 +90,9 @@ RemoteSideModel::RemoteSideModel(
     setFavorites(initialFavorites);
 }
 
-std::vector<NuiFileExplorer::ContextMenuItem>
-RemoteSideModel::contextMenuItems(
+std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::contextMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
-    std::vector<NuiFileExplorer::Item> const& /*otherSideSelectedItems*/
+    std::optional<NuiFileExplorer::OtherSide> const& otherSide
 )
 {
     namespace Snc = ScriptNuiComponents;
@@ -194,6 +193,7 @@ RemoteSideModel::contextMenuItems(
             !singleItem
         )
     );
+    std::ranges::move(synchronizeMenuItems(selectedItems, otherSide), std::back_inserter(items));
     return items;
 }
 
