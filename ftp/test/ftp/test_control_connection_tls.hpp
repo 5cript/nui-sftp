@@ -23,10 +23,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1058,6 +1060,39 @@ namespace FileTransferProtocol::Test
                     co_return connection->sessionForData().has_value();
                 });
         EXPECT_FALSE(resumable);
+    }
+
+    TEST_F(ControlConnectionTlsTests, AbortOutlivesTheLimitOfTheFinalReply)
+    {
+        // The limit is over before ABOR goes out, the abort has its own.
+        server_->addConnection(
+            explicitTls()
+                .expect("RETR", "file")
+                .reply("150 Opening")
+                .abortSequence(AbortReplies::VsftpdLike)
+                .expect("PWD")
+                .reply(currentDirectory)
+                .expect("NOOP")
+                .reply("200 Fine")
+                .expectDisconnect()
+        );
+        auto options = relaxedOptions();
+        options.abortDelay = 300ms;
+        const auto connection = makeConnection(options);
+        connect(connection);
+        ASSERT_TRUE(startTls(connection, settings()));
+        const auto noop =
+            run(connection,
+                [connection]() -> asio::awaitable<ReplyResult>
+                {
+                    const auto retrieve = connection->send(command(Verb::Retrieve, "file")).value();
+                    if (auto opened = co_await retrieve->nextReply(); !opened)
+                        co_return opened;
+                    connection->limitFinalReply(*retrieve, 100ms);
+                    connection->abort(*retrieve);
+                    co_return co_await connection->execute(command(Verb::Noop));
+                });
+        expectReply(noop, 200);
     }
 
     TEST_F(ControlConnectionTlsTests, DroppingTheLastOwnerDuringATlsReadClosesTheConnection)

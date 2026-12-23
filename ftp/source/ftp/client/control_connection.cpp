@@ -767,8 +767,15 @@ namespace FileTransferProtocol
         transfer.abortRequested_ = true;
         if (!transfer.answered())
             return;
-        transfer.abortAt_ = Clock::now() + options_.abortDelay;
+        planAbort(transfer);
         armDeadline();
+    }
+
+    void ControlConnection::planAbort(PendingCommand& transfer)
+    {
+        transfer.abortAt_ = Clock::now() + options_.abortDelay;
+        transfer.deadline_.reset();
+        transfer.finalDeadline_.reset();
     }
 
     void ControlConnection::sendAbort()
@@ -963,8 +970,8 @@ namespace FileTransferProtocol
         if (preliminary)
         {
             pending->deadline_ = deadlineAfterPreliminary(*pending);
-            if (pending->abortRequested_ && !pending->abortAt_)
-                pending->abortAt_ = Clock::now() + options_.abortDelay;
+            if (pending->abortRequested_ && !pending->answered())
+                planAbort(*pending);
         }
         else
         {
