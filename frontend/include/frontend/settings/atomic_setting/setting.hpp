@@ -116,7 +116,6 @@ class Setting
         {
             engaged_ = true;
         }
-        discardInvalidInput();
         state_ = value;
         updateStateWithInheritance();
     }
@@ -144,7 +143,6 @@ class Setting
             this->value(*value);
             return;
         }
-        discardInvalidInput();
         state_ = fallback_.value_or(ValueType{});
         updateStateWithInheritance();
     }
@@ -159,8 +157,12 @@ class Setting
             state_ = *fallback_;
         updateStateWithInheritance();
     }
+    /**
+     * @brief Shows the value the setting has now, in place of any input.
+     */
     void updateStateWithInheritance()
     {
+        discardInvalidInput();
         stateWithInheritance_ = [this]()
         {
             if (!engaged_.value() && inheritedState_.value() &&
@@ -254,7 +256,6 @@ class Setting
                         Nui::WebApi::Console::log(
                             "Setting: Engaged state changed to {}, triggering onChange.", engaged_.value()
                         );
-                        discardInvalidInput();
                         updateStateWithInheritance();
                         onChange_();
                     },
