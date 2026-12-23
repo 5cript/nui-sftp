@@ -115,6 +115,18 @@ namespace FileTransferProtocol::Test
                 co_return error;
             }
 
+            asio::awaitable<error_code> readToTheEndBeneathTls()
+            {
+                std::array<char, 4096u> discarded{};
+                error_code error{};
+                while (!error)
+                {
+                    const auto [readError, size] = co_await socket_.async_read_some(asio::buffer(discarded), noThrow);
+                    error = readError;
+                }
+                co_return error;
+            }
+
             asio::awaitable<error_code> writeBeneathTls(asio::const_buffer buffer)
             {
                 const auto [error, size] = co_await asio::async_write(socket_, buffer, noThrow);
@@ -772,6 +784,13 @@ namespace FileTransferProtocol::Test
             {
                 co_await stoppedSignal_.wait();
                 co_return false;
+            }
+
+            asio::awaitable<bool> perform(DataPlan::AwaitShutdown const&)
+            {
+                const auto error = co_await transport_->readToTheEndBeneathTls();
+                server_.record(connection_, Kind::DataShutDown, endReason(error));
+                co_return true;
             }
 
             asio::awaitable<bool> perform(DataPlan::SendBeneathTls const& step)

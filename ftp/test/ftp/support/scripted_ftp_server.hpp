@@ -38,6 +38,8 @@ namespace FileTransferProtocol::Test
             DataUploaded,
             /** @brief The detail says how the data connection ended. */
             DataEnded,
+            /** @brief The detail says how DataPlan::awaitShutdown() ended, "end of stream" for a FIN of the client. */
+            DataShutDown,
             /** @brief The detail says how the control connection ended. */
             Disconnected,
         };
