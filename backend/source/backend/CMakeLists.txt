@@ -15,6 +15,7 @@ add_library(
         dropped_entry.cpp
         opener_risk.cpp
         program_options.cpp
+        proxy_environment.cpp
         app_close.cpp
         cancels_at_close.cpp
         connection_cuts.cpp

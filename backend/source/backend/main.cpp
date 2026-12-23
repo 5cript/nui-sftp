@@ -21,6 +21,7 @@
 
 #include <backend/browser_engine.hpp>
 #include <backend/inspector_environment.hpp>
+#include <backend/proxy_environment.hpp>
 #include <backend/reduced_motion.hpp>
 #include <paths/local_path_segment.hpp>
 #include <paths/native.hpp>
@@ -344,6 +345,7 @@ void Main::registerRpc()
     stateHolder_.registerRpc(hub_);
     processes_.registerRpc(window_, hub_);
     sshSessionManager_->registerRpc();
+    registerProxyEnvironmentRpc(hub_);
     registerInitialWarningGetter();
     registerVersionGetter();
     registerDevToolsGetter();

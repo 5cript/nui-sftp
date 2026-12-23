@@ -18,4 +18,9 @@ namespace Proxy
      * @return The route, or why the value cannot be used, naming the variable but not its credentials.
      */
     std::expected<ProxyRoute, std::string> parseProxyUrl(std::string_view value, std::string_view variable);
+
+    /**
+     * @brief A value parseProxyUrl() takes, with "***" for its password and without a path, to show it.
+     */
+    std::string withoutPassword(std::string_view value);
 }

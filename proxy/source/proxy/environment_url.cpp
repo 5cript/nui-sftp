@@ -158,4 +158,19 @@ namespace Proxy
         }
         return route;
     }
+
+    std::string withoutPassword(std::string_view value)
+    {
+        const auto schemeEnd = value.find("://");
+        const auto authorityBegin = schemeEnd == std::string_view::npos ? 0u : schemeEnd + 3u;
+        const auto authority = value.substr(authorityBegin, value.find('/', authorityBegin) - authorityBegin);
+        const auto scheme = value.substr(0, authorityBegin);
+        const auto at = authority.rfind('@');
+        if (at == std::string_view::npos)
+            return fmt::format("{}{}", scheme, authority);
+        const auto colon = authority.substr(0, at).find(':');
+        if (colon == std::string_view::npos)
+            return fmt::format("{}{}", scheme, authority);
+        return fmt::format("{}{}:***{}", scheme, authority.substr(0, colon), authority.substr(at));
+    }
 }

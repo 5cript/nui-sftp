@@ -3,7 +3,7 @@
 #include <constants/persistence.hpp>
 #include <nui/backend/filesystem/special_paths.hpp>
 #include <backend/ftp/ftp_connect.hpp>
-#include <backend/process/environment.hpp>
+#include <backend/proxy_environment.hpp>
 #include <ssh/key_file.hpp>
 #include <utility/algorithm/case_convert.hpp>
 #include <utility/error_message.hpp>
@@ -499,18 +499,8 @@ SecureShell::HostKeySource SessionManager::hostKeySource()
 
 ::Proxy::ProxyAccess SessionManager::proxyAccess()
 {
-    Environment environment{};
-    environment.loadFromCurrent();
     return ::Proxy::ProxyAccess{
-        .environment = [variables = std::move(environment.environment())](
-                           std::string const& name
-                       ) -> std::optional<std::string>
-        {
-            const auto found = variables.find(name);
-            if (found == variables.end() || found->second.empty())
-                return std::nullopt;
-            return found->second;
-        },
+        .environment = applicationEnvironment(),
         .password = [this](::Proxy::ProxyRoute const& route)
         {
             return proxyPasswordFor(route);
