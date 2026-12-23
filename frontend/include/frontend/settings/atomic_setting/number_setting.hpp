@@ -185,27 +185,17 @@ class NumberSetting : public Setting<Disengageable, ValueType>
         input.call<void>("setCustomValidity", checkValidity(input["value"].as<std::string>()));
     }
 
-    std::string valueToString(ValueType value)
+    /**
+     * @brief The number as the input takes it, with the prefix of its base.
+     */
+    std::string valueToString(ValueType value) const
     {
-        if (args_.numberBase)
+        if constexpr (std::is_integral_v<ValueType>)
         {
-            switch (*args_.numberBase)
-            {
-                case NumberBase::Decimal:
-                    return std::to_string(value);
-                case NumberBase::Hexadecimal:
-                {
-                    std::stringstream ss;
-                    ss << std::hex << value;
-                    return ss.str();
-                }
-                case NumberBase::Octal:
-                {
-                    std::stringstream ss;
-                    ss << std::oct << value;
-                    return ss.str();
-                }
-            }
+            if (args_.numberBase == NumberBase::Hexadecimal)
+                return fmt::format("0x{:x}", value);
+            if (args_.numberBase == NumberBase::Octal)
+                return fmt::format("0{:03o}", value);
         }
         return std::to_string(value);
     }
@@ -238,7 +228,7 @@ class NumberSetting : public Setting<Disengageable, ValueType>
         // if (args_.asRangeType)
         //     type = "range";
 
-        return ScriptNuiComponents::textInput({
+        ScriptNuiComponents::TextInputOptions options{
             .value = stateWithInheritance_,
             .attributes =
                 {
@@ -265,7 +255,18 @@ class NumberSetting : public Setting<Disengageable, ValueType>
                 onChange_();
             },
             .dontUpdateValue = true,
-        });
+        };
+        if (args_.numberBase == NumberBase::Hexadecimal || args_.numberBase == NumberBase::Octal)
+        {
+            options.value = observe(stateWithInheritance_)
+                                .generate(
+                                    [this](ValueType const& value)
+                                    {
+                                        return valueToString(value);
+                                    }
+                                );
+        }
+        return ScriptNuiComponents::textInput(std::move(options));
     }
 
   private:
