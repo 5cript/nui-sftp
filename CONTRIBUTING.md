@@ -267,7 +267,7 @@ explicitly, or use ctest:
 cmake --build build/clang_debug --target \
   nui-tests nui-sftp-backend-test nui-sftp-utility-test \
   nui-sftp-shared-data-test nui-sftp-remote-io-test nui-sftp-ssh-test \
-  nui-sftp-ftp-test nui-sftp-ftp-fleet \
+  nui-sftp-ftp-test nui-sftp-ftp-fleet nui-sftp-character-set-test \
   nui-sftp-tar-archive-test nui-sftp-command-store-test
 
 # Run the whole suite. Tests run in parallel; the timeout makes a hang fail
