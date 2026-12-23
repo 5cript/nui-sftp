@@ -88,7 +88,22 @@ async function waitForContent(what: string, read: () => Promise<Buffer>, expecte
         throw new TimeoutError(`${what} did not arrive within ${transferWaitMilliseconds} ms`);
 }
 
-/** An application whose sessions reach their servers through proxies of an isolated network. */
+/** The forms in which a password could get out: as it is, and as the login of HTTP. */
+function formsOf(user: string, password: string): string[] {
+    return [password, Buffer.from(`${user}:${password}`).toString("base64")];
+}
+
+function filesBelow(directory: string): string[] {
+    return fs
+        .readdirSync(directory, {recursive: true, withFileTypes: true})
+        .filter((entry) => entry.isFile())
+        .map((entry) => path.join(entry.parentPath, entry.name));
+}
+
+/**
+ * An application whose sessions reach their servers through proxies of an isolated network. After each test no
+ * password of a proxy is in a file of the test: the application's output, its logs and its home.
+ */
 abstract class BehindProxies extends Fixture {
     network!: IsolatedNetwork;
     home!: Home;
@@ -103,6 +118,13 @@ abstract class BehindProxies extends Fixture {
         });
         await this.trustServers();
         this.application = await this.startApplication({home: this.home, environment: this.environment()});
+    }
+
+    override async teardown(): Promise<void> {
+        // The applications write their last lines and files while they stop.
+        await this.stopEverything();
+        for (const file of filesBelow(this.directory))
+            this.refuseProxyPasswordIn(file, fs.readFileSync(file));
     }
 
     protected abstract startServers(): Promise<void>;
@@ -120,7 +142,15 @@ abstract class BehindProxies extends Fixture {
         return {server, relay: await this.startRelay(server)};
     }
 
-    /** How often the application asked for the password of a proxy. */
+    /** Throws when the content shows a password of a proxy, the right or the wrong one. */
+    private refuseProxyPasswordIn(what: string, content: Buffer | string): void {
+        const shown = this.proxyServers
+            .flatMap(({user, password}) => [...formsOf(user, password), ...formsOf(user, wrongPassword)])
+            .some((form) => content.includes(form));
+        assert.ok(!shown, `the password of a proxy is in ${what}`);
+    }
+
+    /** How often the application asked for the password of a proxy since its last start. */
     get proxyPromptCount(): number {
         return this.application.output().match(proxyPromptLine)?.length ?? 0;
     }
@@ -139,6 +169,7 @@ abstract class BehindProxies extends Fixture {
         const text = await dialog.text();
         await dialog.press("ok");
         assert.ok(text.includes(creationFailureHeader), text);
+        this.refuseProxyPasswordIn("the dialog", text);
         return text;
     }
 }
@@ -191,9 +222,13 @@ class SshBehindSocks5 extends BehindOneProxy {
 
     /** Drops every connection to the proxy, reconnects and resolves the session that replaces the lost one. */
     async reconnected(lost: Session): Promise<Session> {
-        this.proxy.relay.drop();
+        const {relay} = this.proxy;
+        // Held until the reconnect is seen, it could be over before.
+        relay.hold();
+        relay.drop();
         await lost.waitForConnectionLoss();
         await lost.reconnect();
+        relay.release();
         await lost.waitUntilGone();
         const [session] = await this.application.sessions.list();
         assert.ok(session !== undefined, "a session replaces the lost one");
@@ -289,7 +324,7 @@ class ServerInNoProxy extends ServerPastTheProxy {
 }
 
 new Suite("Connecting through a proxy").define((suite) => {
-    suite.test(SshBehindSocks5, "SSH through SOCKS5 asks for the proxy's password once, a reconnect does not", async (fixture) => {
+    suite.test(SshBehindSocks5, "SSH through SOCKS5 asks for the proxy's password once per start, not for a reconnect", async (fixture) => {
         const {relay} = fixture.proxy;
         const {session} = await fixture.connectCompletely();
         await session.terminals();
@@ -300,6 +335,10 @@ new Suite("Connecting through a proxy").define((suite) => {
         await fixture.reconnected(session);
 
         assert.ok(relay.connectionCount > connections, "the reconnect did not go through the proxy");
+        assert.equal(fixture.proxyPromptCount, 1);
+
+        await fixture.application.restart();
+        await fixture.connectCompletely();
         assert.equal(fixture.proxyPromptCount, 1);
     });
 
@@ -333,12 +372,10 @@ new Suite("Connecting through a proxy").define((suite) => {
         suite.test(fixtureClass, `${protocol}: a wrong proxy password fails with the reason and is asked for again`, async (fixture) => {
             const failure = await fixture.failureOf(await fixture.beginConnect(wrongPassword));
             assert.ok(failure.includes(refusedLogin), failure);
-            assert.ok(!failure.includes(wrongPassword), "the dialog shows the password");
 
             await fixture.connectCompletely();
 
             assert.equal(fixture.proxyPromptCount, 2);
-            assert.ok(!fixture.application.output().includes(wrongPassword), "the log shows the password");
         });
     }
 
@@ -367,7 +404,12 @@ new Suite("Connecting through a proxy").define((suite) => {
         assert.equal(proxy.relay.connectionCount, 0);
 
         await application.sessionConfigurations.select(defaultModeSessionName);
-        await fixture.failureOf(await application.sessions.beginConnect());
+        // Held until the session is seen, it could have failed before.
+        proxy.relay.hold();
+        const failing = await application.sessions.beginConnect();
+        await proxy.relay.waitForConnections(1);
+        proxy.relay.release();
+        await fixture.failureOf(failing);
         assert.equal(proxy.relay.connectionCount, 1);
     });
 
