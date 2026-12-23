@@ -1,5 +1,6 @@
 #pragma once
 
+#include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/side_model_interface.hpp>
 #include <nui-file-explorer/item_with_internals.hpp>
 #include <nui-file-explorer/tile_size.hpp>
@@ -37,6 +38,7 @@ namespace NuiFileExplorer
 
     struct SideImplementation
     {
+        Ids::SideId id{Ids::generateSideId()};
         SideSettings settings;
         Side* otherSide{nullptr};
         std::unique_ptr<ISideModel> model;

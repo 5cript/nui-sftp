@@ -5,20 +5,10 @@
 #include <nui-file-explorer/tile_size.hpp>
 
 #include <functional>
-#include <optional>
 #include <string>
 
 namespace NuiFileExplorer
 {
-    /**
-     * @brief Which machine a side shows, labelled in the path bar and on top of Places.
-     */
-    enum class SideOrigin
-    {
-        Local,
-        Remote
-    };
-
     /**
      * @brief A warning about the machine a side shows, for something it cannot do that users would expect.
      */
@@ -60,9 +50,9 @@ namespace NuiFileExplorer
         Texts texts{};
 
         /**
-         * @brief Shows the origin chip and card when set. The user and host are set through
-         * Side::originHost.
+         * @brief Shows the origin of the side in the path bar and on top of Places. The user and host are set
+         * through Side::originHost.
          */
-        std::optional<SideOrigin> origin{std::nullopt};
+        bool showOrigin = false;
     };
 }

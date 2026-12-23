@@ -1,4 +1,5 @@
 #include <nui-file-explorer/side.hpp>
+#include <nui-file-explorer/drop_handler.hpp>
 #include <nui-file-explorer/transfer_target.hpp>
 
 #include <nui/frontend/elements.hpp>
@@ -81,9 +82,7 @@ namespace NuiFileExplorer
         , tilesFlavor_{}
         , tableFlavor_{}
         , places_{}
-    {
-        impl_->displayedOnLeft = impl_->model->isLeft();
-    }
+    {}
     void Side::initialize(Side* otherSide)
     {
         iconFlavor_ = std::make_unique<IconFlavor>(*this, otherSide, IconFlavor::Layout::Icons);
@@ -257,15 +256,16 @@ namespace NuiFileExplorer
     void Side::copyToClipboard(std::vector<Item> items, bool cut)
     {
         // Only a side that moves items within itself can cut, the other side would copy them anyway.
-        if (items.empty() || (cut && !impl_->model->acceptsDropOnSide()))
+        if (items.empty() || (cut && !impl_->model->actionsOnSide().move))
             return;
         impl_->clipboard = {.items = std::move(items), .cut = cut, .sequence = ++clipboardSequence};
     }
 
     SideImplementation::Clipboard* Side::pasteableClipboard()
     {
-        auto* const ownClipboard =
-            !impl_->clipboard.items.empty() && impl_->model->acceptsDropOnSide() ? &impl_->clipboard : nullptr;
+        const auto actions = impl_->model->actionsOnSide();
+        const auto takesOwnItems = impl_->clipboard.cut ? actions.move : actions.copy;
+        auto* const ownClipboard = !impl_->clipboard.items.empty() && takesOwnItems ? &impl_->clipboard : nullptr;
         auto* const otherClipboard = impl_->otherSide && !impl_->otherSide->impl_->clipboard.items.empty()
             ? &impl_->otherSide->impl_->clipboard
             : nullptr;
@@ -281,6 +281,7 @@ namespace NuiFileExplorer
             return;
         auto& clipboard = *clipboardPointer;
         const auto fromOtherSide = &clipboard != &impl_->clipboard;
+        const auto source = fromOtherSide ? impl_->otherSide->identity() : identity();
 
         // A directory that is one of the items cannot take them, the directory this side shows does.
         const auto intoOneOfThem = into && std::ranges::any_of(
@@ -295,7 +296,8 @@ namespace NuiFileExplorer
         if (!target)
             return impl_->model->onError(target.error());
 
-        if (fromOtherSide)
+        const auto other = impl_->otherSide ? std::optional{impl_->otherSide->identity()} : std::nullopt;
+        if (dropHandlerOf(source.id, identity(), other) == DropHandler::SourceSide)
             return impl_->otherSide->model().onTransfer(clipboard.items, *target);
         const auto action = clipboard.cut ? DropAction::Move : DropAction::Copy;
         impl_->model->onPasteOnSide(
@@ -438,6 +440,11 @@ namespace NuiFileExplorer
     ISideModel& Side::model()
     {
         return *impl_->model;
+    }
+
+    SideIdentity Side::identity() const
+    {
+        return {.id = impl_->id, .origin = impl_->model->origin()};
     }
 
     void Side::updateItems(bool sorted, bool reapplySelection)
@@ -750,7 +757,7 @@ namespace NuiFileExplorer
             menuItems.push_back(Snc::PopupMenu::separator());
             if (thisSideOk && otherSideOk)
             {
-                const bool thisIsLocal = impl_->model->isLeft();
+                const bool thisIsLocal = impl_->model->origin() == SideOrigin::Local;
                 const auto localPath = thisIsLocal ? clickItems[0].fullPath : otherSelected[0].fullPath;
                 const auto remotePath = thisIsLocal ? otherSelected[0].fullPath : clickItems[0].fullPath;
                 menuItems.push_back(Snc::PopupMenu::item(
@@ -772,7 +779,7 @@ namespace NuiFileExplorer
             }
         }
 
-        if (impl_->model->acceptsDropOnSide())
+        if (impl_->model->actionsOnSide().any())
         {
             namespace Snc = ScriptNuiComponents;
 
@@ -879,8 +886,8 @@ namespace NuiFileExplorer
         impl_->onSwapRequested = std::move(requestSwap);
         // Rendered menu items keep pointing at the menus, so they are never replaced.
         auto const* other = impl_->otherSide;
-        if (impl_->originCardMenu || !impl_->onSwapRequested || !impl_->settings.origin || !other ||
-            !other->impl_->settings.origin)
+        if (impl_->originCardMenu || !impl_->onSwapRequested || !impl_->settings.showOrigin || !other ||
+            !other->impl_->settings.showOrigin)
             return;
         impl_->originCardMenu.emplace(
             ScriptNuiComponents::Popover::Options{.id = nextOriginMenuId("card")}, originMenu(&impl_->originCardMenu)
@@ -934,7 +941,7 @@ namespace NuiFileExplorer
         using Nui::Elements::span;
         using Nui::Elements::fragment;
 
-        const bool isLocal = *impl_->settings.origin == SideOrigin::Local;
+        const bool isLocal = impl_->model->origin() == SideOrigin::Local;
 
         // clang-format off
         return fragment(
@@ -953,7 +960,7 @@ namespace NuiFileExplorer
         return fmt::format(
             "{} {}",
             baseClass,
-            *impl_->settings.origin == SideOrigin::Local ? "nui-file-grid-origin-local" : "nui-file-grid-origin-remote"
+            impl_->model->origin() == SideOrigin::Local ? "nui-file-grid-origin-local" : "nui-file-grid-origin-remote"
         );
     }
 
@@ -965,7 +972,7 @@ namespace NuiFileExplorer
         using Nui::Elements::fragment;
         using Nui::Elements::span;
 
-        if (!impl_->settings.origin)
+        if (!impl_->settings.showOrigin)
             return Nui::nil();
 
         const auto hostTitle = [this]()
@@ -1069,7 +1076,7 @@ namespace NuiFileExplorer
         using Nui::Elements::div;
         using Nui::Elements::fragment;
 
-        if (!impl_->settings.origin)
+        if (!impl_->settings.showOrigin)
             return Nui::nil();
 
         // clang-format off
@@ -1146,7 +1153,7 @@ namespace NuiFileExplorer
         using namespace Nui::Attributes::Literals;
         using Nui::Elements::div;
 
-        Side& local = *impl_->settings.origin == SideOrigin::Local ? *this : *impl_->otherSide;
+        Side& local = impl_->model->origin() == SideOrigin::Local ? *this : *impl_->otherSide;
         Side& remote = &local == this ? *impl_->otherSide : *this;
         const auto heading = [this]()
         {
@@ -1187,7 +1194,7 @@ namespace NuiFileExplorer
         using Nui::Elements::span;
 
         const bool isCurrent = &shown == this;
-        const bool isLocal = *shown.impl_->settings.origin == SideOrigin::Local;
+        const bool isLocal = shown.impl_->model->origin() == SideOrigin::Local;
         auto* const impl = impl_.get();
         auto* const shownImpl = shown.impl_.get();
 
@@ -1231,7 +1238,7 @@ namespace NuiFileExplorer
         using Nui::Elements::div;
         namespace Snc = ScriptNuiComponents;
 
-        const std::string sideStr = model().isLeft() ? "left" : "right";
+        const auto sideId = impl_->id.value();
         const auto toolbarText = [this](std::string Texts::Toolbar::* member)
         {
             return observe(impl_->texts).generate(
@@ -1263,9 +1270,9 @@ namespace NuiFileExplorer
                     }
                 });
             }(),
-            impl_->newItemMenu(toolbarText(&Texts::Toolbar::newMenu), "nfe-new-" + sideStr),
-            impl_->sortMenu(toolbarText(&Texts::Toolbar::sortMenu), "nfe-sort-" + sideStr),
-            impl_->viewMenu(toolbarText(&Texts::Toolbar::viewMenu), "nfe-view-" + sideStr),
+            impl_->newItemMenu(toolbarText(&Texts::Toolbar::newMenu), "nfe-new-" + sideId),
+            impl_->sortMenu(toolbarText(&Texts::Toolbar::sortMenu), "nfe-sort-" + sideId),
+            impl_->viewMenu(toolbarText(&Texts::Toolbar::viewMenu), "nfe-view-" + sideId),
             div{}(
                 observe(impl_->showHiddenFiles),
                 [this]() -> Nui::ElementRenderer {

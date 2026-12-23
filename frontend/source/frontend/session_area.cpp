@@ -1100,7 +1100,7 @@ void SessionArea::registerRpc()
         {
             const auto json = nlohmann::json::parse(Nui::JSON::stringify(val));
             const auto dropMetadata = json.value("dropMetadata", "");
-            const auto isLeft = json.value("isLeft", false);
+            const auto targetSide = json.value("sideId", Ids::SideId{});
 
             Session* session = getSessionByLayoutId(dropMetadata);
             if (!session)
@@ -1114,7 +1114,7 @@ void SessionArea::registerRpc()
                 subdir = json["subdir"].get<std::string>();
 
             session->onDrop(
-                isLeft,
+                targetSide,
                 json.value("entries", nlohmann::json::array()).get<std::vector<SharedData::DroppedItem>>(),
                 subdir,
                 json.value("copy", false) ? NuiFileExplorer::DropAction::Copy : NuiFileExplorer::DropAction::Move

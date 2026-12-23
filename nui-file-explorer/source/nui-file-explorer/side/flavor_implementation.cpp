@@ -3,6 +3,7 @@
 #include <nui-file-explorer/side.hpp>
 #include <nui-file-explorer/preprocessor.hpp>
 #include <nui-file-explorer/drop_event_extractor.hpp>
+#include <nui-file-explorer/side_drag_type.hpp>
 
 #include <nui/frontend/api/json.hpp>
 
@@ -15,12 +16,14 @@ namespace NuiFileExplorer
     namespace
     {
         /**
-         * @brief The drag data type that marks a drag of items from the left or right side. Unlike the data, the
-         *        types can be read while the drag is still over a side.
+         * @brief The drop effect for items this side moves or copies within itself, @p suggested when it can do that.
          */
-        std::string sideDragType(bool isLeft)
+        std::string dropEffectOf(SideActions const& actions, DropAction suggested)
         {
-            return isLeft ? "application/x-nui-file-explorer-left" : "application/x-nui-file-explorer-right";
+            if (!actions.any())
+                return "none";
+            const auto copies = actions.copy && (suggested == DropAction::Copy || !actions.move);
+            return copies ? "copy" : "move";
         }
     }
 
@@ -36,12 +39,18 @@ namespace NuiFileExplorer
     {
         return otherSide_ ? &*otherSide_->impl_ : nullptr;
     }
+    DropHandler FlavorImplementation::handlerOf(std::optional<Ids::SideId> const& source) const
+    {
+        return dropHandlerOf(
+            source, side_->identity(), otherSide_ ? std::optional{otherSide_->identity()} : std::nullopt
+        );
+    }
     void FlavorImplementation::onDrop(Nui::WebApi::DragEvent event, std::optional<Item> const& droppedOnItem)
     {
         event.stopPropagation();
         event.preventDefault();
 
-        auto eventExtracted = extractDropEvent(event, side_->model(), droppedOnItem);
+        auto eventExtracted = extractDropEvent(event, side_->identity().id, side_->model(), droppedOnItem);
         if (!eventExtracted.has_value())
             return;
 
@@ -50,7 +59,7 @@ namespace NuiFileExplorer
 
         if (eventExtracted->externDroppedItems.has_value())
         {
-            if (side_->model().acceptsDropOnSide())
+            if (handlerOf(std::nullopt) == DropHandler::TargetSide)
             {
                 side_->model().onDropOnSide(
                     *eventExtracted->externDroppedItems,
@@ -71,35 +80,37 @@ namespace NuiFileExplorer
             return;
         }
 
-        if (eventExtracted->isInternalDropFromLeftSide.has_value())
+        if (!eventExtracted->sourceSide)
+            return;
+
+        const auto handler = handlerOf(eventExtracted->sourceSide);
+        if (handler == DropHandler::Nobody)
         {
-            if (side_->model().isLeft() != *eventExtracted->isInternalDropFromLeftSide)
-            {
-                // its a transfer!
-                if (otherImpl())
-                {
-                    otherSide_->model().onTransfer(
-                        otherImpl()->selectionManager.selectedItems(), eventExtracted->internalDropSubdir
-                    );
-                }
-            }
-            else
-            {
-                const auto selectedItems = impl().selectionManager.selectedItems();
-                // Dropping the dragged items on one of themselves is taken for a drag that was given up.
-                if (droppedOnItem && std::ranges::any_of(
-                                         selectedItems,
-                                         [&droppedOnItem](Item const& item)
-                                         {
-                                             return item.fullPath == droppedOnItem->fullPath;
-                                         }
-                                     ))
-                    return;
-                side_->model().onDropOnSide(
-                    selectedItems, eventExtracted->internalDropSubdir, suggestedDropAction(event, false)
-                );
-            }
+            Nui::WebApi::Console::log("Items of another file explorer were dropped, they are ignored.");
+            return;
         }
+
+        const auto fromThisSide = *eventExtracted->sourceSide == side_->identity().id;
+        const auto draggedItems = fromThisSide ? side_->selectedItems() : otherSide_->selectedItems();
+        if (handler == DropHandler::SourceSide)
+        {
+            otherSide_->model().onTransfer(draggedItems, eventExtracted->internalDropSubdir);
+            return;
+        }
+
+        // Dropping the dragged items on one of themselves is taken for a drag that was given up.
+        if (droppedOnItem &&
+            std::ranges::any_of(
+                draggedItems,
+                [&droppedOnItem](Item const& item)
+                {
+                    return item.fullPath == droppedOnItem->fullPath;
+                }
+            ))
+            return;
+        side_->model().onDropOnSide(
+            draggedItems, eventExtracted->internalDropSubdir, suggestedDropAction(event, false)
+        );
     }
 
     int FlavorImplementation::resolveItemIndex(Nui::val target)
@@ -158,9 +169,9 @@ namespace NuiFileExplorer
             return;
 
         Nui::val info = Nui::val::object();
-        info.set("isLeft", side_->model().isLeft());
+        info.set("sideId", side_->identity().id.value());
         dataTransferOpt->setData("application/json", Nui::JSON::stringify(info));
-        dataTransferOpt->setData(sideDragType(side_->model().isLeft()), "1");
+        dataTransferOpt->setData(sideDragTypeOf(side_->identity().id), "1");
         event.val()["dataTransfer"].set("effectAllowed", "copyMove"s);
     }
 
@@ -169,24 +180,23 @@ namespace NuiFileExplorer
         event.val().call<void>("preventDefault");
         setHoverItem(resolveItemIndex(event.val()["target"]));
 
-        // The cursor tells what a drop does: items of this side move or copy within it, if it allows that, anything
-        // else is transferred or taken from the desktop as a copy. The desktop never sees a move, it must not
-        // remove what it dragged.
-        auto dataTransfer = event.val()["dataTransfer"];
-        if (dataTransfer.isNull() || dataTransfer.isUndefined())
+        // The cursor tells what a drop does: a side moves or copies items of its own kind, if it can, anything else is
+        // transferred or taken from the desktop as a copy. The desktop never sees a move, it must not remove what it
+        // dragged.
+        const auto dataTransfer = event.dataTransfer();
+        if (!dataTransfer)
             return;
-        const auto types = dataTransfer["types"];
-        const auto fromThisSide = !types.isNull() && !types.isUndefined() &&
-            types.call<bool>("includes", sideDragType(side_->model().isLeft()));
+        const auto source = sideOfDragTypes(dataTransfer->types());
+        const auto handler = handlerOf(source);
         const auto effect = [&]() -> std::string
         {
-            if (!fromThisSide)
-                return "copy";
-            if (!side_->model().acceptsDropOnSide())
+            if (handler == DropHandler::Nobody)
                 return "none";
-            return suggestedDropAction(event, false) == DropAction::Copy ? "copy" : "move";
+            if (source && handler == DropHandler::TargetSide)
+                return dropEffectOf(side_->model().actionsOnSide(), suggestedDropAction(event, false));
+            return "copy";
         }();
-        dataTransfer.set("dropEffect", effect);
+        event.val()["dataTransfer"].set("dropEffect", effect);
     }
 
     void FlavorImplementation::onDelegatedDragLeave(Nui::WebApi::DragEvent event)

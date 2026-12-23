@@ -4,6 +4,7 @@
 #include <nui-file-explorer/drop_action.hpp>
 #include <nui-file-explorer/error.hpp>
 #include <nui-file-explorer/flavor.hpp>
+#include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/places_provider_interface.hpp>
 #include <nui-file-explorer/favorites_provider_interface.hpp>
 #include <nui/event_system/observed_value.hpp>
@@ -16,6 +17,20 @@
 
 namespace NuiFileExplorer
 {
+    /**
+     * @brief What a side can do with items that come from itself or from another side of its kind.
+     */
+    struct SideActions
+    {
+        bool move{false};
+        bool copy{false};
+
+        bool any() const
+        {
+            return move || copy;
+        }
+    };
+
     class ISideModel
     {
       public:
@@ -36,11 +51,9 @@ namespace NuiFileExplorer
         virtual void setItemUpdateFunction(std::function<void(bool, bool)> doUpdate) = 0;
 
         /**
-         * @brief Returns true if this side model represents the left side.
-         *
-         * @return bool
+         * @brief Which machine this side shows.
          */
-        virtual bool isLeft() const = 0;
+        virtual SideOrigin origin() const = 0;
 
         /**
          * @brief Navigate to the given (full) path.
@@ -127,16 +140,15 @@ namespace NuiFileExplorer
         ) = 0;
 
         /**
-         * @brief Whether items may be dropped on the side they come from, and items from the desktop on this side
-         *        itself instead of being handed to the other side.
+         * @brief What this side can do with items of its own kind that are dropped or pasted on it, nothing by default.
          */
-        virtual bool acceptsDropOnSide() const
+        virtual SideActions actionsOnSide() const
         {
-            return false;
+            return {};
         }
 
         /**
-         * @brief Items of this side or from the desktop were dropped on this side, see @ref acceptsDropOnSide.
+         * @brief Items this side moves or copies itself were dropped on it, see @ref dropHandlerOf.
          *
          * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
          * @param suggested What the modifier keys held during the drop ask for.
@@ -151,7 +163,7 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief Items cut (@p action Move) or copied on this side were pasted on it, see @ref acceptsDropOnSide.
+         * @brief Items cut (@p action Move) or copied on this side were pasted on it, see @ref actionsOnSide.
          *
          * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
          * @param onQueued Called once the items are on their way, a cut is then taken off the clipboard.
