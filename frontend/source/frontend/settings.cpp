@@ -138,6 +138,10 @@ struct Settings::Implementation
     Nui::ThrottledFunction throttledReloadInheritance{};
     Nui::Observed<Settings::Section> activeSection{Settings::Section::GeneralSettings};
     Nui::Observed<std::optional<std::string>> activeSession{};
+    /**
+     * @brief The session whose values the session editor holds. None until those of the active session are loaded.
+     */
+    std::optional<std::string> loadedSession{};
     Nui::Observed<bool> saveInProgress{false};
     bool applyingToUi{false};
 
@@ -608,7 +612,7 @@ void Settings::applySettingsToState(Persistence::State& state)
     }
 
     // Session Options:
-    applySessionOptionsToState();
+    applyLoadedSessionToState();
 }
 
 void Settings::applySettingsToUi()
@@ -702,6 +706,7 @@ void Settings::applySettingsToUi()
                     impl_->currentSessionOptions.loadFromState(
                         impl_->stateHolder->stateCache().sessions.at(sessionId), true
                     );
+                    impl_->loadedSession = sessionId;
                 }
             }
 
@@ -759,12 +764,6 @@ void Settings::loadHistoryOptionsFromStateByKey(std::optional<std::string> const
     impl_->historyOptions.loadFromState(state.historyOptions.at(*key));
 }
 
-void Settings::applySessionOptionsToState()
-{
-    if (*impl_->activeSection != Section::Session || !*impl_->activeSession)
-        return;
-    applySessionToState(**impl_->activeSession);
-}
 void Settings::reloadInheritables()
 {
     if (*impl_->activeSection != Section::GlobalInheritables)
@@ -902,15 +901,18 @@ void Settings::save()
     );
 }
 
-void Settings::saveSession(std::string const& sessionId)
+void Settings::saveLoadedSession()
 {
-    applySessionToState(sessionId);
+    if (!impl_->loadedSession)
+        return;
+
+    applyLoadedSessionToState();
     auto const& sessions = impl_->stateHolder->stateCache().sessions;
-    const auto session = sessions.find(sessionId);
+    const auto session = sessions.find(*impl_->loadedSession);
     if (session == sessions.end())
         return;
     impl_->stateHolder->loadModifySave(
-        [sessionId, edited = session->second](Persistence::State& state)
+        [sessionId = *impl_->loadedSession, edited = session->second](Persistence::State& state)
         {
             state.sessions[sessionId] = edited;
         },
@@ -1226,16 +1228,15 @@ void Settings::addNewSession()
 
 void Settings::activateSection(Section section)
 {
-    if (impl_->activeSession.value())
-        saveSession(*impl_->activeSession.value());
+    saveLoadedSession();
     impl_->activeSection = section;
     impl_->activeSession = std::nullopt;
+    impl_->loadedSession = std::nullopt;
 }
 
 void Settings::activateSession(std::string const& sessionId)
 {
-    if (impl_->activeSession.value())
-        saveSession(*impl_->activeSession.value());
+    saveLoadedSession();
     impl_->activeSection = Section::Session;
     impl_->activeSession = sessionId;
     loadSessionFromState(sessionId);
@@ -1243,12 +1244,13 @@ void Settings::activateSession(std::string const& sessionId)
 
 void Settings::loadSessionFromState(std::string const& sessionId)
 {
+    impl_->loadedSession = std::nullopt;
     loadState(
         *impl_->stateHolder,
         impl_->confirmDialog,
         [this, sessionId](bool success, Persistence::State const&)
         {
-            if (!success)
+            if (!success || *impl_->activeSession != sessionId)
                 return;
 
             Nui::WebApi::Console::log("Loading session from state: {}", sessionId);
@@ -1257,18 +1259,22 @@ void Settings::loadSessionFromState(std::string const& sessionId)
             if (sessionIter == impl_->stateHolder->stateCache().sessions.end())
                 return;
             impl_->currentSessionOptions.loadFromState(sessionIter->second, true);
+            impl_->loadedSession = sessionId;
             reloadInheritance();
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
     );
 }
 
-void Settings::applySessionToState(std::string const& sessionId)
+void Settings::applyLoadedSessionToState()
 {
-    auto sessionIter = impl_->stateHolder->stateCache().sessions.find(sessionId);
+    if (!impl_->loadedSession)
+        return;
+
+    auto sessionIter = impl_->stateHolder->stateCache().sessions.find(*impl_->loadedSession);
     if (sessionIter == impl_->stateHolder->stateCache().sessions.end())
     {
-        Log::error("Tried to apply session settings to state for unknown session id: {}.", sessionId);
+        Log::error("Tried to apply session settings to state for unknown session id: {}.", *impl_->loadedSession);
         return;
     }
 
@@ -1536,6 +1542,7 @@ void Settings::deleteActiveSession()
                 );
 
                 impl_->activeSession = std::nullopt;
+                impl_->loadedSession = std::nullopt;
                 impl_->activeSection = Section::GeneralSettings;
                 impl_->sessionSelectors.modifyNow();
             }}
@@ -1568,7 +1575,7 @@ void Settings::renameActiveSession()
                 return;
             }
 
-            applySessionToState(oldSessionId);
+            applyLoadedSessionToState();
 
             auto& sessions = impl_->stateHolder->stateCache().sessions;
             auto nodeHandle = sessions.extract(oldSessionId);
@@ -1597,6 +1604,8 @@ void Settings::renameActiveSession()
             }
 
             impl_->activeSession = newSessionId;
+            if (impl_->loadedSession)
+                impl_->loadedSession = newSessionId;
             impl_->sessionSelectors.modifyNow();
         },
         .showIconPicker = false,
@@ -1633,7 +1642,7 @@ void Settings::copyActiveSession()
                 return;
             }
 
-            applySessionToState(sourceSessionId);
+            applyLoadedSessionToState();
 
             auto& sessions = impl_->stateHolder->stateCache().sessions;
             sessions[newSessionId] = sessions.at(sourceSessionId);
@@ -1955,8 +1964,7 @@ void Settings::onChangeGroup(
         reloadInheritables();
     else if (inheritanceBehavior == SettingGroupParameters::InheritanceBehavior::Inheriting)
     {
-        if (*impl_->activeSession)
-            saveSession(**impl_->activeSession);
+        saveLoadedSession();
         reloadInheritance();
     }
 }
