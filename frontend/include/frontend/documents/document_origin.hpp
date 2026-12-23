@@ -3,6 +3,8 @@
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
+#include <shared_data/character_set.hpp>
+#include <shared_data/documents/document_backup.hpp>
 
 #include <optional>
 #include <string>
@@ -27,6 +29,8 @@ namespace Documents
         int port{0};
         /** @brief The login, empty when the session names none. */
         std::string user{};
+        /** @brief The character set the session reads file names in. */
+        SharedData::CharacterSet fileNameCharacterSet{SharedData::CharacterSet::Utf8};
 
         bool operator==(RemoteServer const&) const = default;
     };
@@ -74,9 +78,16 @@ namespace Documents
 
     /**
      * @brief Whether both name the same file: the same local path, or on the same server for the same login the
-     *        same path as opened, or one's path where the other's link ends.
+     *        same path as opened, or one's path where the other's link ends. A path outside ASCII is another file in
+     *        another character set.
      */
     bool sameFile(Origin const& first, Origin const& second);
+
+    /**
+     * @return Whether a session to @p server may open @p backup: it is from the same server and login, and its path
+     *         names the same file in the character set of the session.
+     */
+    bool isBackupOf(SharedData::DocumentBackup const& backup, RemoteServer const& server);
 
     /**
      * @brief Where the system's save dialog starts for the local file @p path: the file itself, with backslashes on

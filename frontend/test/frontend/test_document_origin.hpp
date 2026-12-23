@@ -77,6 +77,65 @@ namespace Documents::Test
         EXPECT_TRUE(sameFile(local, Origin{Paths::LocalPath::make("/srv/deploy.sh").value()}));
     }
 
+    TEST(DocumentOriginTests, APathOutsideAsciiIsAnotherFileInAnotherCharacterSet)
+    {
+        using DocumentOriginTestDetail::remote;
+        const auto inWindows1251 = [](std::string const& path)
+        {
+            auto origin = remote(path);
+            origin.server.fileNameCharacterSet = SharedData::CharacterSet::Windows1251;
+            return origin;
+        };
+
+        EXPECT_FALSE(sameFile(remote("/Ж.txt"), inWindows1251("/Ж.txt")));
+        EXPECT_TRUE(sameFile(inWindows1251("/Ж.txt"), inWindows1251("/Ж.txt")));
+        EXPECT_TRUE(sameFile(remote("/deploy.sh"), inWindows1251("/deploy.sh")));
+    }
+
+    TEST(DocumentOriginTests, ABackupOpensOnlyWhereItsPathNamesTheSameFile)
+    {
+        const RemoteServer server{
+            .protocol = RemoteProtocol::Ftp,
+            .host = "demo.example.org",
+            .port = 21,
+            .user = "deploy",
+            .fileNameCharacterSet = SharedData::CharacterSet::Iso8859_5,
+        };
+        auto windows1251 = server;
+        windows1251.fileNameCharacterSet = SharedData::CharacterSet::Windows1251;
+        auto utf8 = server;
+        utf8.fileNameCharacterSet = SharedData::CharacterSet::Utf8;
+        auto otherLogin = server;
+        otherLogin.user = "root";
+        auto otherProtocol = server;
+        otherProtocol.protocol = RemoteProtocol::Sftp;
+        const auto backupOf = [](std::string const& path, std::optional<SharedData::CharacterSet> characterSet)
+        {
+            return SharedData::DocumentBackup{
+                .server =
+                    {
+                        .protocol = SharedData::DocumentBackupProtocol::Ftp,
+                        .host = "demo.example.org",
+                        .port = 21,
+                        .user = "deploy",
+                        .fileNameCharacterSet = characterSet,
+                    },
+                .path = Paths::RemotePath::make(path).value(),
+            };
+        };
+
+        const auto cyrillic = backupOf("/Ж.txt", SharedData::CharacterSet::Iso8859_5);
+        EXPECT_TRUE(isBackupOf(cyrillic, server));
+        EXPECT_FALSE(isBackupOf(cyrillic, windows1251));
+        EXPECT_FALSE(isBackupOf(cyrillic, otherLogin));
+        EXPECT_FALSE(isBackupOf(cyrillic, otherProtocol));
+        EXPECT_TRUE(isBackupOf(backupOf("/deploy.sh", SharedData::CharacterSet::Iso8859_5), windows1251));
+
+        const auto ofAnOlderVersion = backupOf("/Ж.txt", std::nullopt);
+        EXPECT_TRUE(isBackupOf(ofAnOlderVersion, utf8));
+        EXPECT_FALSE(isBackupOf(ofAnOlderVersion, windows1251));
+    }
+
     TEST(DocumentOriginTests, ALinkIsTheSameFileAsWhereItEnds)
     {
         using DocumentOriginTestDetail::remote;

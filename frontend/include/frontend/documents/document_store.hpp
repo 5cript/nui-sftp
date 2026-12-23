@@ -102,11 +102,6 @@ namespace Documents
      * @brief A document open in the editor. Sessions only show it, it belongs to the store.
      */
     /**
-     * @return Whether a backup of @p backup belongs to @p server and a session to it may open it.
-     */
-    bool isBackupOf(SharedData::DocumentBackupServer const& backup, RemoteServer const& server);
-
-    /**
      * @brief The local backup a document was restored from.
      */
     struct RestoredBackup

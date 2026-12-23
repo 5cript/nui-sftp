@@ -8,13 +8,16 @@
 #include <persistence/state/queue_options.hpp>
 #include <persistence/state/history_options.hpp>
 #include <persistence/reference.hpp>
+#include <shared_data/character_set.hpp>
 #include <nlohmann/json.hpp>
 #include <persistence/state/terminal_options.hpp>
 
+#include <array>
 #include <map>
 #include <optional>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <filesystem>
 #include <variant>
 
@@ -187,6 +190,8 @@ namespace Persistence
          */
         std::vector<FtpUser> users{};
         FtpTlsMode tlsMode{FtpTlsMode::Explicit};
+        /** @brief The character set the server names its files in. */
+        SharedData::CharacterSet fileNameCharacterSet{SharedData::CharacterSet::Utf8};
         std::vector<std::string> remoteFavorites{};
 
         /**
@@ -204,6 +209,9 @@ namespace Persistence
         Referenceable<FtpOptions> ftpOptions{};
         /** @brief The transfer options, which are the same for every protocol. */
         Referenceable<SftpOptions> sftpOptions{};
+
+        /** @brief Missing in the configs of versions before it, see DefaultMissingMember. */
+        static constexpr std::array<std::string_view, 1u> silentlyDefaulted{"fileNameCharacterSet"};
 
         /**
          * @brief The port connections use: the configured one, else defaultFtpPort() of the TLS mode.
@@ -235,6 +243,7 @@ namespace Persistence
             port,
             users,
             tlsMode,
+            fileNameCharacterSet,
             remoteFavorites,
             maxReconnectAttempts,
             maxReconnectBackoffMs)

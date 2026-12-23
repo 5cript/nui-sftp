@@ -50,6 +50,7 @@ struct FtpSessionOptions
      */
     RemoteServerSettings server;
     ComboSetting<Persistence::FtpTlsMode, std::string> tlsMode;
+    ComboSetting<SharedData::CharacterSet, std::string> fileNameCharacterSet;
     /**
      * @brief The public key the backend trusts for the host and port, empty without one. Only shown and forgotten
      *        here: the backend keeps it, and takes it from a certificate that is trusted when connecting.

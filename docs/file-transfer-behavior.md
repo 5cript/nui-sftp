@@ -93,6 +93,25 @@ archive upload do not count, so the traffic on the wire is slightly above the li
 - The limit reaches the backend when the operation queue of a session opens. A transfer the session continues before
   that runs without it until then.
 
+## File names on FTP servers
+
+FTP names files in bytes. UTF-8 is the default; a session can name another character set (Windows-125x, ISO-8859-x,
+Shift-JIS), then names are converted in both directions:
+
+- In Windows-1258 a Vietnamese letter that is stored as a letter and a tone mark shows as the one letter that is typed.
+- A byte that is no character of the set shows as a replacement character, and the file cannot be used. Files whose
+  names look the same because of that are all listed.
+- A name with a character the set lacks is refused before anything is sent.
+- The byte 0xFF, "я" in Windows-1251, is Telnet's escape character. proftpd and IIS want it doubled, vsftpd and
+  pure-ftpd take both bytes as the name. The login finds out with a `NOOP` behind a Telnet Data Mark, which only a
+  server that reads Telnet accepts. When it stays unanswered for a second, a `PWD` follows: a server that ignores the
+  `NOOP` answers that one. Character sets without a letter at 0xFF skip this. In replies only vsftpd doubles 0xFF. The
+  first `PWD` reply with "яя" is checked: the client enters that path with `CWD`. The name has a single "я" when that
+  fails, or when the next `PWD` shows the letters doubled again.
+- IIS uses the system code page of its Windows for a session that names a character set, and sends "?" for characters
+  that page lacks. FileZilla Server knows UTF-8 only: with another character set just ASCII names work there.
+- User name and password are sent as they are.
+
 ## Sync
 
 A sync compares the files of both sides by size and modification time. Times compare at the coarser precision of
