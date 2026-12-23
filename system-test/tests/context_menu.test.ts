@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {Fixture, shellSession, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
+import type {FileGrid} from "../framework/index.ts";
+
+const fileName = "notes.txt";
+
+const localEntries = [
+    "Cut",
+    "Copy",
+    "Paste",
+    "Rename",
+    "Delete",
+    "Open in Editor",
+    "Open",
+    "Open With",
+    "Open in File Manager",
+    "Properties",
+];
+const uploadEntries = ["Upload", "Upload as Archive", "Upload and Watch", "Synchronize..."];
+const remoteEntries = [
+    "Rename",
+    "Delete",
+    "Download",
+    "Download as Archive",
+    "Open in Editor",
+    "Open",
+    "Open With",
+    "Open Externally and Watch",
+    "Open Externally With and Watch",
+    "Properties",
+    "Synchronize...",
+];
+
+/** Checks that the open context menu lists each of the entries, wherever it lists them. */
+async function assertMenuLists(fileGrid: FileGrid, entries: string[]): Promise<void> {
+    const labels = await fileGrid.menuLabels();
+    for (const entry of entries)
+        assert.ok(labels.includes(entry), `the menu lists ${entry}: ${labels.join(", ")}`);
+}
+
+/** An application connected to an SSH server, both sides of its file explorer list a home with the file. */
+class ConnectedToServer extends Fixture {
+    fileGrid!: FileGrid;
+
+    override async setup(): Promise<void> {
+        const server = await this.startSshServer();
+        await server.writeFile(`${server.homeDirectory}/${fileName}`, "text\n");
+        const home = await this.createConfiguredHome((configuration, home) => {
+            skipOnboarding(configuration);
+            configuration.sessions["test server"] = sshSession(home, server);
+        });
+        fs.writeFileSync(path.join(home.directory, fileName), "text\n");
+        await trustHostKeys(home, server);
+        const application = await this.startApplication({home});
+        const fileGrid = await (await application.connect()).fileGrid();
+        assert.ok(fileGrid !== null);
+        this.fileGrid = fileGrid;
+        await this.fileGrid.waitForRemoteListing();
+    }
+}
+
+/** An application with a local shell open, whose file explorer has only the local side. */
+class OpenLocalShell extends Fixture {
+    fileGrid!: FileGrid;
+
+    override async setup(): Promise<void> {
+        const home = await this.createConfiguredHome((configuration) => {
+            skipOnboarding(configuration);
+            configuration.sessions["workstation"] = shellSession();
+        });
+        fs.writeFileSync(path.join(home.directory, fileName), "text\n");
+        const application = await this.startApplication({home});
+        const fileGrid = await (await application.connect()).fileGrid();
+        assert.ok(fileGrid !== null);
+        this.fileGrid = fileGrid;
+    }
+}
+
+new Suite("Context menu of the file explorer").define((suite) => {
+    suite.test(ConnectedToServer, "a local item has its entries and those for the server", async ({fileGrid}) => {
+        await fileGrid.openLocalMenu(fileName);
+        await assertMenuLists(fileGrid, [...localEntries, ...uploadEntries]);
+    });
+
+    suite.test(ConnectedToServer, "a remote item has its entries", async ({fileGrid}) => {
+        await fileGrid.openRemoteMenu(fileName);
+        await assertMenuLists(fileGrid, remoteEntries);
+    });
+
+    suite.test(OpenLocalShell, "a local item in a local shell session has its entries", async ({fileGrid}) => {
+        await fileGrid.openLocalMenu(fileName);
+        await assertMenuLists(fileGrid, localEntries);
+    });
+});
