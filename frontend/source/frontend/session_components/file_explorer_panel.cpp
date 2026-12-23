@@ -622,7 +622,7 @@ Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
 }
 
 void FileExplorerPanel::onDrop(
-    Ids::SideId const& targetSide,
+    NuiFileExplorer::SideId const& targetSide,
     std::vector<SharedData::DroppedItem> entries,
     std::optional<std::string> const& subdir,
     NuiFileExplorer::DropAction suggested
@@ -647,13 +647,6 @@ void FileExplorerPanel::onDrop(
     if (side->identity().origin == NuiFileExplorer::SideOrigin::Local)
         return side->model().onDropOnSide(items, subdir, suggested);
     localSideModel().onTransfer(items, subdir);
-}
-
-void FileExplorerPanel::dropLayoutMetadata(std::string const& sessionLayoutId)
-{
-    impl_->fileGrid.leftModel().dropMetadata(sessionLayoutId);
-    if (impl_->fileGrid.rightModel())
-        impl_->fileGrid.rightModel()->dropMetadata(sessionLayoutId);
 }
 
 NuiFileExplorer::FileGrid& FileExplorerPanel::fileGrid()

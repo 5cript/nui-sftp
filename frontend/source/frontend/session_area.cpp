@@ -1099,13 +1099,12 @@ void SessionArea::registerRpc()
         [this](Nui::val val)
         {
             const auto json = nlohmann::json::parse(Nui::JSON::stringify(val));
-            const auto dropMetadata = json.value("dropMetadata", "");
-            const auto targetSide = json.value("sideId", Ids::SideId{});
+            const auto targetSide = NuiFileExplorer::SideId{json.value("sideId", "")};
 
-            Session* session = getSessionByLayoutId(dropMetadata);
+            Session* session = getSessionBySide(targetSide);
             if (!session)
             {
-                Log::error("No session found for dropMetadata '{}'", dropMetadata);
+                Log::error("Files were dropped on side '{}', which no session has.", targetSide.value());
                 return;
             }
 
@@ -1816,11 +1815,11 @@ Session* SessionArea::getActiveSession()
     return nullptr;
 }
 
-Session* SessionArea::getSessionByLayoutId(std::string const& layoutId)
+Session* SessionArea::getSessionBySide(NuiFileExplorer::SideId const& side)
 {
     for (auto const& session : impl_->sessions.value())
     {
-        if (session->layoutId() == layoutId)
+        if (session->hasSide(side))
             return session.get();
     }
     return nullptr;

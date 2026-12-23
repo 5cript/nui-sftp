@@ -69,10 +69,7 @@ std::optional<SharedData::DroppedItem> droppedItemFromPath(std::filesystem::path
 
 nlohmann::json droppedFilesMessage(nlohmann::json const& request, std::vector<SharedData::DroppedItem> const& entries)
 {
-    auto message = nlohmann::json{
-        {"entries", entries},
-        {"dropMetadata", request.value("dropMetadata", "")},
-    };
+    auto message = nlohmann::json{{"entries", entries}};
     if (request.contains("sideId"))
         message["sideId"] = request["sideId"];
     if (request.contains("subdir"))

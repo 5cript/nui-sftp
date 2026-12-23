@@ -47,7 +47,7 @@ namespace NuiFileExplorer
 
     std::optional<DropEventResult> extractDropEvent(
         Nui::WebApi::DragEvent event,
-        Ids::SideId const& sideId,
+        SideId const& sideId,
         ISideModel& sideModel,
         std::optional<Item> const& droppedOnItem
     )
@@ -75,8 +75,7 @@ namespace NuiFileExplorer
         {
             nlohmann::json msg = {
                 {"type", "filedrop"},
-                {"sideId", sideId},
-                {"dropMetadata", sideModel.dropMetadata()},
+                {"sideId", sideId.value()},
                 {"copy", suggestedDropAction(event, true) == DropAction::Copy},
             };
             if (result.internalDropSubdir)
@@ -94,8 +93,7 @@ namespace NuiFileExplorer
             (STRINGIZE_EXPANDED(BROWSER_ENGINE) == "wkwebview"s || STRINGIZE_EXPANDED(BROWSER_ENGINE) == "cef"s))
         {
             nlohmann::json claim = {
-                {"sideId", sideId},
-                {"dropMetadata", sideModel.dropMetadata()},
+                {"sideId", sideId.value()},
                 {"names", droppedFileNames(files)},
                 {"copy", suggestedDropAction(event, true) == DropAction::Copy},
             };
@@ -243,7 +241,7 @@ namespace NuiFileExplorer
                 const auto jsonData = dataTransferOpt->getData("application/json");
                 auto info = Nui::JSON::parse(jsonData);
                 if (info.hasOwnProperty("sideId"))
-                    result.sourceSide = Ids::makeSideId(info["sideId"].as<std::string>());
+                    result.sourceSide = SideId{info["sideId"].as<std::string>()};
             }
             catch (std::exception const& e)
             {

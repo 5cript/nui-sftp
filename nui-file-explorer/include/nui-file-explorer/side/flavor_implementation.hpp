@@ -27,7 +27,7 @@ namespace NuiFileExplorer
         /**
          * @brief Who carries out a drop of items from @p source on this side, nothing stands for the desktop.
          */
-        DropHandler handlerOf(std::optional<Ids::SideId> const& source) const;
+        DropHandler handlerOf(std::optional<SideId> const& source) const;
 
         /**
          *  @brief Resolve the item index from an event target by walking up to the nearest `[data-index]` ancestor.

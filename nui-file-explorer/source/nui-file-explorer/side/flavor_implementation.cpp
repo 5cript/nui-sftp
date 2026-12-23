@@ -39,7 +39,7 @@ namespace NuiFileExplorer
     {
         return otherSide_ ? &*otherSide_->impl_ : nullptr;
     }
-    DropHandler FlavorImplementation::handlerOf(std::optional<Ids::SideId> const& source) const
+    DropHandler FlavorImplementation::handlerOf(std::optional<SideId> const& source) const
     {
         return dropHandlerOf(
             source, side_->identity(), otherSide_ ? std::optional{otherSide_->identity()} : std::nullopt

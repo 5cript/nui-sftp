@@ -170,7 +170,7 @@ namespace NuiFileExplorer
         return impl_->rightSide ? &impl_->rightSide.value() : nullptr;
     }
 
-    Side* FileGrid::findSide(Ids::SideId const& id)
+    Side* FileGrid::findSide(SideId const& id)
     {
         for (auto* side : {&impl_->leftSide, rightSide()})
         {

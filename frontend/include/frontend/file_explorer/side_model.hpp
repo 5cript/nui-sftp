@@ -138,16 +138,6 @@ class SideModel
         navigateTo(preNavigatePath_);
     }
 
-    std::string dropMetadata() const override
-    {
-        return dropMetadata_;
-    }
-
-    void dropMetadata(std::string const& value) override
-    {
-        dropMetadata_ = value;
-    }
-
     /**
      *  @brief Current snapshot of the platform opener probe result. Defaults to all-capable;
      *         LocalSideModel overrides this once the backend probe completes. RemoteSideModel
@@ -627,7 +617,6 @@ class SideModel
     std::function<void(bool, bool)> refreshCallback_{nullptr};
     std::function<void(std::vector<std::filesystem::path> const&)> pendingDeleteCallback_{};
     bool reapplySelectionOnce_{false};
-    std::string dropMetadata_{};
     std::shared_ptr<Nui::Observed<std::vector<std::filesystem::path>>> favorites_{
         std::make_shared<Nui::Observed<std::vector<std::filesystem::path>>>()
     };

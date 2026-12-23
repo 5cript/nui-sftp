@@ -103,7 +103,10 @@ class SessionArea
      * @brief Whether a session is selected, whose layout can be saved.
      */
     Nui::Observed<bool> const& hasActiveSession() const;
-    Session* getSessionByLayoutId(std::string const& layoutId);
+    /**
+     * @brief The session whose file explorer has the side with that id, nullptr without one.
+     */
+    Session* getSessionBySide(NuiFileExplorer::SideId const& side);
 
   private:
     std::optional<std::size_t> findSessionIndexByTabId(int tabId) const;

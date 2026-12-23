@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ids/ids.hpp>
+#include <nui-file-explorer/side_id.hpp>
 
 namespace NuiFileExplorer
 {
@@ -22,7 +22,7 @@ namespace NuiFileExplorer
         /**
          * @brief Unique across all file explorers, also those of other sessions.
          */
-        Ids::SideId id{};
+        SideId id{};
         SideOrigin origin{SideOrigin::Local};
     };
 }

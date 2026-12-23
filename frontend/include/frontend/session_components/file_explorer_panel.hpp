@@ -125,14 +125,11 @@ class FileExplorerPanel
      * @param targetSide The side the files were dropped on. Nothing happens when it is not of this file explorer.
      */
     void onDrop(
-        Ids::SideId const& targetSide,
+        NuiFileExplorer::SideId const& targetSide,
         std::vector<SharedData::DroppedItem> entries,
         std::optional<std::string> const& subdir,
         NuiFileExplorer::DropAction suggested
     );
-
-    /** @brief Drops layout metadata for the given session layout id. */
-    void dropLayoutMetadata(std::string const& sessionLayoutId);
 
     NuiFileExplorer::FileGrid& fileGrid();
     NuiFileExplorer::Side& localFileGridSide();

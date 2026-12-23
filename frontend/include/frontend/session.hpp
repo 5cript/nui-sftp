@@ -194,9 +194,14 @@ class Session
      */
     void runInTerminal(std::string const& command, bool execute);
 
+    /**
+     * @brief Whether the file explorer of this session has the side with that id.
+     */
+    bool hasSide(NuiFileExplorer::SideId const& side);
+
     /** @brief Handles files dropped from the desktop, see FileExplorerPanel::onDrop. */
     void onDrop(
-        Ids::SideId const& targetSide,
+        NuiFileExplorer::SideId const& targetSide,
         std::vector<SharedData::DroppedItem> entries,
         std::optional<std::string> const& subdir,
         NuiFileExplorer::DropAction suggested
