@@ -169,6 +169,14 @@ class NumberSetting : public Setting<Disengageable, ValueType>
         return {};
     }
 
+    /**
+     * @brief Tells the input element whether its text is valid, which marks it and is what checkValidity reads.
+     */
+    void updateValidity(Nui::val input)
+    {
+        input.call<void>("setCustomValidity", checkValidity(input["value"].as<std::string>()));
+    }
+
     std::string valueToString(ValueType value)
     {
         if (args_.numberBase)
@@ -232,8 +240,7 @@ class NumberSetting : public Setting<Disengageable, ValueType>
                     onKeyUp =
                         [this](Nui::WebApi::KeyboardEvent event)
                     {
-                        const auto valid = checkValidity(event.target()["value"].as<std::string>());
-                        event.target().call<void>("setCustomValidity", valid);
+                        updateValidity(event.target());
                         event.target().call<void>("reportValidity");
                     },
                     Nui::Attributes::type = type,
@@ -249,6 +256,8 @@ class NumberSetting : public Setting<Disengageable, ValueType>
                 //         args_.maxValue.value_or(std::numeric_limits<ValueType>::max())
                 //     )
                 // );
+                // A pasted value or a spin button comes without a key.
+                updateValidity(event.target());
                 this->valueIsValid_ = event.target().call<bool>("checkValidity");
                 if (this->valueIsValid_)
                 {

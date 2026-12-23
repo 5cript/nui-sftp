@@ -299,4 +299,13 @@ new Suite("Saving the settings").define((suite) => {
 
         assert.equal(off.sessions.first.engine.sftpOptions.downloadOptions, undefined);
     });
+
+    suite.test(OpenSettingsWithServers, "a port inserted without a key press is checked", async (fixture) => {
+        await fixture.showServer("first");
+
+        const saved = await fixture.configurationAfter(() => fixture.application.settings.enter(portSetting, tooLarge));
+
+        assert.equal(saved.sessions.first.engine.port, 1081);
+        assert.equal(await fixture.isMarkedInvalid(portSetting), true);
+    });
 });
