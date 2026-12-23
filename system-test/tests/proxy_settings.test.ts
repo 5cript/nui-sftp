@@ -179,11 +179,12 @@ new Suite("Proxy settings").define((suite) => {
         await settings.showSession(sessionName);
         assert.equal(await settings.isShown(session.host), false);
         assert.equal(await settings.choice(session.mode), noProxy);
-        await settings.showSession("files");
+        // Leaving a session's settings saves it, a later change must not take that save for its own.
+        await fixture.change(() => settings.showSession("files"));
         assert.equal(await settings.isShown(session.host), true);
         assert.equal(await settings.choice(session.mode), socks5);
 
-        await settings.showSession(sessionName);
+        await fixture.change(() => settings.showSession(sessionName));
         await fixture.change(() => settings.reset(session.mode));
         assert.equal(await settings.choice(session.mode), socks5);
         assert.deepEqual(fixture.home.readConfiguration().sessions[sessionName].engine.proxyOptions, {$ref: "default"});
