@@ -161,6 +161,13 @@ class SideModel
     }
 
     /**
+     * @brief Sets the function the "Synchronize..." entry of the context menu calls. The menu has no such entry
+     *        without one.
+     */
+    void
+    setOnSynchronize(std::function<void(std::filesystem::path localPath, std::filesystem::path remotePath)> callback);
+
+    /**
      * @brief Sets the callback invoked whenever the favorites list changes. The callback
      *        receives the updated list as strings so the caller can persist it.
      *
@@ -198,6 +205,21 @@ class SideModel
      */
     std::vector<NuiFileExplorer::ContextMenuItem>
     renameAndDeleteMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems);
+
+    /**
+     * @brief A separator and the context menu entry to synchronize the selected directory with the one selected on the
+     *        other side, disabled with a hint unless each side has exactly one. Empty without another side.
+     */
+    std::vector<NuiFileExplorer::ContextMenuItem> synchronizeMenuItems(
+        std::vector<NuiFileExplorer::Item> const& selectedItems,
+        std::optional<NuiFileExplorer::OtherSide> const& otherSide
+    );
+
+    /**
+     * @brief The item of @p items when it is a single directory with a path, nullptr otherwise. A directory whose name
+     *        is not valid UTF-8 has none.
+     */
+    static NuiFileExplorer::Item const* onlyDirectoryOf(std::vector<NuiFileExplorer::Item> const& items);
 
     /**
      * @brief The UTF-8 path of @p item on its side, refused for the ".." entry and for names that are no single
@@ -632,6 +654,7 @@ class SideModel
         std::make_shared<Nui::Observed<std::vector<std::filesystem::path>>>()
     };
     std::function<void(std::vector<std::string>)> onFavoritesChanged_{};
+    std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize_{};
     /** @brief Guards callbacks that can arrive after the side model is gone, like RPC replies and dialog closes. */
     Utility::LifetimeToken lifetime_{};
 };

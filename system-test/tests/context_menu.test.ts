@@ -6,6 +6,9 @@ import type {FileGrid} from "../framework/index.ts";
 
 const fileName = "notes.txt";
 const directoryName = "photos";
+/** Only on the server, so a mix-up of the sides shows. */
+const remoteDirectoryName = "backup";
+const synchronize = "Synchronize...";
 const addToFavorites = "Add to Favorites";
 
 const localEntries = [
@@ -49,7 +52,7 @@ class ConnectedToServer extends Fixture {
     override async setup(): Promise<void> {
         const server = await this.startSshServer();
         await server.writeFile(`${server.homeDirectory}/${fileName}`, "text\n");
-        await server.run(["mkdir", `${server.homeDirectory}/${directoryName}`]);
+        await server.run(["mkdir", `${server.homeDirectory}/${directoryName}`, `${server.homeDirectory}/${remoteDirectoryName}`]);
         const home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
             configuration.sessions["test server"] = sshSession(home, server);
@@ -82,7 +85,30 @@ class OpenLocalShell extends Fixture {
     }
 }
 
+/** Waits for the sync dialog that compares the local directory with the one on the server, named in this order. */
+async function waitForSyncDialog(fileGrid: FileGrid): Promise<void> {
+    await fileGrid.session.owner.page.waitFor(
+        `__systemTest.resolveAll({css: ".sync-dialog-title"}).map(__systemTest.textOf)
+            .some((title) => /${directoryName}.*${remoteDirectoryName}/.test(title))`,
+        "the sync dialog to name both directories",
+    );
+}
+
 new Suite("Context menu of the file explorer").define((suite) => {
+    suite.test(ConnectedToServer, "Synchronize on the local side takes the directory selected on each side", async ({fileGrid}) => {
+        await fileGrid.remoteItem(remoteDirectoryName).click();
+        await fileGrid.openLocalMenu(directoryName);
+        await fileGrid.chooseMenuEntry(synchronize);
+        await waitForSyncDialog(fileGrid);
+    });
+
+    suite.test(ConnectedToServer, "Synchronize on the remote side takes the directory selected on each side", async ({fileGrid}) => {
+        await fileGrid.localItem(directoryName).click();
+        await fileGrid.openRemoteMenu(remoteDirectoryName);
+        await fileGrid.chooseMenuEntry(synchronize);
+        await waitForSyncDialog(fileGrid);
+    });
+
     suite.test(ConnectedToServer, "a local item has its entries and those for the server", async ({fileGrid}) => {
         await fileGrid.openLocalMenu(fileName);
         await assertMenuLists(fileGrid, [...localEntries, ...uploadEntries]);

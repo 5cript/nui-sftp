@@ -117,7 +117,6 @@ namespace NuiFileExplorer
             std::uint64_t sequence{0};
         };
         Clipboard clipboard{};
-        std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize{};
 
         ScriptNuiComponents::DropdownMenu newItemMenu{};
         ScriptNuiComponents::DropdownMenu sortMenu{};

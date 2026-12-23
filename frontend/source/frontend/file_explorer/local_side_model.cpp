@@ -1068,20 +1068,19 @@ void LocalSideModel::enqueueSingleUpload(
     );
 }
 
-std::vector<NuiFileExplorer::ContextMenuItem>
-LocalSideModel::contextMenuItems(
+std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::contextMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
-    std::vector<NuiFileExplorer::Item> const& otherSideSelectedItems
+    std::optional<NuiFileExplorer::OtherSide> const& otherSide
 )
 {
     namespace Snc = ScriptNuiComponents;
     const bool hasItems = !selectedItems.empty();
     const bool singleItem = selectedItems.size() == 1;
     // A single directory selected on the remote side receives a watched upload, any other selection is ignored.
-    const auto watchTarget = otherSideSelectedItems.size() == 1 && otherSideSelectedItems.front().isDirectoryLike() &&
-            !otherSideSelectedItems.front().isParentLink && otherSideSelectedItems.front().nameIsValidUtf8
-        ? std::optional{otherSideSelectedItems.front().name}
-        : std::nullopt;
+    auto const* const remoteDirectory = otherSide && otherSide->kind == sideKindOf(SideOrigin::Remote)
+        ? onlyDirectoryOf(otherSide->selectedItems)
+        : nullptr;
+    const auto watchTarget = remoteDirectory ? std::optional{remoteDirectory->name} : std::nullopt;
 
     auto items = renameAndDeleteMenuItems(selectedItems);
 
@@ -1198,6 +1197,7 @@ LocalSideModel::contextMenuItems(
             !singleItem
         )
     );
+    std::ranges::move(synchronizeMenuItems(selectedItems, otherSide), std::back_inserter(items));
     return items;
 }
 

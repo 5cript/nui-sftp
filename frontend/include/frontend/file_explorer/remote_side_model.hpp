@@ -67,10 +67,9 @@ class RemoteSideModel
      *        tar archive in the listed local directory.
      */
     void onTransferAsArchive(std::vector<NuiFileExplorer::Item> const& items);
-    std::vector<NuiFileExplorer::ContextMenuItem>
-    contextMenuItems(
+    std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
-        std::vector<NuiFileExplorer::Item> const& otherSideSelectedItems
+        std::optional<NuiFileExplorer::OtherSide> const& otherSide
     ) override;
     void onDropExternal(
         std::vector<NuiFileExplorer::Item> const& items,

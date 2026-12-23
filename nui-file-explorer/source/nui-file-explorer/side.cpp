@@ -26,7 +26,6 @@
 #include <ui5-sap-icons/icons/refresh.hpp>
 #include <ui5-sap-icons/icons/search.hpp>
 #include <ui5-sap-icons/icons/menu.hpp>
-#include <ui5-sap-icons/icons/synchronize.hpp>
 #include <ui5-sap-icons/icons/copy.hpp>
 #include <ui5-sap-icons/icons/paste.hpp>
 #include <ui5-sap-icons/icons/scissors.hpp>
@@ -737,45 +736,12 @@ namespace NuiFileExplorer
         if (impl_->otherSide)
             impl_->otherSide->closeMenus();
 
-        const auto otherSelected = impl_->otherSide ? impl_->otherSide->selectedItems() : std::vector<Item>{};
-        auto menuItems = impl_->model->contextMenuItems(clickItems, otherSelected);
-
-        if (impl_->onSynchronize && impl_->otherSide)
-        {
-            namespace Snc = ScriptNuiComponents;
-
-            // A directory whose name is not valid UTF-8 has no path to synchronize.
-            const auto isSyncRoot = [](std::vector<Item> const& items)
-            {
-                return items.size() == 1 && items[0].isDirectoryLike() && items[0].nameIsValidUtf8;
-            };
-            const bool thisSideOk = isSyncRoot(clickItems);
-            const bool otherSideOk = isSyncRoot(otherSelected);
-
-            menuItems.push_back(Snc::PopupMenu::separator());
-            if (thisSideOk && otherSideOk)
-            {
-                const bool thisIsLocal = impl_->model->kind().name == "local";
-                const auto localPath = thisIsLocal ? clickItems[0].fullPath : otherSelected[0].fullPath;
-                const auto remotePath = thisIsLocal ? otherSelected[0].fullPath : clickItems[0].fullPath;
-                menuItems.push_back(Snc::PopupMenu::item(
-                    impl_->texts.value().contextMenu.synchronize,
-                    Ui5Icons::synchronize(),
-                    [this, localPath, remotePath]() { impl_->onSynchronize(localPath, remotePath); }
-                ));
-            }
-            else
-            {
-                menuItems.push_back(Snc::PopupMenu::item(
-                    impl_->texts.value().contextMenu.synchronize,
-                    Ui5Icons::synchronize(),
-                    {},
-                    /*disabled=*/true,
-                    /*shortcut=*/{},
-                    impl_->texts.value().contextMenu.synchronizeHint
-                ));
-            }
-        }
+        const auto otherSide = impl_->otherSide ? std::optional{OtherSide{
+                                                      .kind = impl_->otherSide->identity().kind,
+                                                      .selectedItems = impl_->otherSide->selectedItems(),
+                                                  }}
+                                                : std::nullopt;
+        auto menuItems = impl_->model->contextMenuItems(clickItems, otherSide);
 
         if (impl_->model->actionsOnSide().any())
         {
@@ -903,13 +869,6 @@ namespace NuiFileExplorer
     void Side::displayedOnLeft(bool value)
     {
         impl_->displayedOnLeft = value;
-    }
-
-    void Side::setOnSynchronize(
-        std::function<void(std::filesystem::path, std::filesystem::path)> callback
-    )
-    {
-        impl_->onSynchronize = std::move(callback);
     }
 
     std::vector<std::filesystem::path> Side::selectedPaths() const

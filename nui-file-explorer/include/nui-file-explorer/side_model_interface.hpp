@@ -11,6 +11,7 @@
 #include <nui-file-explorer/context_menu_item.hpp>
 
 #include <functional>
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -29,6 +30,15 @@ namespace NuiFileExplorer
         {
             return move || copy;
         }
+    };
+
+    /**
+     * @brief The side in the other column, for a side whose context menu opens.
+     */
+    struct OtherSide
+    {
+        SideKind kind{};
+        std::vector<Item> selectedItems{};
     };
 
     class ISideModel
@@ -211,11 +221,11 @@ namespace NuiFileExplorer
          * expose exactly the actions that make sense for its context.
          *
          * @param selectedItems The items currently selected (may be empty).
-         * @param otherSideSelectedItems The items selected on the other side (may be empty).
+         * @param otherSide The side in the other column, nothing when only this side is shown.
          * @return std::vector<ContextMenuItem>
          */
         virtual std::vector<ContextMenuItem>
-        contextMenuItems(std::vector<Item> const& selectedItems, std::vector<Item> const& otherSideSelectedItems) = 0;
+        contextMenuItems(std::vector<Item> const& selectedItems, std::optional<OtherSide> const& otherSide) = 0;
 
         /**
          * @brief Optional interface: provides default system places (XDG / Windows known folders).
