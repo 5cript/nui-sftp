@@ -24,7 +24,7 @@ namespace FileTransferProtocol
         using Detail::errorOf;
 
         static_assert(
-            TeardownOptions{}.quitBackstop > PoolOptions{}.quitTimeout,
+            TeardownOptions{}.quitBackstop > PoolOptions::defaultQuitTimeout,
             "The pool ends a QUIT without an answer before the backstop of the close cancels it"
         );
     }

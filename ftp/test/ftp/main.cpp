@@ -1,6 +1,7 @@
 #include <utility/death_test_core_dumps.hpp>
 #include <utility/process_temporary_directory.hpp>
 #include "test_command.hpp"
+#include "test_character_set.hpp"
 #include "test_control_connection.hpp"
 #include "test_control_connection_tls.hpp"
 #include "test_data_connection.hpp"

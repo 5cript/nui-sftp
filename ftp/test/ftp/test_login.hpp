@@ -83,6 +83,31 @@ namespace FileTransferProtocol::Test
     class LoginTests : public ControlConnectionTlsTests
     {
       protected:
+        /**
+         * @brief A login that is cancelled when the server reaches @p checkpoint.
+         */
+        LoginOutcome loginCancelledAt(std::shared_ptr<ControlConnection> const& connection, std::string checkpoint)
+        {
+            const auto signal = std::make_shared<asio::cancellation_signal>();
+            auto loggingIn = asio::co_spawn(
+                connection->strand(),
+                FileTransferProtocol::logIn(connection, endpoints(), LoginOptions{.credentials = testCredentials()}),
+                asio::bind_cancellation_slot(signal->slot(), asio::use_future)
+            );
+            if (!server_->waitForCheckpoint(checkpoint))
+                throw std::runtime_error{"The server did not reach " + checkpoint};
+            asio::post(
+                connection->strand(),
+                [signal]()
+                {
+                    signal->emit(asio::cancellation_type::terminal);
+                }
+            );
+            if (loggingIn.wait_for(10s) != std::future_status::ready)
+                throw std::runtime_error{"The cancelled login did not end"};
+            return loggingIn.get();
+        }
+
         LoginOutcome login(std::shared_ptr<ControlConnection> const& connection, LoginOptions options)
         {
             return run(
@@ -537,22 +562,7 @@ namespace FileTransferProtocol::Test
     {
         server_->addConnection(Script{}.reply("220 Ready").expect("USER", "user").checkpoint("received").stall());
         const auto connection = makeConnection();
-        const auto signal = std::make_shared<asio::cancellation_signal>();
-        auto loggingIn = asio::co_spawn(
-            connection->strand(),
-            FileTransferProtocol::logIn(connection, endpoints(), LoginOptions{.credentials = testCredentials()}),
-            asio::bind_cancellation_slot(signal->slot(), asio::use_future)
-        );
-        ASSERT_TRUE(server_->waitForCheckpoint("received"));
-        asio::post(
-            connection->strand(),
-            [signal]()
-            {
-                signal->emit(asio::cancellation_type::terminal);
-            }
-        );
-        ASSERT_EQ(loggingIn.wait_for(20s), std::future_status::ready);
-        expectLoginError(loggingIn.get(), RemoteIo::RemoteErrorKind::Cancelled);
+        expectLoginError(loginCancelledAt(connection, "received"), RemoteIo::RemoteErrorKind::Cancelled);
         EXPECT_EQ(stateOf(connection), ControlState::Closed);
         EXPECT_EQ(commandsAfterDisconnect(connection), (std::vector<std::string>{"USER user"}));
     }
@@ -590,6 +600,193 @@ namespace FileTransferProtocol::Test
         ::testing::Values(std::string_view{"502 Command not implemented"}, std::string_view{"451 Local error"}),
         nameOfReply
     );
+
+    /** @brief What a server does with the command behind the Data Mark, nothing for a server that ignores it. */
+    struct TelnetProbeCase
+    {
+        std::string name{};
+        std::optional<std::string> reply{};
+        /** @brief The answer comes only after the marker was sent. */
+        bool late{false};
+        bool readsTelnet{false};
+    };
+
+    class TelnetProbeTests
+        : public LoginTests
+        , public ::testing::WithParamInterface<TelnetProbeCase>
+    {};
+
+    TEST_P(TelnetProbeTests, AConnectionThatConvertsNamesLearnsWhetherTheServerReadsTelnet)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1251);
+        ASSERT_TRUE(names) << names.error();
+        Script script{};
+        script.reply("220 Ready");
+        credentials(script).expect("FEAT").reply("502 Command not implemented").expect("\xFF\xF2NOOP");
+        // A server that answers never gets a command behind the probe, it may read one command at a time.
+        const bool marked = GetParam().late || !GetParam().reply;
+        if (marked)
+            script.expect("PWD");
+        if (GetParam().reply)
+            script.reply(*GetParam().reply);
+        if (marked)
+            script.reply("257 \"/\"");
+        // "Сияющий", whose 0xFF 0xFE would be a Telnet option.
+        script.expect("TYPE", "I").reply("200 Fine").expect("PWD").reply("257 \"/\xD1\xE8\xFF\xFE\xF9\xE8\xE9\"");
+        server_->addConnection(script.expectDisconnect());
+        const auto wait = marked ? 50ms : 15'000ms;
+        const auto connection =
+            ControlConnection::create(pool_.get_executor(), {.dataMarkWait = wait, .names = *names});
+        const auto result = login(connection, LoginOptions{.credentials = testCredentials()});
+        ASSERT_TRUE(result) << result.error().toString();
+        EXPECT_EQ(connection->encoding().telnet, GetParam().readsTelnet);
+        EXPECT_FALSE(result->utf8Accepted);
+        EXPECT_EQ(result->homeDirectory, "/Сияющий");
+        connection->close();
+    }
+
+    INSTANTIATE_TEST_SUITE_P(
+        Servers,
+        TelnetProbeTests,
+        ::testing::Values(
+            TelnetProbeCase{.name = "ReadsTelnet", .reply = "200 Fine", .readsTelnet = true},
+            TelnetProbeCase{.name = "DoesNotKnowTheCommand", .reply = "500 Unknown command"},
+            TelnetProbeCase{.name = "IgnoresTheCommand"},
+            TelnetProbeCase{.name = "AnswersLate", .reply = "200 Fine", .late = true, .readsTelnet = true}
+        ),
+        [](::testing::TestParamInfo<TelnetProbeCase> const& info)
+        {
+            return info.param.name;
+        }
+    );
+
+    /** @brief A server that names its home directory with 0xFF twice, and what it answers when that is entered. */
+    struct EscapeByteInHomeCase
+    {
+        std::string name{};
+        std::string entering{};
+        std::optional<std::string> reportedThen{};
+        std::string home{};
+    };
+
+    class EscapeByteInHomeTests
+        : public LoginTests
+        , public ::testing::WithParamInterface<EscapeByteInHomeCase>
+    {};
+
+    TEST_P(EscapeByteInHomeTests, TheHomeDirectoryIsTheOneTheServerHas)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1251);
+        ASSERT_TRUE(names) << names.error();
+        Script script{};
+        script.reply("220 Ready");
+        credentials(script)
+            .expect("FEAT")
+            .reply("502 Command not implemented")
+            .expect("\xFF\xF2NOOP")
+            .reply("500 Unknown command")
+            .expect("TYPE", "I")
+            .reply("200 Fine")
+            .expect("PWD")
+            .reply("257 \"/\xD1\xE8\xED\xFF\xFF\"")
+            .expect("CWD", "/\xD1\xE8\xED\xFF\xFF")
+            .reply(GetParam().entering);
+        if (GetParam().reportedThen)
+            script.expect("PWD").reply(*GetParam().reportedThen);
+        server_->addConnection(script.expectDisconnect());
+        const auto connection = ControlConnection::create(pool_.get_executor(), {.names = *names});
+        const auto result = login(connection, LoginOptions{.credentials = testCredentials()});
+        ASSERT_TRUE(result) << result.error().toString();
+        EXPECT_EQ(result->homeDirectory, GetParam().home);
+        connection->close();
+    }
+
+    INSTANTIATE_TEST_SUITE_P(
+        Servers,
+        EscapeByteInHomeTests,
+        ::testing::Values(
+            EscapeByteInHomeCase{
+                .name = "DoublesInReplies",
+                .entering = "550 Failed to change directory.",
+                .home = "/Синя",
+            },
+            EscapeByteInHomeCase{
+                .name = "DoublesInRepliesAndHasADirectoryOfThatName",
+                .entering = "250 Fine",
+                .reportedThen = "257 \"/\xD1\xE8\xED\xFF\xFF\xFF\xFF\"",
+                .home = "/Синя",
+            },
+            EscapeByteInHomeCase{
+                .name = "SendsThePathAsItIs",
+                .entering = "250 Fine",
+                .reportedThen = "257 \"/\xD1\xE8\xED\xFF\xFF\"",
+                .home = "/Синяя",
+            }
+        ),
+        [](::testing::TestParamInfo<EscapeByteInHomeCase> const& info)
+        {
+            return info.param.name;
+        }
+    );
+
+    TEST_F(LoginTests, ACharacterSetWithoutALetterAtTheTelnetEscapeByteIsNotProbedFor)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::ShiftJis);
+        ASSERT_TRUE(names) << names.error();
+        Script script{};
+        script.reply("220 Ready");
+        credentials(script)
+            .expect("FEAT")
+            .reply("502 Command not implemented")
+            .expect("TYPE", "I")
+            .reply("200 Fine")
+            .expect("PWD")
+            .reply("257 \"/\x95\x5C\"");
+        server_->addConnection(script.expectDisconnect());
+        const auto connection = ControlConnection::create(pool_.get_executor(), {.names = *names});
+        const auto result = login(connection, LoginOptions{.credentials = testCredentials()});
+        ASSERT_TRUE(result) << result.error().toString();
+        EXPECT_FALSE(result->utf8Accepted);
+        EXPECT_EQ(result->homeDirectory, "/表");
+        connection->close();
+    }
+
+    TEST_F(LoginTests, ALoginCancelledAtTheTelnetProbeEndsCancelled)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1251);
+        ASSERT_TRUE(names) << names.error();
+        Script script{};
+        script.reply("220 Ready");
+        credentials(script)
+            .expect("FEAT")
+            .reply("502 Command not implemented")
+            .expect("\xFF\xF2NOOP")
+            .checkpoint("probed")
+            .stall();
+        server_->addConnection(script);
+        const auto connection = ControlConnection::create(pool_.get_executor(), {.names = *names});
+        expectLoginError(loginCancelledAt(connection, "probed"), RemoteIo::RemoteErrorKind::Cancelled);
+        EXPECT_EQ(stateOf(connection), ControlState::Closed);
+    }
+
+    TEST_F(LoginTests, AServerThatEndsTheSessionAtTheTelnetProbeFailsTheLogin)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1251);
+        ASSERT_TRUE(names) << names.error();
+        Script script{};
+        script.reply("220 Ready");
+        credentials(script)
+            .expect("FEAT")
+            .reply("502 Command not implemented")
+            .expect("\xFF\xF2NOOP")
+            .expect("PWD")
+            .reply("421 Closing");
+        server_->addConnection(script);
+        const auto connection =
+            ControlConnection::create(pool_.get_executor(), {.dataMarkWait = 50ms, .names = *names});
+        const auto result = login(connection, LoginOptions{.credentials = testCredentials()});
+        expectLoginError(result, RemoteIo::RemoteErrorKind::ConnectionLost);
+    }
 
     TEST_F(LoginTests, TlsWithoutItsSettingsSendsNothing)
     {

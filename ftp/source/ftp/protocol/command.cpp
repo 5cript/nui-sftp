@@ -62,6 +62,7 @@ namespace FileTransferProtocol
         ));
 
         constexpr char interpretAsCommand = '\xFF';
+        constexpr char dataMark = '\xF2';
 
         RemoteIo::RemoteError refused(std::string_view name, std::string_view reason)
         {
@@ -71,6 +72,11 @@ namespace FileTransferProtocol
                 .message = fmt::format("{} was not sent, {}", name, reason),
                 .wrapperError = RemoteIo::WrapperErrors::InvalidPath,
             };
+        }
+
+        bool isCredential(Verb verb)
+        {
+            return verb == Verb::User || verb == Verb::Password || verb == Verb::Account;
         }
 
         std::string unknownVerb(Verb verb)
@@ -87,7 +93,7 @@ namespace FileTransferProtocol
         return wireNames[index].second;
     }
 
-    std::expected<std::string, RemoteIo::RemoteError> Command::encode() const
+    std::expected<std::string, RemoteIo::RemoteError> Command::encode(ArgumentEncoding const& encoding) const
     {
         const auto name = wireName(verb);
         if (!name)
@@ -106,15 +112,24 @@ namespace FileTransferProtocol
         if (verb == Verb::ExtendedPassive && !argument.empty())
             return std::unexpected(refused(*name, "the client sends it without an argument"));
 
+        const auto bytes =
+            encoding.names && !isCredential(verb) ? encoding.names->encode(argument) : std::optional{argument};
+        if (!bytes)
+            return std::unexpected(
+                refused(*name, "the character set of the server's file names lacks a character of its argument")
+            );
+
         std::string encoded{};
-        encoded.reserve(name->size() + argument.size() + 3u);
+        encoded.reserve(name->size() + bytes->size() + 5u);
+        if (behindDataMark)
+            encoded += {interpretAsCommand, dataMark};
         encoded += *name;
         if (!argument.empty())
         {
             encoded += ' ';
-            for (const auto character : argument)
+            for (const auto character : *bytes)
             {
-                if (character == interpretAsCommand)
+                if (encoding.telnet && character == interpretAsCommand)
                     encoded += interpretAsCommand;
                 encoded += character;
             }

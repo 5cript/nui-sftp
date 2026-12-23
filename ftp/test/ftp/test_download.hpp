@@ -111,10 +111,10 @@ namespace FileTransferProtocol::Test
             );
         }
 
-        std::shared_ptr<ControlConnection> plainConnection(Script script)
+        std::shared_ptr<ControlConnection> plainConnection(Script script, ControlConnectionOptions options = relaxedOptions())
         {
             server_->addConnection(std::move(script));
-            const auto connection = makeConnection();
+            const auto connection = makeConnection(std::move(options));
             connect(connection);
             return connection;
         }

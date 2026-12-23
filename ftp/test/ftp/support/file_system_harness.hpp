@@ -1,5 +1,6 @@
 #pragma once
 
+#include <character_set/converter.hpp>
 #include <remote_io/remote_file_system.hpp>
 
 #include <cstddef>
@@ -22,6 +23,8 @@ namespace FileTransferProtocol::Test
             std::string host{};
             std::uint16_t port{0u};
             std::size_t transferConnections{1u};
+            /** @brief See ControlConnectionOptions::names. */
+            std::shared_ptr<CharacterSets::Converter const> names{};
         };
 
         /**

@@ -12,6 +12,7 @@
 #    include <memory>
 #    include <set>
 #    include <string>
+#    include <tuple>
 #    include <utility>
 
 namespace FileTransferProtocol::Test
@@ -604,6 +605,90 @@ namespace FileTransferProtocol::Test
         ASSERT_NO_FATAL_FAILURE(
             expectFailure(create(pathOf("missing/new.txt")), RemoteErrorKind::NoSuchFile, "missing/new.txt")
         );
+    }
+
+    TEST_P(MetadataConformance, NamesInALegacyCharacterSetAreUsableAndKeepTheirBytes)
+    {
+        struct Case
+        {
+            SharedData::CharacterSet characterSet{};
+            std::string name{};
+            std::string bytes{};
+        };
+        const std::vector<Case> cases{
+            {SharedData::CharacterSet::Windows1252, "M\xc3\xbcller", "M\xFCller"},
+            // The letters after the first are 0xFF, Telnet's IAC, twice and 0xFB, its WILL.
+            {SharedData::CharacterSet::Windows1251, "\xd0\x9c\xd1\x8f\xd1\x8f\xd1\x8b", "\xCC\xFF\xFF\xFB"},
+            // The second byte is a backslash.
+            {SharedData::CharacterSet::ShiftJis, "\xe8\xa1\xa8", "\x95\x5C"},
+        };
+        const auto asItIs = std::pair{connection_, session_};
+        for (auto const& [characterSet, name, bytes] : cases)
+        {
+            SCOPED_TRACE(name);
+            const auto names = CharacterSets::Converter::create(characterSet);
+            ASSERT_TRUE(names) << names.error();
+            names_ = *names;
+            ASSERT_NO_FATAL_FAILURE(logInOnce());
+            const auto converting = std::pair{connection_, session_};
+
+            const auto made = makeDirectoryAt(pathOf(name + "-new"));
+            ASSERT_TRUE(made) << made.error().toString();
+            const auto renamed = rename(pathOf(name + "-new"), pathOf(name));
+            ASSERT_TRUE(renamed) << renamed.error().toString();
+            const auto listed = listIn(workspace_);
+            ASSERT_TRUE(listed) << listed.error().toString();
+            EXPECT_TRUE(findEntry(*listed, name));
+            expectEntry(lstatOf(pathOf(name)), name, SharedData::FileType::Directory);
+            const auto uploaded = upload(UploadRequest{.path = pathOf(name + "/" + name)}, "content");
+            EXPECT_TRUE(uploaded) << uploaded.error().toString();
+            const auto downloaded = download(DownloadRequest{.path = pathOf(name + "/" + name)});
+            EXPECT_TRUE(downloaded) << downloaded.error().toString();
+
+            std::tie(connection_, session_) = asItIs;
+            const auto raw = listIn(workspace_);
+            ASSERT_TRUE(raw) << raw.error().toString();
+            EXPECT_TRUE(findEntry(*raw, bytes));
+            std::tie(connection_, session_) = converting;
+
+            const auto fileRemoved = removeFileAt(pathOf(name + "/" + name));
+            EXPECT_TRUE(fileRemoved) << fileRemoved.error().toString();
+            const auto removed = removeDirectoryAt(pathOf(name));
+            EXPECT_TRUE(removed) << removed.error().toString();
+        }
+    }
+
+    TEST_P(MetadataConformance, ResolvesDirectoriesThatEndInTheTelnetEscapeByte)
+    {
+        using PathResult = std::expected<std::string, RemoteIo::RemoteError>;
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1251);
+        ASSERT_TRUE(names) << names.error();
+        names_ = *names;
+        // vsftpd reports the first one with the name of the second one.
+        const std::vector<std::string> directories{pathOf("моя"), pathOf("мояя")};
+        for (auto const& directory : directories)
+        {
+            SCOPED_TRACE(directory);
+            ASSERT_NO_FATAL_FAILURE(logInOnce());
+            const auto made = makeDirectoryAt(directory);
+            ASSERT_TRUE(made) << made.error().toString();
+            for (auto const& existing : directories)
+            {
+                const auto resolved = perform<PathResult>(
+                    [existing](MetadataSession session)
+                    {
+                        return canonicalDirectory(std::move(session), existing);
+                    }
+                );
+                if (existing != directory && directory == directories.front())
+                {
+                    ASSERT_FALSE(resolved);
+                    EXPECT_EQ(resolved.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile);
+                    continue;
+                }
+                ASSERT_NO_FATAL_FAILURE(expectValue(resolved, existing, existing));
+            }
+        }
     }
 
     INSTANTIATE_TEST_SUITE_P(

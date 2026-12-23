@@ -1004,6 +1004,35 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(removed.error().protocolCode, 550);
     }
 
+    TEST_F(MetadataTests, AServerThatDoublesTheTelnetEscapeByteInRepliesIsAskedOnce)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1251);
+        ASSERT_TRUE(names) << names.error();
+        Script script{};
+        script.reply("220 Ready");
+        enters(script, "/\xEC\xEE\xFF").expect("PWD").reply("257 \"/\xEC\xEE\xFF\xFF\"");
+        // A directory of the doubled name is there too.
+        enters(script, "/\xEC\xEE\xFF\xFF").expect("PWD").reply("257 \"/\xEC\xEE\xFF\xFF\xFF\xFF\"");
+        enters(script, "/\xEC\xEE\xFF\xFF").expect("PWD").reply("257 \"/\xEC\xEE\xFF\xFF\xFF\xFF\"");
+        auto options = relaxedOptions();
+        options.names = *names;
+        const auto connection = plainConnection(std::move(script.expectDisconnect()), std::move(options));
+        connection->serverReadsTelnet(false);
+
+        for (std::string const& path : {"/моя", "/мояя"})
+        {
+            const auto resolved = run(
+                connection,
+                [session = sessionOf(connection), path]()
+                {
+                    return canonicalDirectory(session, path);
+                }
+            );
+            ASSERT_TRUE(resolved) << resolved.error().toString();
+            EXPECT_EQ(*resolved, path);
+        }
+    }
+
     TEST_F(MetadataTests, ACancelledCommandEndsCancelledAndAsksNothingMore)
     {
         using VoidResult = std::expected<void, RemoteIo::RemoteError>;

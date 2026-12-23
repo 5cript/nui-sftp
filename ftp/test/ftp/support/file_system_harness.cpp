@@ -52,7 +52,7 @@ namespace FileTransferProtocol::Test
                             .host = options.host,
                             .port = options.port,
                             .login = {.credentials = {.user = "user", .password = "password"}},
-                            .control = {.connectTimeout = 10s, .commandTimeout = 10s},
+                            .control = {.connectTimeout = 10s, .commandTimeout = 10s, .names = options.names},
                             .transferConnections = options.transferConnections,
                         },
                 }

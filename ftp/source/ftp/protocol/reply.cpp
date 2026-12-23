@@ -93,6 +93,11 @@ namespace FileTransferProtocol
         : limits_{limits}
     {}
 
+    void ReplyFramer::readTelnet(bool telnet)
+    {
+        telnet_ = telnet;
+    }
+
     std::expected<void, RemoteIo::RemoteError> ReplyFramer::feed(std::string_view bytes)
     {
         if (failure_)
@@ -172,7 +177,7 @@ namespace FileTransferProtocol
         switch (telnetState_)
         {
             case TelnetState::Data:
-                if (byte == interpretAsCommand)
+                if (telnet_ && byte == interpretAsCommand)
                 {
                     telnetState_ = TelnetState::Command;
                     return {};
