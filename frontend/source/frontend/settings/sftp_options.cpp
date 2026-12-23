@@ -202,6 +202,7 @@ void SftpOptions::applyToState(Persistence::SftpOptions& state) const
 {
     if (downloadOptionsEngaged.value())
     {
+        const auto saved = state.downloadOptions.value_or(Persistence::DownloadOptions{});
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc99-designator"
         state.downloadOptions = Persistence::DownloadOptions{
@@ -212,10 +213,10 @@ void SftpOptions::applyToState(Persistence::SftpOptions& state) const
                 .inheritPermissions = downloadOptions.inheritPermissions.value(),
                 .customFilePermissions = downloadOptions.customFilePermissions.valueIsValid()
                     ? uShortOptionalToFilesystemPermsOptional(downloadOptions.customFilePermissions.value())
-                    : std::nullopt,
+                    : saved.customFilePermissions,
                 .customDirectoryPermissions = downloadOptions.customDirectoryPermissions.valueIsValid()
                     ? uShortOptionalToFilesystemPermsOptional(downloadOptions.customDirectoryPermissions.value())
-                    : std::nullopt,
+                    : saved.customDirectoryPermissions,
                 .symlinkHandling = downloadOptions.symlinkHandling.value(),
                 .failFast = downloadOptions.failFast.value(),
             },
@@ -225,9 +226,14 @@ void SftpOptions::applyToState(Persistence::SftpOptions& state) const
         };
 #pragma clang diagnostic pop
     }
+    else
+    {
+        state.downloadOptions = std::nullopt;
+    }
 
     if (uploadOptionsEngaged.value())
     {
+        const auto saved = state.uploadOptions.value_or(Persistence::UploadOptions{});
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc99-designator"
         state.uploadOptions = Persistence::UploadOptions{
@@ -238,16 +244,20 @@ void SftpOptions::applyToState(Persistence::SftpOptions& state) const
                 .inheritPermissions = uploadOptions.inheritPermissions.value(),
                 .customFilePermissions = uploadOptions.customFilePermissions.valueIsValid()
                     ? uShortOptionalToFilesystemPermsOptional(uploadOptions.customFilePermissions.value())
-                    : std::nullopt,
+                    : saved.customFilePermissions,
                 .customDirectoryPermissions = uploadOptions.customDirectoryPermissions.valueIsValid()
                     ? uShortOptionalToFilesystemPermsOptional(uploadOptions.customDirectoryPermissions.value())
-                    : std::nullopt,
+                    : saved.customDirectoryPermissions,
                 .symlinkHandling = uploadOptions.symlinkHandling.value(),
                 .failFast = uploadOptions.failFast.value(),
             },
             .doCleanup = legacyUploadDoCleanup_,
         };
 #pragma clang diagnostic pop
+    }
+    else
+    {
+        state.uploadOptions = std::nullopt;
     }
 
     assignIfValid(state.concurrency, concurrency);

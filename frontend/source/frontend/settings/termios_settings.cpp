@@ -857,26 +857,27 @@ void TermiosSettings::applyToState(Persistence::Termios& state) const
 
     if (ccEngaged.value())
     {
+        const auto saved = state.cc.value_or(Persistence::Termios::CC{});
         state.cc = Persistence::Termios::CC{
-            .VDISCARD_ = cc.VDISCARD.valueIsValid() ? cc.VDISCARD.value() : Persistence::Termios::CC{}.VDISCARD_,
-            .VDSUSP_ = cc.VDSUSP.valueIsValid() ? cc.VDSUSP.value() : Persistence::Termios::CC{}.VDSUSP_,
-            .VEOF_ = cc.VEOF.valueIsValid() ? cc.VEOF.value() : Persistence::Termios::CC{}.VEOF_,
-            .VEOL_ = cc.VEOL.valueIsValid() ? cc.VEOL.value() : Persistence::Termios::CC{}.VEOL_,
-            .VEOL2_ = cc.VEOL2.valueIsValid() ? cc.VEOL2.value() : Persistence::Termios::CC{}.VEOL2_,
-            .VERASE_ = cc.VERASE.valueIsValid() ? cc.VERASE.value() : Persistence::Termios::CC{}.VERASE_,
-            .VINTR_ = cc.VINTR.valueIsValid() ? cc.VINTR.value() : Persistence::Termios::CC{}.VINTR_,
-            .VKILL_ = cc.VKILL.valueIsValid() ? cc.VKILL.value() : Persistence::Termios::CC{}.VKILL_,
-            .VLNEXT_ = cc.VLNEXT.valueIsValid() ? cc.VLNEXT.value() : Persistence::Termios::CC{}.VLNEXT_,
-            .VMIN_ = cc.VMIN.valueIsValid() ? cc.VMIN.value() : Persistence::Termios::CC{}.VMIN_,
-            .VQUIT_ = cc.VQUIT.valueIsValid() ? cc.VQUIT.value() : Persistence::Termios::CC{}.VQUIT_,
-            .VREPRINT_ = cc.VREPRINT.valueIsValid() ? cc.VREPRINT.value() : Persistence::Termios::CC{}.VREPRINT_,
-            .VSTART_ = cc.VSTART.valueIsValid() ? cc.VSTART.value() : Persistence::Termios::CC{}.VSTART_,
-            .VSTATUS_ = cc.VSTATUS.valueIsValid() ? cc.VSTATUS.value() : Persistence::Termios::CC{}.VSTATUS_,
-            .VSTOP_ = cc.VSTOP.valueIsValid() ? cc.VSTOP.value() : Persistence::Termios::CC{}.VSTOP_,
-            .VSUSP_ = cc.VSUSP.valueIsValid() ? cc.VSUSP.value() : Persistence::Termios::CC{}.VSUSP_,
-            .VSWTCH_ = cc.VSWTCH.valueIsValid() ? cc.VSWTCH.value() : Persistence::Termios::CC{}.VSWTCH_,
-            .VTIME_ = cc.VTIME.valueIsValid() ? cc.VTIME.value() : Persistence::Termios::CC{}.VTIME_,
-            .VWERASE_ = cc.VWERASE.valueIsValid() ? cc.VWERASE.value() : Persistence::Termios::CC{}.VWERASE_,
+            .VDISCARD_ = validValueOr(cc.VDISCARD, saved.VDISCARD_),
+            .VDSUSP_ = validValueOr(cc.VDSUSP, saved.VDSUSP_),
+            .VEOF_ = validValueOr(cc.VEOF, saved.VEOF_),
+            .VEOL_ = validValueOr(cc.VEOL, saved.VEOL_),
+            .VEOL2_ = validValueOr(cc.VEOL2, saved.VEOL2_),
+            .VERASE_ = validValueOr(cc.VERASE, saved.VERASE_),
+            .VINTR_ = validValueOr(cc.VINTR, saved.VINTR_),
+            .VKILL_ = validValueOr(cc.VKILL, saved.VKILL_),
+            .VLNEXT_ = validValueOr(cc.VLNEXT, saved.VLNEXT_),
+            .VMIN_ = validValueOr(cc.VMIN, saved.VMIN_),
+            .VQUIT_ = validValueOr(cc.VQUIT, saved.VQUIT_),
+            .VREPRINT_ = validValueOr(cc.VREPRINT, saved.VREPRINT_),
+            .VSTART_ = validValueOr(cc.VSTART, saved.VSTART_),
+            .VSTATUS_ = validValueOr(cc.VSTATUS, saved.VSTATUS_),
+            .VSTOP_ = validValueOr(cc.VSTOP, saved.VSTOP_),
+            .VSUSP_ = validValueOr(cc.VSUSP, saved.VSUSP_),
+            .VSWTCH_ = validValueOr(cc.VSWTCH, saved.VSWTCH_),
+            .VTIME_ = validValueOr(cc.VTIME, saved.VTIME_),
+            .VWERASE_ = validValueOr(cc.VWERASE, saved.VWERASE_),
         };
     }
     else

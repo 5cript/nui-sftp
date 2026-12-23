@@ -5,12 +5,16 @@ import type {Application, Configuration, Home} from "../framework/index.ts";
 const inheritableSection = "Inheritable Settings";
 const pageSizeSetting = "setting-inheritable-queueOptions-liveQueuePageSize";
 const startPausedSetting = "setting-inheritable-queueOptions-startInPausedState";
+const filePermissionsSetting = "setting-inheritable-sftpOptions-downloadOptions-customFilePermissions";
 const hostSetting = "setting-session-sessionOptions-host";
 const portSetting = "setting-session-sessionOptions-port";
+const sessionFilePermissionsSetting = "setting-session-sftpOptions-downloadOptions-customFilePermissions";
 const tooLarge = "99999";
 /** The switch in front of a setting that can be off, not the one that is its value. */
 const activeSwitch = ".script-nui-switch";
 const invalidField = "input:invalid";
+/** The switch of a block of settings, in its header. */
+const blockSwitch = ".settings-subgroup-header .script-nui-switch";
 
 /** One setting per kind of options: where it is on the page and in an entry of the configuration. */
 interface OptionKind {
@@ -118,6 +122,20 @@ class OpenSettings extends Fixture {
     /** Flips the switch in front of a setting that can be off. */
     async toggle(settingId: string): Promise<void> {
         await this.application.page.element(`[id="${settingId}"] ${activeSwitch}`).at(0).click();
+    }
+
+    /** Switches the block of settings around a setting on or off, in its expanded group. */
+    async toggleBlockOf(settingId: string): Promise<void> {
+        await this.application.page.element(`.settings-subgroup:has([id="${settingId}"]) ${blockSwitch}`).click();
+    }
+
+    /** Expands the group around a setting in the section of a server. */
+    async expandGroupOf(settingId: string): Promise<void> {
+        const header = this.application.page.element(`.settings-group:has([id="${settingId}"]) [data-test-id="settings-group-header"][data-test-collapsed]`);
+        if (await header.exists()) {
+            await header.click();
+            await header.waitForCount(0);
+        }
     }
 
     fieldValue(settingId: string): Promise<string> {
@@ -235,5 +253,50 @@ new Suite("Saving the settings").define((suite) => {
         const saved = await fixture.configurationAfter(() => fixture.toggle(startPausedSetting));
 
         assert.equal(saved.queueOptions.work.liveQueuePageSize, 112);
+    });
+
+    suite.test(OpenSettings, "an invalid number leaves the saved number of its group", async (fixture) => {
+        await fixture.showInheritable();
+        const groups = fixture.groupsOf(pageSizeSetting);
+        await groups.select("default");
+
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(pageSizeSetting, tooLarge));
+
+        assert.equal(saved.queueOptions.default.liveQueuePageSize, 111);
+        assert.equal(await fixture.isMarkedInvalid(pageSizeSetting), true);
+    });
+
+    suite.test(OpenSettings, "invalid file permissions leave the saved ones", async (fixture) => {
+        await fixture.showInheritable();
+        await fixture.groupsOf(filePermissionsSetting).select("default");
+        await fixture.configurationAfter(() => fixture.toggle(filePermissionsSetting));
+        const before = await fixture.configurationAfter(() => fixture.typeNumber(filePermissionsSetting, "0640"));
+        assert.notEqual(before.sftpOptions.default.downloadOptions.customFilePermissions, undefined);
+
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(filePermissionsSetting, "07777"));
+
+        assert.equal(await fixture.isMarkedInvalid(filePermissionsSetting), true);
+        assert.deepEqual(saved.sftpOptions, before.sftpOptions);
+    });
+
+    suite.test(OpenSettings, "the download options of a group are switched off", async (fixture) => {
+        await fixture.showInheritable();
+        await fixture.groupsOf(filePermissionsSetting).select("default");
+
+        const saved = await fixture.configurationAfter(() => fixture.toggleBlockOf(filePermissionsSetting));
+
+        assert.equal(saved.sftpOptions.default.downloadOptions, undefined);
+        assert.notEqual(saved.sftpOptions.default.uploadOptions, undefined);
+    });
+
+    suite.test(OpenSettingsWithServers, "the download options of a server are switched off", async (fixture) => {
+        await fixture.showServer("first");
+        await fixture.expandGroupOf(sessionFilePermissionsSetting);
+        const on = await fixture.configurationAfter(() => fixture.toggleBlockOf(sessionFilePermissionsSetting));
+        assert.notEqual(on.sessions.first.engine.sftpOptions.downloadOptions, undefined);
+
+        const off = await fixture.configurationAfter(() => fixture.toggleBlockOf(sessionFilePermissionsSetting));
+
+        assert.equal(off.sessions.first.engine.sftpOptions.downloadOptions, undefined);
     });
 });
