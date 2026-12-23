@@ -3,6 +3,7 @@
 #include "test_engine.hpp"
 
 #include <ftp/engine/delivery_ring.hpp>
+#include <ftp/engine/task_gate.hpp>
 
 #include <boost/asio/bind_cancellation_slot.hpp>
 #include <boost/asio/cancellation_signal.hpp>
@@ -95,6 +96,49 @@ namespace FileTransferProtocol::Test
             std::vector<std::size_t> sizes{};
             std::atomic<std::size_t> deliveries{0u};
             bool allOnTheProcessingThread{true};
+        };
+
+        /**
+         * @brief Its second push lets go of the task only once the task ran, like a pushing thread that is preempted
+         *        behind the push: a small std::function of libc++ still holds what was moved out of it. The task of
+         *        the first push waits for the second.
+         */
+        class LingeringTaskGate : public TaskGate
+        {
+          public:
+            explicit LingeringTaskGate(RemoteIo::ProcessingThread& thread)
+                : TaskGate{thread}
+                , thread_{thread}
+            {}
+
+            bool push(std::function<void()> task) override
+            {
+                const auto number = pushes_++;
+                if (number == 0u)
+                {
+                    const auto held = thread_.pushTask(
+                        [released = secondPushed_.get_future().share()]()
+                        {
+                            EXPECT_EQ(released.wait_for(10s), std::future_status::ready) << "no second task came";
+                        }
+                    );
+                    EXPECT_TRUE(held);
+                }
+                if (number != 1u)
+                    return TaskGate::push(std::move(task));
+
+                const auto lingering = task;
+                const auto pushed = TaskGate::push(std::move(task));
+                secondPushed_.set_value();
+                const auto ran = thread_.pushPromiseTask([]() {});
+                EXPECT_EQ(ran.wait_for(10s), std::future_status::ready) << "the second task did not run";
+                return pushed;
+            }
+
+          private:
+            RemoteIo::ProcessingThread& thread_;
+            std::atomic<std::size_t> pushes_{0u};
+            std::promise<void> secondPushed_{};
         };
     }
 
@@ -210,6 +254,23 @@ namespace FileTransferProtocol::Test
             EXPECT_EQ(received->sizes[index], options_.chunkSize) << "delivery " << index << " was not a full slot";
         EXPECT_EQ(received->sizes.back(), 123u);
         EXPECT_TRUE(received->allOnTheProcessingThread);
+    }
+
+    TEST_P(DeliveryRingTests, ADeliveryLetGoOfLateKeepsTheOrder)
+    {
+        gate_ = std::make_shared<LingeringTaskGate>(thread_);
+        const auto engine = makeEngine();
+        const auto ring = DeliveryRing::create(engine, connectionStrand_, options_);
+        const auto download = std::make_shared<FakeDownload>();
+        download->size = 10u * options_.chunkSize + 123u;
+        download->piece = options_.chunkSize;
+        const auto received = std::make_shared<Received>();
+        auto ran =
+            asio::co_spawn(connectionStrand_, ring->run(sourceOf(download), sinkInto(received)), asio::use_future);
+        const auto outcome = valueOf(ran);
+        ASSERT_TRUE(outcome) << outcome.error().toString();
+        flushTasks();
+        ASSERT_NO_FATAL_FAILURE(expectPattern(received->bytes, download->size));
     }
 
     TEST_P(DeliveryRingTests, ReadsAtMostItsSlotsAheadOfABlockedProcessingThread)

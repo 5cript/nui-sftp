@@ -121,7 +121,31 @@ namespace FileTransferProtocol::Test
     }
 
     class SupplyRingTests : public RingTests
-    {};
+    {
+      protected:
+        /**
+         * @brief Uploads @p size bytes, of which the second slot is let go of late, see LingeringTaskGate.
+         */
+        void expectWholeUploadThroughALingeringGate(std::size_t size)
+        {
+            gate_ = std::make_shared<LingeringTaskGate>(thread_);
+            const auto engine = makeEngine();
+            const auto ring = SupplyRing::create(engine, connectionStrand_, options_);
+            const auto file = std::make_shared<FakeFile>();
+            file->size = size;
+            file->piece = options_.chunkSize;
+            const auto written = std::make_shared<Written>();
+            auto ran = asio::co_spawn(
+                connectionStrand_,
+                ring->run(sourceOf(file, gate_), sinkInto(written, connectionStrand_)),
+                asio::use_future
+            );
+            const auto outcome = valueOf(ran);
+            ASSERT_TRUE(outcome) << outcome.error().toString();
+            flushTasks();
+            ASSERT_NO_FATAL_FAILURE(expectPattern(written->bytes, size));
+        }
+    };
 
     TEST_P(SupplyRingTests, WritesEverySlotInOrderOnTheConnectionStrand)
     {
@@ -147,6 +171,21 @@ namespace FileTransferProtocol::Test
         EXPECT_TRUE(file->allOnTheProcessingThread);
         // Two reads fill a slot, the last fill reads the 123 bytes and the end; none reads after the end.
         EXPECT_EQ(file->reads.load(), 10u * 2u + 2u);
+    }
+
+    TEST_P(SupplyRingTests, AFillLetGoOfLateKeepsTheOrder)
+    {
+        ASSERT_NO_FATAL_FAILURE(expectWholeUploadThroughALingeringGate(10u * options_.chunkSize + 123u));
+    }
+
+    TEST_P(SupplyRingTests, ALastFillLetGoOfLateLeavesNoSlotUnwritten)
+    {
+        ASSERT_NO_FATAL_FAILURE(expectWholeUploadThroughALingeringGate(options_.chunkSize + 123u));
+    }
+
+    TEST_P(SupplyRingTests, AnEmptyFillLetGoOfLateKeepsAnUploadOfOneSlot)
+    {
+        ASSERT_NO_FATAL_FAILURE(expectWholeUploadThroughALingeringGate(123u));
     }
 
     TEST_P(SupplyRingTests, FillsAtMostItsSlotsAheadOfAStalledWrite)
