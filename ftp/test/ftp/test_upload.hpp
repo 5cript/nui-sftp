@@ -64,20 +64,6 @@ namespace FileTransferProtocol::Test
             return script.expect("EPSV").passive(std::move(plan)).expect(std::move(verb), "file").reply(preliminary);
         }
 
-        std::optional<std::string> detailOf(std::vector<TranscriptEntry> const& transcript, TranscriptEntry::Kind kind)
-        {
-            const auto found = std::ranges::find_if(
-                transcript,
-                [kind](TranscriptEntry const& entry)
-                {
-                    return entry.kind == kind;
-                }
-            );
-            if (found == transcript.end())
-                return std::nullopt;
-            return found->detail;
-        }
-
         std::optional<std::string> uploadedContent(std::vector<TranscriptEntry> const& transcript)
         {
             return detailOf(transcript, TranscriptEntry::Kind::DataUploaded);
@@ -623,8 +609,7 @@ namespace FileTransferProtocol::Test
                     if (!started)
                         co_return std::unexpected(std::move(started).error());
                     auto const upload = std::move(started).value();
-                    // On its strand finish() runs up to its wait for the server's close_notify, the abort comes into
-                    // it.
+                    // On its strand finish() runs up to sending its close_notify, the abort comes into it.
                     auto finishing =
                         asio::co_spawn(connection->strand(), upload->finish(), asio::experimental::use_promise);
                     upload->abort();
