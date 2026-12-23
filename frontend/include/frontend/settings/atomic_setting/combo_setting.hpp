@@ -10,6 +10,10 @@
 #include <nui/frontend/attributes/impl/attribute_factory.hpp>
 #include <nui/frontend/attributes/style.hpp>
 #include <nui/frontend/attributes/class.hpp>
+#include <nui/frontend/attributes/title.hpp>
+
+#include <optional>
+#include <string>
 
 template <typename ValueType, typename TransformedType = ValueType, bool Disengageable = false>
 class ComboSetting : public Setting<Disengageable, ValueType>
@@ -31,7 +35,8 @@ class ComboSetting : public Setting<Disengageable, ValueType>
         std::invocable auto&& resetAction,
         std::function<TransformedType(ValueType const&)> valueTransformer = {},
         std::function<Nui::ElementRenderer(ValueType const&)> iconRenderer = {},
-        std::function<bool()> doLoad = {}
+        std::function<bool()> doLoad = {},
+        std::function<std::optional<std::string>(ValueType const&)> tooltip = {}
     )
         : SettingBase{
               std::move(identity),
@@ -42,6 +47,7 @@ class ComboSetting : public Setting<Disengageable, ValueType>
         , valueTransformer_{std::move(valueTransformer)}
         , iconRenderer_{std::move(iconRenderer)}
         , doLoad_{std::move(doLoad)}
+        , tooltip_{std::move(tooltip)}
     {}
 
     Nui::ElementRenderer renderActive()
@@ -78,7 +84,11 @@ class ComboSetting : public Setting<Disengageable, ValueType>
             );
 
         return div{
-            class_ = "combo-setting-option"
+            class_ = "combo-setting-option",
+            title = observe(stateWithInheritance_).generate([this]()
+            {
+                return tooltipOf(stateWithInheritance_.value());
+            }),
         }(observe(stateWithInheritance_),
             [this, transform](ValueType const& option) -> Nui::ElementRenderer
             {
@@ -126,7 +136,10 @@ class ComboSetting : public Setting<Disengageable, ValueType>
         if (!iconRenderer_)
             return span{}(transform());
 
-        return div{class_ = "combo-setting-option"}(iconRenderer_(option), span{}(transform()));
+        return div{
+            class_ = "combo-setting-option",
+            title = tooltipOf(option),
+        }(iconRenderer_(option), span{}(transform()));
     }
 
     Nui::ElementRenderer renderRow(LanguageObservedText labelText) override
@@ -181,8 +194,15 @@ class ComboSetting : public Setting<Disengageable, ValueType>
     }
 
   private:
+    std::optional<std::string> tooltipOf(ValueType const& option) const
+    {
+        return tooltip_ ? tooltip_(option) : std::nullopt;
+    }
+
+  private:
     Nui::Observed<std::vector<ValueType>> availableStates_;
     std::function<TransformedType(ValueType const&)> valueTransformer_;
     std::function<Nui::ElementRenderer(ValueType const&)> iconRenderer_;
     std::function<bool()> doLoad_;
+    std::function<std::optional<std::string>(ValueType const&)> tooltip_;
 };

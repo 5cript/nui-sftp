@@ -35,11 +35,23 @@ namespace
         std::string_view name;
         /** @brief File name in the flags directory of the icon assets. */
         std::string_view flag;
+        /** @brief Nobody proofread the translation, which the language selection says. */
+        bool isAiTranslated = false;
     };
 
-    constexpr std::array<SelectableLanguage, 2> selectableLanguages{{
+    constexpr std::array<SelectableLanguage, 12> selectableLanguages{{
         {.code = "en_US", .name = "English (US)", .flag = "us.svg"},
         {.code = "de_DE", .name = "Deutsch", .flag = "de.svg"},
+        {.code = "fr_FR", .name = "Français", .flag = "fr.svg", .isAiTranslated = true},
+        {.code = "es_ES", .name = "Español", .flag = "es.svg", .isAiTranslated = true},
+        {.code = "zh_CN", .name = "简体中文", .flag = "cn.svg", .isAiTranslated = true},
+        {.code = "ja_JP", .name = "日本語", .flag = "jp.svg", .isAiTranslated = true},
+        {.code = "pt_BR", .name = "Português (Brasil)", .flag = "br.svg", .isAiTranslated = true},
+        {.code = "ru_RU", .name = "Русский", .flag = "ru.svg", .isAiTranslated = true},
+        {.code = "it_IT", .name = "Italiano", .flag = "it.svg", .isAiTranslated = true},
+        {.code = "pl_PL", .name = "Polski", .flag = "pl.svg", .isAiTranslated = true},
+        {.code = "ko_KR", .name = "한국어", .flag = "kr.svg", .isAiTranslated = true},
+        {.code = "uk_UA", .name = "Українська", .flag = "ua.svg", .isAiTranslated = true},
     }};
 
     std::vector<std::string> selectableLanguageCodes()
@@ -74,6 +86,29 @@ namespace
             "aria-hidden"_attr = "true",
             draggable = "false",
         }();
+    }
+
+    std::string languageName(std::string const& code)
+    {
+        const auto selectable = findSelectableLanguage(code);
+        if (!selectable)
+            return code;
+        if (selectable->isAiTranslated)
+            return fmt::format("{} (AI translated)", selectable->name);
+        return std::string{selectable->name};
+    }
+
+    /** @brief The disclaimer of an AI translated language, in English and in that language. */
+    std::optional<std::string> languageDisclaimer(std::string const& code)
+    {
+        const auto selectable = findSelectableLanguage(code);
+        if (!selectable || !selectable->isAiTranslated)
+            return std::nullopt;
+        return fmt::format(
+            "{}\n\n{}",
+            language->getByLang("en_US", "settings", "general", "localization", "aiTranslationDisclaimer"),
+            language->getByLang(code, "settings", "general", "localization", "aiTranslationDisclaimer")
+        );
     }
 
     using ViewModeSetting = ComboSetting<SharedData::FileGridViewMode, std::string>;
@@ -151,12 +186,10 @@ GeneralSettings::GeneralSettings(
                 events->onLanguageChanged.modifyNow();
                 onChange();
             },
-            [](std::string const& code) -> std::string
-            {
-                const auto selectable = findSelectableLanguage(code);
-                return selectable ? std::string{selectable->name} : code;
-            },
+            languageName,
             languageFlag,
+            {},
+            languageDisclaimer,
         },
     }
     , userInterface{
