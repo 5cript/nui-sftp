@@ -226,12 +226,12 @@ namespace
         }
     }
 
-    // Extracts all language->get(...) and language->getObserved(...) calls with source locations, including
-    // multi-line calls and ternaries choosing between literal keys. Also collects the dot separated message keys of
-    // code without access to the language files, which all start with "backend.".
+    // Extracts all language->get(...), language->getObserved(...) and language->getByLang(...) calls with source
+    // locations, including multi-line calls and ternaries choosing between literal keys. Also collects the dot
+    // separated message keys of code without access to the language files, which all start with "backend.".
     LanguageCalls extractLanguageCalls(const std::vector<std::filesystem::path>& files)
     {
-        static const std::regex callStart(R"re(language\s*->\s*get(?:Observed)?\s*\()re", std::regex::ECMAScript);
+        static const std::regex callStart(R"re(language\s*->\s*get(Observed|ByLang)?\s*\()re", std::regex::ECMAScript);
         static const std::regex messageKey(R"re("(backend(?:\.[A-Za-z0-9_]+)+)")re", std::regex::ECMAScript);
 
         LanguageCalls result;
@@ -252,7 +252,10 @@ namespace
             {
                 const auto& match = *it;
                 auto position = static_cast<std::size_t>(match.position() + match.length());
-                const auto arguments = splitArguments(content, position);
+                auto arguments = splitArguments(content, position);
+                // The first argument of getByLang is the language, not a part of the key.
+                if (match[1].str() == "ByLang" && !arguments.empty())
+                    arguments.erase(arguments.begin());
 
                 std::vector<std::vector<std::string>> alternativesPerPart;
                 for (const auto& argument : arguments)
