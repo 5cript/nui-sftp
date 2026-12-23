@@ -49,7 +49,7 @@ namespace NuiFileExplorer
         /**
          * @brief The side with the given id, nullptr when it is none of this grid.
          */
-        Side* findSide(Ids::SideId const& id);
+        Side* findSide(SideId const& id);
 
         ISideModel& leftModel();
         ISideModel* rightModel();

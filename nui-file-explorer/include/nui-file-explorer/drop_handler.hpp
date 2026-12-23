@@ -37,7 +37,7 @@ namespace NuiFileExplorer
      * @param other The side next to @p target, if there is one.
      */
     inline DropHandler dropHandlerOf(
-        std::optional<Ids::SideId> const& source,
+        std::optional<SideId> const& source,
         SideIdentity const& target,
         std::optional<SideIdentity> const& other
     )

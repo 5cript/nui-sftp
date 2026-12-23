@@ -45,15 +45,12 @@ namespace Test
 
     TEST(DroppedEntryTests, TheMessageNamesTheSideAndPlaceTheFilesWereDroppedOn)
     {
-        const nlohmann::json request = {
-            {"sideId", "side"}, {"subdir", "folder"}, {"copy", true}, {"dropMetadata", "layout"}, {"names", {"a"}}
-        };
+        const nlohmann::json request = {{"sideId", "side"}, {"subdir", "folder"}, {"copy", true}, {"names", {"a"}}};
         const nlohmann::json expected = {
             {"entries", nlohmann::json::array()},
             {"sideId", "side"},
             {"subdir", "folder"},
             {"copy", true},
-            {"dropMetadata", "layout"},
         };
         EXPECT_EQ(droppedFilesMessage(request, {}), expected);
     }

@@ -25,6 +25,7 @@
 #include <frontend/notifications.hpp>
 #include <persistence/state/session_options.hpp>
 #include <persistence/state/sftp_options.hpp>
+#include <nui-file-explorer/file_grid.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
 #include <utility/lifetime_token.hpp>
@@ -308,7 +309,6 @@ struct Session::Implementation
             }
         );
 
-        fileExplorerPanel.dropLayoutMetadata(sessionLayoutId);
         fileExplorerPanel.localSideModel().setDocumentTabs(&documentTabs);
 
         fileTrackingPanel.setRevealOnServer(
@@ -526,8 +526,13 @@ std::string Session::layoutId() const
     return impl_->sessionLayoutId;
 }
 
+bool Session::hasSide(NuiFileExplorer::SideId const& side)
+{
+    return impl_->fileExplorerPanel.fileGrid().findSide(side) != nullptr;
+}
+
 void Session::onDrop(
-    Ids::SideId const& targetSide,
+    NuiFileExplorer::SideId const& targetSide,
     std::vector<SharedData::DroppedItem> entries,
     std::optional<std::string> const& subdir,
     NuiFileExplorer::DropAction suggested

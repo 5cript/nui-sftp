@@ -38,7 +38,7 @@ namespace NuiFileExplorer
 
     struct SideImplementation
     {
-        Ids::SideId id{Ids::generateSideId()};
+        SideId id{generateSideId()};
         SideSettings settings;
         Side* otherSide{nullptr};
         std::unique_ptr<ISideModel> model;
