@@ -1,0 +1,7 @@
+.file-explorer-menu-delete-icon {
+    display: contents;
+}
+
+.script-nui-popup-menu__item:not(.script-nui-popup-menu__item--disabled) .file-explorer-menu-delete-icon {
+    color: var(--script-nui-components-toast-error, #d9534f);
+}
