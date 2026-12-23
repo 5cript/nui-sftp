@@ -411,6 +411,7 @@ namespace FileTransferProtocol
 
     ControlConnection::ControlConnection(Private, asio::any_io_executor executor, ControlConnectionOptions options)
         : options_{std::move(options)}
+        , encoding_{.names = options_.names}
         , strand_{asio::make_strand(std::move(executor))}
         , transport_{std::make_shared<Transport>(strand_)}
         , framer_{options_.replyLimits}
@@ -418,7 +419,9 @@ namespace FileTransferProtocol
         , settleTimer_{strand_}
         , idleSignal_{strand_, std::chrono::steady_clock::time_point::max()}
         , readBuffer_{std::make_shared<std::array<char, 4096>>()}
-    {}
+    {
+        framer_.readTelnet(!encoding_.names);
+    }
 
     ControlConnection::~ControlConnection()
     {
@@ -440,6 +443,26 @@ namespace FileTransferProtocol
     asio::strand<asio::any_io_executor> const& ControlConnection::strand() const
     {
         return strand_;
+    }
+
+    ArgumentEncoding const& ControlConnection::encoding() const
+    {
+        return encoding_;
+    }
+
+    void ControlConnection::serverReadsTelnet(bool telnet)
+    {
+        encoding_.telnet = telnet;
+    }
+
+    std::optional<bool> ControlConnection::serverDoublesInReplies() const
+    {
+        return serverDoublesInReplies_;
+    }
+
+    void ControlConnection::serverDoublesInReplies(bool doubles)
+    {
+        serverDoublesInReplies_ = doubles;
     }
 
     asio::awaitable<std::expected<Reply, RemoteIo::RemoteError>> ControlConnection::connect(
@@ -672,7 +695,7 @@ namespace FileTransferProtocol
             return std::unexpected(
                 failure_.value_or(errorOf(RemoteErrorKind::NoConnection, "The control connection is not open"))
             );
-        auto bytes = command.encode();
+        auto bytes = command.encode(encoding_);
         if (!bytes)
             return std::unexpected(bytes.error());
 
@@ -907,6 +930,11 @@ namespace FileTransferProtocol
         auto reply = framer_.next();
         while (reply && isLive())
         {
+            if (encoding_.names)
+            {
+                for (auto& line : reply->lines)
+                    line = encoding_.names->decode(line);
+            }
             dispatch(std::move(*reply));
             reply = isLive() ? framer_.next() : std::nullopt;
         }
@@ -948,6 +976,13 @@ namespace FileTransferProtocol
         {
             takeDrainedReply(std::move(reply));
             return;
+        }
+
+        if (probesTelnet(*awaiting_.front()) && code == markerReplyCode)
+        {
+            // pure-ftpd drops the line behind the Data Mark, this reply is the marker's.
+            awaiting_.front()->fail(unreadableReply("The server did not answer the command behind the Data Mark"));
+            awaiting_.pop_front();
         }
 
         const auto pending = awaiting_.front();
@@ -1065,6 +1100,25 @@ namespace FileTransferProtocol
         return std::make_shared<PendingCommand>(strand_, std::move(marker), std::move(*bytes));
     }
 
+    bool ControlConnection::probesTelnet(PendingCommand const& pending)
+    {
+        return pending.command_ && pending.command_->behindDataMark;
+    }
+
+    bool ControlConnection::needsDataMarkMarker(PendingCommand const& late) const
+    {
+        return probesTelnet(late) && !dataMarkMarker_;
+    }
+
+    void ControlConnection::sendDataMarkMarker(PendingCommand& unanswered)
+    {
+        dataMarkMarker_ = makeMarker();
+        queued_.push_front(dataMarkMarker_);
+        unanswered.deadline_ = Clock::now() + options_.commandTimeout;
+        armDeadline();
+        writeNext();
+    }
+
     void ControlConnection::takeEndOfStream(boost::system::error_code error)
     {
         if (!isLive())
@@ -1111,6 +1165,11 @@ namespace FileTransferProtocol
             written.push_back(drain_->marker);
             timeout = options_.drainTimeout;
         }
+        else if (probesTelnet(*written.front()))
+        {
+            dataMarkMarker_.reset();
+            timeout = options_.dataMarkWait;
+        }
 
         std::vector<asio::const_buffer> buffers{};
         for (auto const& pending : written)
@@ -1147,6 +1206,8 @@ namespace FileTransferProtocol
     {
         if (awaiting_.empty())
             return queued_.begin();
+        if (dataMarkMarker_ && probesTelnet(*awaiting_.front()))
+            return std::ranges::find(queued_, dataMarkMarker_);
         if (!runningTransfer())
             return queued_.end();
         // Only ABOR goes into the transfer, ahead of commands queued before it (RFC 959 4.2). STAT and QUIT wait:
@@ -1221,6 +1282,11 @@ namespace FileTransferProtocol
                 return pending->deadline_ && *pending->deadline_ <= now;
             }
         );
+        if (late != awaiting_.end() && needsDataMarkMarker(**late))
+        {
+            sendDataMarkMarker(**late);
+            return;
+        }
         if (late != awaiting_.end())
         {
             die(errorOf(RemoteErrorKind::TimedOut, fmt::format("No reply to {} came in time", nameOf(**late))));

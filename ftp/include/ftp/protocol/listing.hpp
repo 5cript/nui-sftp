@@ -1,5 +1,6 @@
 #pragma once
 
+#include <character_set/converter.hpp>
 #include <ftp/protocol/reply.hpp>
 #include <ftp/protocol/reply_parsers.hpp>
 #include <remote_io/remote_error.hpp>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,7 +49,7 @@ namespace FileTransferProtocol
     {
         /**
          * @brief The name as the server sent it. Bytes, UTF-8 only when the server uses it, so a name that is no
-         *        UTF-8 still names the item in later commands.
+         *        UTF-8 still names the item in later commands. In UTF-8 with ListingParser::decodeWith().
          */
         std::string name{};
         SharedData::FileType type{SharedData::FileType::Unknown};
@@ -109,7 +111,8 @@ namespace FileTransferProtocol
         /**
          * @brief Entries with the name of an earlier one. RFC 3659 7.5.1.6 lists an item that is of several types
          *        once per type. One entry of each name is kept in the place of the first: the first directory, or the
-         *        first entry when none is a directory.
+         *        first entry when none is a directory. Names with an undecodable byte are all kept, see
+         *        CharacterSets::Converter::undecodable.
          */
         std::size_t repeatedNames{0u};
         /** @brief Entries past ListingLimits::entryCount, read but not kept. */
@@ -155,6 +158,11 @@ namespace FileTransferProtocol
         static ListingParser nameList(std::string_view listedPath, ListingLimits limits = {});
 
         /**
+         * @brief Converts every line fed from now on to UTF-8 before it is read, nothing reads the bytes as they are.
+         */
+        void decodeWith(std::shared_ptr<CharacterSets::Converter const> names);
+
+        /**
          * @brief Reads the complete lines of @p bytes and keeps the rest for the next call.
          */
         void feed(std::string_view bytes);
@@ -175,6 +183,7 @@ namespace FileTransferProtocol
 
         ListingParser(Format format, ListingLimits limits, std::chrono::sys_days today, std::string listedPrefix);
 
+        void takeLine(std::string_view line);
         void readLine(std::string_view line);
         void keep(ListingEntry entry);
 
@@ -182,6 +191,7 @@ namespace FileTransferProtocol
         ListingLimits limits_;
         std::chrono::sys_days today_;
         std::string listedPrefix_;
+        std::shared_ptr<CharacterSets::Converter const> names_{};
         std::string pending_{};
         bool skippingLongLine_{false};
         Listing listing_{};

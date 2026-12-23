@@ -43,7 +43,10 @@ namespace FileTransferProtocol
         Features features{};
         /** @brief The directory the login starts in, from PWD. */
         std::string homeDirectory{};
-        /** @brief The server took OPTS UTF8 ON, which servers that use UTF-8 anyway may refuse. */
+        /**
+         * @brief The server took OPTS UTF8 ON, which servers that use UTF-8 anyway may refuse. Not sent when
+         *        ControlConnectionOptions::names is set.
+         */
         bool utf8Accepted{false};
         /** @brief The server's certificate and who vouched for it, nothing without TLS. */
         std::optional<TrustedCertificate> certificate{};
@@ -51,9 +54,10 @@ namespace FileTransferProtocol
 
     /**
      * @brief Connects @p connection and logs in: the greeting (implicit TLS before it), AUTH TLS, USER, PASS, ACCT
-     *        when asked for, PBSZ 0 and PROT P with TLS, FEAT, OPTS UTF8 ON, TYPE I and PWD. The credentials go out
-     *        only after the trust decision, and never in plaintext when TLS was asked for. PBSZ and PROT follow the
-     *        login as with curl and FileZilla. Runs on the strand of @p connection, which the caller keeps.
+     *        when asked for, PBSZ 0 and PROT P with TLS, FEAT, OPTS UTF8 ON, TYPE I and PWD. A connection that converts
+     *        names asks whether the server reads Telnet instead of OPTS. The credentials go out only after the trust
+     *        decision, and never in plaintext when TLS was asked for. PBSZ and PROT follow the login as with curl and
+     *        FileZilla. Runs on the strand of @p connection, which the caller keeps.
      *
      * @return The result, or the error of the step that failed: a replyError() of the server's reply,
      *         TrustRequired with ControlConnection::untrustedCertificate() to ask about, NoSecureConnection when TLS

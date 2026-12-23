@@ -250,7 +250,7 @@ namespace FileTransferProtocol
         )
         {
             // A REST the server took must not stay behind a transfer command that cannot be sent (RFC 3659 5.3).
-            if (const auto encoded = transfer.encode(); !encoded)
+            if (const auto encoded = transfer.encode(session.control->encoding()); !encoded)
                 co_return std::unexpected(encoded.error());
             auto const control = session.control;
             const auto verb = transfer.verb;
@@ -801,6 +801,7 @@ namespace FileTransferProtocol
                 command.verb == Verb::NameList) &&
             "fetchListing() sends LIST, MLSD or NLST"
         );
+        parser.decodeWith(session.control->encoding().names);
         const auto verb = command.verb;
         auto started = co_await startTransfer(session, options, 0u, std::move(command));
         if (!started)

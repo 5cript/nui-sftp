@@ -110,7 +110,8 @@ namespace FileTransferProtocol
 
         /**
          * @brief The entries that can answer where a link of @p listing leads to. None where the server listed a name
-         *        more than once: the listing kept one of them, which need not be the one the link reaches.
+         *        more than once: the listing kept one of them, which need not be the one the link reaches. An entry
+         *        is nothing where several names have undecodable bytes in the same places.
          */
         ListedNames listedByName(Listing const& listing)
         {
@@ -119,7 +120,11 @@ namespace FileTransferProtocol
                 return names;
             names.reserve(listing.entries.size());
             for (auto const& entry : listing.entries)
-                names.emplace(entry.name, &entry);
+            {
+                const auto [named, isFirst] = names.emplace(entry.name, &entry);
+                if (!isFirst)
+                    named->second = nullptr;
+            }
             return names;
         }
 
@@ -139,7 +144,7 @@ namespace FileTransferProtocol
                 if (target.empty() || target == "." || target == ".." || target.contains('/'))
                     return nullptr;
                 const auto found = names.find(target);
-                if (found == names.end())
+                if (found == names.end() || found->second == nullptr)
                     return nullptr;
                 current = found->second;
                 if (current->type == FileType::Regular || current->type == FileType::Directory)

@@ -5,6 +5,7 @@
 #include <ftp/protocol/reply_parsers.hpp>
 #include <paths/utf8.hpp>
 #include "../protocol/listing_lines.hpp"
+#include "client_commands.hpp"
 #include "client_support.hpp"
 
 #include <boost/asio/this_coro.hpp>
@@ -897,6 +898,10 @@ namespace FileTransferProtocol
     renamePath(MetadataSession session, std::string from, std::string to)
     {
         auto const& control = session.transfer.control;
+        // A name that cannot be sent is refused before RNFR starts a rename.
+        const Command target{.verb = Verb::RenameTo, .argument = to};
+        if (const auto encoded = target.encode(control->encoding()); !encoded)
+            co_return std::unexpected(encoded.error());
         const auto source = co_await control->execute(Command{.verb = Verb::RenameFrom, .argument = from});
         if (!source)
             co_return std::unexpected(source.error());
@@ -908,7 +913,7 @@ namespace FileTransferProtocol
                 co_return std::unexpected(std::move(refusal));
             co_return std::unexpected(co_await explain(session, std::move(from), std::move(refusal), denied));
         }
-        const auto renamed = co_await perform(control, Command{.verb = Verb::RenameTo, .argument = to});
+        const auto renamed = co_await perform(control, target);
         if (renamed)
             co_return std::expected<void, RemoteIo::RemoteError>{};
         if (!untold(renamed.error()))
@@ -1050,10 +1055,7 @@ namespace FileTransferProtocol
                         }
                     )
                 );
-            const auto reply = co_await perform(control, Command{.verb = Verb::PrintWorkingDirectory});
-            if (!reply)
-                co_return std::unexpected(Explanation{.error = reply.error()});
-            co_return parsePathReply(*reply, Verb::PrintWorkingDirectory)
+            co_return (co_await Detail::workingDirectory(*control))
                 .transform_error(
                     [](RemoteIo::RemoteError error)
                     {

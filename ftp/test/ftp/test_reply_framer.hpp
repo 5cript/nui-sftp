@@ -260,6 +260,16 @@ namespace FileTransferProtocol::Test
         );
     }
 
+    TEST(ReplyFramerTests, WithoutTelnetEveryByteIsData)
+    {
+        ReplyFramer framer{};
+        framer.readTelnet(false);
+        ASSERT_TRUE(framer.feed("257 \"/\xFF\xFF\xFF\xFB\xFA\"\r\n"));
+        const auto reply = framer.next();
+        ASSERT_TRUE(reply);
+        EXPECT_EQ(reply->lines.front(), "257 \"/\xFF\xFF\xFF\xFB\xFA\"");
+    }
+
     TEST(ReplyFramerTests, NulAndInvalidUtf8AreKeptAndShownEscaped)
     {
         const auto framed = frameWhole(std::string{"550 a\0b\xC3(\xE2\x82\xAC\r\n", 14u});

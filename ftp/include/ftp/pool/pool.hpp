@@ -49,7 +49,8 @@ namespace FileTransferProtocol
         /** @brief Sends NOOP on an idle C0 every idleNoopInterval, so the server's idle timeout does not end it. */
         bool keepIdleAlive{false};
         std::chrono::milliseconds idleNoopInterval{60'000};
-        std::chrono::milliseconds quitTimeout{1'000};
+        static constexpr std::chrono::milliseconds defaultQuitTimeout{1'000};
+        std::chrono::milliseconds quitTimeout{defaultQuitTimeout};
     };
 
     enum class PoolHealth : std::uint8_t

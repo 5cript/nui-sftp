@@ -1,5 +1,6 @@
 #pragma once
 
+#include <character_set/converter.hpp>
 #include <ftp/client/pending_command.hpp>
 #include <ftp/client/socket_options.hpp>
 #include <ftp/client/tls.hpp>
@@ -34,6 +35,8 @@ namespace FileTransferProtocol
          *        ControlConnection::limitFinalReply().
          */
         std::chrono::milliseconds commandTimeout{15'000};
+        /** @brief How long a command behind a Data Mark may stay unanswered before PWD follows it as a marker. */
+        std::chrono::milliseconds dataMarkWait{1'000};
         /**
          * @brief From writing ABOR into a transfer to the reply of its marker. A server that misses it ends the
          *        connection as Dead.
@@ -51,6 +54,11 @@ namespace FileTransferProtocol
         std::chrono::milliseconds closeNotifyTimeout{2'000};
         ControlSocketOptions socket{};
         ReplyLimits replyLimits{};
+        /**
+         * @brief Converts the arguments of commands, replies and listings between UTF-8 and the character set of the
+         *        server's file names. Nothing for UTF-8.
+         */
+        std::shared_ptr<CharacterSets::Converter const> names{};
     };
 
     enum class ControlState : std::uint8_t
@@ -81,6 +89,10 @@ namespace FileTransferProtocol
      * abort() sends ABOR over TLS only to a server that did not end the transfer by itself. proftpd 1.3.8 looks for
      * ABOR in the bytes on the socket, which it cannot read over TLS: it then runs ABOR inside the transfer, frees the
      * reply it still has to send and can crash.
+     *
+     * A command behind a Data Mark, see Command::behindDataMark, is followed by PWD as a marker once it stayed
+     * unanswered for dataMarkWait. When the 257 comes first the server dropped the command, which fails while the
+     * connection goes on. The two never go out together, a simple server reads one command at a time.
      *
      * TLS starts before the greeting (implicit) or after a 234 to AUTH TLS (explicit, RFC 4217), and stays to the end:
      * a close sends close_notify, CCC is never sent. The certificate is checked during the handshake, so no command
@@ -117,6 +129,23 @@ namespace FileTransferProtocol
         ControlConnection& operator=(ControlConnection&&) = delete;
 
         boost::asio::strand<boost::asio::any_io_executor> const& strand() const;
+
+        /**
+         * @brief How commands are encoded: ControlConnectionOptions::names and what serverReadsTelnet() told.
+         */
+        ArgumentEncoding const& encoding() const;
+
+        /**
+         * @brief Tells whether the server reads Telnet in the commands sent from now on, assumed until told otherwise.
+         *        Its replies differ: proftpd reads Telnet and sends 0xFF as it is, vsftpd the other way round.
+         */
+        void serverReadsTelnet(bool telnet);
+
+        /**
+         * @brief Whether the server sends 0xFF twice in the paths of its replies, nothing until told.
+         */
+        std::optional<bool> serverDoublesInReplies() const;
+        void serverDoublesInReplies(bool doubles);
 
         /**
          * @brief Connects to the first of @p endpoints that accepts within the connect timeout, starts the reader and
@@ -287,6 +316,12 @@ namespace FileTransferProtocol
         void takeDrainedReply(Reply reply);
         void finishDrain(Reply markerReply);
         std::shared_ptr<PendingCommand> makeMarker() const;
+        static bool probesTelnet(PendingCommand const& pending);
+        /**
+         * @brief Whether the command behind a Data Mark waited for dataMarkWait and has no marker behind it yet.
+         */
+        bool needsDataMarkMarker(PendingCommand const& late) const;
+        void sendDataMarkMarker(PendingCommand& unanswered);
         void takeEndOfStream(boost::system::error_code error);
         /**
          * @brief Why a read failed, the server's reply when it wrote one in plaintext into TLS.
@@ -315,6 +350,8 @@ namespace FileTransferProtocol
         deadlineAfterPreliminary(PendingCommand const& pending);
 
         ControlConnectionOptions options_;
+        ArgumentEncoding encoding_;
+        std::optional<bool> serverDoublesInReplies_{};
         boost::asio::strand<boost::asio::any_io_executor> strand_;
         /** @brief Shared with the operations in flight, an ssl::stream must outlive them. */
         std::shared_ptr<Transport> transport_;
@@ -334,6 +371,8 @@ namespace FileTransferProtocol
         /** @brief Written commands that still owe their final reply, oldest first. */
         std::deque<std::shared_ptr<PendingCommand>> awaiting_{};
         std::optional<AbortDrain> drain_{};
+        /** @brief The PWD behind a command behind a Data Mark, nothing until that stayed unanswered. */
+        std::shared_ptr<PendingCommand> dataMarkMarker_{};
         bool writing_{false};
         /** @brief A read is under way. */
         bool reading_{false};

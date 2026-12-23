@@ -1,3 +1,4 @@
+#include <character_set/converter.hpp>
 #include <ftp/protocol/listing.hpp>
 #include <ftp/protocol/protocol_error.hpp>
 #include <ftp/protocol/reply_error.hpp>
@@ -26,14 +27,21 @@ namespace FileTransferProtocol
 
         /**
          * @brief For each entry, the entry kept in its place: itself, nothing for a repeated name, and for the first
-         *        of a name the first directory among the entries of that name, or itself.
+         *        of a name the first directory among the entries of that name, or itself. A converted name with an
+         *        undecodable byte repeats none, different bytes became the same there.
          */
-        std::vector<std::optional<std::size_t>> keptInPlaceOf(std::vector<ListingEntry> const& entries)
+        std::vector<std::optional<std::size_t>>
+        keptInPlaceOf(std::vector<ListingEntry> const& entries, bool convertedNames)
         {
             std::unordered_map<std::string_view, std::size_t> firstOfName{};
             std::vector<std::optional<std::size_t>> kept(entries.size());
             for (std::size_t index = 0u; index < entries.size(); ++index)
             {
+                if (convertedNames && entries[index].name.contains(CharacterSets::Converter::undecodable))
+                {
+                    kept[index] = index;
+                    continue;
+                }
                 const auto [first, isFirst] = firstOfName.try_emplace(entries[index].name, index);
                 if (isFirst)
                 {
@@ -53,9 +61,9 @@ namespace FileTransferProtocol
          *
          * @return How many were left out.
          */
-        std::size_t dropRepeatedNames(std::vector<ListingEntry>& entries)
+        std::size_t dropRepeatedNames(std::vector<ListingEntry>& entries, bool convertedNames)
         {
-            const auto keptInPlace = keptInPlaceOf(entries);
+            const auto keptInPlace = keptInPlaceOf(entries, convertedNames);
             const auto count = static_cast<std::size_t>(std::ranges::count(keptInPlace, std::optional<std::size_t>{}));
             if (count == 0u)
                 return 0u;
@@ -102,6 +110,11 @@ namespace FileTransferProtocol
         return ListingParser{Format::NameList, limits, {}, std::move(prefix)};
     }
 
+    void ListingParser::decodeWith(std::shared_ptr<CharacterSets::Converter const> names)
+    {
+        names_ = std::move(names);
+    }
+
     void ListingParser::feed(std::string_view bytes)
     {
         std::size_t position = 0u;
@@ -120,12 +133,12 @@ namespace FileTransferProtocol
                 skippingLongLine_ = true;
             }
             if (!skippingLongLine_ && lineEnds && pending_.empty())
-                readLine(piece);
+                takeLine(piece);
             else if (!skippingLongLine_)
             {
                 pending_.append(piece);
                 if (lineEnds)
-                    readLine(pending_);
+                    takeLine(pending_);
             }
             if (lineEnds)
             {
@@ -138,13 +151,21 @@ namespace FileTransferProtocol
     Listing ListingParser::finish()
     {
         if (!skippingLongLine_ && !pending_.empty())
-            readLine(pending_);
+            takeLine(pending_);
         pending_.clear();
         skippingLongLine_ = false;
 
         auto listing = std::exchange(listing_, Listing{});
-        listing.repeatedNames = dropRepeatedNames(listing.entries);
+        listing.repeatedNames = dropRepeatedNames(listing.entries, names_ != nullptr);
         return listing;
+    }
+
+    void ListingParser::takeLine(std::string_view line)
+    {
+        if (names_)
+            readLine(names_->decode(line));
+        else
+            readLine(line);
     }
 
     void ListingParser::readLine(std::string_view line)

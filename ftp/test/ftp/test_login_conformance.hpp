@@ -102,7 +102,8 @@ namespace FileTransferProtocol::Test
 
         std::shared_ptr<ControlConnection> makeConnection()
         {
-            auto connection = ControlConnection::create(pool_.get_executor());
+            auto connection =
+                ControlConnection::create(pool_.get_executor(), ControlConnectionOptions{.names = names_});
             connections_.push_back(connection);
             return connection;
         }
@@ -135,6 +136,8 @@ namespace FileTransferProtocol::Test
         std::vector<std::shared_ptr<ControlConnection>> connections_{};
         ServerProfile profile_{};
         ServerEndpoint endpoint_{};
+        /** @brief Converts the file names of connections made from now on. */
+        std::shared_ptr<CharacterSets::Converter const> names_{};
     };
 
     TEST_P(LoginConformance, LogsInAndLearnsTheServer)

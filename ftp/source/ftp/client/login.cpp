@@ -1,10 +1,10 @@
 #include <ftp/client/login.hpp>
 #include <ftp/protocol/reply_error.hpp>
-#include <ftp/protocol/reply_parsers.hpp>
+#include "client_commands.hpp"
 #include "client_support.hpp"
 
-#include <boost/asio/this_coro.hpp>
-
+#include <optional>
+#include <string>
 #include <tuple>
 #include <utility>
 
@@ -14,21 +14,10 @@ namespace FileTransferProtocol
     {
         namespace asio = boost::asio;
         using RemoteIo::RemoteErrorKind;
+        using Detail::ask;
         using Detail::errorOf;
         using Detail::succeeded;
         using Result = std::expected<void, RemoteIo::RemoteError>;
-
-        /**
-         * @brief Runs @p command. A cancel that came with the reply counts too, the next co_await would throw.
-         */
-        asio::awaitable<std::expected<Reply, RemoteIo::RemoteError>> ask(ControlConnection& connection, Command command)
-        {
-            auto reply = co_await connection.execute(std::move(command));
-            const auto state = co_await asio::this_coro::cancellation_state;
-            if (state.cancelled() != asio::cancellation_type::none)
-                co_return std::unexpected(errorOf(RemoteErrorKind::Cancelled, "The login was cancelled"));
-            co_return reply;
-        }
 
         /**
          * @brief @p command, whose reply has to be a 2xx.
@@ -118,12 +107,21 @@ namespace FileTransferProtocol
             co_return succeeded(*reply);
         }
 
-        asio::awaitable<std::expected<std::string, RemoteIo::RemoteError>> askHome(ControlConnection& connection)
+        /**
+         * @brief Whether the server reads Telnet like proftpd, or takes 0xFF as a byte of a name like vsftpd and
+         *        pure-ftpd. 0xFF is a letter in many character sets. vsftpd refuses the command, pure-ftpd does not
+         *        answer it.
+         */
+        asio::awaitable<std::expected<bool, RemoteIo::RemoteError>> askForTelnet(ControlConnection& connection)
         {
-            const auto reply = co_await ask(connection, Command{.verb = Verb::PrintWorkingDirectory});
+            const auto reply = co_await ask(connection, Command{.verb = Verb::Noop, .behindDataMark = true});
+            const bool ignored =
+                !reply && reply.error().kind != RemoteErrorKind::Cancelled && connection.state() == ControlState::Open;
+            if (ignored)
+                co_return false;
             if (!reply)
                 co_return std::unexpected(reply.error());
-            co_return parsePathReply(*reply, Verb::PrintWorkingDirectory);
+            co_return succeeded(*reply);
         }
 
         /**
@@ -182,17 +180,27 @@ namespace FileTransferProtocol
                 co_return std::unexpected(features.error());
             result.features = std::move(*features);
 
-            const auto utf8 = co_await askForUtf8(*connection);
-            if (!utf8)
-                co_return std::unexpected(utf8.error());
-            result.utf8Accepted = *utf8;
+            if (Detail::telnetEscapeLetter(connection->encoding()))
+            {
+                const auto telnet = co_await askForTelnet(*connection);
+                if (!telnet)
+                    co_return std::unexpected(telnet.error());
+                connection->serverReadsTelnet(*telnet);
+            }
+            if (!connection->encoding().names)
+            {
+                const auto utf8 = co_await askForUtf8(*connection);
+                if (!utf8)
+                    co_return std::unexpected(utf8.error());
+                result.utf8Accepted = *utf8;
+            }
 
             if (const auto binary =
                     co_await require(*connection, Command{.verb = Verb::RepresentationType, .argument = "I"});
                 !binary)
                 co_return std::unexpected(binary.error());
 
-            auto home = co_await askHome(*connection);
+            auto home = co_await Detail::workingDirectory(*connection);
             if (!home)
                 co_return std::unexpected(home.error());
             result.homeDirectory = std::move(*home);

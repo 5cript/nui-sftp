@@ -61,6 +61,12 @@ namespace FileTransferProtocol
         explicit ReplyFramer(ReplyLimits limits = {});
 
         /**
+         * @brief Whether 0xFF starts a Telnet command in the bytes fed from now on, which it does at first. Not when
+         *        it can be a letter of a name: most servers do not double it in their replies.
+         */
+        void readTelnet(bool telnet);
+
+        /**
          * @brief Takes the next bytes received.
          *
          * @return A ProtocolViolation for a line that starts no reply or is too long. The framer takes nothing after
@@ -116,6 +122,7 @@ namespace FileTransferProtocol
       private:
         ReplyLimits limits_;
         TelnetState telnetState_{TelnetState::Data};
+        bool telnet_{true};
         std::string line_{};
         std::optional<Reply> open_{};
         std::size_t openSize_{0};

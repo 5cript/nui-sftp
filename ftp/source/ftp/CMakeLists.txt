@@ -9,6 +9,7 @@ function(add_file_transfer_protocol_library name remoteIo)
     add_library(
         ${name}
         STATIC
+            ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/client/client_commands.cpp
             ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/client/control_connection.cpp
             ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/client/data_connection.cpp
             ${FILE_TRANSFER_PROTOCOL_SOURCE_DIRECTORY}/client/login.cpp
@@ -56,6 +57,7 @@ function(add_file_transfer_protocol_library name remoteIo)
         ${name}
         PUBLIC
             ${remoteIo}
+            character-set
             fmt::fmt
             Boost::headers
             OpenSSL::SSL

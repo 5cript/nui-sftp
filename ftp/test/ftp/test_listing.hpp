@@ -756,6 +756,42 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(listing.refusedNames, 2u);
     }
 
+    TEST(ListingParserTests, LinesAreDecodedInAnyPieces)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::ShiftJis);
+        ASSERT_TRUE(names) << names.error();
+        // The second byte of the first character is a backslash, of the target's a '|'.
+        const std::string_view line = "lrwxrwxrwx 1 0 0 3 Jan 02 03:04 \x95\x5C.txt -> \x83\x7C\r\n";
+        for (const std::size_t size : {std::size_t{1u}, line.size()})
+        {
+            auto parser = ListingParser::list(std::chrono::sys_days{});
+            parser.decodeWith(*names);
+            for (std::size_t position = 0u; position < line.size(); position += size)
+                parser.feed(line.substr(position, size));
+            const auto entry = onlyEntry(parser.finish());
+            EXPECT_EQ(entry.name, "表.txt");
+            EXPECT_EQ(entry.linkTarget, "ポ");
+        }
+    }
+
+    TEST(ListingParserTests, NamesWithUndecodableBytesAreAllKept)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1252);
+        ASSERT_TRUE(names) << names.error();
+        auto parser = ListingParser::machineListing();
+        parser.decodeWith(*names);
+        parser.feed(
+            "type=file;size=1; a\x81.txt\ntype=file;size=2; a\x8D.txt\n"
+            "type=file;size=3; twice\ntype=file;size=4; twice\n"
+        );
+        const auto listing = parser.finish();
+        ASSERT_EQ(listing.entries.size(), 3u);
+        EXPECT_EQ(listing.entries[0u].size, 1u);
+        EXPECT_EQ(listing.entries[1u].size, 2u);
+        EXPECT_EQ(listing.entries[2u].size, 3u);
+        EXPECT_EQ(listing.repeatedNames, 1u);
+    }
+
     TEST(ListingParserTests, NamesThatNameNoChildAreRefused)
     {
         const std::string tooLong(ListingParser::maximumNameLength + 1u, 'n');

@@ -62,6 +62,43 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(encoded(Verb::Delete, "caf\xFF"), "DELE caf\xFF\xFF\r\n");
     }
 
+    TEST(CommandTests, ArgumentsAreConvertedToTheCharacterSetOfTheServer)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1251);
+        ASSERT_TRUE(names) << names.error();
+        const auto encodedFor = [&names](Verb verb, std::string argument)
+        {
+            return Command{.verb = verb, .argument = std::move(argument)}.encode({.names = *names});
+        };
+        EXPECT_EQ(encodedFor(Verb::Retrieve, "/Привет.txt"), "RETR /\xCF\xF0\xE8\xE2\xE5\xF2.txt\r\n");
+        // The converted 0xFF is doubled, not a byte of the UTF-8.
+        EXPECT_EQ(encodedFor(Verb::Delete, "я"), "DELE \xFF\xFF\r\n");
+        EXPECT_EQ(encodedFor(Verb::PrintWorkingDirectory, ""), "PWD\r\n");
+        for (const auto credential : {Verb::User, Verb::Password, Verb::Account})
+            EXPECT_EQ(encodedFor(credential, "п名"), encoded(credential, "п名").value());
+    }
+
+    TEST(CommandTests, AServerWithoutTelnetGetsEveryByteOnce)
+    {
+        EXPECT_EQ((Command{.verb = Verb::Delete, .argument = "caf\xFF"}.encode({.telnet = false})), "DELE caf\xFF\r\n");
+    }
+
+    TEST(CommandTests, ADataMarkGoesBeforeTheVerb)
+    {
+        EXPECT_EQ((Command{.verb = Verb::Noop, .behindDataMark = true}.encode()), "\xFF\xF2NOOP\r\n");
+    }
+
+    TEST(CommandTests, ACharacterTheServerLacksIsRefused)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1252);
+        ASSERT_TRUE(names) << names.error();
+        const auto refused = Command{.verb = Verb::Store, .argument = "/名前.txt"}.encode({.names = *names});
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(refused.error().wrapperError, RemoteIo::WrapperErrors::InvalidPath);
+        EXPECT_NE(refused.error().message.find("character set"), std::string::npos);
+        EXPECT_EQ(refused.error().message.find("名前"), std::string::npos);
+    }
+
     TEST(CommandTests, LineBreaksAndNulInTheArgumentAreRefused)
     {
         for (
