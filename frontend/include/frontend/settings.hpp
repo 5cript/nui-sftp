@@ -96,6 +96,7 @@ class Settings
     void loadSshSettingsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);
     void loadSftpOptionsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);
     void loadFtpOptionsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);
+    void loadProxyOptionsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);
     void loadTerminalOptionsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);
     void loadQueueOptionsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);
     void loadHistoryOptionsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);

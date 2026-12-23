@@ -16,20 +16,15 @@ namespace Proxy
         constexpr std::array<char const*, 2> noProxyVariables{"no_proxy", "NO_PROXY"};
         constexpr std::string_view settingsSource = "settings";
 
-        struct Variable
-        {
-            std::string name;
-            std::string value;
-        };
-
         /** @brief The first of @p names that is set and not empty. */
-        std::optional<Variable> firstSet(std::span<char const* const> names, EnvironmentLookup const& lookup)
+        std::optional<EnvironmentVariable>
+        firstSet(std::span<char const* const> names, EnvironmentLookup const& lookup)
         {
             for (auto const* name : names)
             {
                 auto value = lookup(name);
                 if (value && !value->empty())
-                    return Variable{.name = name, .value = std::move(*value)};
+                    return EnvironmentVariable{.name = name, .value = std::move(*value)};
             }
             return std::nullopt;
         }
@@ -37,12 +32,10 @@ namespace Proxy
         std::expected<std::optional<ProxyRoute>, std::string>
         fromEnvironment(Protocol protocol, std::string const& targetHost, EnvironmentLookup const& lookup)
         {
-            const auto names = protocol == Protocol::Ftp ? std::span<char const* const>{ftpVariables}
-                                                         : std::span<char const* const>{sshVariables};
-            const auto proxy = firstSet(names, lookup);
+            const auto proxy = proxyVariable(protocol, lookup);
             if (!proxy)
                 return std::nullopt;
-            if (const auto noProxy = firstSet(noProxyVariables, lookup);
+            if (const auto noProxy = noProxyVariable(lookup);
                 noProxy && bypasses(bypassEntriesOf(noProxy->value), targetHost))
                 return std::nullopt;
             return parseProxyUrl(proxy->value, proxy->name)
@@ -51,7 +44,8 @@ namespace Proxy
                     {
                         return std::optional<ProxyRoute>{std::move(route)};
                     }
-                );
+                )
+                .transform_error(&ProxyUrlError::toString);
         }
 
         std::expected<std::optional<ProxyRoute>, std::string>
@@ -76,6 +70,18 @@ namespace Proxy
             route.source = std::string{settingsSource};
             return route;
         }
+    }
+
+    std::optional<EnvironmentVariable> proxyVariable(Protocol protocol, EnvironmentLookup const& lookup)
+    {
+        if (protocol == Protocol::Ftp)
+            return firstSet(ftpVariables, lookup);
+        return firstSet(sshVariables, lookup);
+    }
+
+    std::optional<EnvironmentVariable> noProxyVariable(EnvironmentLookup const& lookup)
+    {
+        return firstSet(noProxyVariables, lookup);
     }
 
     std::expected<std::optional<ProxyRoute>, std::string> decide(

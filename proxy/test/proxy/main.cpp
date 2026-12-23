@@ -1,6 +1,7 @@
 #include "test_blocking_tunnel.hpp"
 #include "test_bypass.hpp"
 #include "test_decide.hpp"
+#include "test_environment_report.hpp"
 #include "test_environment_url.hpp"
 #include "test_http_connect_codec.hpp"
 #include "test_socks5_codec.hpp"

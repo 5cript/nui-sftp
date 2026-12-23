@@ -1,5 +1,7 @@
 #include <proxy/environment_url.hpp>
 
+#include <utility/localized_message.hpp>
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -81,13 +83,92 @@ namespace Proxy
                 return std::nullopt;
             return static_cast<std::uint16_t>(value);
         }
+
+        bool isSchemeCharacter(char character)
+        {
+            return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '+' || character == '-' ||
+                character == '.';
+        }
+
+        std::string_view reasonText(ProxyUrlError::Reason reason)
+        {
+            using enum ProxyUrlError::Reason;
+            switch (reason)
+            {
+                case UnsupportedScheme:
+                case UnreadableScheme:
+                    return "is not supported (socks5, socks5h, socks and http are), choose \"No proxy\" to connect "
+                           "directly";
+                case SlashInCredentials:
+                    return "a / in the user name or password has to be written as %2F";
+                case UserEncoding:
+                    return "the user name has a broken percent encoding";
+                case PasswordEncoding:
+                    return "the password has a broken percent encoding";
+                case ColonInUser:
+                    return "the user name has an encoded colon, the one before the password has to be written as :";
+                case Ipv6WithoutBracket:
+                    return "an IPv6 address misses its closing bracket";
+                case TextAfterIpv6:
+                    return "unexpected text after the IPv6 address";
+                case UnreadableHost:
+                    return "the host has a : or %, user name and password have to end with @, an IPv6 address needs "
+                           "brackets";
+                case NoHost:
+                    return "there is no host";
+                case InvalidPort:
+                    return "the port is not a number from 1 to 65535";
+            }
+            return "the value is not valid";
+        }
     }
 
-    std::expected<ProxyRoute, std::string> parseProxyUrl(std::string_view value, std::string_view variable)
+    std::string ProxyUrlError::toString() const
     {
-        const auto unusable = [&](std::string_view reason)
+        const auto prefix = fmt::format("The proxy in {} cannot be used: ", variable);
+        if (reason == Reason::UnsupportedScheme)
+            return fmt::format("{}the scheme \"{}\" {}", prefix, scheme, reasonText(reason));
+        if (reason == Reason::UnreadableScheme)
+            return fmt::format("{}the scheme {}", prefix, reasonText(reason));
+        return fmt::format("{}{}", prefix, reasonText(reason));
+    }
+
+    std::string ProxyUrlError::toLocalizedMessage() const
+    {
+        switch (reason)
         {
-            return std::unexpected(fmt::format("The proxy in {} cannot be used: {}", variable, reason));
+            case Reason::UnsupportedScheme:
+                return Utility::localizedMessage("backend.proxyVariable.unsupportedScheme", variable, scheme);
+            case Reason::UnreadableScheme:
+                return Utility::localizedMessage("backend.proxyVariable.unreadableScheme", variable);
+            case Reason::SlashInCredentials:
+                return Utility::localizedMessage("backend.proxyVariable.slashInCredentials", variable);
+            case Reason::UserEncoding:
+                return Utility::localizedMessage("backend.proxyVariable.userEncoding", variable);
+            case Reason::PasswordEncoding:
+                return Utility::localizedMessage("backend.proxyVariable.passwordEncoding", variable);
+            case Reason::ColonInUser:
+                return Utility::localizedMessage("backend.proxyVariable.colonInUser", variable);
+            case Reason::Ipv6WithoutBracket:
+                return Utility::localizedMessage("backend.proxyVariable.ipv6WithoutBracket", variable);
+            case Reason::TextAfterIpv6:
+                return Utility::localizedMessage("backend.proxyVariable.textAfterIpv6", variable);
+            case Reason::UnreadableHost:
+                return Utility::localizedMessage("backend.proxyVariable.unreadableHost", variable);
+            case Reason::NoHost:
+                return Utility::localizedMessage("backend.proxyVariable.noHost", variable);
+            case Reason::InvalidPort:
+                return Utility::localizedMessage("backend.proxyVariable.invalidPort", variable);
+        }
+        return toString();
+    }
+
+    std::expected<ProxyRoute, ProxyUrlError> parseProxyUrl(std::string_view value, std::string_view variable)
+    {
+        using enum ProxyUrlError::Reason;
+        const auto unusable = [&](ProxyUrlError::Reason reason)
+        {
+            return std::unexpected(ProxyUrlError{.reason = reason, .variable = std::string{variable}});
         };
         ProxyRoute route{};
         route.source = std::string{variable};
@@ -97,18 +178,25 @@ namespace Proxy
             schemeEnd == std::string_view::npos ? std::string{"http"} : lowerCase(rest.substr(0, schemeEnd));
         const auto scheme = std::ranges::find(schemes, std::string_view{schemeName}, &Scheme::name);
         if (scheme == std::ranges::end(schemes))
-            return unusable(
-                fmt::format(
-                    "the scheme \"{}\" is not supported (socks5, socks5h, socks and http are), choose \"No proxy\" to "
-                    "connect directly",
-                    schemeName
-                )
+        {
+            if (schemeName.empty() || !std::ranges::all_of(schemeName, isSchemeCharacter))
+                return unusable(UnreadableScheme);
+            return std::unexpected(
+                ProxyUrlError{
+                    .reason = UnsupportedScheme,
+                    .variable = std::string{variable},
+                    .scheme = schemeName,
+                }
             );
+        }
         route.kind = scheme->kind;
         route.remoteNameResolution = scheme->remoteNameResolution;
         if (schemeEnd != std::string_view::npos)
             rest = rest.substr(schemeEnd + 3u);
-        rest = rest.substr(0, rest.find('/'));
+        const auto authority = rest.substr(0, rest.find('/'));
+        if (rest.find('@', authority.size()) != std::string_view::npos)
+            return unusable(SlashInCredentials);
+        rest = authority;
 
         if (const auto at = rest.rfind('@'); at != std::string_view::npos)
         {
@@ -117,14 +205,16 @@ namespace Proxy
             const auto colon = credentials.find(':');
             auto user = percentDecoded(credentials.substr(0, colon));
             if (!user)
-                return unusable("the user name has a broken percent encoding");
+                return unusable(UserEncoding);
+            if (user->contains(':'))
+                return unusable(ColonInUser);
             if (!user->empty())
                 route.user = std::move(*user);
             if (colon != std::string_view::npos)
             {
                 auto password = percentDecoded(credentials.substr(colon + 1u));
                 if (!password)
-                    return unusable("the password has a broken percent encoding");
+                    return unusable(PasswordEncoding);
                 route.password = std::move(*password);
             }
         }
@@ -134,28 +224,45 @@ namespace Proxy
         {
             const auto close = rest.find(']');
             if (close == std::string_view::npos)
-                return unusable("an IPv6 address misses its closing bracket");
+                return unusable(Ipv6WithoutBracket);
             route.host = std::string{rest.substr(1, close - 1)};
             const auto after = rest.substr(close + 1u);
             if (!after.empty() && !after.starts_with(':'))
-                return unusable("unexpected text after the IPv6 address");
+                return unusable(TextAfterIpv6);
             portText = after.empty() ? std::string_view{} : after.substr(1);
         }
         else
         {
             const auto colon = rest.rfind(':');
             route.host = std::string{rest.substr(0, colon)};
+            if (route.host.find_first_of(":%") != std::string::npos)
+                return unusable(UnreadableHost);
             portText = colon == std::string_view::npos ? std::string_view{} : rest.substr(colon + 1u);
         }
         if (route.host.empty())
-            return unusable("there is no host");
+            return unusable(NoHost);
         if (!portText.empty())
         {
             const auto port = portOf(portText);
             if (!port)
-                return unusable("the port is not a number from 1 to 65535");
+                return unusable(InvalidPort);
             route.port = *port;
         }
         return route;
+    }
+
+    std::string withoutPassword(std::string_view value)
+    {
+        const auto schemeEnd = value.find("://");
+        const auto authorityBegin = schemeEnd == std::string_view::npos ? 0u : schemeEnd + 3u;
+        const auto authority = value.substr(authorityBegin, value.find('/', authorityBegin) - authorityBegin);
+        const auto scheme = value.substr(0, authorityBegin);
+        const auto at = authority.rfind('@');
+        if (at == std::string_view::npos)
+            return fmt::format("{}{}", scheme, authority);
+        const auto colon = authority.substr(0, at).find(':');
+        if (colon == std::string_view::npos)
+            return fmt::format("{}{}", scheme, authority);
+        return fmt::format("{}{}:***{}", scheme, authority.substr(0, colon), authority.substr(at));
     }
 }
