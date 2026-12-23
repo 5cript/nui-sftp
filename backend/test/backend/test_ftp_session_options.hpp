@@ -33,6 +33,7 @@ namespace Test
                         {"port", 2121},
                         {"users", {{{"name", "alice"}}, {{"name", "bob"}, {"account", "billing"}}}},
                         {"tlsMode", "Implicit"},
+                        {"fileNameCharacterSet", "ShiftJis"},
                         {"remoteFavorites", {"/pub"}},
                         {"ftpOptions", {{"$ref", "slow"}}},
                         {"sftpOptions", {{"$ref", "default"}}}}},
@@ -55,6 +56,7 @@ namespace Test
         EXPECT_EQ(ftp.host, "ftp.example.com");
         EXPECT_EQ(ftp.port, 2121);
         EXPECT_EQ(ftp.tlsMode, Persistence::FtpTlsMode::Implicit);
+        EXPECT_EQ(ftp.fileNameCharacterSet, SharedData::CharacterSet::ShiftJis);
         ASSERT_EQ(ftp.users.size(), 2u);
         EXPECT_EQ(ftp.users[1].account, "billing");
         EXPECT_EQ(ftp.ftpOptions.ref(), "slow");
@@ -62,6 +64,7 @@ namespace Test
         const auto written = nlohmann::json(state);
         EXPECT_EQ(written["sessions"]["files"]["type"], "ftp");
         EXPECT_EQ(written["sessions"]["files"]["engine"]["tlsMode"], "Implicit");
+        EXPECT_EQ(written["sessions"]["files"]["engine"]["fileNameCharacterSet"], "ShiftJis");
         EXPECT_EQ(written["sessions"]["files"]["engine"]["ftpOptions"], (nlohmann::json{{"$ref", "slow"}}));
         EXPECT_EQ(written["sessions"]["files"]["engine"]["users"][1]["account"], "billing");
     }
@@ -76,6 +79,16 @@ namespace Test
         EXPECT_EQ(ftp.ftpOptions.ref(), "default");
         EXPECT_EQ(ftp.sftpOptions.ref(), "default");
         EXPECT_EQ(ftp.tlsMode, Persistence::FtpTlsMode::Explicit);
+        EXPECT_EQ(ftp.fileNameCharacterSet, SharedData::CharacterSet::Utf8);
+    }
+
+    TEST(FtpSessionOptionsTests, AConfigWithoutACharacterSetUsesUtf8)
+    {
+        auto config = ftpServerJson();
+        config["engine"].erase("fileNameCharacterSet");
+        const auto state = nlohmann::json{{"sessions", {{"files", config}}}}.get<Persistence::State>();
+        auto const& ftp = std::get<Persistence::FtpSessionOptions>(state.sessions.at("files").engine);
+        EXPECT_EQ(ftp.fileNameCharacterSet, SharedData::CharacterSet::Utf8);
     }
 
     TEST(FtpSessionOptionsTests, ThePortFollowsTheTlsModeUnlessOneIsSet)

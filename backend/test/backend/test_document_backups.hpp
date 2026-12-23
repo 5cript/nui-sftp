@@ -4,6 +4,7 @@
 #include <utility/temporary_directory.hpp>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -26,6 +27,7 @@ namespace Test
                         .host = "example.org",
                         .port = 2121,
                         .user = "deployer",
+                        .fileNameCharacterSet = SharedData::CharacterSet::Windows1251,
                     },
                 .path = Paths::RemotePath::make(remotePath).value(),
                 .mode = "RawText",
@@ -133,6 +135,20 @@ namespace Test
         std::filesystem::create_directories(root_ / "empty");
 
         EXPECT_EQ(backups_.list().size(), 1u);
+    }
+
+    TEST_F(DocumentBackupsTests, ABackupOfAVersionWithoutCharacterSetsIsListed)
+    {
+        const auto kept = backups_.keep(factsFor("/etc/deploy.sh"), "bytes");
+        ASSERT_TRUE(kept.has_value());
+        const auto file = kept->content.native().parent_path() / "backup.json";
+        auto json = nlohmann::json::parse(contentOf(file));
+        ASSERT_EQ(json.at("server").erase("fileNameCharacterSet"), 1u);
+        std::ofstream{file, std::ios::binary} << json.dump();
+
+        const auto listed = backups_.list();
+        ASSERT_EQ(listed.size(), 1u);
+        EXPECT_FALSE(listed.front().server.fileNameCharacterSet.has_value());
     }
 
     TEST_F(DocumentBackupsTests, NoRootListsNothing)

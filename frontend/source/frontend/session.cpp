@@ -101,7 +101,8 @@ namespace
                     .protocol = Documents::RemoteProtocol::Ftp,
                     .host = ftp->host,
                     .port = ftp->effectivePort(),
-                    .user = user
+                    .user = user,
+                    .fileNameCharacterSet = ftp->fileNameCharacterSet,
                 },
             };
         }

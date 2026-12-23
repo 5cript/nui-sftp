@@ -350,7 +350,7 @@ bool DocumentTabs::canOpenRemote() const
 
 bool DocumentTabs::canOpenBackup(SharedData::DocumentBackup const& backup) const
 {
-    return impl_->remote.has_value() && Documents::isBackupOf(backup.server, impl_->remote->server);
+    return impl_->remote.has_value() && Documents::isBackupOf(backup, impl_->remote->server);
 }
 
 void DocumentTabs::openBackup(SharedData::DocumentBackup const& backup)

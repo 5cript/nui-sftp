@@ -665,6 +665,7 @@ namespace Documents
         server.set("host", origin->server.host);
         server.set("port", origin->server.port);
         server.set("user", origin->server.user);
+        server.set("fileNameCharacterSet", Utility::enumToString(origin->server.fileNameCharacterSet));
         auto parameters = parametersOf(id);
         parameters.set("data", Nui::base64Encode(*bytes));
         parameters.set("server", server);
@@ -679,14 +680,6 @@ namespace Documents
             },
             parameters
         );
-    }
-
-    bool isBackupOf(SharedData::DocumentBackupServer const& backup, RemoteServer const& server)
-    {
-        const auto protocol = server.protocol == RemoteProtocol::Ftp ? SharedData::DocumentBackupProtocol::Ftp
-                                                                     : SharedData::DocumentBackupProtocol::Sftp;
-        return backup.protocol == protocol && backup.host == server.host && backup.port == server.port &&
-            backup.user == server.user;
     }
 
     void DocumentStore::restoreBackups(
@@ -707,7 +700,7 @@ namespace Documents
                         return Log::warn("DocumentStore: the local backups are not listed: {}", *listed.error);
                     for (auto const& backup : listed.backups)
                     {
-                        if (!isBackupOf(backup.server, server) || !restoredBackups_.insert(backup.id.value()).second)
+                        if (!isBackupOf(backup, server) || !restoredBackups_.insert(backup.id.value()).second)
                             continue;
                         restoreBackup(
                             owner,

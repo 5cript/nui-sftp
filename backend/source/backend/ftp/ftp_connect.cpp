@@ -1,4 +1,5 @@
 #include <backend/ftp/ftp_connect.hpp>
+#include <character_set/converter.hpp>
 #include <ftp/client/data_connection.hpp>
 #include <log/log.hpp>
 #include <remote_io/remote_error.hpp>
@@ -102,6 +103,22 @@ namespace FtpConnect
                 .serverName = session.host,
                 .pinnedPublicKey = std::nullopt,
             };
+            return {};
+        }
+
+        Applied applyFileNames(
+            Persistence::FtpSessionOptions const& session,
+            FileTransferProtocol::ControlConnectionOptions& control
+        )
+        {
+            if (session.fileNameCharacterSet == SharedData::CharacterSet::Utf8)
+                return {};
+            auto names = CharacterSets::Converter::create(session.fileNameCharacterSet);
+            if (!names)
+                return std::unexpected(
+                    fmt::format("The character set of the file names cannot be used: {}.", names.error())
+                );
+            control.names = *std::move(names);
             return {};
         }
 
@@ -670,6 +687,12 @@ namespace FtpConnect
                 [&session, &tlsContext, &options]()
                 {
                     return applyTls(session, std::move(tlsContext), options.pool.login);
+                }
+            )
+            .and_then(
+                [&session, &options]()
+                {
+                    return applyFileNames(session, options.pool.control);
                 }
             )
             .and_then(

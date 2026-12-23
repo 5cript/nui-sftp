@@ -11,7 +11,12 @@
 #include <nui/event_system/event_context.hpp>
 #include <nui/frontend/val.hpp>
 #include <nui/rpc.hpp>
+#include <boost/describe/enum_to_string.hpp>
+#include <boost/describe/enumerators.hpp>
+#include <boost/mp11/algorithm.hpp>
 #include <fmt/format.h>
+
+#include <vector>
 
 namespace
 {
@@ -36,6 +41,26 @@ namespace
         return fmt::format(
             fmt::runtime(language->get("settings", "ftpSessionOptions", "trustedPublicKeyThisRun")), text
         );
+    }
+
+    std::vector<SharedData::CharacterSet> allCharacterSets()
+    {
+        std::vector<SharedData::CharacterSet> characterSets{};
+        boost::mp11::mp_for_each<boost::describe::describe_enumerators<SharedData::CharacterSet>>(
+            [&characterSets](auto enumerator)
+            {
+                characterSets.push_back(enumerator.value);
+            }
+        );
+        return characterSets;
+    }
+
+    /**
+     * @brief The name of @p characterSet with the languages it is for, "Windows-1251 (Cyrillic)".
+     */
+    std::string characterSetLabel(SharedData::CharacterSet characterSet)
+    {
+        return language->get("settings", "characterSets", boost::describe::enum_to_string(characterSet, "unknown"));
     }
 }
 
@@ -81,6 +106,15 @@ FtpSessionOptions::FtpSessionOptions(
           valueReset(tlsMode, tlsModeChanged(onChange), Persistence::FtpSessionOptions{}.tlsMode),
           ftpTlsModeLabel
       }
+    , fileNameCharacterSet{
+          allCharacterSets(),
+          miscellaneousFactory_.identity({"ftpSessionOptions", "fileNameCharacterSet"}),
+          onChange,
+          valueReset(
+              fileNameCharacterSet, onChange, Persistence::FtpSessionOptions{}.fileNameCharacterSet
+          ),
+          characterSetLabel
+      }
     , trustedPublicKey{
           connectionFactory_.identity({"ftpSessionOptions", "trustedPublicKey"}),
           onChange,
@@ -107,6 +141,7 @@ void FtpSessionOptions::applyToState(Persistence::FtpSessionOptions& state) cons
 {
     server.applyToState(state);
     assignIfValid(state.tlsMode, tlsMode);
+    assignIfValid(state.fileNameCharacterSet, fileNameCharacterSet);
     state.users = users.value();
     ftpOptions.applyToState(state.ftpOptions.value());
 
@@ -117,6 +152,7 @@ void FtpSessionOptions::loadFromState(Persistence::FtpSessionOptions const& stat
 {
     server.loadFromState(state);
     tlsMode.value(state.tlsMode);
+    fileNameCharacterSet.value(state.fileNameCharacterSet);
     showDefaultPort();
     showTrustedKey();
     users.value(state.users);
@@ -152,7 +188,12 @@ Nui::ElementRenderer FtpSessionOptions::renderServerSettings(std::function<void(
         subgroup(
             {.groupTitle = language->getObserved("settings", "sessionOptions", "miscellaneousCategory"),
                 .onChange = onChange},
-            fragment(server.remoteFavorites(), server.maxReconnectAttempts(), server.maxReconnectBackoffMs())
+            fragment(
+                fileNameCharacterSet(),
+                server.remoteFavorites(),
+                server.maxReconnectAttempts(),
+                server.maxReconnectBackoffMs()
+            )
         )
     );
 }

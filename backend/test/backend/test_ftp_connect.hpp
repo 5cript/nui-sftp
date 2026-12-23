@@ -620,6 +620,22 @@ namespace Test
         EXPECT_FALSE(mapped->loginLimits);
     }
 
+    TEST(FtpConnectOptionsTests, OnlyALegacyCharacterSetConvertsFileNames)
+    {
+        using namespace FtpConnectTesting;
+        auto session = sessionFor("ftp.example.com");
+        session.tlsMode = Persistence::FtpTlsMode::Plain;
+        const auto utf8 = FtpConnect::connectionOptionsOf(session, nullptr);
+        ASSERT_TRUE(utf8) << utf8.error();
+        EXPECT_FALSE(utf8->pool.control.names);
+
+        session.fileNameCharacterSet = SharedData::CharacterSet::Windows1251;
+        const auto legacy = FtpConnect::connectionOptionsOf(session, nullptr);
+        ASSERT_TRUE(legacy) << legacy.error();
+        ASSERT_TRUE(legacy->pool.control.names);
+        EXPECT_EQ(legacy->pool.control.names->decode("\xFF"), "я");
+    }
+
     TEST(FtpConnectOptionsTests, UnsetOptionsKeepTheDefaultsOfTheClient)
     {
         using namespace FtpConnectTesting;

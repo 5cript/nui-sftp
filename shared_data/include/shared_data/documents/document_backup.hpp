@@ -2,6 +2,7 @@
 
 #include <ids/ids.hpp>
 #include <paths/paths.hpp>
+#include <shared_data/character_set.hpp>
 #include <shared_data/directory_entry.hpp>
 #include <shared_data/shared_data.hpp>
 #include <utility/describe.hpp>
@@ -25,10 +26,15 @@ namespace SharedData
         int port{0};
         /** @brief The login, empty when the session named none. */
         std::string user{};
+        /**
+         * @brief The character set the session read file names in. Nothing in the backups of versions that knew UTF-8
+         *        only.
+         */
+        std::optional<CharacterSet> fileNameCharacterSet{};
 
         bool operator==(DocumentBackupServer const&) const = default;
     };
-    BOOST_DESCRIBE_STRUCT(DocumentBackupServer, (), (protocol, host, port, user))
+    BOOST_DESCRIBE_STRUCT(DocumentBackupServer, (), (protocol, host, port, user, fileNameCharacterSet))
 
     /**
      * @brief The file a save expected on the server.
