@@ -1,7 +1,7 @@
 # Runs once in the guest at the first logon, from the CD that build-image.sh made. Turns a fresh Windows Server Core into
 # the IIS FTP test image and shuts it down. Sites and fixtures are not part of the image, every start brings them in.
 # Everything it says goes to the serial port, which build-image.sh reads. The last line is "provision: done" or
-# "provision: failed".
+# "provision: failed", "expires=" says when the evaluation ends.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $media = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -63,6 +63,11 @@ try {
     (& cscript.exe //nologo C:\Windows\System32\slmgr.vbs /ato) | Where-Object { $_ } | ForEach-Object { Write-Serial "  $_" }
     (& cscript.exe //nologo C:\Windows\System32\slmgr.vbs /dlv) | Where-Object { $_ -match 'Status|Expir|rearm' } |
         ForEach-Object { Write-Serial "  $_" }
+
+    $license = Get-CimInstance SoftwareLicensingProduct -Filter 'PartialProductKey IS NOT NULL' |
+        Where-Object Name -like 'Windows*' | Select-Object -First 1
+    # Without an activation this is the end of the first ten days.
+    Write-Serial ('expires={0:yyyy-MM-dd}' -f (Get-Date).AddMinutes($license.GracePeriodRemaining))
 
     Step 'cleaning up'
     & dism.exe /Online /Cleanup-Image /StartComponentCleanup /ResetBase /Quiet
