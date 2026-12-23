@@ -288,6 +288,14 @@ export class Page {
         await this.connection.send("Input.insertText", {text});
     }
 
+    /** Types text on the real keyboard where the focus is, with the key events of each character. */
+    async type(text: string): Promise<void> {
+        for (const character of text) {
+            await this.connection.send("Input.dispatchKeyEvent", {type: "keyDown", key: character, text: character});
+            await this.connection.send("Input.dispatchKeyEvent", {type: "keyUp", key: character});
+        }
+    }
+
     /**
      * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
      * key is a letter or one of Backspace, Tab, Enter, Escape, Space, End, Home, PageUp, PageDown, the arrows,

@@ -46,6 +46,7 @@ Nui::ElementRenderer group(SettingGroupParameters&& params)
                     .icon = GeneratedSvgs::add(),
                     .attributes =
                         {
+                            TEST_ID("add-option-group")
                             onClick =
                                 [currentGroupKey, groupKeys, addGroup]()
                             {
@@ -71,6 +72,7 @@ Nui::ElementRenderer group(SettingGroupParameters&& params)
                     .icon = GeneratedSvgs::delete_(),
                     .attributes =
                         {
+                            TEST_ID("remove-option-group")
                             onClick =
                                 [currentGroupKey, groupKeys, removeGroup]()
                             {
@@ -95,6 +97,7 @@ Nui::ElementRenderer group(SettingGroupParameters&& params)
                         .options = *groupKeys,
                         .attributes =
                             {
+                                TEST_ID("option-group-select")
                                 disabled = observe(*groupKeys)
                                     .generate(
                                         [](std::vector<std::string> const& keys)
