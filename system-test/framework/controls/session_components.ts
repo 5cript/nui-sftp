@@ -14,6 +14,9 @@ const remoteListedAttribute = "data-test-remote-listed";
 /** The file explorer component renders the local side first, its items carry their index. */
 const sideSelector = ".nui-file-grid-side";
 const itemSelector = "[data-index]";
+const remoteOriginSelector = ".nui-file-grid-origin-remote";
+const originChipSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-chip";
+const otherOriginSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-menu-item[aria-checked=false]";
 /** The popup menu component renders the entries of a context menu with this class. */
 const menuItemSelector = ".script-nui-popup-menu__item";
 const openInEditorLabel = "Open in Editor";
@@ -43,6 +46,9 @@ export class Terminal extends SessionComponent {
         this.channelId = channelId;
     }
 }
+
+/** Where a side of the file explorer shows its files from. */
+export type Origin = "local" | "remote";
 
 /** The file explorer with its local and, for a server, its remote side. */
 export class FileGrid extends SessionComponent {
@@ -128,6 +134,32 @@ export class FileGrid extends SessionComponent {
         await item.rightClick(options);
         await this.session.owner.page.element(menuItemSelector, openInEditorLabel).click(options);
         return documentEditor(this.session.owner, `${directory}/${name}`);
+    }
+
+    /** The origins of the sides from the left column to the right one. */
+    async originsByColumn(): Promise<Origin[]> {
+        return (await this.columns()).map((column) => column.origin);
+    }
+
+    /** Opens the origin menu in the path bar of the side in that column and picks the origin of the other side. */
+    async showOtherOrigin(column: number, options: WaitOptions = {}): Promise<void> {
+        const side = this.element.element(sideSelector).at((await this.columns())[column].index);
+        await side.element(originChipSelector).click(options);
+        await side.element(otherOriginSelector).click(options);
+    }
+
+    /** The sides from the left column to the right one, with their place among the sides in the page. */
+    private async columns(): Promise<Array<{origin: Origin; index: number}>> {
+        const sides = this.element.element(sideSelector);
+        const styles = await sides.attributes("style");
+        const columns = await Promise.all(
+            styles.map(async (style, index) => ({
+                origin: ((await sides.at(index).element(remoteOriginSelector).exists()) ? "remote" : "local") as Origin,
+                index,
+                order: Number(/order:\s*(\d+)/.exec(style ?? "")?.[1] ?? 0),
+            })),
+        );
+        return columns.sort((first, second) => first.order - second.order);
     }
 }
 

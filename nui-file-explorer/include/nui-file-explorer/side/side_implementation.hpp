@@ -13,6 +13,7 @@
 
 #include <script-nui-components/popup_menu.hpp>
 #include <script-nui-components/dropdown_menu.hpp>
+#include <script-nui-components/popover.hpp>
 
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/attributes.hpp>
@@ -23,6 +24,8 @@
 #include <utility/format_bytes.hpp>
 #include <utility/algorithm/case_convert.hpp>
 
+#include <functional>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -113,6 +116,23 @@ namespace NuiFileExplorer
         ScriptNuiComponents::DropdownMenu sortMenu{};
         ScriptNuiComponents::DropdownMenu viewMenu{};
         ScriptNuiComponents::PopupMenu contextMenuPopup{};
+
+        /**
+         * @brief Asks the file grid to swap the columns of both sides. Unset while the sides cannot be swapped.
+         */
+        std::function<void()> onSwapRequested{};
+
+        /**
+         * @brief The side is shown in the left column, which puts the border between the sides on its right.
+         */
+        Nui::Observed<bool> displayedOnLeft{true};
+
+        /**
+         * @brief The menus of the origin card and the origin chip that choose what this side shows. Made once both
+         * sides have an origin and a swap callback, then kept for as long as the side lives.
+         */
+        std::optional<ScriptNuiComponents::Popover> originCardMenu{};
+        std::optional<ScriptNuiComponents::Popover> originChipMenu{};
 
         void sortItems()
         {

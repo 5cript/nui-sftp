@@ -103,6 +103,7 @@ fileExplorer:
   origin:
     local: "Local"
     remote: "Remote"
+    showOnThisSide: "Show on this side"
   errors:
     dropOnSameSide: "Moving items by drag and drop within the same side is not supported."
     dropDataUnreadable: "Failed to read the drag and drop data: {}"
@@ -1323,6 +1324,9 @@ settings:
       darkLightMode: "Dark/Light Mode"
       fileGridPathBarOnTopHelpText: "If enabled, the path bar in the file grid view will be displayed at the top instead of the bottom."
       fileGridPathBarOnTop: "FileGrid path bar on top"
+      fileGridRemoteOnLeftHelpText: "If enabled, the file grid shows the remote side in the left column and the local side in the right one. The origin menu of a side, opened from its Local or Remote label, changes this too."
+      fileGridRemoteOnLeftSearchTags: "swap, columns, sides, order, layout"
+      fileGridRemoteOnLeft: "FileGrid remote side on the left"
       fileGridPageSize: "FileGrid items per page"
       fileGridPageSizeHelpText: "Maximum number of items shown per page in the file grid. The pagination footer hides itself when the directory (or filtered match set) fits within one page. Higher values reduce paging but may slow rendering of very large directories."
       fileGridTileSize: "FileGrid tile size"

@@ -103,6 +103,7 @@ fileExplorer:
   origin:
     local: "Lokal"
     remote: "Remote"
+    showOnThisSide: "Auf dieser Seite zeigen"
   errors:
     dropOnSameSide: "Das Verschieben von Elementen per Drag and Drop innerhalb derselben Seite wird nicht unterstützt."
     dropDataUnreadable: "Die Drag-and-Drop-Daten konnten nicht gelesen werden: {}"
@@ -1321,6 +1322,9 @@ settings:
       darkLightMode: "Dunkel/Hell Modus"
       fileGridPathBarOnTopHelpText: "Wenn aktiviert, wird die Pfadleiste in der Dateiansicht oben anstelle von unten angezeigt."
       fileGridPathBarOnTop: "Dateiansicht Pfadleiste oben"
+      fileGridRemoteOnLeftHelpText: "Wenn aktiviert, zeigt die Dateiansicht die Remote-Seite in der linken Spalte und die lokale Seite in der rechten. Das Ursprungsmenü einer Seite, geöffnet über ihre Beschriftung Lokal oder Remote, ändert dies ebenfalls."
+      fileGridRemoteOnLeftSearchTags: "tauschen, Spalten, Seiten, Reihenfolge, Anordnung"
+      fileGridRemoteOnLeft: "Dateiansicht Remote-Seite links"
       fileGridPageSize: "Dateiansicht Einträge pro Seite"
       fileGridPageSizeHelpText: "Maximale Anzahl an Einträgen pro Seite in der Dateiansicht. Die Paginierungsleiste blendet sich aus, wenn das Verzeichnis (oder die gefilterte Treffermenge) auf eine Seite passt. Höhere Werte reduzieren das Blättern, können das Rendern sehr großer Verzeichnisse aber verlangsamen."
       fileGridTileSize: "Dateiansicht Kachelgröße"

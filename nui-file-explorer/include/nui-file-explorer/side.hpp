@@ -145,6 +145,21 @@ namespace NuiFileExplorer
         void originWarning(std::optional<OriginWarning> value);
 
         /**
+         * @brief Lets the origin card and the origin chip open a menu that chooses what this side shows. Picking the
+         * origin of the other side calls @p requestSwap. Does nothing unless both sides have an origin. An empty
+         * callback renders the card and the chip without the menu again.
+         *
+         * @param requestSwap Swaps the columns of both sides.
+         */
+        void onSwapRequested(std::function<void()> requestSwap);
+
+        /**
+         * @brief Tells the side whether it is shown in the left column. It moves there on the next sync of events,
+         * without being rendered again.
+         */
+        void displayedOnLeft(bool value);
+
+        /**
          * @brief Sets a callback invoked when both sides have exactly one directory-like item
          *        selected and the user triggers the "Synchronize..." context menu entry.
          *        The callback receives (localPath, remotePath) regardless of which side's
@@ -225,7 +240,10 @@ namespace NuiFileExplorer
         Nui::ElementRenderer originChip();
         Nui::ElementRenderer originChipWarning();
         Nui::ElementRenderer originCard();
+        Nui::ElementRenderer originCardContent(bool withChevron);
         Nui::ElementRenderer originCardWarning();
+        Nui::ElementRenderer originMenu(std::optional<ScriptNuiComponents::Popover>* menu);
+        Nui::ElementRenderer originMenuItem(Side& shown, std::optional<ScriptNuiComponents::Popover>* menu);
         Nui::ElementRenderer headMenu();
         Nui::ElementRenderer pathBar();
         Nui::ElementRenderer filter();

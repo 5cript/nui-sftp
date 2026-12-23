@@ -6,10 +6,12 @@
 #include <shared_data/theme.hpp>
 #include <constants/persistence.hpp>
 
+#include <array>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 
 namespace Persistence
 {
@@ -32,6 +34,12 @@ namespace Persistence
         bool showHiddenFilesLocally{false};
         bool showHiddenFilesRemotely{false};
         bool fileGridPathBarOnTop{false};
+        // The file explorer shows the remote side in the left column, chosen in the origin menu of a side.
+        bool fileGridRemoteOnLeft{false};
+
+        /** @brief Missing in the configs of versions before the origin menu, see DefaultMissingMember. */
+        static constexpr std::array<std::string_view, 1u> silentlyDefaulted{"fileGridRemoteOnLeft"};
+
         // Items per page in the file grid pagination footer. The user prefers unpaginated UX,
         // so the default is intentionally large; the footer hides itself when the directory
         // (or filtered match set) fits within one page.
@@ -87,6 +95,7 @@ namespace Persistence
             showHiddenFilesLocally,
             showHiddenFilesRemotely,
             fileGridPathBarOnTop,
+            fileGridRemoteOnLeft,
             fileGridPageSize,
             fileGridTileSize,
             fileGridLeftSideViewMode,

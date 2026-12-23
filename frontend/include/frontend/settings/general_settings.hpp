@@ -90,6 +90,7 @@ struct GeneralSettings
         BoolSetting<> showHiddenFilesLocally;
         BoolSetting<> showHiddenFilesRemotely;
         BoolSetting<> fileGridPathBarOnTop;
+        BoolSetting<> fileGridRemoteOnLeft;
         NumberSetting<int, true> fileGridPageSize;
         ComboSetting<SharedData::FileGridTileSize, std::string> fileGridTileSize;
         ComboSetting<SharedData::FileGridViewMode, std::string> fileGridLeftSideViewMode;

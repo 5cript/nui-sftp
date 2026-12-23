@@ -5,10 +5,10 @@
 #include <frontend/dialog/input_dialog.hpp>
 #include <frontend/dialog/file_property_dialog.hpp>
 #include <frontend/dialog/archive_transfer_dialog.hpp>
+#include <frontend/events/frontend_events.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/remote_side_model.hpp>
-#include <frontend/events/frontend_events.hpp>
 #include <persistence/state_holder.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
@@ -29,6 +29,7 @@
 #include <iterator>
 #include <optional>
 #include <utility>
+#include <vector>
 
 using namespace Nui;
 using namespace Nui::Elements;
@@ -36,6 +37,37 @@ using namespace Nui::Attributes;
 
 namespace
 {
+    /**
+     * @brief The file grids of the open sessions that have two sides. They all show the sides in the same columns.
+     */
+    std::vector<NuiFileExplorer::FileGrid*> gridsWithTwoSides{};
+
+    /**
+     * @brief Keeps a file grid with two sides in gridsWithTwoSides for as long as the registration lives.
+     */
+    class TwoSidedGridRegistration
+    {
+      public:
+        explicit TwoSidedGridRegistration(NuiFileExplorer::FileGrid& grid)
+            : grid_{grid.rightSide() ? &grid : nullptr}
+        {
+            if (grid_)
+                gridsWithTwoSides.push_back(grid_);
+        }
+        ~TwoSidedGridRegistration()
+        {
+            if (grid_)
+                std::erase(gridsWithTwoSides, grid_);
+        }
+        TwoSidedGridRegistration(TwoSidedGridRegistration const&) = delete;
+        TwoSidedGridRegistration(TwoSidedGridRegistration&&) = delete;
+        TwoSidedGridRegistration& operator=(TwoSidedGridRegistration const&) = delete;
+        TwoSidedGridRegistration& operator=(TwoSidedGridRegistration&&) = delete;
+
+      private:
+        NuiFileExplorer::FileGrid* grid_;
+    };
+
     std::string stringProperty(Nui::val const& response, char const* name)
     {
         if (!response.hasOwnProperty(name))
@@ -265,8 +297,10 @@ struct FileExplorerPanel::Implementation
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridTileSize>> tileSizeListener;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> leftViewModeListener;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> rightViewModeListener;
+    TwoSidedGridRegistration gridRegistration{fileGrid};
     Nui::Observed<std::shared_ptr<Nui::Dom::Element>> fileExplorerElement{};
     LanguageChangeListener languageListener{};
+    Nui::ListenRemover<decltype(FrontendEvents::onSettingsChanged)> settingsListener{};
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     bool uploadsNeedUnsafeFastMode{false};
     TEST_ONLY(Nui::Observed<bool> noRemoteListing{false};)
@@ -405,6 +439,44 @@ FileExplorerPanel& FileExplorerPanel::operator=(FileExplorerPanel&&) = default;
 
 void FileExplorerPanel::setup()
 {
+    if (impl_->fileGrid.rightSide())
+    {
+        impl_->fileGrid.swapSides(impl_->uiOptions.fileGridRemoteOnLeft);
+        impl_->fileGrid.onSidesSwapped(
+            [stateHolder = impl_->stateHolder, swappedGrid = &impl_->fileGrid](bool swapped)
+            {
+                for (auto* grid : gridsWithTwoSides)
+                {
+                    if (grid != swappedGrid)
+                        grid->swapSides(swapped);
+                }
+                stateHolder->loadModifySave(
+                    [swapped](Persistence::State& state)
+                    {
+                        state.uiOptions.fileGridRemoteOnLeft = swapped;
+                    }
+                );
+            }
+        );
+        // The settings page changes the column order too.
+        impl_->settingsListener = Nui::smartListen(
+            impl_->events->onSettingsChanged,
+            [impl = impl_.get(), aliveWeak = std::weak_ptr<bool>{impl_->alive}](auto const&)
+            {
+                Nui::globalEventContext.delayToAfterProcessing(
+                    [impl, aliveWeak]()
+                    {
+                        if (!aliveWeak.lock())
+                            return;
+                        const bool remoteOnLeft = impl->stateHolder->stateCache().uiOptions.fileGridRemoteOnLeft;
+                        if (remoteOnLeft != impl->fileGrid.sidesSwapped())
+                            impl->fileGrid.swapSides(remoteOnLeft);
+                    }
+                );
+            }
+        );
+    }
+
     // Persist favorites changes through StateHolder.  Local-side favorites
     // live in uiOptions; remote-side favorites live inside the remote session's
     // engine config, so the remote callback has to look up the session by
