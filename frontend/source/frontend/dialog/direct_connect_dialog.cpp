@@ -46,7 +46,7 @@ namespace
         return keys;
     }
 
-    constexpr std::size_t inheritableKindCount = 6u;
+    constexpr std::size_t inheritableKindCount = 7u;
 
     const std::array<InheritableKind, inheritableKindCount> inheritableKinds{{
         {"sshOptionsGroupName",
@@ -60,6 +60,12 @@ namespace
             [](Persistence::State const& state)
             {
                 return keysOf(state.sftpOptions);
+            }},
+        {"proxyOptionsGroupName",
+            &Persistence::InheritableReferences::proxyOptions,
+            [](Persistence::State const& state)
+            {
+                return keysOf(state.proxyOptions);
             }},
         {"terminalOptionsGroupName",
             &Persistence::InheritableReferences::terminalOptions,

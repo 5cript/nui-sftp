@@ -14,6 +14,7 @@
 #include <frontend/settings/ssh_options.hpp>
 #include <frontend/settings/sftp_options.hpp>
 #include <frontend/settings/ftp_options.hpp>
+#include <frontend/settings/proxy_options.hpp>
 #include <frontend/settings/terminal_options.hpp>
 #include <frontend/settings/log_options.hpp>
 #include <frontend/settings/atomic_setting/combo_setting.hpp>
@@ -110,6 +111,7 @@ struct Settings::Implementation
         Nui::Observed<bool> sshOptions{true};
         Nui::Observed<bool> sftpOptions{true};
         Nui::Observed<bool> ftpOptions{true};
+        Nui::Observed<bool> proxyOptions{true};
         Nui::Observed<bool> termios{true};
         Nui::Observed<bool> terminalOptions{true};
         Nui::Observed<bool> queueOptions{true};
@@ -121,6 +123,7 @@ struct Settings::Implementation
             Nui::Observed<bool> sshOptions{true};
             Nui::Observed<bool> sftpOptions{true};
             Nui::Observed<bool> ftpOptions{true};
+            Nui::Observed<bool> proxyOptions{true};
             Nui::Observed<bool> terminalOptions{true};
             Nui::Observed<bool> termios{true};
             Nui::Observed<bool> queueOptions{true};
@@ -157,6 +160,7 @@ struct Settings::Implementation
     SshOptions sshOptions;
     SftpOptions sftpOptions;
     FtpOptions ftpOptions;
+    ProxyOptions proxyOptions;
     TerminalOptions terminalOptions;
     QueueOptions queueOptions;
     HistoryOptions historyOptions;
@@ -261,6 +265,11 @@ struct Settings::Implementation
                   reloadInheritance();
               }}
         , ftpOptions{inheritable().within({"ftpOptionsGroupName"}), [onChange, reloadInheritance]()
+              {
+                  onChange();
+                  reloadInheritance();
+              }}
+        , proxyOptions{inheritable().within({"proxyOptionsGroupName"}), [onChange, reloadInheritance]()
               {
                   onChange();
                   reloadInheritance();
@@ -584,6 +593,15 @@ void Settings::applySettingsToState(Persistence::State& state, std::optional<std
         state.ftpOptions[*impl_->ftpOptions.groupKey.value()] = std::move(ftpOptionsEntry);
     }
 
+    // Proxy Options:
+    if (impl_->proxyOptions.groupKey.value())
+    {
+        Persistence::ProxyOptions proxyOptionsEntry{};
+        impl_->proxyOptions.applyToState(proxyOptionsEntry);
+        synchronizeGroupKeys(state.proxyOptions, impl_->proxyOptions.groupKeys.value());
+        state.proxyOptions[*impl_->proxyOptions.groupKey.value()] = std::move(proxyOptionsEntry);
+    }
+
     // Terminal Options
     if (impl_->terminalOptions.groupKey.value())
     {
@@ -682,6 +700,10 @@ void Settings::applySettingsToUi()
             impl_->ftpOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().ftpOptions);
             loadFtpOptionsFromStateByKey(impl_->ftpOptions.groupKey.value(), impl_->stateHolder->stateCache());
 
+            impl_->proxyOptions.groupKey = initialKey(impl_->stateHolder->stateCache().proxyOptions);
+            impl_->proxyOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().proxyOptions);
+            loadProxyOptionsFromStateByKey(impl_->proxyOptions.groupKey.value(), impl_->stateHolder->stateCache());
+
             impl_->terminalOptions.groupKey = initialKey(impl_->stateHolder->stateCache().terminalOptions);
             impl_->terminalOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().terminalOptions);
             loadTerminalOptionsFromStateByKey(
@@ -744,6 +766,12 @@ void Settings::loadFtpOptionsFromStateByKey(std::optional<std::string> const& ke
         return;
     impl_->ftpOptions.loadFromState(state.ftpOptions.at(*key), false);
 }
+void Settings::loadProxyOptionsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state)
+{
+    if (!key || !state.proxyOptions.contains(*key))
+        return;
+    impl_->proxyOptions.loadFromState(state.proxyOptions.at(*key), false);
+}
 void Settings::loadTerminalOptionsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state)
 {
     if (!key || !state.terminalOptions.contains(*key))
@@ -772,6 +800,7 @@ void Settings::reloadInheritables()
     impl_->currentSessionOptions.sshSessionOptions.sshOptions.groupKeys = *impl_->sshOptions.groupKeys;
     impl_->currentSessionOptions.ftpSessionOptions.ftpOptions.groupKeys = *impl_->ftpOptions.groupKeys;
     impl_->currentSessionOptions.sftpOptions.groupKeys = *impl_->sftpOptions.groupKeys;
+    impl_->currentSessionOptions.proxyOptions.groupKeys = *impl_->proxyOptions.groupKeys;
     impl_->currentSessionOptions.termios.groupKeys = *impl_->termiosSettings.groupKeys;
     impl_->currentSessionOptions.terminalOptions.groupKeys = *impl_->terminalOptions.groupKeys;
     impl_->currentSessionOptions.queueOptions.groupKeys = *impl_->queueOptions.groupKeys;
@@ -794,6 +823,12 @@ void Settings::reloadInheritables()
     {
         Log::debug("FTP Options group keys empty, resetting session ftp options group key to nullopt.");
         impl_->currentSessionOptions.ftpSessionOptions.ftpOptions.groupKey = std::nullopt;
+        anyKeyChanged = true;
+    }
+    if (impl_->proxyOptions.groupKeys->empty())
+    {
+        Log::debug("Proxy Options group keys empty, resetting session proxy options group key to nullopt.");
+        impl_->currentSessionOptions.proxyOptions.groupKey = std::nullopt;
         anyKeyChanged = true;
     }
     if (impl_->termiosSettings.groupKeys->empty())
@@ -825,6 +860,7 @@ void Settings::reloadInheritables()
     loadSshSettingsFromStateByKey(impl_->sshOptions.groupKey.value(), impl_->stateHolder->stateCache());
     loadSftpOptionsFromStateByKey(impl_->sftpOptions.groupKey.value(), impl_->stateHolder->stateCache());
     loadFtpOptionsFromStateByKey(impl_->ftpOptions.groupKey.value(), impl_->stateHolder->stateCache());
+    loadProxyOptionsFromStateByKey(impl_->proxyOptions.groupKey.value(), impl_->stateHolder->stateCache());
     loadTerminalOptionsFromStateByKey(impl_->terminalOptions.groupKey.value(), impl_->stateHolder->stateCache());
     loadQueueOptionsFromStateByKey(impl_->queueOptions.groupKey.value(), impl_->stateHolder->stateCache());
     loadHistoryOptionsFromStateByKey(impl_->historyOptions.groupKey.value(), impl_->stateHolder->stateCache());
@@ -849,6 +885,7 @@ void Settings::reloadInheritance()
     impl_->currentSessionOptions.sshSessionOptions.sshOptions.groupKeys = *impl_->sshOptions.groupKeys;
     impl_->currentSessionOptions.ftpSessionOptions.ftpOptions.groupKeys = *impl_->ftpOptions.groupKeys;
     impl_->currentSessionOptions.sftpOptions.groupKeys = *impl_->sftpOptions.groupKeys;
+    impl_->currentSessionOptions.proxyOptions.groupKeys = *impl_->proxyOptions.groupKeys;
     impl_->currentSessionOptions.termios.groupKeys = *impl_->termiosSettings.groupKeys;
     impl_->currentSessionOptions.terminalOptions.groupKeys = *impl_->terminalOptions.groupKeys;
     impl_->currentSessionOptions.queueOptions.groupKeys = *impl_->queueOptions.groupKeys;
@@ -868,6 +905,11 @@ void Settings::reloadInheritance()
         impl_->currentSessionOptions.sftpOptions,
         impl_->stateHolder->stateCache().sftpOptions,
         *impl_->currentSessionOptions.sftpOptions.groupKey
+    );
+    assumeDefaultsFrom(
+        impl_->currentSessionOptions.proxyOptions,
+        impl_->stateHolder->stateCache().proxyOptions,
+        *impl_->currentSessionOptions.proxyOptions.groupKey
     );
     assumeDefaultsFrom(
         impl_->currentSessionOptions.termios,
@@ -1460,6 +1502,14 @@ Nui::ElementRenderer Settings::inheritableSettings()
                 .inheritanceBehavior = SettingGroupParameters::InheritanceBehavior::Inheritable
             }),
             optionsGroup({
+                .isCollapsed = impl_->collapsibleStates.proxyOptions,
+                .content = impl_->proxyOptions.render(),
+                .headerTitle = language->getObserved("settings", "proxyOptionsGroupName"),
+                .currentGroupKey = &impl_->proxyOptions.groupKey,
+                .groupKeys = &impl_->proxyOptions.groupKeys,
+                .inheritanceBehavior = SettingGroupParameters::InheritanceBehavior::Inheritable
+            }),
+            optionsGroup({
                 .isCollapsed = impl_->collapsibleStates.terminalOptions,
                 .content = impl_->terminalOptions.render(),
                 .headerTitle = language->getObserved("settings", "terminalOptionsGroupName"),
@@ -1809,6 +1859,16 @@ Nui::ElementRenderer Settings::currentSession()
                 .headerTitle = language->getObserved("settings", "sftpOptionsGroupName"),
                 .currentGroupKey = &impl_->currentSessionOptions.sftpOptions.groupKey,
                 .groupKeys = &impl_->currentSessionOptions.sftpOptions.groupKeys,
+                .inheritanceBehavior = SettingGroupParameters::InheritanceBehavior::Inheriting,
+                .engineTypeFilter = &impl_->currentSessionOptions.terminalEngineType.state(),
+                .engineTypeFilterValues = {Persistence::TerminalEngineType::ssh, Persistence::TerminalEngineType::ftp}
+            }),
+            optionsGroup({
+                .isCollapsed = impl_->collapsibleStates.sessionCollapsibles.proxyOptions,
+                .content = impl_->currentSessionOptions.proxyOptions.render(),
+                .headerTitle = language->getObserved("settings", "proxyOptionsGroupName"),
+                .currentGroupKey = &impl_->currentSessionOptions.proxyOptions.groupKey,
+                .groupKeys = &impl_->currentSessionOptions.proxyOptions.groupKeys,
                 .inheritanceBehavior = SettingGroupParameters::InheritanceBehavior::Inheriting,
                 .engineTypeFilter = &impl_->currentSessionOptions.terminalEngineType.state(),
                 .engineTypeFilterValues = {Persistence::TerminalEngineType::ssh, Persistence::TerminalEngineType::ftp}

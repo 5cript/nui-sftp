@@ -4,13 +4,13 @@
 #include <nui/frontend/attributes/id.hpp>
 #include <nui/frontend/attributes/class.hpp>
 
-Nui::ElementRenderer addressableSetting(std::string htmlId, Nui::ElementRenderer inner)
+Nui::ElementRenderer
+addressableSetting(std::string htmlId, Nui::ElementRenderer inner, std::vector<Nui::Attribute> attributes)
 {
     using namespace Nui::Attributes;
     using Nui::Elements::div;
 
-    return div{
-        id = std::move(htmlId),
-        class_ = "addressable-setting",
-    }(std::move(inner));
+    attributes.push_back(id = std::move(htmlId));
+    attributes.push_back(class_ = "addressable-setting");
+    return div{std::move(attributes)}(std::move(inner));
 }

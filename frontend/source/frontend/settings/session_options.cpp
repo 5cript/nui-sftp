@@ -48,20 +48,34 @@ namespace
     }
 
     /**
-     * @brief The transfer options of the session, those a new SSH session starts with for a local session.
+     * @brief Options that SSH and FTP sessions both have, those a new SSH session starts with for a local session.
      */
-    Persistence::Referenceable<Persistence::SftpOptions> transferOptionsOf(Persistence::SessionOptions const& state)
+    template <typename OptionsT>
+    Persistence::Referenceable<OptionsT> sharedOptionsOf(
+        Persistence::SessionOptions const& state,
+        Persistence::Referenceable<OptionsT> Persistence::SshSessionOptions::* sshMember,
+        Persistence::Referenceable<OptionsT> Persistence::FtpSessionOptions::* ftpMember
+    )
     {
         if (auto const* ftp = std::get_if<Persistence::FtpSessionOptions>(&state.engine))
-            return ftp->sftpOptions;
-        return engineOptionsOrNew<Persistence::SshSessionOptions>(state, Persistence::TerminalEngineType::ssh)
-            .sftpOptions;
+            return ftp->*ftpMember;
+        return engineOptionsOrNew<Persistence::SshSessionOptions>(state, Persistence::TerminalEngineType::ssh).*
+            sshMember;
     }
 
-    void applyTransferOptions(SftpOptions const& editor, Persistence::Referenceable<Persistence::SftpOptions>& state)
+    template <typename OptionsT>
+    void applySharedOptions(auto const& editor, Persistence::Referenceable<OptionsT>& state)
     {
         editor.applyToState(state.value());
         state.ref(*editor.groupKey);
+    }
+
+    template <typename OptionsT>
+    std::optional<std::string> groupKeyOf(Persistence::Referenceable<OptionsT> const& options)
+    {
+        if (!options.hasReference())
+            return std::nullopt;
+        return options.ref();
     }
 }
 
@@ -150,6 +164,15 @@ SessionOptions::SessionOptions(
               .within({"sftpOptionsGroupName"}),
           onChange
       }
+    , proxyOptions{
+          factory.forEngines({Persistence::TerminalEngineType::ssh, Persistence::TerminalEngineType::ftp})
+              .within({"proxyOptionsGroupName"}),
+          onChange,
+          ProxyOptions::Session{
+              .engineType = &terminalEngineType.state(),
+              .sshOptions = &sshSessionOptions.sshOptions,
+          }
+      }
 {}
 
 void SessionOptions::applyToState(Persistence::SessionOptions& state) const
@@ -172,14 +195,16 @@ void SessionOptions::applyToState(Persistence::SessionOptions& state) const
         {
             auto& ssh = engineOptionsOf<Persistence::SshSessionOptions>(state);
             sshSessionOptions.applyToState(ssh);
-            applyTransferOptions(sftpOptions, ssh.sftpOptions);
+            applySharedOptions(sftpOptions, ssh.sftpOptions);
+            applySharedOptions(proxyOptions, ssh.proxyOptions);
             break;
         }
         case Persistence::TerminalEngineType::ftp:
         {
             auto& ftp = engineOptionsOf<Persistence::FtpSessionOptions>(state);
             ftpSessionOptions.applyToState(ftp);
-            applyTransferOptions(sftpOptions, ftp.sftpOptions);
+            applySharedOptions(sftpOptions, ftp.sftpOptions);
+            applySharedOptions(proxyOptions, ftp.proxyOptions);
             break;
         }
     }
@@ -224,8 +249,14 @@ void SessionOptions::loadFromState(Persistence::SessionOptions const& state, boo
         engineOptionsOrNew<Persistence::FtpSessionOptions>(state, Persistence::TerminalEngineType::ftp), loadRefs
     );
 
-    const auto transferOptions = transferOptionsOf(state);
+    const auto transferOptions = sharedOptionsOf(
+        state, &Persistence::SshSessionOptions::sftpOptions, &Persistence::FtpSessionOptions::sftpOptions
+    );
     sftpOptions.loadFromState(transferOptions.value(), loadRefs);
+    const auto storedProxyOptions = sharedOptionsOf(
+        state, &Persistence::SshSessionOptions::proxyOptions, &Persistence::FtpSessionOptions::proxyOptions
+    );
+    proxyOptions.loadFromState(storedProxyOptions.value(), loadRefs);
 
     if (loadRefs)
     {
@@ -238,8 +269,8 @@ void SessionOptions::loadFromState(Persistence::SessionOptions const& state, boo
             state.queueOptions.hasReference() ? std::optional<std::string>{state.queueOptions.ref()} : std::nullopt;
         historyOptions.groupKey =
             state.historyOptions.hasReference() ? std::optional<std::string>{state.historyOptions.ref()} : std::nullopt;
-        sftpOptions.groupKey =
-            transferOptions.hasReference() ? std::optional<std::string>{transferOptions.ref()} : std::nullopt;
+        sftpOptions.groupKey = groupKeyOf(transferOptions);
+        proxyOptions.groupKey = groupKeyOf(storedProxyOptions);
     }
 }
 
@@ -255,10 +286,12 @@ void SessionOptions::assumeDefaultsFrom(Persistence::SessionOptions const& state
     {
         sshSessionOptions.assumeDefaultsFrom(*ssh);
         sftpOptions.assumeDefaultsFrom(ssh->sftpOptions.value());
+        proxyOptions.assumeDefaultsFrom(ssh->proxyOptions.value());
     }
     else if (auto const* ftp = std::get_if<Persistence::FtpSessionOptions>(&state.engine))
     {
         ftpSessionOptions.assumeDefaultsFrom(*ftp);
         sftpOptions.assumeDefaultsFrom(ftp->sftpOptions.value());
+        proxyOptions.assumeDefaultsFrom(ftp->proxyOptions.value());
     }
 }

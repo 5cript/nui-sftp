@@ -198,9 +198,20 @@
         display: none;
     }
 
-    &>.script-nui-message-strip {
+    &>.script-nui-message-strip,
+    &>.settings-notice-list {
         grid-column: 1 / -1;
     }
+}
+
+.settings-notice-list {
+    display: grid;
+    row-gap: 4px;
+}
+
+/* The tags of a setting that is not set, or that it inherits. */
+.settings-group-content .script-nui-tag-box[inert] {
+    opacity: 0.5;
 }
 
 .document-placement-sentence {
