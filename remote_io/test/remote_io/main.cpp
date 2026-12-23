@@ -7,6 +7,8 @@
 #include "test_transfer_context.hpp"
 #include "test_transfer_rate_limiter.hpp"
 
+#include <utility/death_test_core_dumps.hpp>
+
 #include <gtest/gtest.h>
 
 #include <vector>
@@ -17,5 +19,6 @@ int main(int argc, char** argv)
     // llvm-symbolizer behind the end of the original ones, which stay untouched for it.
     std::vector<char*> arguments{argv, argv + argc + 1};
     ::testing::InitGoogleTest(&argc, arguments.data());
+    Utility::disableCoreDumpsInDeathTestChild();
     return RUN_ALL_TESTS();
 }

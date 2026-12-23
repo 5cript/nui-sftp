@@ -1,3 +1,4 @@
+#include <utility/death_test_core_dumps.hpp>
 #include <utility/process_temporary_directory.hpp>
 #include "test_transfer_chunk_controller.hpp"
 #include "test_request_window.hpp"
@@ -32,6 +33,7 @@ int main(int argc, char** argv)
     // llvm-symbolizer behind the end of the original ones, which stay untouched for it.
     std::vector<char*> arguments{argv, argv + argc + 1};
     ::testing::InitGoogleTest(&argc, arguments.data());
+    Utility::disableCoreDumpsInDeathTestChild();
     ::testing::FLAGS_gtest_death_test_style = "threadsafe";
     return RUN_ALL_TESTS();
 }
