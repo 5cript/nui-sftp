@@ -25,7 +25,9 @@
 #include <string>
 #include <sstream>
 #include <iomanip>
+#include <limits>
 #include <memory>
+#include <type_traits>
 
 template <typename ValueType, bool Disengageable = false>
 class NumberSetting : public Setting<Disengageable, ValueType>
@@ -108,7 +110,12 @@ class NumberSetting : public Setting<Disengageable, ValueType>
     }
 
   private:
-    ValueType convertValue(std::string const& valueString)
+    /**
+     * @brief Wide enough to hold an input that ValueType cannot, and never a character type.
+     */
+    using ParsedType = std::conditional_t<std::is_floating_point_v<ValueType>, ValueType, long long>;
+
+    ParsedType parseValue(std::string const& valueString)
     {
         try
         {
@@ -118,49 +125,51 @@ class NumberSetting : public Setting<Disengageable, ValueType>
                     [[fallthrough]];
                 case NumberBase::Decimal:
                 {
-                    ValueType result;
+                    ParsedType result{};
                     std::stringstream ss(valueString);
                     ss >> result;
                     return result;
                 }
                 case NumberBase::Hexadecimal:
                 {
-                    return static_cast<ValueType>(std::stoul(valueString, nullptr, 16));
+                    return static_cast<ParsedType>(std::stoll(valueString, nullptr, 16));
                 }
                 case NumberBase::Octal:
                 {
                     if (valueString.starts_with("0o") || valueString.starts_with("0O"))
-                        return static_cast<ValueType>(std::stoul(valueString.substr(2), nullptr, 8));
-                    return static_cast<ValueType>(std::stoul(valueString, nullptr, 8));
+                        return static_cast<ParsedType>(std::stoll(valueString.substr(2), nullptr, 8));
+                    return static_cast<ParsedType>(std::stoll(valueString, nullptr, 8));
                 }
             }
         }
         catch (const std::exception& e)
         {
             Log::error("Failed to parse number from input event: {}", e.what());
-            return ValueType{};
+            return ParsedType{};
         }
     }
 
     std::string /* empty is all valid */ checkValidity(std::string const& value)
     {
-        const auto val = convertValue(value);
+        const auto parsed = parseValue(value);
+        const auto minValue = args_.minValue.value_or(std::numeric_limits<ValueType>::lowest());
+        const auto maxValue = args_.maxValue.value_or(std::numeric_limits<ValueType>::max());
 
-        if (args_.validOutsideRange && val == *args_.validOutsideRange)
+        if (args_.validOutsideRange && parsed == static_cast<ParsedType>(*args_.validOutsideRange))
             return {};
-        if (args_.minValue && val < *args_.minValue)
+        if (parsed < static_cast<ParsedType>(minValue))
             return fmt::format(
                 fmt::runtime(language->get("settings", "numberSetting", "validationErrorTooSmall")),
-                valueToString(*args_.minValue)
+                valueToString(minValue)
             );
-        if (args_.maxValue && val > *args_.maxValue)
+        if (parsed > static_cast<ParsedType>(maxValue))
             return fmt::format(
                 fmt::runtime(language->get("settings", "numberSetting", "validationErrorTooLarge")),
-                valueToString(*args_.maxValue)
+                valueToString(maxValue)
             );
         if constexpr (!std::is_floating_point_v<ValueType>)
         {
-            if (args_.stepValue && ((val - args_.minValue.value_or(0)) % *args_.stepValue != 0))
+            if (args_.stepValue && ((parsed - args_.minValue.value_or(0)) % *args_.stepValue != 0))
                 return fmt::format(
                     fmt::runtime(language->get("settings", "numberSetting", "validationErrorStep")),
                     valueToString(*args_.stepValue)
@@ -248,7 +257,7 @@ class NumberSetting : public Setting<Disengageable, ValueType>
             .onChange =
                 [this, type](auto const& state, Nui::WebApi::Event const& event)
             {
-                const auto valueUnsanitized = convertValue(state);
+                const auto valueUnsanitized = static_cast<ValueType>(parseValue(state));
                 // this->value(
                 //     std::clamp(
                 //         valueUnsanitized,
