@@ -69,8 +69,9 @@ namespace FileTransferProtocol
      *        needed, with the endpoints the start looked up; they are looked up again once all of them failed.
      *
      * A refused login (ConnectionLimit) lowers the number of connections to those the session has, for
-     * connectionLimitBackoff. With only C0 left, transfers take C0 when it is idle. Once that time is over the kept
-     * wakes run, a transfer that waited may try another login.
+     * connectionLimitBackoff. A 421 without a reason as the greeting counts as such while the session has another
+     * connection, as IIS does not name its limit. With only C0 left, transfers take C0 when it is idle. Once that time
+     * is over the kept wakes run, a transfer that waited may try another login.
      *
      * C0 lost during use makes the session Degraded: it logs in again in the background, a few times with a growing
      * wait, and waits for commands up to the connect timeout meanwhile. If that fails, the session is Lost and the

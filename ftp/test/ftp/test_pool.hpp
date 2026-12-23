@@ -102,6 +102,15 @@ namespace FileTransferProtocol::Test
         }
 
         /**
+         * @brief A connection refused at the greeting the way IIS refuses one over its limit, without naming it.
+         */
+        Script refusedWithoutAReason()
+        {
+            Script script{};
+            return script.reply("421 Service not available, closing control connection.").expectDisconnect();
+        }
+
+        /**
          * @brief Counts the calls of a Pool::Wake and tells of the first. The wake owns it, the pool may call a wake it
          *        kept after the test.
          */
@@ -616,6 +625,32 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(lookups_, 1u);
     }
 
+    TEST_F(PoolTests, AnotherLoginRefusedWithoutAReasonLowersTheLimit)
+    {
+        server_->addConnection(loginThenDisconnect());
+        server_->addConnection(loginThenDisconnect());
+        server_->addConnection(refusedWithoutAReason());
+        auto poolOptions = options();
+        poolOptions.transferConnections = 3u;
+        const auto pool = startedPool(std::move(poolOptions));
+        const auto first = leaseFrom(run(pool->acquireTransfer()));
+        expectError(run(pool->acquireTransfer()), RemoteErrorKind::Busy);
+        EXPECT_EQ(pool->connectionLimit(), 2u);
+        EXPECT_EQ(connectionsAccepted(), 3u);
+        EXPECT_EQ(lookups_, 1u) << "a server that answered was looked up again";
+    }
+
+    TEST_F(PoolTests, FirstLoginRefusedWithoutAReasonIsNoConnection)
+    {
+        server_->addConnection(refusedWithoutAReason());
+        const auto pool = makePool(options());
+        const auto login = run(pool->start());
+        ASSERT_FALSE(login);
+        EXPECT_EQ(login.error().kind, RemoteErrorKind::NoConnection) << login.error().toString();
+        EXPECT_EQ(login.error().protocolCode, 421);
+        EXPECT_EQ(connectionsAccepted(), 1u);
+    }
+
     TEST_F(PoolTests, ConnectionLimitAfterThePasswordLowersTheLimit)
     {
         server_->addConnection(loginThenDisconnect());
@@ -1005,9 +1040,7 @@ namespace FileTransferProtocol::Test
         setEndpoints({endpointOf(*server_), endpointOf(*other)});
         server_->addConnection(loginThenDisconnect());
         Script refused{};
-        server_->addConnection(
-            refused.reply("421 Service not available, closing control connection.").expectDisconnect()
-        );
+        server_->addConnection(refused.reply("500 This service is not available.").expectDisconnect());
         const auto pool = startedPool();
 
         // What a DNS round robin answers the next time.
