@@ -387,4 +387,26 @@ new Suite("Saving the settings").define((suite) => {
         expected.first.engine.port = 2221;
         assert.deepEqual(saved.sessions, expected);
     });
+
+    suite.test(OpenSettings, "a configuration that cannot be read is not overwritten", async (fixture) => {
+        const {home, application} = fixture;
+        await fixture.showInheritable();
+        await fixture.groupsOf(pageSizeSetting).select("default");
+        const readable = home.readConfiguration();
+        home.editConfiguration((configuration) => {
+            configuration.queueOptions.default.liveQueuePageSize = "many";
+        });
+        const saves = await application.page.holdBackendCalls("StateHolder::save");
+
+        await fixture.typeNumber(pageSizeSetting, "555");
+        // The page saves in the same step that opens the dialog, if it does.
+        await confirmDialog(application).waitUntilOpen();
+        assert.equal((await saves.heldArguments()).length, 0);
+
+        await saves.release();
+        await confirmDialog(application).press("ok");
+        home.writeConfiguration(readable);
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(pageSizeSetting, "556"));
+        assert.equal(saved.queueOptions.default.liveQueuePageSize, 556);
+    });
 });
