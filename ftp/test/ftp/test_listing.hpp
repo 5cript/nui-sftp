@@ -23,6 +23,9 @@
  * name, "a -> b.txt" (a file), .hidden and old.txt, modified 2020-01-02 03:04:05 UTC, all others 2026-10-01 12:34:56
  * UTC.
  *
+ * iis-list.txt is what IIS 10 on Windows Server 2025 sent on 2026-12-23 for the same directory as far as NTFS holds it,
+ * so without "a -> b.txt", and with a directory "  two spaces".
+ *
  * Many single lines are rewritten from the listing tests of jlaffaye/ftp (ISC), patrickjuchli/basic-ftp (MIT) and
  * Apache Commons Net (Apache 2.0).
  */
@@ -266,6 +269,24 @@ namespace FileTransferProtocol::Test
     TEST(ListingSampleTests, PyftpdlibList)
     {
         expectFixtureList(listOf(listingSample("pyftpdlib-list.txt")), "spike");
+    }
+
+    TEST(ListingSampleTests, IisList)
+    {
+        const auto listing = listOf(listingSample("iis-list.txt"));
+        expectNothingLeftOut(listing);
+        auto names = fixtureNamesWithout({"a -> b.txt"});
+        names.insert("  two spaces");
+        EXPECT_EQ(namesOf(listing), names);
+
+        const auto plain = entryNamed(listing, "plain.txt");
+        EXPECT_EQ(plain.type, FileType::Regular);
+        EXPECT_EQ(plain.size, 11u);
+        EXPECT_EQ(plain.listedTime, listedAt(2026, 10, 1, 11, 34));
+        EXPECT_EQ(entryNamed(listing, " leading space.txt").size, 8u);
+        EXPECT_EQ(entryNamed(listing, "subdir").type, FileType::Directory);
+        EXPECT_EQ(entryNamed(listing, "  two spaces").type, FileType::Directory);
+        EXPECT_EQ(entryNamed(listing, "old.txt").listedTime, listedAt(2020, 1, 2, 3, 4));
     }
 
     TEST(ListingSampleTests, ProftpdNameListLosesTheListedPath)
@@ -713,6 +734,43 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(entryNamed(listing, "twenty-four-hours").listedTime, listedAt(1969, 1, 2, 13, 5));
         EXPECT_EQ(entryNamed(listing, "My Documents").listedTime, listedAt(2068, 1, 2, 1, 5));
         EXPECT_EQ(entryNamed(listing, "My Documents").type, FileType::Directory);
+    }
+
+    TEST(ListParserTests, DosNamesKeepTheirLeadingSpaces)
+    {
+        const auto listing = listOf(
+            "10-01-26  11:34AM                    8  one.txt\r\n"
+            "10-01-26  11:34AM       <DIR>            two\r\n"
+            "10-01-2026  11:34AM                    8  one, four-digit year.txt\r\n"
+            "10-01-2026  11:34AM       <DIR>            two, four-digit year\r\n"
+        );
+        expectNothingLeftOut(listing);
+        EXPECT_EQ(
+            namesOf(listing),
+            (std::set<std::string>{" one.txt", "  two", " one, four-digit year.txt", "  two, four-digit year"})
+        );
+    }
+
+    TEST(ListParserTests, DosNamesOfOtherColumnsStartAtTheirFirstLetter)
+    {
+        const auto listing = listOf(
+            "10-01-26  11:34AM  8  size-further-left\r\n"
+            "10-01-26  11:34AM                              8    size-further-right\r\n"
+            "10-01-26  11:34AM  <DIR>                   directory-further-left\r\n"
+            "10-01-26  11:34AM       <DIR> directory-close-to-its-name\r\n"
+            "10-01-26 11:34AM                    8   single-space-before-the-time\r\n"
+        );
+        expectNothingLeftOut(listing);
+        EXPECT_EQ(
+            namesOf(listing),
+            (std::set<std::string>{
+                "size-further-left",
+                "size-further-right",
+                "directory-further-left",
+                "directory-close-to-its-name",
+                "single-space-before-the-time",
+            })
+        );
     }
 
     TEST(ListParserTests, DosLinesInNoFormatAreUnreadable)
