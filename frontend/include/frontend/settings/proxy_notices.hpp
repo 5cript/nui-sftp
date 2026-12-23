@@ -28,7 +28,7 @@ struct ProxyNotice
         EnvironmentProxy,
         /** @brief The environment names a proxy no session can use: the problem. */
         EnvironmentUnusable,
-        /** @brief The environment names a proxy only for the other protocol. */
+        /** @brief The environment names a proxy, but only for the other protocol. */
         EnvironmentDirect,
         /** @brief The environment names no proxy. */
         EnvironmentEmpty,
@@ -36,8 +36,12 @@ struct ProxyNotice
         EnvironmentExceptions,
         /** @brief A ProxyJump or ProxyCommand is used instead of the proxy of the environment. */
         JumpInsteadOfProxy,
+        /** @brief The settings name no proxy host, which every connect refuses. */
+        HostMissing,
         /** @brief A ProxyJump or ProxyCommand together with a proxy of the settings, which no connect allows. */
         JumpRefused,
+        /** @brief Like JumpRefused, but for the hosts that are connected to without the proxy. */
+        JumpRefusedWithExceptions,
         /** @brief The proxy receives user name and password unencrypted. */
         CredentialsUnencrypted,
         /** @brief The proxy may look up another server for an FTP data connection. */
@@ -61,7 +65,9 @@ struct ProxyFacts
     ProxyProtocols protocols{ProxyProtocols::Both};
     /** @brief Nothing until the backend replied. */
     std::optional<SharedData::ProxyEnvironment> environment{};
+    bool hasHost{false};
     bool hasUser{false};
+    bool hasBypassHosts{false};
     bool remoteNameResolution{true};
     /** @brief The SSH options of the session set a ProxyJump or ProxyCommand. */
     bool hasJump{false};

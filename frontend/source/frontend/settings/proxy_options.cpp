@@ -72,8 +72,12 @@ namespace
                 return language->get("settings", "proxyOptions", "noticeEnvironmentExceptions");
             case JumpInsteadOfProxy:
                 return language->get("settings", "proxyOptions", "noticeJumpInsteadOfProxy");
+            case HostMissing:
+                return language->get("settings", "proxyOptions", "noticeHostMissing");
             case JumpRefused:
                 return language->get("settings", "proxyOptions", "noticeJumpRefused");
+            case JumpRefusedWithExceptions:
+                return language->get("settings", "proxyOptions", "noticeJumpRefusedWithExceptions");
             case CredentialsUnencrypted:
                 return language->get("settings", "proxyOptions", "noticeCredentialsUnencrypted");
             case DataConnectionServer:
@@ -96,14 +100,21 @@ namespace
         switch (kind)
         {
             case EnvironmentUnusable:
+            case HostMissing:
             case JumpRefused:
+            case JumpRefusedWithExceptions:
                 return StyleVariant::Danger;
             case JumpInsteadOfProxy:
             case CredentialsUnencrypted:
                 return StyleVariant::Warning;
-            default:
+            case EnvironmentProxy:
+            case EnvironmentDirect:
+            case EnvironmentEmpty:
+            case EnvironmentExceptions:
+            case DataConnectionServer:
                 return StyleVariant::Primary;
         }
+        return StyleVariant::Primary;
     }
 
     Nui::ElementRenderer noticeStrip(ProxyNotice const& notice)
@@ -252,16 +263,27 @@ Nui::ElementRenderer ProxyOptions::renderNotices()
     if (!session_)
     {
         return div{class_ = "settings-notice"}(
-            observe(mode.effectiveValue(), user.effectiveValue(), remoteNameResolution.effectiveValue(), environment_),
+            observe(
+                mode.effectiveValue(),
+                host.effectiveValue(),
+                user.effectiveValue(),
+                remoteNameResolution.effectiveValue(),
+                bypassHosts.effectiveValue(),
+                environment_,
+                language->observedLanguage()
+            ),
             strips
         );
     }
     return div{class_ = "settings-notice"}(
         observe(
             mode.effectiveValue(),
+            host.effectiveValue(),
             user.effectiveValue(),
             remoteNameResolution.effectiveValue(),
+            bypassHosts.effectiveValue(),
             environment_,
+            language->observedLanguage(),
             *session_->engineType,
             session_->sshOptions->proxyJump.effectiveValue(),
             session_->sshOptions->proxyCommand.effectiveValue()
@@ -276,7 +298,9 @@ ProxyFacts ProxyOptions::facts() const
     ProxyFacts facts{
         .mode = mode.effectiveValue()->value_or(ProxyMode::Environment),
         .environment = environment_.value(),
+        .hasHost = !host.effectiveValue()->value_or("").empty(),
         .hasUser = !user.effectiveValue()->value_or("").empty(),
+        .hasBypassHosts = !bypassHosts.effectiveValue()->value_or(std::vector<std::string>{}).empty(),
         .remoteNameResolution = remoteNameResolution.effectiveValue()->value_or(true),
     };
     if (!session_)

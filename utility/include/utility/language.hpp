@@ -155,6 +155,14 @@ class LanguageProvider
         return events_->onLanguageChanged.value();
     }
 
+    /**
+     * @brief currentLanguage() to observe, for texts that are put together while rendering.
+     */
+    auto const& observedLanguage() const
+    {
+        return events_->onLanguageChanged;
+    }
+
     template <typename... Args>
     std::string get(Args&&... args)
     {

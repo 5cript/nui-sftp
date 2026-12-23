@@ -62,7 +62,8 @@ namespace ProxyNoticesTest
         };
         EXPECT_EQ(proxyNotices({.environment = environment}), expected);
         EXPECT_EQ(
-            kindsOf({.protocols = ProxyProtocols::Ssh, .environment = environment}), std::vector{Kind::EnvironmentEmpty}
+            kindsOf({.protocols = ProxyProtocols::Ssh, .environment = environment}),
+            std::vector{Kind::EnvironmentDirect}
         );
     }
 
@@ -84,8 +85,18 @@ namespace ProxyNoticesTest
         for (const auto mode : {ProxyMode::Socks5, ProxyMode::HttpConnect})
         {
             EXPECT_EQ(
-                kindsOf({.mode = mode, .protocols = ProxyProtocols::Ssh, .hasJump = true}),
+                kindsOf({.mode = mode, .protocols = ProxyProtocols::Ssh, .hasHost = true, .hasJump = true}),
                 std::vector{Kind::JumpRefused}
+            );
+            EXPECT_EQ(
+                kindsOf({
+                    .mode = mode,
+                    .protocols = ProxyProtocols::Ssh,
+                    .hasHost = true,
+                    .hasBypassHosts = true,
+                    .hasJump = true,
+                }),
+                std::vector{Kind::JumpRefusedWithExceptions}
             );
         }
         EXPECT_EQ(
@@ -99,24 +110,45 @@ namespace ProxyNoticesTest
         EXPECT_TRUE(proxyNotices({.mode = ProxyMode::None, .protocols = ProxyProtocols::Ssh, .hasJump = true}).empty());
     }
 
-    TEST(ProxyNoticesTests, TheDataConnectionNoticeIsForFtpNamesTheSocksProxyLooksUp)
+    TEST(ProxyNoticesTests, TheDataConnectionNoticeIsForFtpNamesTheProxyLooksUp)
     {
+        const auto noticesOf = [](ProxyMode mode, ProxyProtocols protocols, bool remoteNameResolution)
+        {
+            return kindsOf({
+                .mode = mode,
+                .protocols = protocols,
+                .hasHost = true,
+                .remoteNameResolution = remoteNameResolution,
+            });
+        };
         const std::vector shown{Kind::DataConnectionServer};
-        EXPECT_EQ(kindsOf({.mode = ProxyMode::Socks5, .protocols = ProxyProtocols::Ftp}), shown);
-        EXPECT_EQ(kindsOf({.mode = ProxyMode::Socks5, .protocols = ProxyProtocols::Both}), shown);
-        EXPECT_TRUE(proxyNotices({.mode = ProxyMode::Socks5, .protocols = ProxyProtocols::Ssh}).empty());
-        EXPECT_TRUE(proxyNotices({
-                                     .mode = ProxyMode::Socks5,
-                                     .protocols = ProxyProtocols::Ftp,
-                                     .remoteNameResolution = false,
-                                 })
-                .empty());
+        EXPECT_EQ(noticesOf(ProxyMode::Socks5, ProxyProtocols::Ftp, true), shown);
+        EXPECT_EQ(noticesOf(ProxyMode::Socks5, ProxyProtocols::Both, true), shown);
+        EXPECT_TRUE(noticesOf(ProxyMode::Socks5, ProxyProtocols::Ssh, true).empty());
+        EXPECT_TRUE(noticesOf(ProxyMode::Socks5, ProxyProtocols::Ftp, false).empty());
+        // An HTTP proxy looks names up whatever the setting for SOCKS5 says.
+        EXPECT_EQ(noticesOf(ProxyMode::HttpConnect, ProxyProtocols::Ftp, true), shown);
+        EXPECT_EQ(noticesOf(ProxyMode::HttpConnect, ProxyProtocols::Ftp, false), shown);
+        EXPECT_TRUE(noticesOf(ProxyMode::HttpConnect, ProxyProtocols::Ssh, true).empty());
+    }
+
+    TEST(ProxyNoticesTests, AProxyOfTheSettingsNeedsAHost)
+    {
+        for (const auto mode : {ProxyMode::Socks5, ProxyMode::HttpConnect})
+            EXPECT_EQ(kindsOf({.mode = mode, .protocols = ProxyProtocols::Ssh}), std::vector{Kind::HostMissing});
+        EXPECT_TRUE(proxyNotices({.mode = ProxyMode::None}).empty());
     }
 
     TEST(ProxyNoticesTests, AUserNameTellsThatItTravelsUnencrypted)
     {
         EXPECT_EQ(
-            kindsOf({.mode = ProxyMode::HttpConnect, .hasUser = true}), std::vector{Kind::CredentialsUnencrypted}
+            kindsOf({
+                .mode = ProxyMode::HttpConnect,
+                .protocols = ProxyProtocols::Ssh,
+                .hasHost = true,
+                .hasUser = true,
+            }),
+            std::vector{Kind::CredentialsUnencrypted}
         );
     }
 

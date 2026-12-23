@@ -24,8 +24,10 @@ namespace
         const bool showsFtp = facts.protocols != ProxyProtocols::Ssh;
         const bool sshHasProxy = showsSsh && ssh;
         const bool ftpHasProxy = showsFtp && ftp;
-        if (!sshHasProxy && !ftpHasProxy)
+        if (!ssh && !ftp)
             return {{.kind = Kind::EnvironmentEmpty, .protocols = facts.protocols}};
+        if (!sshHasProxy && !ftpHasProxy)
+            return {{.kind = Kind::EnvironmentDirect, .protocols = facts.protocols}};
 
         std::vector<ProxyNotice> notices{};
         if (sshHasProxy && ftpHasProxy && ssh->name == ftp->name)
@@ -46,15 +48,29 @@ namespace
         return notices;
     }
 
+    /**
+     * @brief Whether the proxy of the settings looks up the server's name, which HTTP CONNECT always does.
+     */
+    bool proxyResolvesNames(ProxyFacts const& facts)
+    {
+        return facts.mode == Persistence::ProxyMode::HttpConnect || facts.remoteNameResolution;
+    }
+
     std::vector<ProxyNotice> manualNotices(ProxyFacts const& facts)
     {
         std::vector<ProxyNotice> notices{};
+        if (!facts.hasHost)
+            notices.push_back({.kind = Kind::HostMissing, .protocols = facts.protocols});
         if (facts.hasJump && facts.protocols != ProxyProtocols::Ftp)
-            notices.push_back({.kind = Kind::JumpRefused, .protocols = ProxyProtocols::Ssh});
+        {
+            notices.push_back({
+                .kind = facts.hasBypassHosts ? Kind::JumpRefusedWithExceptions : Kind::JumpRefused,
+                .protocols = ProxyProtocols::Ssh,
+            });
+        }
         if (facts.hasUser)
             notices.push_back({.kind = Kind::CredentialsUnencrypted, .protocols = facts.protocols});
-        if (facts.mode == Persistence::ProxyMode::Socks5 && facts.remoteNameResolution &&
-            facts.protocols != ProxyProtocols::Ssh)
+        if (proxyResolvesNames(facts) && facts.protocols != ProxyProtocols::Ssh)
             notices.push_back({.kind = Kind::DataConnectionServer, .protocols = ProxyProtocols::Ftp});
         return notices;
     }
