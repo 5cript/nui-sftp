@@ -537,10 +537,17 @@ void Settings::applySettingsToState(Persistence::State& state)
         }
     };
 
+    // Starts from the saved group: a setting with an invalid input keeps its saved value.
+    auto savedGroup = [](auto const& map, std::string const& groupKey)
+    {
+        const auto iter = map.find(groupKey);
+        return iter == map.end() ? typename std::decay_t<decltype(map)>::mapped_type{} : iter->second;
+    };
+
     // Termios
     if (impl_->termiosSettings.groupKey.value())
     {
-        Persistence::Termios termiosEntry{};
+        auto termiosEntry = savedGroup(state.termios, *impl_->termiosSettings.groupKey.value());
         impl_->termiosSettings.applyToState(termiosEntry);
         synchronizeGroupKeys(state.termios, impl_->termiosSettings.groupKeys.value());
         state.termios[*impl_->termiosSettings.groupKey.value()] = std::move(termiosEntry);
@@ -549,7 +556,7 @@ void Settings::applySettingsToState(Persistence::State& state)
     // SSH Options:
     if (impl_->sshOptions.groupKey.value())
     {
-        Persistence::SshOptions sshOptionsEntry{};
+        auto sshOptionsEntry = savedGroup(state.sshOptions, *impl_->sshOptions.groupKey.value());
         impl_->sshOptions.applyToState(sshOptionsEntry);
         synchronizeGroupKeys(state.sshOptions, impl_->sshOptions.groupKeys.value());
         state.sshOptions[*impl_->sshOptions.groupKey.value()] = std::move(sshOptionsEntry);
@@ -558,7 +565,7 @@ void Settings::applySettingsToState(Persistence::State& state)
     // SftpOptions:
     if (impl_->sftpOptions.groupKey.value())
     {
-        Persistence::SftpOptions sftpOptionsEntry{};
+        auto sftpOptionsEntry = savedGroup(state.sftpOptions, *impl_->sftpOptions.groupKey.value());
         impl_->sftpOptions.applyToState(sftpOptionsEntry);
         synchronizeGroupKeys(state.sftpOptions, impl_->sftpOptions.groupKeys.value());
         state.sftpOptions[*impl_->sftpOptions.groupKey.value()] = std::move(sftpOptionsEntry);
@@ -567,7 +574,7 @@ void Settings::applySettingsToState(Persistence::State& state)
     // FTP Options:
     if (impl_->ftpOptions.groupKey.value())
     {
-        Persistence::FtpOptions ftpOptionsEntry{};
+        auto ftpOptionsEntry = savedGroup(state.ftpOptions, *impl_->ftpOptions.groupKey.value());
         impl_->ftpOptions.applyToState(ftpOptionsEntry);
         synchronizeGroupKeys(state.ftpOptions, impl_->ftpOptions.groupKeys.value());
         state.ftpOptions[*impl_->ftpOptions.groupKey.value()] = std::move(ftpOptionsEntry);
@@ -576,7 +583,7 @@ void Settings::applySettingsToState(Persistence::State& state)
     // Terminal Options
     if (impl_->terminalOptions.groupKey.value())
     {
-        Persistence::TerminalOptions terminalOptionsEntry{};
+        auto terminalOptionsEntry = savedGroup(state.terminalOptions, *impl_->terminalOptions.groupKey.value());
         impl_->terminalOptions.applyToState(terminalOptionsEntry);
         synchronizeGroupKeys(state.terminalOptions, impl_->terminalOptions.groupKeys.value());
         state.terminalOptions[*impl_->terminalOptions.groupKey.value()] = std::move(terminalOptionsEntry);
@@ -585,7 +592,7 @@ void Settings::applySettingsToState(Persistence::State& state)
     // Queue Options:
     if (impl_->queueOptions.groupKey.value())
     {
-        Persistence::QueueOptions queueOptionsEntry{};
+        auto queueOptionsEntry = savedGroup(state.queueOptions, *impl_->queueOptions.groupKey.value());
         impl_->queueOptions.applyToState(queueOptionsEntry);
         synchronizeGroupKeys(state.queueOptions, impl_->queueOptions.groupKeys.value());
         state.queueOptions[*impl_->queueOptions.groupKey.value()] = std::move(queueOptionsEntry);
@@ -594,7 +601,7 @@ void Settings::applySettingsToState(Persistence::State& state)
     // History Options:
     if (impl_->historyOptions.groupKey.value())
     {
-        Persistence::HistoryOptions historyOptionsEntry{};
+        auto historyOptionsEntry = savedGroup(state.historyOptions, *impl_->historyOptions.groupKey.value());
         impl_->historyOptions.applyToState(historyOptionsEntry);
         synchronizeGroupKeys(state.historyOptions, impl_->historyOptions.groupKeys.value());
         state.historyOptions[*impl_->historyOptions.groupKey.value()] = std::move(historyOptionsEntry);
