@@ -876,6 +876,9 @@ void Settings::reloadInheritance()
         if (groupKey)
         {
             auto iter = stateMap.find(*groupKey);
+            // The group was removed: the connects take the default group then, see State::resolveReferencesOf().
+            if (iter == stateMap.end())
+                iter = stateMap.find("default");
             if (iter != stateMap.end())
                 return setting.assumeDefaultsFrom(iter->second);
         }
