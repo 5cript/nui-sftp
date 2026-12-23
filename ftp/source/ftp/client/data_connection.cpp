@@ -345,7 +345,7 @@ namespace FileTransferProtocol
     {
         if (!serverMayBeInHandshake())
         {
-            close();
+            closeCut();
             return;
         }
         if (awaitsAnswer_)
@@ -362,7 +362,7 @@ namespace FileTransferProtocol
             return;
         if (answered_)
         {
-            close();
+            closeCut();
             return;
         }
         asio::co_spawn(
@@ -387,7 +387,15 @@ namespace FileTransferProtocol
         std::ignore = co_await tls_->async_read_some(
             asio::buffer(drainBuffer_), asio::cancel_after(options_.inactivityTimeout, useTuple)
         );
-        close();
+        closeCut();
+    }
+
+    void DataConnection::closeCut()
+    {
+        if (tls_)
+            reset();
+        else
+            close();
     }
 
     void DataConnection::close()
