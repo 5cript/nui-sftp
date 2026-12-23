@@ -25,6 +25,8 @@ function settingsOf(scope: Scope) {
 
 const group = settingsOf("inheritable");
 const session = settingsOf("session");
+const sessionType = "setting-session-sessionOptions-terminalEngineType";
+const ftpPort = "setting-session-ftpSessionOptions-port";
 
 /** A session on a server that no test connects to. */
 function serverSession(type: "ssh" | "ftp", engine: Record<string, unknown> = {}) {
@@ -87,6 +89,14 @@ class SessionsWithAProxy extends OpenSettings {
         configuration.sessions[sessionName] = serverSession("ssh");
         configuration.sessions["files"] = serverSession("ftp");
         configuration.sessions["jumping"] = serverSession("ssh", {sshOptions: {$ref: "default", proxyJump: "bastion.test"}});
+    }
+}
+
+/** A session refers to a proxy group that was removed. */
+class SessionOnARemovedGroup extends OpenSettings {
+    protected override configure(configuration: Configuration): void {
+        configuration.proxyOptions = {default: {mode: "Socks5", host: "proxy.test"}};
+        configuration.sessions[sessionName] = serverSession("ssh", {proxyOptions: {$ref: "removed"}});
     }
 }
 
@@ -182,19 +192,63 @@ new Suite("Proxy settings").define((suite) => {
         assert.equal(await settings.tagsAreEditable(session.bypassHosts), true);
     });
 
-    suite.test(SessionsWithAProxy, "the notices follow the protocol and the jump host of the session", async (fixture) => {
+    suite.test(SessionOnARemovedGroup, "a session on a removed group shows the default group its connects use", async (fixture) => {
         const {settings} = fixture.application;
         await settings.showSession(sessionName);
-        assert.deepEqual(await settings.proxyNotices(session.mode, 0), []);
+        assert.equal(await settings.isShown(session.host), true);
+        assert.equal(await settings.choice(session.mode), socks5);
+        assert.equal(await settings.fieldText(session.host), "proxy.test");
+    });
 
+    suite.test(SessionsWithAProxy, "the notices follow the protocol and the jump host of the session", async (fixture) => {
+        const {settings} = fixture.application;
         await settings.showSession("files");
         const [dataConnections] = await settings.proxyNotices(session.mode, 1);
         assert.match(dataConnections!.text, /^FTP: /);
 
+        await settings.showSession(sessionName);
+        assert.deepEqual(await settings.proxyNotices(session.mode, 0), []);
+
         await settings.showSession("jumping");
         const [refused] = await settings.proxyNotices(session.mode, 1);
         assert.equal(refused!.style, "danger");
-        assert.match(refused!.text, /will not connect/);
+        assert.match(refused!.text, /only connect if its server is covered by Hosts Without Proxy/);
+    });
+
+    suite.test(OpenSettings, "a proxy without a host says that sessions will not connect", async (fixture) => {
+        const {settings} = fixture.application;
+        await settings.showInheritable();
+        await fixture.change(() => settings.choose(group.mode, httpConnect));
+        const [missing] = await settings.proxyNotices(group.mode, 2);
+        assert.equal(missing!.style, "danger");
+        assert.match(missing!.text, /^No proxy host is set/);
+        await fixture.change(() => settings.toggle(group.host));
+        await fixture.change(() => settings.enter(group.host, "proxy.test"));
+        const [dataConnections] = await settings.proxyNotices(group.mode, 1);
+        assert.match(dataConnections!.text, /^FTP: /);
+    });
+
+    suite.test(SessionsWithAProxy, "a session keeps its proxy when its type changes", async (fixture) => {
+        const {settings} = fixture.application;
+        await settings.showSession("files");
+        await fixture.change(() => settings.toggle(session.mode));
+        await fixture.change(() => settings.choose(session.mode, httpConnect));
+        await fixture.change(() => settings.choose(sessionType, "SSH"));
+        assert.equal(await settings.choice(session.mode), httpConnect);
+        assert.equal(await settings.fieldText(session.host), "proxy.test");
+        const written = fixture.home.readConfiguration().sessions["files"];
+        assert.equal(written.type, "ssh");
+        assert.deepEqual(written.engine.proxyOptions, {$ref: "default", mode: "HttpConnect"});
+    });
+
+    suite.test(SessionsWithAProxy, "a setting that is switched off shows its default, switched on again its value", async (fixture) => {
+        const {settings} = fixture.application;
+        await settings.showSession("files");
+        await fixture.change(() => settings.enter(ftpPort, "2121"));
+        await fixture.change(() => settings.toggle(ftpPort));
+        assert.equal(await settings.fieldText(ftpPort), "21");
+        await fixture.change(() => settings.toggle(ftpPort));
+        assert.equal(await settings.fieldText(ftpPort), "2121");
     });
 
     suite.test(ProxyEnvironment, "the settings show the proxies of the environment without their passwords", async (fixture) => {
