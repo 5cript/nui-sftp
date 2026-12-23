@@ -2,6 +2,7 @@
 #include "test_cancel_all.hpp"
 #include "test_close_tab_rules.hpp"
 #include "test_document_origin.hpp"
+#include "test_drop_handler.hpp"
 #include "test_drop_text.hpp"
 #include "test_file_tracking_texts.hpp"
 #include "test_in_flight_row_list.hpp"
