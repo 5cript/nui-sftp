@@ -806,4 +806,105 @@ namespace FileTransferProtocol::Test
         ASSERT_TRUE(result) << result.error().toString();
         EXPECT_EQ(uploadedAfterDisconnect(connection), std::optional<std::string>{"content"});
     }
+
+    TEST_F(UploadTests, ConfirmedTlsUploadWhoseEndTheServerResetIsComplete)
+    {
+        auto script = securedPrefix();
+        storeWith(script, DataPlan{}.tls().expectUpload(1024u).awaitShutdown().reset(), "150 Ok to send data.")
+            .beginData()
+            .awaitData()
+            .reply("226 Transfer complete.")
+            .expectDisconnect();
+        const auto tls = settings();
+        const auto connection = securedWith(std::move(script), tls);
+        const auto result = upload(connection, {.path = "file"}, "content", tls);
+        ASSERT_TRUE(result) << result.error().toString();
+        EXPECT_EQ(result->bytes, 7u);
+        EXPECT_EQ(uploadedAfterDisconnect(connection), std::optional<std::string>{"content"});
+    }
+
+    TEST_F(UploadTests, RefusedTlsUploadWhoseEndTheServerResetIsTheServersReason)
+    {
+        auto script = securedPrefix();
+        storeWith(script, DataPlan{}.tls().expectUpload(1024u).awaitShutdown().reset(), "150 Ok to send data.")
+            .beginData()
+            .awaitData()
+            .reply("552 Exceeded storage allocation.")
+            .expectDisconnect();
+        const auto tls = settings();
+        const auto connection = securedWith(std::move(script), tls);
+        const auto result = upload(connection, {.path = "file"}, "content", tls);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().protocolCode, 552) << result.error().toString();
+    }
+
+    TEST_F(UploadTests, UnconfirmedTlsUploadWhoseEndTheServerResetIsNotComplete)
+    {
+        auto script = securedPrefix();
+        storeWith(script, DataPlan{}.tls().expectUpload(1024u).awaitShutdown().reset(), "150 Ok to send data.")
+            .beginData()
+            .awaitData()
+            .abortSequence(AbortReplies::ProftpdTlsLike)
+            .expect("PWD")
+            .reply(currentDirectory)
+            .expect("NOOP")
+            .reply("200 Fine")
+            .expectDisconnect();
+        const auto tls = settings();
+        const auto connection = securedWith(std::move(script), tls, quickAbortOptions());
+        auto options = quickTransferOptions();
+        options.refusalWait = 300ms;
+        expectUploadError(
+            upload(connection, {.path = "file"}, "content", tls, options), RemoteIo::RemoteErrorKind::ConnectionLost
+        );
+        expectReply(execute(connection, command(Verb::Noop)), 200);
+    }
+
+    TEST_F(UploadTests, TlsUploadAbortedBehindItsShutdownIsNotComplete)
+    {
+        // The server took the whole file by then, its 226 does not complete the aborted upload.
+        auto script = securedPrefix();
+        storeWith(script, DataPlan{}.tls().expectUpload(1024u).awaitShutdown().hold(), "150 Ok to send data.")
+            .beginData()
+            .awaitRelease("aborted")
+            .stopData()
+            .reply("226 Transfer complete.")
+            .expect("NOOP")
+            .reply("200 Fine")
+            .expectDisconnect();
+        const auto tls = settings();
+        const auto connection = securedWith(std::move(script), tls);
+        const TransferSession session{
+            .control = connection,
+            .passiveChoice = std::make_shared<PassiveChoice>(),
+            .tls = tls,
+        };
+        auto options = quickTransferOptions();
+        options.data.inactivityTimeout = 20s;
+        const auto started =
+            run(connection,
+                [session, options]() -> asio::awaitable<std::expected<std::shared_ptr<Upload>, RemoteIo::RemoteError>>
+                {
+                    auto upload = co_await Upload::start(session, {.path = "file"}, options);
+                    if (!upload)
+                        co_return upload;
+                    if (auto written = co_await (*upload)->write(asio::buffer(std::string_view{"content"})); !written)
+                        co_return std::unexpected(std::move(written).error());
+                    co_return upload;
+                });
+        ASSERT_TRUE(started) << started.error().toString();
+        auto const upload = *started;
+        auto finishing = asio::co_spawn(connection->strand(), upload->finish(), asio::use_future);
+        EXPECT_TRUE(server_->waitForTranscriptEntry(TranscriptEntry::Kind::DataShutDown));
+        run(connection,
+            [upload]() -> asio::awaitable<void>
+            {
+                upload->abort();
+                co_return;
+            });
+        server_->release("aborted");
+        ASSERT_EQ(finishing.wait_for(20s), std::future_status::ready);
+        expectUploadError(finishing.get(), RemoteIo::RemoteErrorKind::Cancelled);
+        expectReply(execute(connection, command(Verb::Noop)), 200);
+    }
 }

@@ -132,9 +132,9 @@ namespace FileTransferProtocol
         boost::asio::awaitable<void> finishDownload();
 
         /**
-         * @brief Ends an upload so the server sees all of it: close_notify and the server's answer over TLS, which
-         *        also reads tickets that would reset the connection when left unread; a shut sending side and the
-         *        server's end without TLS. Both within the inactivity timeout, then the socket closes.
+         * @brief Ends an upload so the server sees all of it: close_notify over TLS, then a shut sending side and the
+         *        wait for the server's end. Over TLS that wait also reads tickets, which would reset the connection
+         *        when left unread. All within the inactivity timeout, then the socket closes.
          *
          * @return TimedOut when the server did not end its side in time, the error of the shutdown otherwise.
          */
@@ -218,6 +218,13 @@ namespace FileTransferProtocol
          * @brief Reads the server's answer within the inactivity timeout, then closes.
          */
         boost::asio::awaitable<void> awaitAnswer();
+        /**
+         * @brief SSL_shutdown() until @p deadline: sends close_notify where that is to do, then waits for the server's
+         *        unless it counts as received.
+         *
+         * @return operation_aborted past the deadline or for a cancel.
+         */
+        boost::asio::awaitable<boost::system::error_code> shutDownTls(std::chrono::steady_clock::time_point deadline);
 
         DataConnectionOptions options_;
         boost::asio::strand<boost::asio::any_io_executor> strand_;

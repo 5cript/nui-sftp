@@ -4,9 +4,12 @@
 
 #include <ftp/client/data_connection.hpp>
 
+#include <boost/asio/bind_cancellation_slot.hpp>
+#include <boost/asio/cancellation_signal.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <optional>
@@ -576,6 +579,40 @@ namespace FileTransferProtocol::Test
             return data;
         }
 
+        /**
+         * @brief A secured data connection the upload "upload" was written to, its end is still to come.
+         */
+        std::shared_ptr<DataConnection>
+        uploadedData(std::shared_ptr<ControlConnection> const& connection, DataConnectionOptions options)
+        {
+            const auto opened = openData(connection, options);
+            if (!opened)
+            {
+                ADD_FAILURE() << opened.error().toString();
+                return nullptr;
+            }
+            auto const data = *opened;
+            auto prepared = secure(connection, data, settings(), true);
+            if (prepared)
+                prepared = writeTo(connection, data);
+            if (!prepared)
+            {
+                ADD_FAILURE() << prepared.error().toString();
+                return nullptr;
+            }
+            return data;
+        }
+
+        std::optional<std::string> shutdownSeenByTheServer()
+        {
+            const auto transcript = server_->transcript();
+            const auto found =
+                std::ranges::find(transcript, TranscriptEntry::Kind::DataShutDown, &TranscriptEntry::kind);
+            if (found == transcript.end())
+                return std::nullopt;
+            return found->detail;
+        }
+
         Script damagedRecordScript()
         {
             return securedScript(DataPlan{}.tls().sendBeneathTls(damagedRecord()).stallAfter("")).expectDisconnect();
@@ -741,6 +778,100 @@ namespace FileTransferProtocol::Test
         const auto data = failedData(connection);
         ASSERT_TRUE(data);
         expectConnectionLost(finishUploadOn(connection, data));
+    }
+
+    TEST_F(DataConnectionTlsTests, UploadEndsForAServerThatAnswersOnlyTheShutdown)
+    {
+        server_->addConnection(
+            securedScript(DataPlan{}.tls().expectUpload(1024u).awaitShutdown()).awaitData().expectDisconnect()
+        );
+        const auto connection = securedConnection(settings());
+        const auto data = uploadedData(connection, quickDataOptions());
+        ASSERT_TRUE(data);
+        const auto finished = finishUploadOn(connection, data);
+        ASSERT_TRUE(finished) << finished.error().toString();
+        EXPECT_EQ(shutdownSeenByTheServer(), std::optional<std::string>{"end of stream"});
+    }
+
+    TEST_F(DataConnectionTlsTests, UploadEndsForAServerThatClosesBehindTheShutdownWithoutCloseNotify)
+    {
+        server_->addConnection(
+            securedScript(DataPlan{}.tls({.closeWithoutCloseNotify = true}).expectUpload(1024u).awaitShutdown())
+                .awaitData()
+                .expectDisconnect()
+        );
+        const auto connection = securedConnection(settings());
+        const auto data = uploadedData(connection, quickDataOptions());
+        ASSERT_TRUE(data);
+        const auto finished = finishUploadOn(connection, data);
+        EXPECT_TRUE(finished) << finished.error().toString();
+    }
+
+    TEST_F(DataConnectionTlsTests, UploadWhoseEndTheServerResetsIsConnectionLost)
+    {
+        server_->addConnection(
+            securedScript(DataPlan{}.tls().expectUpload(1024u).awaitShutdown().reset()).awaitData().expectDisconnect()
+        );
+        const auto connection = securedConnection(settings());
+        const auto data = uploadedData(connection, quickDataOptions());
+        ASSERT_TRUE(data);
+        expectConnectionLost(finishUploadOn(connection, data));
+    }
+
+    TEST_F(DataConnectionTlsTests, UploadWhoseEndTheServerAnswersWithADamagedRecordIsConnectionLost)
+    {
+        server_->addConnection(
+            securedScript(DataPlan{}.tls().expectUpload(1024u).awaitShutdown().sendBeneathTls(damagedRecord()))
+                .awaitData()
+                .expectDisconnect()
+        );
+        const auto connection = securedConnection(settings());
+        const auto data = uploadedData(connection, quickDataOptions());
+        ASSERT_TRUE(data);
+        expectConnectionLost(finishUploadOn(connection, data));
+    }
+
+    TEST_F(DataConnectionTlsTests, UploadWhoseEndTheServerNeverAnswersTimesOut)
+    {
+        server_->addConnection(
+            securedScript(DataPlan{}.tls().expectUpload(1024u).awaitShutdown().hold()).expectDisconnect()
+        );
+        auto options = quickDataOptions();
+        options.inactivityTimeout = 300ms;
+        const auto connection = securedConnection(settings());
+        const auto data = uploadedData(connection, options);
+        ASSERT_TRUE(data);
+        const auto finished = finishUploadOn(connection, data);
+        ASSERT_FALSE(finished) << "the upload ended without the server's end";
+        EXPECT_EQ(finished.error().kind, RemoteIo::RemoteErrorKind::TimedOut) << finished.error().toString();
+        EXPECT_EQ(finished.error().message, "The server did not end the upload's TLS in time");
+    }
+
+    TEST_F(DataConnectionTlsTests, CancelEndsTheWaitForTheEndOfAnUpload)
+    {
+        server_->addConnection(
+            securedScript(DataPlan{}.tls().expectUpload(1024u).awaitShutdown().hold()).expectDisconnect()
+        );
+        auto options = quickDataOptions();
+        options.inactivityTimeout = 20s;
+        const auto connection = securedConnection(settings());
+        const auto data = uploadedData(connection, options);
+        ASSERT_TRUE(data);
+        asio::cancellation_signal cancel{};
+        auto finishing = asio::co_spawn(
+            connection->strand(), data->finishUpload(), asio::bind_cancellation_slot(cancel.slot(), asio::use_future)
+        );
+        EXPECT_TRUE(server_->waitForTranscriptEntry(TranscriptEntry::Kind::DataShutDown));
+        asio::post(
+            connection->strand(),
+            [&cancel]()
+            {
+                cancel.emit(asio::cancellation_type::terminal);
+            }
+        );
+        const auto finished = finishing.get();
+        ASSERT_FALSE(finished);
+        EXPECT_EQ(finished.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << finished.error().toString();
     }
 
     TEST_F(DataConnectionTlsTests, EveryOperationBehindAFailedHandshakeFails)
