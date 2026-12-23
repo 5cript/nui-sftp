@@ -96,6 +96,9 @@ Open a remote file in its default application or in one you pick. nui-sftp watch
 ## FTP Servers
 Connect to FTP servers, unencrypted or over explicit or implicit TLS. Transfers, synchronization, File Tracking and archives work in an FTP session as they do over SFTP, in the same file view. Certificates are checked against the certificate authorities trusted by your system. A certificate they do not vouch for, a self-signed one for example, can be reviewed and trusted manually. An FTP session has no terminals, as the FTP protocol has no shell.
 
+## Proxies
+Reach SSH, SFTP and FTP servers through a SOCKS5 or HTTP CONNECT proxy. The proxy comes from the environment variables or from the settings, for all servers or for a single one, and servers can be excluded from it. [Proxies](docs/proxies.md) describes the settings, the environment variables and what a proxy has to allow for FTP.
+
 ## Local Shell
 Run the shells of your own machine next to your remote sessions, with a file view. The shell command is configurable, and a local shell can also be opened as a tab inside a remote session. The flatpak is the exception: it runs in an isolated environment, where a shell does not see the programs of your system. Use the AppImage or the AUR package if you need local shells.
 ![LocalShellSession](https://s3.g.s4.mega.io/jgemkib4a5fte35rktt5wxrwkw4ejk4ybemkf/nui-sftp-releases/images/Screenshots/local.png)
@@ -126,7 +129,8 @@ You can download and upload files and folders directly as tar archives, no manua
 - Several users per server, each with their own keys.
 - Host keys are verified against your known hosts files. A changed host key is refused with a warning.
 - An unknown host key is shown with its fingerprint. You can reject it or trust it, which adds it to your known hosts file. Strict Host Key Verification refuses it without asking.
-- ProxyJump and ProxyCommand. The host keys of jump hosts are verified too, they have to be in a known hosts file.
+- SOCKS5 and HTTP CONNECT proxies, see [Proxies](docs/proxies.md).
+- ProxyJump and ProxyCommand on Linux and macOS. The host keys of jump hosts are verified too, they have to be in a known hosts file.
 - Reads your SSH configuration file (can be turned off).
 - Multi channel support (multiple ptys and sftp at the same time).
 - Direct Connect: open a session to a host without adding it as a server.
@@ -166,6 +170,7 @@ You can download and upload files and folders directly as tar archives, no manua
 - Several connections per session: one for browsing, the others for parallel transfers.
 - Keeps idle sessions alive and logs in again when the server closed the connection.
 - Passive mode (EPSV and PASV).
+- SOCKS5 and HTTP CONNECT proxies, see [Proxies](docs/proxies.md).
 
 ## General UI
 - Flexible Layout - organize widgets as you like
