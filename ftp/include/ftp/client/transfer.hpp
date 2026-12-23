@@ -148,8 +148,8 @@ namespace FileTransferProtocol
 
         /**
          * @brief Ends the download as cancelled: closes the data connection as DataConnection::closeOnceAnswered()
-         *        does and aborts the transfer, see ControlConnection::abort(). The login stays usable. Reads and finish()
-         *        fail as Cancelled from then on, a first read under way once the server answered on the data
+         *        does and aborts the transfer, see ControlConnection::abort(). The login stays usable. Reads and
+         *        finish() fail as Cancelled from then on, a first read under way once the server answered on the data
          *        connection.
          */
         void abort();

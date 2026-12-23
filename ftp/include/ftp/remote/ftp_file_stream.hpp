@@ -73,13 +73,13 @@ namespace FileTransferProtocol
      * first write. Each synchronous call runs on the connection's strand through Engine::call() and blocks the
      * processing thread meanwhile, the bytes go through a buffer of the stream, so a call that timed out never writes
      * into the caller's. Once a transfer failed the stream refuses more. closeInStrand() never waits for the server:
-     * it ends a transfer that did not finish with ABOR, behind which the connection drains. The connection goes back
+     * it aborts a transfer that did not finish, behind which the connection drains. The connection goes back
      * to the pool once nothing of the stream runs on it any more, a transfer that was still starting included.
      *
      * An asynchronous read or write carries the data through a ring between the connection's strand and the
      * processing thread, see DeliveryRing and SupplyRing, and continues a transfer the synchronous calls started.
      * Its context completes on the processing thread after the last delivery and the final reply. A pause stops the
-     * ring, a cancel or a failure of the context stops it and sends ABOR.
+     * ring, a cancel or a failure of the context stops it and aborts the transfer.
      */
     class FtpFileStream
         : public RemoteIo::IRemoteFileStream
@@ -255,7 +255,7 @@ namespace FileTransferProtocol
             std::weak_ptr<Engine> engine{};
 
             /**
-             * @brief A resume wakes the ring, the end of the context stops it and sends ABOR. Any thread.
+             * @brief A resume wakes the ring, the end of the context stops it and aborts the transfer. Any thread.
              */
             void wake() const;
         };
@@ -381,8 +381,8 @@ namespace FileTransferProtocol
         static std::shared_ptr<Transfer>
         makeTransfer(Lease lease, FileSystemSession const& session, FtpFileSystemOptions const& options);
         /**
-         * @brief Sends ABOR for a transfer that did not finish and lets go of the transfer, which gives the connection
-         *        back behind the ABOR and what still runs on it. Never waits.
+         * @brief Aborts a transfer that did not finish and lets go of the transfer, which gives the connection
+         *        back behind its end and what still runs on it. Never waits.
          */
         void endTransfer();
         static Error closedError();

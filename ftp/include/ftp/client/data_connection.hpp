@@ -176,8 +176,8 @@ namespace FileTransferProtocol
 
         /**
          * @brief Nothing was read and no write was started since the TLS handshake, so the server may still finish its
-         *        side of it. A reset then can lose the client's last handshake message, and proftpd ends the whole
-         *        session for a data handshake that failed.
+         *        side of it. A reset then can lose the client's last handshake message, which fails the handshake for
+         *        the server.
          */
         bool serverMayBeInHandshake() const;
 
