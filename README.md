@@ -172,7 +172,7 @@ You can download and upload files and folders directly as tar archives, no manua
 - Save and Load Layouts.
 - Run multiple SSH, FTP or Local Shell Session in parallel.
 - Notification log.
-- English and German.
+- English and German. French, Spanish, Simplified Chinese, Japanese, Brazilian Portuguese, Russian, Italian, Polish, Korean and Ukrainian are AI translated and not proofread.
 
 ## Settings UI
 - If it's configurable, it's in the settings.
