@@ -74,11 +74,14 @@ namespace FileTransferProtocol::Test
         };
         struct Hold
         {};
+        struct AwaitShutdown
+        {};
         struct SendBeneathTls
         {
             std::string bytes{};
         };
-        using Action = std::variant<Send, SendForever, ExpectUpload, Close, Reset, StallAfter, Hold, SendBeneathTls>;
+        using Action = std::
+            variant<Send, SendForever, ExpectUpload, Close, Reset, StallAfter, Hold, AwaitShutdown, SendBeneathTls>;
 
         DataPlan& send(std::string bytes, std::size_t chunkSize = 0, std::chrono::milliseconds interval = {});
         /** @brief Sends until the client goes away or the control script calls stopData(), nothing can follow. */
@@ -94,6 +97,11 @@ namespace FileTransferProtocol::Test
         DataPlan& stallAfter(std::string bytes);
         /** @brief Neither reads, sends nor closes until stopData() or the end of the control connection. */
         DataPlan& hold();
+        /**
+         * @brief Waits behind expectUpload() until the client shut its sending side down, as IIS does before it answers
+         *        the end of a TLS upload.
+         */
+        DataPlan& awaitShutdown();
         /** @brief Sends @p bytes on the socket beneath TLS, a damaged record say. */
         DataPlan& sendBeneathTls(std::string bytes);
         DataPlan& tls(TlsBehaviour behaviour = {});
