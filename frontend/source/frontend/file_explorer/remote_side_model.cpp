@@ -12,8 +12,6 @@
 #include <ui5-sap-icons/icons/open-command-field.hpp>
 #include <ui5-sap-icons/icons/synchronize.hpp>
 #include <ui5-sap-icons/icons/show.hpp>
-#include <ui5-sap-icons/icons/delete.hpp>
-#include <ui5-sap-icons/icons/edit.hpp>
 #include <ui5-sap-icons/icons/detail-view.hpp>
 
 #include <utility/language.hpp>
@@ -100,7 +98,7 @@ RemoteSideModel::contextMenuItems(
     const bool hasItems = !selectedItems.empty();
     const bool singleItem = selectedItems.size() == 1;
 
-    std::vector<NuiFileExplorer::ContextMenuItem> items;
+    auto items = renameAndDeleteMenuItems(selectedItems);
 
     std::ranges::move(favoriteMenuItems(selectedItems), std::back_inserter(items));
 
@@ -181,24 +179,6 @@ RemoteSideModel::contextMenuItems(
             language->get("fileExplorer", "contextMenu", "openWithAndWatchHint")
         ),
         Snc::PopupMenu::separator(),
-        Snc::PopupMenu::item(
-            language->get("fileExplorer", "contextMenu", "delete"),
-            Ui5Icons::delete_(),
-            [this, selectedItems]()
-            {
-                onDelete(selectedItems);
-            },
-            !hasItems
-        ),
-        Snc::PopupMenu::item(
-            language->get("fileExplorer", "contextMenu", "rename"),
-            Ui5Icons::edit(),
-            [this, selectedItems]()
-            {
-                onRename(selectedItems.front());
-            },
-            !singleItem
-        ),
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "properties"),
             Ui5Icons::detail_view(),

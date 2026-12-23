@@ -192,6 +192,13 @@ class SideModel
     favoriteMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems);
 
     /**
+     * @brief The context menu entries Rename and Delete with the separator after them, disabled where they do not
+     *        apply to the selection.
+     */
+    std::vector<NuiFileExplorer::ContextMenuItem>
+    renameAndDeleteMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems);
+
+    /**
      * @brief The UTF-8 path of @p item on its side, refused for the ".." entry and for names that are no single
      *        path segment.
      */

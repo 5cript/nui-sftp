@@ -4,8 +4,12 @@
 #include <script-nui-components/popup_menu.hpp>
 
 #include <nui/event_system/event_context.hpp>
+#include <nui/frontend/attributes/class.hpp>
+#include <nui/frontend/elements/span.hpp>
 
 #include <ui5-sap-icons/icons/add-favorite.hpp>
+#include <ui5-sap-icons/icons/delete.hpp>
+#include <ui5-sap-icons/icons/edit.hpp>
 #include <ui5-sap-icons/icons/unfavorite.hpp>
 
 #include <algorithm>
@@ -114,6 +118,35 @@ SideModel::favoriteMenuItems(std::vector<NuiFileExplorer::Item> const& selectedI
                         addFavorite(path);
                 }
             )
+        ),
+        ScriptNuiComponents::PopupMenu::separator(),
+    };
+}
+
+std::vector<NuiFileExplorer::ContextMenuItem>
+SideModel::renameAndDeleteMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems)
+{
+    using Nui::Attributes::class_;
+    using Nui::Elements::span;
+
+    return {
+        ScriptNuiComponents::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "rename"),
+            Ui5Icons::edit(),
+            [this, selectedItems]()
+            {
+                onRename(selectedItems.front());
+            },
+            selectedItems.size() != 1
+        ),
+        ScriptNuiComponents::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "delete"),
+            span{class_ = "file-explorer-menu-delete-icon"}(Ui5Icons::delete_()),
+            [this, selectedItems]()
+            {
+                onDelete(selectedItems);
+            },
+            selectedItems.empty()
         ),
         ScriptNuiComponents::PopupMenu::separator(),
     };
