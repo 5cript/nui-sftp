@@ -19,13 +19,13 @@ namespace FileTransferProtocol
         TaskGate& operator=(TaskGate const&) = delete;
         TaskGate(TaskGate&&) = delete;
         TaskGate& operator=(TaskGate&&) = delete;
-        ~TaskGate() = default;
+        virtual ~TaskGate() = default;
 
         /**
          * @return False for an empty task, once closed, or when the thread refused the task, which is then destroyed
          *         outside the gate's lock.
          */
-        bool push(std::function<void()> task);
+        virtual bool push(std::function<void()> task);
 
         /**
          * @brief The caller runs on the processing thread, false once closed.

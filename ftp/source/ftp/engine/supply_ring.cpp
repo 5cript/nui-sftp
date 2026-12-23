@@ -23,8 +23,9 @@ namespace FileTransferProtocol
     }
 
     /**
-     * @brief One fill, owned by its task. Hands the slot back when the task ends, as lost unless the fill ended: when
-     *        the ProcessingThread dropped the task unrun, a refused push among them.
+     * @brief One fill, owned by its task. Hands the slot back right after the fill, on the ProcessingThread: the order
+     *        of the hand-backs is the order of the data, and the pushing side may let go of the task at any time later.
+     *        Hands it back as lost when the task ends unrun, dropped by the ProcessingThread or refused by the push.
      */
     class SupplyRing::FillTask
     {
@@ -35,7 +36,8 @@ namespace FileTransferProtocol
         {}
         ~FillTask()
         {
-            ring_->handBack(slot_, std::move(outcome_));
+            if (!ran_)
+                ring_->handBack(slot_, std::unexpected(lostFills()));
         }
         FillTask(FillTask const&) = delete;
         FillTask& operator=(FillTask const&) = delete;
@@ -44,13 +46,14 @@ namespace FileTransferProtocol
 
         void run()
         {
-            outcome_ = ring_->fill(slot_);
+            ran_ = true;
+            ring_->handBack(slot_, ring_->fill(slot_));
         }
 
       private:
         const std::shared_ptr<SupplyRing> ring_;
         const std::size_t slot_;
-        FillOutcome outcome_{std::unexpected(lostFills())};
+        bool ran_{false};
     };
 
     std::shared_ptr<SupplyRing>
@@ -134,7 +137,7 @@ namespace FileTransferProtocol
             const auto pushed = engine_->pushTask(
                 [fill = std::make_shared<FillTask>(sharedAs<SupplyRing>(), slot)]() mutable
                 {
-                    // Ends with the fill, the thread keeps a task until its batch ran.
+                    // Lets go of the ring with the fill, the thread keeps a task until its batch ran.
                     const auto ending = std::move(fill);
                     ending->run();
                 }
