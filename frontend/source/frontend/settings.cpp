@@ -1846,9 +1846,9 @@ void Settings::addGroup(
         {
             if (result && !result->empty())
             {
-                currentGroupKey = *result;
                 if (std::find(groupKeys->begin(), groupKeys->end(), *result) == groupKeys->end())
                 {
+                    currentGroupKey = *result;
                     groupKeys->push_back(*result);
                     groupKeys.modify();
                     reloadInheritance();
@@ -1921,6 +1921,8 @@ void Settings::removeGroup(
                     groupKeys->push_back("default"s);
                     groupKeys.modify();
                 }
+                // The save writes what the editor holds, which is still the removed group.
+                reloadInheritables();
                 reloadInheritance();
                 onChange();
                 Nui::globalEventContext.executeActiveEventsImmediately();

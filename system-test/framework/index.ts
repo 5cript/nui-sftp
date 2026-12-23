@@ -21,6 +21,7 @@ export type {Origin} from "./controls/session_components.ts";
 export {ConfirmDialog, confirmDialog} from "./controls/confirm_dialog.ts";
 export type {ConfirmButton} from "./controls/confirm_dialog.ts";
 export {DocumentEditor, documentEditor, documentEditors} from "./controls/editor.ts";
+export {OptionGroups} from "./controls/option_groups.ts";
 export {answerPasswordPrompt} from "./controls/password_prompt.ts";
 export type {HexPane, HexRow} from "./controls/editor.ts";
 export {SaveProgressDialog, saveProgressDialog} from "./controls/save_progress_dialog.ts";

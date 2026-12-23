@@ -327,6 +327,7 @@ The relay runs in the test process and needs nothing but Node.
 | `framework/application.ts` | One running application: start, stop, restart, output, and its parts. |
 | `framework/application_options.ts` | Options of a start and their defaults. |
 | `framework/controls/settings.ts` | The settings overlay. |
+| `framework/controls/option_groups.ts` | The named groups of one kind of options in the open settings. |
 | `framework/controls/session_configurations.ts` | The session configurations in the toolbar. |
 | `framework/controls/layouts.ts` | The layouts in the toolbar. |
 | `framework/controls/sessions.ts` | The open sessions and one session. |
