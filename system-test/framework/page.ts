@@ -440,6 +440,16 @@ export class PageElement {
         })()`);
     }
 
+    /**
+     * Drags this element onto the target with drag events made in the page, the mouse stays where it is. Both have to
+     * be in the page. Resolves what the cursor would show: "move", "copy" or "none", which drops nothing.
+     */
+    dragOnto(target: PageElement, modifiers: {ctrlKey?: boolean} = {}): Promise<string> {
+        return this.page.evaluate<string>(
+            `__systemTest.dragOnto(${this.specText()}, ${target.specText()}, ${JSON.stringify(modifiers)})`,
+        );
+    }
+
     /** Moves the real mouse onto the element's center once it is visible, not covered and no longer moving. */
     async hover(options: WaitOptions = {}): Promise<void> {
         const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
