@@ -59,6 +59,14 @@ namespace FileTransferProtocol
             return error.kind == RemoteErrorKind::NoConnection || error.kind == RemoteErrorKind::TimedOut;
         }
 
+        /**
+         * @brief A greeting that closes the connection (421) without a reason, as IIS sends over its limit.
+         */
+        bool isUnexplainedClosing(RemoteIo::RemoteError const& error)
+        {
+            return error.kind == RemoteErrorKind::NoConnection && error.protocolCode == 421;
+        }
+
         RemoteIo::RemoteError closing()
         {
             return errorOf(RemoteErrorKind::ConnectionLost, "The FTP session is closing");
@@ -403,6 +411,9 @@ namespace FileTransferProtocol
         auto& [loggedIn, refused] = outcome;
         if (refused)
             untrustedCertificate_ = std::move(refused);
+        // A server that serves the session's other connections is not gone, this one was too many.
+        if (!loggedIn && isUnexplainedClosing(loggedIn.error()) && (metadata_ || !transfers_.empty()))
+            loggedIn.error().kind = RemoteErrorKind::ConnectionLimit;
         if (!loggedIn)
             co_return std::unexpected(std::move(loggedIn.error()));
 
