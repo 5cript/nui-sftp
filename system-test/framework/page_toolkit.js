@@ -225,6 +225,28 @@
         return {ok: result.ok, actual: resolveAll(spec).length};
     };
 
+    /**
+     * Drags the first element of `source` onto that of `target` with drag events made here, in one task. Resolves the
+     * drop effect the target chose. Like a browser, it drops nothing when that is "none".
+     */
+    const dragOnto = (source, target, modifiers) => {
+        const [from, onto] = [source, target].map(first);
+        if (!from || !onto)
+            throw new Error(`${from ? "the target" : "the source"} of the drag is not in the page`);
+        const dataTransfer = new DataTransfer();
+        // Chromium ignores the drop effect of a data transfer that a script made.
+        Object.defineProperty(dataTransfer, "dropEffect", {value: "none", writable: true});
+        const send = (element, type) =>
+            element.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer, ...modifiers}));
+        if (!send(from, "dragstart"))
+            throw new Error(`${describe(from)} cannot be dragged`);
+        send(onto, "dragover");
+        const {dropEffect} = dataTransfer;
+        send(onto, dropEffect === "none" ? "dragleave" : "drop");
+        send(from, "dragend");
+        return dropEffect;
+    };
+
     /** The dialogs that are open, with their texts: what usually explains why something did not happen. */
     const openDialogs = () => [...document.querySelectorAll("dialog[open]")].map((dialog) => `${describe(dialog)} "${textOf(dialog)}"`);
 
@@ -243,6 +265,7 @@
         waitForAttributeValue,
         waitForClass,
         waitForCount,
+        dragOnto,
         openDialogs,
     };
 })();
