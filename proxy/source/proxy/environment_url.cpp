@@ -81,6 +81,22 @@ namespace Proxy
                 return std::nullopt;
             return static_cast<std::uint16_t>(value);
         }
+
+        bool isSchemeCharacter(char character)
+        {
+            return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '+' || character == '-' ||
+                character == '.';
+        }
+
+        /**
+         * @brief How a message names an unsupported scheme: quoted, unless it may be a piece of the credentials.
+         */
+        std::string schemeText(std::string const& scheme)
+        {
+            if (std::ranges::all_of(scheme, isSchemeCharacter))
+                return fmt::format("the scheme \"{}\"", scheme);
+            return "the scheme";
+        }
     }
 
     std::expected<ProxyRoute, std::string> parseProxyUrl(std::string_view value, std::string_view variable)
@@ -99,16 +115,19 @@ namespace Proxy
         if (scheme == std::ranges::end(schemes))
             return unusable(
                 fmt::format(
-                    "the scheme \"{}\" is not supported (socks5, socks5h, socks and http are), choose \"No proxy\" to "
-                    "connect directly",
-                    schemeName
+                    "{} is not supported (socks5, socks5h, socks and http are), choose \"No proxy\" to connect "
+                    "directly",
+                    schemeText(schemeName)
                 )
             );
         route.kind = scheme->kind;
         route.remoteNameResolution = scheme->remoteNameResolution;
         if (schemeEnd != std::string_view::npos)
             rest = rest.substr(schemeEnd + 3u);
-        rest = rest.substr(0, rest.find('/'));
+        const auto authority = rest.substr(0, rest.find('/'));
+        if (rest.find('@', authority.size()) != std::string_view::npos)
+            return unusable("a / in the user name or password has to be written as %2F");
+        rest = authority;
 
         if (const auto at = rest.rfind('@'); at != std::string_view::npos)
         {
