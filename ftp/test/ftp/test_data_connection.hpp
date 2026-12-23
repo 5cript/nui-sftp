@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,6 +25,7 @@ namespace FileTransferProtocol::Test
     {
         using DataResult = std::expected<std::shared_ptr<DataConnection>, RemoteIo::RemoteError>;
         using TextResult = std::expected<std::string, RemoteIo::RemoteError>;
+        using UploadEnd = std::expected<void, RemoteIo::RemoteError>;
 
         DataConnectionOptions quickDataOptions()
         {
@@ -44,6 +46,14 @@ namespace FileTransferProtocol::Test
         {
             ASSERT_TRUE(result) << result.error().toString();
             EXPECT_EQ(*result, text);
+        }
+
+        std::optional<std::string> detailOf(std::vector<TranscriptEntry> const& transcript, TranscriptEntry::Kind kind)
+        {
+            const auto found = std::ranges::find(transcript, kind, &TranscriptEntry::kind);
+            if (found == transcript.end())
+                return std::nullopt;
+            return found->detail;
         }
 
         /**
@@ -490,9 +500,9 @@ namespace FileTransferProtocol::Test
             return connection;
         }
 
-        Script securedScript(DataPlan plan)
+        Script securedScript(DataPlan plan, TlsBehaviour behaviour = {})
         {
-            auto script = explicitTls();
+            auto script = explicitTls(std::move(behaviour));
             script.expect("NOOP").reply("200 Fine").expect("EPSV").passive(std::move(plan)).beginData();
             return script;
         }
@@ -603,14 +613,25 @@ namespace FileTransferProtocol::Test
             return data;
         }
 
-        std::optional<std::string> shutdownSeenByTheServer()
+        /**
+         * @brief An upload to a server that sends its close_notify only behind the client's FIN.
+         */
+        void expectUploadEndsWithTheShutdown(TlsBehaviour const& behaviour)
         {
-            const auto transcript = server_->transcript();
-            const auto found =
-                std::ranges::find(transcript, TranscriptEntry::Kind::DataShutDown, &TranscriptEntry::kind);
-            if (found == transcript.end())
-                return std::nullopt;
-            return found->detail;
+            server_->addConnection(
+                securedScript(DataPlan{}.tls(behaviour).expectUpload(1024u).awaitShutdown(), behaviour)
+                    .awaitData()
+                    .expectDisconnect()
+            );
+            const auto connection = securedConnection(settings());
+            const auto data = uploadedData(connection, quickDataOptions());
+            ASSERT_TRUE(data);
+            const auto finished = finishUploadOn(connection, data);
+            ASSERT_TRUE(finished) << finished.error().toString();
+            EXPECT_EQ(
+                detailOf(server_->transcript(), TranscriptEntry::Kind::DataShutDown),
+                std::optional<std::string>{"end of stream"}
+            );
         }
 
         Script damagedRecordScript()
@@ -782,15 +803,12 @@ namespace FileTransferProtocol::Test
 
     TEST_F(DataConnectionTlsTests, UploadEndsForAServerThatAnswersOnlyTheShutdown)
     {
-        server_->addConnection(
-            securedScript(DataPlan{}.tls().expectUpload(1024u).awaitShutdown()).awaitData().expectDisconnect()
-        );
-        const auto connection = securedConnection(settings());
-        const auto data = uploadedData(connection, quickDataOptions());
-        ASSERT_TRUE(data);
-        const auto finished = finishUploadOn(connection, data);
-        ASSERT_TRUE(finished) << finished.error().toString();
-        EXPECT_EQ(shutdownSeenByTheServer(), std::optional<std::string>{"end of stream"});
+        expectUploadEndsWithTheShutdown({});
+    }
+
+    TEST_F(DataConnectionTlsTests, UploadEndsForATls12ServerThatAnswersOnlyTheShutdown)
+    {
+        expectUploadEndsWithTheShutdown({.maximumVersion = TLS1_2_VERSION});
     }
 
     TEST_F(DataConnectionTlsTests, UploadEndsForAServerThatClosesBehindTheShutdownWithoutCloseNotify)
@@ -857,18 +875,45 @@ namespace FileTransferProtocol::Test
         const auto connection = securedConnection(settings());
         const auto data = uploadedData(connection, options);
         ASSERT_TRUE(data);
-        asio::cancellation_signal cancel{};
+        const auto signal = std::make_shared<asio::cancellation_signal>();
         auto finishing = asio::co_spawn(
-            connection->strand(), data->finishUpload(), asio::bind_cancellation_slot(cancel.slot(), asio::use_future)
+            connection->strand(), data->finishUpload(), asio::bind_cancellation_slot(signal->slot(), asio::use_future)
         );
         EXPECT_TRUE(server_->waitForTranscriptEntry(TranscriptEntry::Kind::DataShutDown));
         asio::post(
             connection->strand(),
-            [&cancel]()
+            [signal]()
             {
-                cancel.emit(asio::cancellation_type::terminal);
+                signal->emit(asio::cancellation_type::terminal);
             }
         );
+        const auto finished = finishing.get();
+        ASSERT_FALSE(finished);
+        EXPECT_EQ(finished.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << finished.error().toString();
+    }
+
+    TEST_F(DataConnectionTlsTests, CancelWhileTheCloseNotifyOfAnUploadGoesOutIsCancelled)
+    {
+        server_->addConnection(
+            securedScript(DataPlan{}.tls().expectUpload(1024u).awaitShutdown().hold()).expectDisconnect()
+        );
+        const auto connection = securedConnection(settings());
+        const auto data = uploadedData(connection, quickDataOptions());
+        ASSERT_TRUE(data);
+        const auto signal = std::make_shared<asio::cancellation_signal>();
+        auto finishing =
+            run(connection,
+                [connection, data, signal]() -> asio::awaitable<std::future<UploadEnd>>
+                {
+                    // On the strand finishUpload() runs up to sending its close_notify, the cancel comes into it.
+                    auto started = asio::co_spawn(
+                        connection->strand(),
+                        data->finishUpload(),
+                        asio::bind_cancellation_slot(signal->slot(), asio::use_future)
+                    );
+                    signal->emit(asio::cancellation_type::terminal);
+                    co_return started;
+                });
         const auto finished = finishing.get();
         ASSERT_FALSE(finished);
         EXPECT_EQ(finished.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << finished.error().toString();
