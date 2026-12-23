@@ -6,6 +6,16 @@ Used in nui-sftp:
 - static/assets/icons/folder.svg (1f4c1 "file folder"), recoloured from blue to yellow
 - static/assets/icons/flags/us.svg (1f1fa-1f1f8 "flag: United States"), unmodified
 - static/assets/icons/flags/de.svg (1f1e9-1f1ea "flag: Germany"), unmodified
+- static/assets/icons/flags/fr.svg (1f1eb-1f1f7 "flag: France"), unmodified
+- static/assets/icons/flags/es.svg (1f1ea-1f1f8 "flag: Spain"), unmodified
+- static/assets/icons/flags/cn.svg (1f1e8-1f1f3 "flag: China"), unmodified
+- static/assets/icons/flags/jp.svg (1f1ef-1f1f5 "flag: Japan"), unmodified
+- static/assets/icons/flags/br.svg (1f1e7-1f1f7 "flag: Brazil"), unmodified
+- static/assets/icons/flags/ru.svg (1f1f7-1f1fa "flag: Russia"), unmodified
+- static/assets/icons/flags/it.svg (1f1ee-1f1f9 "flag: Italy"), unmodified
+- static/assets/icons/flags/pl.svg (1f1f5-1f1f1 "flag: Poland"), unmodified
+- static/assets/icons/flags/kr.svg (1f1f0-1f1f7 "flag: South Korea"), unmodified
+- static/assets/icons/flags/ua.svg (1f1fa-1f1e6 "flag: Ukraine"), unmodified
 
 The graphics are licensed under CC BY 4.0, reproduced below.
 

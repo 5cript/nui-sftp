@@ -1327,6 +1327,7 @@ settings:
       language: "Language"
       languageHelpText: "The language used in the application's user interface."
       languageSearchTags: "locale, translation"
+      aiTranslationDisclaimer: "These translations are not checked by a human, this is why I add this disclaimer"
     userInterface:
       themeHelpText: "The overall theme of the application's user interface. A theme is not the light/dark mode. A theme provides a cohesive set of colors for the user interface, including but not limited to light/dark mode."
       themeSearchTags: "colors, appearance, skin, look"

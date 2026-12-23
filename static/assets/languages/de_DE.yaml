@@ -1325,6 +1325,7 @@ settings:
       language: "Sprache"
       languageHelpText: "Die Sprache, die in der Benutzeroberfläche der Anwendung verwendet wird."
       languageSearchTags: "Sprache, Übersetzung, Gebietsschema"
+      aiTranslationDisclaimer: "Diese Übersetzungen wurden nicht von einem Menschen geprüft, deshalb füge ich diesen Hinweis hinzu"
     userInterface:
       themeHelpText: "Das allgemeine Thema der Benutzeroberfläche. Ein Thema ist kein Hell-/Dunkelmodus. Ein Thema stellt eine konsistente Farbgebung für die Benutzeroberfläche bereit, einschließlich, aber nicht beschränkt auf Hell-/Dunkelmodus."
       themeSearchTags: "Farben, Aussehen, Design"
