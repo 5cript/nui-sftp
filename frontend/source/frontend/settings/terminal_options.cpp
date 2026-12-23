@@ -196,9 +196,9 @@ TerminalOptions::TerminalOptions(SettingFactory const& factory, std::function<vo
             onChange,
             valueReset(letterSpacing, onChange, 0),
             {
-                .minValue = -1.0,
-                .maxValue = 10.0,
-                .stepValue = 0.1,
+                .minValue = -1,
+                .maxValue = 10,
+                .stepValue = 1,
             }
         }
     , theme{factory_.within({"terminalOptions", "themeSubgroupTitle"}), onChange, &themeEngaged}

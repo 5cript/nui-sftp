@@ -6,6 +6,7 @@ const inheritableSection = "Inheritable Settings";
 const pageSizeSetting = "setting-inheritable-queueOptions-liveQueuePageSize";
 const startPausedSetting = "setting-inheritable-queueOptions-startInPausedState";
 const filePermissionsSetting = "setting-inheritable-sftpOptions-downloadOptions-customFilePermissions";
+const letterSpacingSetting = "setting-inheritable-terminalOptions-letterSpacing";
 const quitCharacterSetting = "setting-inheritable-termios-cc-VQUIT";
 const hostSetting = "setting-session-sessionOptions-host";
 const portSetting = "setting-session-sessionOptions-port";
@@ -324,6 +325,15 @@ new Suite("Saving the settings").define((suite) => {
 
         assert.equal(await fixture.isMarkedInvalid(filePermissionsSetting), true);
         assert.deepEqual(saved.sftpOptions, before.sftpOptions);
+    });
+
+    suite.test(OpenSettings, "the letter spacing is saved", async (fixture) => {
+        await fixture.showInheritable();
+        await fixture.groupsOf(letterSpacingSetting).select("default");
+
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(letterSpacingSetting, "2"));
+
+        assert.equal(saved.terminalOptions.default.letterSpacing, 2);
     });
 
     suite.test(OpenSettingsWithServers, "a port inserted without a key press is checked", async (fixture) => {
