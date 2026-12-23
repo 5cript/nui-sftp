@@ -2,7 +2,11 @@ Twemoji graphics (https://github.com/jdecked/twemoji), v17.0.3
 Copyright (c) 2022-present Jason Sofonia & Justine De Caires
 Copyright (c) 2014-2021 Twitter
 
-Used in nui-sftp: static/assets/icons/folder.svg (1f4c1 "file folder"), recoloured from blue to yellow.
+Used in nui-sftp:
+- static/assets/icons/folder.svg (1f4c1 "file folder"), recoloured from blue to yellow
+- static/assets/icons/flags/us.svg (1f1fa-1f1f8 "flag: United States"), unmodified
+- static/assets/icons/flags/de.svg (1f1e9-1f1ea "flag: Germany"), unmodified
+
 The graphics are licensed under CC BY 4.0, reproduced below.
 
 

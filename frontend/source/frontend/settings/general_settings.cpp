@@ -7,7 +7,19 @@
 
 #include <nui-file-explorer/tile_size_name.hpp>
 
+#include <fmt/format.h>
+
+#include <nui/frontend/attributes/draggable.hpp>
+#include <nui/frontend/attributes/impl/attribute_factory.hpp>
+#include <nui/frontend/attributes/src.hpp>
+#include <nui/frontend/elements/img.hpp>
+
 #include <algorithm>
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 using namespace std::string_literals;
 
@@ -15,6 +27,54 @@ namespace
 {
     /** @brief Above this size limit, in MiB, the settings warn that the editor gets slow. */
     constexpr int slowEditorSizeMebibytes = 10;
+
+    struct SelectableLanguage
+    {
+        std::string_view code;
+        /** @brief In the language itself, so that it can be found from any other language. */
+        std::string_view name;
+        /** @brief File name in the flags directory of the icon assets. */
+        std::string_view flag;
+    };
+
+    constexpr std::array<SelectableLanguage, 2> selectableLanguages{{
+        {.code = "en_US", .name = "English (US)", .flag = "us.svg"},
+        {.code = "de_DE", .name = "Deutsch", .flag = "de.svg"},
+    }};
+
+    std::vector<std::string> selectableLanguageCodes()
+    {
+        std::vector<std::string> codes;
+        codes.reserve(selectableLanguages.size());
+        for (auto const& selectable : selectableLanguages)
+            codes.emplace_back(selectable.code);
+        return codes;
+    }
+
+    std::optional<SelectableLanguage> findSelectableLanguage(std::string_view code)
+    {
+        const auto found = std::ranges::find(selectableLanguages, code, &SelectableLanguage::code);
+        if (found == selectableLanguages.end())
+            return std::nullopt;
+        return *found;
+    }
+
+    /** @brief The flag of a language, nothing for a code the settings do not offer. */
+    Nui::ElementRenderer languageFlag(std::string const& code)
+    {
+        using Nui::Elements::img;
+        using namespace Nui::Attributes;
+
+        const auto selectable = findSelectableLanguage(code);
+        if (!selectable)
+            return Nui::nil();
+
+        return img{
+            src = fmt::format("nui://app.example/icons/flags/{}", selectable->flag),
+            "aria-hidden"_attr = "true",
+            draggable = "false",
+        }();
+    }
 
     using ViewModeSetting = ComboSetting<SharedData::FileGridViewMode, std::string>;
 
@@ -76,7 +136,7 @@ GeneralSettings::GeneralSettings(
     , editorFactory_{factory.within({"editorGroupHeader"})}
     , localization{
         .language = {
-            {"en_US", "de_DE"},
+            selectableLanguageCodes(),
             localizationFactory_.identity({"general", "localization", "language"}),
             [onChange, this, events]()
             {
@@ -93,12 +153,10 @@ GeneralSettings::GeneralSettings(
             },
             [](std::string const& code) -> std::string
             {
-                if (code == "en_US")
-                    return "English (US)";
-                else if (code == "de_DE")
-                    return "Deutsch";
-                return code;
+                const auto selectable = findSelectableLanguage(code);
+                return selectable ? std::string{selectable->name} : code;
             },
+            languageFlag,
         },
     }
     , userInterface{

@@ -324,6 +324,12 @@
             fill: var(--theme-color);
         }
     }
+
+    &>img {
+        width: 20px;
+        height: 20px;
+        flex-shrink: 0;
+    }
 }
 /* ── Addressable settings ─────────────────────────────────────────────────
  * Settings wrapped in `addressableSetting(htmlId, ...)` can be jumped to from
