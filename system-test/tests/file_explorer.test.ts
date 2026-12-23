@@ -3,6 +3,8 @@ import {Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../fram
 import type {Application, FileGrid, Session, SshServer} from "../framework/index.ts";
 
 const sessionName = "test server";
+const languageSetting = "setting-general-general-localization-language";
+const originName = ".nui-file-grid-path-bar .nui-file-grid-origin-chip .nui-file-grid-origin-kind";
 const remoteOnLeftSetting = "setting-general-general-userInterface-fileGridRemoteOnLeft";
 
 /** One application whose settings have a session on an SSH server of the test. */
@@ -70,6 +72,20 @@ new Suite("File explorer").define((suite) => {
         await first.select();
 
         assert.deepEqual(await (await fileGridOf(first)).originsByColumn(), ["remote", "local"]);
+    });
+
+    suite.test(ApplicationWithServer, "an open session names its sides in a newly chosen language", async (fixture) => {
+        const {application} = fixture;
+        const fileGrid = await fileGridOf(await application.connect());
+        const waitForSide = (name: string) => fileGrid.element.element(originName, name).waitForCount(1);
+        await waitForSide("Local");
+        await waitForSide("Remote");
+
+        await application.settings.open();
+        await application.settings.choose(languageSetting, "Deutsch");
+        await waitForSide("Lokal");
+        await application.settings.choose(languageSetting, "Français (AI translated)");
+        await waitForSide("Distant");
     });
 
     suite.test(ApplicationWithServer, "the setting moves the remote side of an open session to the left", async (fixture) => {
