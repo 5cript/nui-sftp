@@ -447,4 +447,18 @@ new Suite("Saving the settings").define((suite) => {
         assert.equal(afterInvalid.terminalOptions.default.lineHeight, 1.5);
         assert.equal(await fixture.isMarkedInvalid(lineHeightSetting), true);
     });
+
+    suite.test(OpenSettings, "file permissions are shown as they are typed", async (fixture) => {
+        await fixture.showInheritable();
+        await fixture.groupsOf(filePermissionsSetting).select("default");
+        await fixture.configurationAfter(() => fixture.toggle(filePermissionsSetting));
+
+        for (const {text, permissions} of [{text: "0640", permissions: 0o640}, {text: "0000", permissions: 0}]) {
+            const saved = await fixture.configurationAfter(() => fixture.typeNumber(filePermissionsSetting, text));
+
+            assert.equal(saved.sftpOptions.default.downloadOptions.customFilePermissions, permissions);
+            assert.equal(await fixture.fieldValue(filePermissionsSetting), text);
+            assert.equal(await fixture.isMarkedInvalid(filePermissionsSetting), false);
+        }
+    });
 });
