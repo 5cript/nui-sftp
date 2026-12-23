@@ -75,6 +75,15 @@ namespace FileTransferProtocol
         std::vector<Proxy::Target> targets{};
     };
 
+    /**
+     * @brief The tunnel a control connection got: the proxy's route and the target it leads to.
+     */
+    struct ProxyTunnel
+    {
+        Proxy::ProxyRoute route{};
+        Proxy::Target target{};
+    };
+
     enum class ControlState : std::uint8_t
     {
         Unconnected,
@@ -270,14 +279,15 @@ namespace FileTransferProtocol
 
         /**
          * @brief The peer of the control connection, which passive data connections go to (RFC 2577). The proxy's
-         *        address through a proxy.
+         *        address through a proxy, where the data connections' tunnels start.
          */
         boost::asio::ip::tcp::endpoint remoteEndpoint() const;
 
         /**
-         * @brief The target the proxy connected the control connection to, set by connect(). Nothing without a proxy.
+         * @brief The tunnel connect() got through the proxy, its data connections take the same route to the same
+         *        target. Nothing without a proxy.
          */
-        std::optional<Proxy::Target> const& tunnelTarget() const;
+        std::optional<ProxyTunnel> const& tunnel() const;
 
         /**
          * @brief The client's end of the control connection, set by connect().
@@ -392,7 +402,7 @@ namespace FileTransferProtocol
         std::shared_ptr<Transport> transport_;
         boost::asio::ip::tcp::endpoint remote_{};
         boost::asio::ip::tcp::endpoint local_{};
-        std::optional<Proxy::Target> tunnelTarget_{};
+        std::optional<ProxyTunnel> tunnel_{};
         ReplyFramer framer_;
         boost::asio::steady_timer deadlineTimer_;
         /** @brief What deadlineTimer_ waits for, an unchanged earliest deadline is not armed again. */

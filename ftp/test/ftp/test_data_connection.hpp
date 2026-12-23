@@ -211,6 +211,36 @@ namespace FileTransferProtocol::Test
         EXPECT_TRUE(choice->extendedPassiveFailed());
     }
 
+    TEST_F(DataConnectionTests, AFallbackWhosePassiveFailsTooIsNotRemembered)
+    {
+        // Neither worked, which says nothing against EPSV: the next transfer tries it again.
+        server_->addConnection(
+            Script{}
+                .reply("220 Ready")
+                .expect("EPSV")
+                .reply("425 Can't open data connection.")
+                .expect("PASV")
+                .reply("425 Can't open data connection.")
+                .expect("EPSV")
+                .passive(DataPlan{}.send("again"))
+                .beginData()
+                .awaitData()
+                .expectDisconnect()
+        );
+        const auto connection = makeConnection();
+        connect(connection);
+        const auto choice = std::make_shared<PassiveChoice>();
+
+        const auto first = openData(connection, quickDataOptions(), choice);
+
+        ASSERT_FALSE(first);
+        EXPECT_FALSE(choice->extendedPassiveFailed());
+        const auto second = openData(connection, quickDataOptions(), choice);
+        ASSERT_TRUE(second) << second.error().toString();
+        expectText(readAll(connection, *second), "again");
+        EXPECT_EQ(commandsOf(connection), (std::vector<std::string>{"EPSV", "PASV", "EPSV"}));
+    }
+
     TEST_F(DataConnectionTests, AnnouncedPassiveAddressIsIgnored)
     {
         // RFC 2577 4: a server could send the client to another host.

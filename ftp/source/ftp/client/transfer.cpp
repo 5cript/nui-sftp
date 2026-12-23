@@ -4,6 +4,7 @@
 #include <ftp/protocol/reply_error.hpp>
 #include <ftp/protocol/reply_parsers.hpp>
 #include <log/log.hpp>
+#include <proxy/route.hpp>
 #include "client_support.hpp"
 
 #include <boost/asio/cancel_after.hpp>
@@ -64,13 +65,25 @@ namespace FileTransferProtocol
          * @brief The error of a refused transfer. A refusal that tells of a missing session reuse, behind a full TLS
          *        handshake on the data connection that resumed nothing, is NoSecureConnection and ends the login: its
          *        session would not resume for the next transfer either. A handshake that a refusal cut short proves
-         *        nothing.
+         *        nothing. A 425 through a proxy names the proxy: a server that takes data connections only from the
+         *        control connection's address refuses those of a proxy with several exit addresses.
          */
         RemoteIo::RemoteError
         refusalOf(Reply const& reply, Verb verb, DataConnection const& data, ControlConnection& control)
         {
             auto error = replyError(reply, verb);
-            if (!data.secured() || data.resumed() || !tellsOfMissingSessionReuse(reply))
+            const bool missingReuse = data.secured() && !data.resumed() && tellsOfMissingSessionReuse(reply);
+            if (!missingReuse && reply.code == 425 && control.tunnel())
+            {
+                error.message = fmt::format(
+                    "The server refused the data connection through the {}, which may have come from another "
+                    "address than the control connection: {}",
+                    Proxy::describe(control.tunnel()->route),
+                    error.message
+                );
+                return error;
+            }
+            if (!missingReuse)
                 return error;
             control.close();
             error.kind = RemoteErrorKind::NoSecureConnection;

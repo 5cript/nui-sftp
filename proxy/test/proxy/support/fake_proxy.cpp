@@ -42,6 +42,7 @@ namespace Proxy::Test
         std::atomic<int> tunnels{0};
         std::atomic<int> connectRequests{0};
         std::atomic<int> stalledRequests{0};
+        std::atomic<int> logins{0};
         mutable std::mutex mutex{};
         std::vector<RequestedTarget> targets{};
         /** @brief Forwarded tunnels that have not ended on both sides, under mutex. */
@@ -51,6 +52,8 @@ namespace Proxy::Test
         std::set<tcp::socket*> forwardedClients{};
         asio::io_context context{1};
         tcp::acceptor acceptor{context, tcp::endpoint{asio::ip::make_address("127.0.0.1"), 0}};
+        /** @brief Kept apart from the acceptor, which stopListening() closes. */
+        std::uint16_t port{acceptor.local_endpoint().port()};
         std::function<void()> stallCallback{};
         std::thread thread{};
 
@@ -66,7 +69,14 @@ namespace Proxy::Test
 
         bool stallsThisConnect()
         {
-            return stalledRequests.fetch_add(1) < script.stalledConnects;
+            const auto index = stalledRequests.fetch_add(1);
+            return index >= script.firstStalledConnect && index < script.firstStalledConnect + script.stalledConnects;
+        }
+
+        bool refusesThisLogin()
+        {
+            const auto index = logins.fetch_add(1);
+            return script.firstRefusedLogin && index >= *script.firstRefusedLogin;
         }
 
         bool refusesThisConnect()
@@ -232,7 +242,8 @@ namespace Proxy::Test
                 co_await asio::async_read(socket, asio::buffer(&version, 1u), use_awaitable);
                 const auto user = co_await readField(socket);
                 const auto password = co_await readField(socket);
-                const bool accepted = user == script.login->user && password == script.login->password;
+                const bool accepted =
+                    user == script.login->user && password == script.login->password && !refusesThisLogin();
                 co_await write(socket, std::string{1, static_cast<char>(accepted ? 0 : 1)});
                 if (!accepted)
                     co_return;
@@ -303,10 +314,11 @@ namespace Proxy::Test
             if (script.stall || stallsThisConnect())
                 co_return co_await stallUntilClosed(socket);
             if (script.login &&
-                !request.contains(
-                    "Proxy-Authorization: Basic " + basicCredentials(script.login->user, script.login->password) +
-                    "\r\n"
-                ))
+                (!request.contains(
+                     "Proxy-Authorization: Basic " + basicCredentials(script.login->user, script.login->password) +
+                     "\r\n"
+                 ) ||
+                 refusesThisLogin()))
             {
                 co_await write(
                     socket,
@@ -348,7 +360,9 @@ namespace Proxy::Test
         {
             while (acceptor.is_open())
             {
-                auto socket = co_await acceptor.async_accept(use_awaitable);
+                auto [error, socket] = co_await acceptor.async_accept(asio::as_tuple(use_awaitable));
+                if (error)
+                    continue;
                 connections.fetch_add(1);
                 asio::co_spawn(context, serve(std::move(socket)), asio::detached);
             }
@@ -373,7 +387,7 @@ namespace Proxy::Test
 
     std::uint16_t FakeProxy::port() const
     {
-        return impl_->acceptor.local_endpoint().port();
+        return impl_->port;
     }
 
     int FakeProxy::connections() const
@@ -418,6 +432,21 @@ namespace Proxy::Test
                     client->set_option(asio::socket_base::linger{true, 0}, ignored);
                     client->close(ignored);
                 }
+                done.set_value();
+            }
+        );
+        done.get_future().wait();
+    }
+
+    void FakeProxy::stopListening()
+    {
+        std::promise<void> done{};
+        asio::post(
+            impl_->context,
+            [this, &done]()
+            {
+                boost::system::error_code ignored{};
+                impl_->acceptor.close(ignored);
                 done.set_value();
             }
         );
