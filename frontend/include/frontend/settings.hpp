@@ -76,7 +76,12 @@ class Settings
     void activateSession(std::string const& sessionId);
     bool isActive(SectionSelectorOptions const& options);
 
-    void onChange();
+    /**
+     * @brief Saves what the page shows.
+     *
+     * @param copiedGroup The option group a new one was just added from.
+     */
+    void onChange(std::optional<std::string> const& copiedGroup = std::nullopt);
     void save();
 
     /**
@@ -85,7 +90,7 @@ class Settings
      */
     void saveLoadedSession();
     void onSaveComplete(std::optional<std::string> const& error);
-    void applySettingsToState(Persistence::State& state);
+    void applySettingsToState(Persistence::State& state, std::optional<std::string> const& copiedGroup);
 
     void loadTermiosSettingsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);
     void loadSshSettingsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state);

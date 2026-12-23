@@ -524,7 +524,7 @@ Settings::Settings(
 }
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(Settings);
 
-void Settings::applySettingsToState(Persistence::State& state)
+void Settings::applySettingsToState(Persistence::State& state, std::optional<std::string> const& copiedGroup)
 {
     // Uncategorized / General:
     impl_->generalSettings.applyToState(state);
@@ -542,9 +542,9 @@ void Settings::applySettingsToState(Persistence::State& state)
     };
 
     // Starts from the saved group: a setting with an invalid input keeps its saved value.
-    auto savedGroup = [](auto const& map, std::string const& groupKey)
+    auto savedGroup = [&copiedGroup](auto const& map, std::string const& groupKey)
     {
-        const auto iter = map.find(groupKey);
+        const auto iter = map.contains(groupKey) ? map.find(groupKey) : map.find(copiedGroup.value_or(groupKey));
         return iter == map.end() ? typename std::decay_t<decltype(map)>::mapped_type{} : iter->second;
     };
 
@@ -942,7 +942,7 @@ void Settings::onSaveComplete(std::optional<std::string> const& error)
     Nui::globalEventContext.executeActiveEventsImmediately();
 }
 
-void Settings::onChange()
+void Settings::onChange(std::optional<std::string> const& copiedGroup)
 {
     impl_->saveInProgress = true;
     Nui::globalEventContext.executeActiveEventsImmediately();
@@ -950,7 +950,7 @@ void Settings::onChange()
     loadState(
         *impl_->stateHolder,
         impl_->confirmDialog,
-        [this](bool success, Persistence::State const&)
+        [this, copiedGroup](bool success, Persistence::State const&)
         {
             if (!success)
             {
@@ -959,7 +959,7 @@ void Settings::onChange()
                 Nui::globalEventContext.executeActiveEventsImmediately();
                 return;
             }
-            applySettingsToState(impl_->stateHolder->stateCache());
+            applySettingsToState(impl_->stateHolder->stateCache(), copiedGroup);
             save();
         },
         language->get("settings", "errorLoadingSettings")
@@ -1871,11 +1871,12 @@ void Settings::addGroup(
             {
                 if (std::find(groupKeys->begin(), groupKeys->end(), *result) == groupKeys->end())
                 {
+                    const auto copiedGroup = *currentGroupKey;
                     currentGroupKey = *result;
                     groupKeys->push_back(*result);
                     groupKeys.modify();
                     reloadInheritance();
-                    onChange();
+                    onChange(copiedGroup);
                     Nui::globalEventContext.executeActiveEventsImmediately();
                 }
                 else

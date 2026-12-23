@@ -478,4 +478,15 @@ new Suite("Saving the settings").define((suite) => {
         assert.equal(await fixture.fieldValue(sessionConcurrencySetting), String(concurrency));
         assert.equal(await fixture.isMarkedInvalid(sessionConcurrencySetting), false);
     });
+
+    suite.test(OpenSettings, "a group added while a number is invalid gets the saved number", async (fixture) => {
+        await fixture.showInheritable();
+        const groups = fixture.groupsOf(pageSizeSetting);
+        await groups.select("default");
+        const before = await fixture.configurationAfter(() => fixture.typeNumber(pageSizeSetting, tooLarge));
+
+        const saved = await fixture.configurationAfter(() => groups.add("copy"));
+
+        assert.deepEqual(saved.queueOptions, {...before.queueOptions, copy: before.queueOptions.default});
+    });
 });
