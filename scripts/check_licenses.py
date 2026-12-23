@@ -73,7 +73,7 @@ NO_CMAKE_DECLARATION_NORM = {
     "ui5sapicons",   # vendored inside dependencies/5cript-nui-components
     "simpleicons",      # icon SVGs vendored in static/assets/icons
     "fontawesomefree",  # icon SVGs vendored in static/assets/icons
-    "twemoji",          # icon SVG vendored in static/assets/icons
+    "twemoji",          # icon SVGs vendored in static/assets/icons
     "chromiumembeddedframework",  # downloaded by Nui's cef.cmake, not FetchContent
     "chromium",                   # part of the CEF distribution
 }
