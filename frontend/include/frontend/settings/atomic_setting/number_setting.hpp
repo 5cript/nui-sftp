@@ -169,10 +169,11 @@ class NumberSetting : public Setting<Disengageable, ValueType>
             );
         if constexpr (!std::is_floating_point_v<ValueType>)
         {
-            if (args_.stepValue && ((parsed - args_.minValue.value_or(0)) % *args_.stepValue != 0))
+            const auto step = static_cast<ParsedType>(args_.stepValue.value_or(1));
+            if (step > 0 && (parsed - args_.minValue.value_or(0)) % step != 0)
                 return fmt::format(
                     fmt::runtime(language->get("settings", "numberSetting", "validationErrorStep")),
-                    valueToString(*args_.stepValue)
+                    valueToString(static_cast<ValueType>(step))
                 );
         }
         return {};
