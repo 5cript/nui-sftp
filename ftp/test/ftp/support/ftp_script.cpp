@@ -304,6 +304,21 @@ namespace FileTransferProtocol::Test
                 return reply("426 Transfer aborted").reply("226-Transfer aborted\n226 0.000 seconds");
             case AbortReplies::PureFtpdFailedLike:
                 return reply("426 Transfer aborted").reply("451 Transfer aborted");
+            case AbortReplies::IisDownloadLike:
+                return reply(
+                    "550-Data channel was closed by ABOR command from client.\n"
+                    " Win32 error:   The I/O operation has been aborted because of either a thread exit or an "
+                    "application request. \n"
+                    " Error details: Data channel was closed by ABOR command from client.\n550 End"
+                )
+                    .reply("226 ABOR command successful.");
+            case AbortReplies::IisUploadLike:
+                return reply(
+                    "425-Data channel was closed by ABOR command from client.\n"
+                    " Win32 error:   The network connection was aborted by the local system. \n"
+                    " Error details: Data channel was closed by ABOR command from client.\n425 End"
+                )
+                    .reply("226 ABOR command successful.");
             case AbortReplies::FinalOnly:
                 return reply("226 Transfer complete");
         }

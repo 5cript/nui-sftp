@@ -146,6 +146,10 @@ namespace FileTransferProtocol::Test
         PureFtpdLike,
         /** @brief 426, 451. */
         PureFtpdFailedLike,
+        /** @brief A multi-line 550, 226: a download. */
+        IisDownloadLike,
+        /** @brief A multi-line 425, 226: an upload. */
+        IisUploadLike,
         /** @brief 226 alone, the transfer had ended. */
         FinalOnly,
     };
