@@ -281,7 +281,11 @@ namespace FileTransferProtocol::Test
         proxy.stopListening();
         const auto choice = std::make_shared<PassiveChoice>();
 
-        const auto data = openData(connection, quickDataOptions(), choice);
+        // Windows repeats a refused connect for two seconds before it reports the refusal.
+        auto options = quickDataOptions();
+        options.connectTimeout = 10s;
+
+        const auto data = openData(connection, options, choice);
 
         ASSERT_FALSE(data);
         EXPECT_EQ(data.error().kind, RemoteIo::RemoteErrorKind::NoConnection) << data.error().toString();
