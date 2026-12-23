@@ -966,6 +966,8 @@ namespace FileTransferProtocol::Test
               AbortReplies::ProftpdTlsLike,
               AbortReplies::PureFtpdLike,
               AbortReplies::PureFtpdFailedLike,
+              AbortReplies::IisDownloadLike,
+              AbortReplies::IisUploadLike,
               AbortReplies::FinalOnly})
         {
             Script script{};

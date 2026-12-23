@@ -1717,6 +1717,18 @@ namespace FileTransferProtocol::Test
                 .transferCode = 426,
                 .abortCode = 451,
             },
+            AbortCase{
+                .name = "IisDownloadLike",
+                .replies = AbortReplies::IisDownloadLike,
+                .transferCode = 550,
+                .abortCode = 226,
+            },
+            AbortCase{
+                .name = "IisUploadLike",
+                .replies = AbortReplies::IisUploadLike,
+                .transferCode = 425,
+                .abortCode = 226,
+            },
             AbortCase{.name = "FinalOnly", .replies = AbortReplies::FinalOnly, .transferCode = 226, .abortCode = 226}
         ),
         [](::testing::TestParamInfo<AbortCase> const& info)
