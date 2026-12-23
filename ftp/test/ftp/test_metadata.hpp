@@ -98,13 +98,17 @@ namespace FileTransferProtocol::Test
             );
         }
 
-        EntryResult probeIn(std::shared_ptr<ControlConnection> const& connection, std::string path)
+        EntryResult probeIn(
+            std::shared_ptr<ControlConnection> const& connection,
+            std::string path,
+            RemoteIo::ProbeFor lookingFor = RemoteIo::ProbeFor::AnyEntry
+        )
         {
             return run(
                 connection,
-                [session = sessionOf(connection), path = std::move(path)]() -> asio::awaitable<EntryResult>
+                [session = sessionOf(connection), path = std::move(path), lookingFor]() -> asio::awaitable<EntryResult>
                 {
-                    co_return co_await probePath(session, path);
+                    co_return co_await probePath(session, path, lookingFor);
                 }
             );
         }
@@ -599,15 +603,67 @@ namespace FileTransferProtocol::Test
             .expectDisconnect();
         const auto connection = plainConnection(std::move(script));
 
-        const auto probed =
-            run(connection,
-                [session = sessionOf(connection)]() -> asio::awaitable<EntryResult>
-                {
-                    co_return co_await probePath(session, "/dir/a.filepart", RemoteIo::ProbeFor::File);
-                });
-
+        const auto probed = probeIn(connection, "/dir/a.filepart", RemoteIo::ProbeFor::File);
         ASSERT_FALSE(probed);
         EXPECT_EQ(probed.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile);
+    }
+
+    TEST_F(MetadataTests, AProbeOfAFileThatMayNotBeReadIsPermissionDenied)
+    {
+        // IIS denies SIZE for such a file and for every directory, only CWD tells them apart.
+        dialect_->learnSize(Support::Works);
+        constexpr std::string_view denied = "550 Access is denied. ";
+        Script script{};
+        script.reply("220 Ready")
+            .expect("SIZE", "/dir/secret")
+            .reply(std::string{denied})
+            .expect("CWD", "/dir/secret")
+            .reply("550 The directory name is invalid. ")
+            .expect("SIZE", "/dir/locked")
+            .reply(std::string{denied})
+            .expect("CWD", "/dir/locked")
+            .reply(std::string{denied})
+            .expect("SIZE", "/dir/sub")
+            .reply(std::string{denied});
+        enters(script, "/dir/sub")
+            .expect("SIZE", "/dir/gone")
+            .reply(std::string{denied})
+            .expect("CWD", "/dir/gone")
+            .reply("550 The system cannot find the file specified. ")
+            .expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        for (auto const path : {"/dir/secret", "/dir/locked"})
+        {
+            const auto unreadable = probeIn(connection, path);
+            ASSERT_FALSE(unreadable) << path;
+            EXPECT_EQ(unreadable.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied)
+                << path << ": " << unreadable.error().toString();
+            EXPECT_EQ(unreadable.error().protocolCode, 550);
+        }
+        const auto directory = probeIn(connection, "/dir/sub");
+        ASSERT_TRUE(directory) << directory.error().toString();
+        EXPECT_EQ(directory->type, SharedData::FileType::Directory);
+        const auto gone = probeIn(connection, "/dir/gone");
+        ASSERT_FALSE(gone);
+        EXPECT_EQ(gone.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile);
+    }
+
+    TEST_F(MetadataTests, AProbeForAFileThatMayNotBeReadIsPermissionDenied)
+    {
+        dialect_->learnSize(Support::Works);
+        Script script{};
+        script.reply("220 Ready")
+            .expect("SIZE", "/dir/secret")
+            .reply("550 Access is denied. ")
+            .expect("CWD", "/dir/secret")
+            .reply("550 The directory name is invalid. ")
+            .expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        const auto probed = probeIn(connection, "/dir/secret", RemoteIo::ProbeFor::File);
+        ASSERT_FALSE(probed);
+        EXPECT_EQ(probed.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied) << probed.error().toString();
     }
 
     TEST_F(MetadataTests, AnMlstTheServerLacksIsLearnedAndSizeAnswers)

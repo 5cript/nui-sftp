@@ -627,7 +627,8 @@ namespace FileTransferProtocol
         }
 
         /**
-         * @brief What followedEntry() makes of a refusal that tellsNothingOfThePath().
+         * @brief What followedEntry() makes of a refusal that tellsNothingOfThePath(), and of a denied SIZE when CWD
+         *        does not enter the path and does not call it missing.
          */
         enum class UntellingRefusal
         {
@@ -657,8 +658,8 @@ namespace FileTransferProtocol
          * @brief What SIZE and MDTM, then CWD tell of @p path, which all follow links.
          *
          * @return The entry, named like the last segment of @p path, nothing when none of them answers, or SIZE does
-         * not and @p lookingFor is a file. The replyError() of a refusal that tellsNothingOfThePath() where
-         *         @p untelling says so.
+         *         not and @p lookingFor is a file, unless SIZE was denied. The replyError() of an UntellingRefusal
+         *         where @p untelling says so.
          */
         asio::awaitable<std::expected<std::optional<ListingEntry>, RemoteIo::RemoteError>> followedEntry(
             MetadataSession session,
@@ -683,15 +684,20 @@ namespace FileTransferProtocol
                     co_return std::unexpected(bytes.error());
                 co_return co_await timedFile(control, std::move(path), *bytes);
             }
-            if (auto refusal = replyError(*size, Verb::Size); fails(refusal))
+            auto refusal = replyError(*size, Verb::Size);
+            if (fails(refusal))
                 co_return std::unexpected(std::move(refusal));
-            if (lookingFor == RemoteIo::ProbeFor::File)
+            // IIS denies SIZE for a directory and for a file that may not be read, CWD tells them apart.
+            const auto denied = refusal.kind == RemoteErrorKind::PermissionDenied;
+            if (lookingFor == RemoteIo::ProbeFor::File && !denied)
                 co_return std::nullopt;
             const auto entered = co_await changeDirectory(control, path);
             if (entered)
                 co_return ListingEntry{.name = std::string{lastSegmentOf(path)}, .type = FileType::Directory};
             if (entered.error().protocolCode == 0 || fails(entered.error()))
                 co_return std::unexpected(entered.error());
+            if (denied && untelling == UntellingRefusal::Fails && entered.error().kind != RemoteErrorKind::NoSuchFile)
+                co_return std::unexpected(std::move(refusal));
             co_return std::nullopt;
         }
     }
