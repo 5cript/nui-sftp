@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
-import {confirmDialog, Fixture, OptionGroups, skipOnboarding, Suite} from "../framework/index.ts";
+import {confirmDialog, Fixture, OptionGroups, skipOnboarding, sshSession, Suite} from "../framework/index.ts";
 import type {Application, Configuration, Home} from "../framework/index.ts";
 
 const inheritableSection = "Inheritable Settings";
 const pageSizeSetting = "setting-inheritable-queueOptions-liveQueuePageSize";
+const startPausedSetting = "setting-inheritable-queueOptions-startInPausedState";
+const hostSetting = "setting-session-sessionOptions-host";
+const portSetting = "setting-session-sessionOptions-port";
+const tooLarge = "99999";
+/** The switch in front of a setting that can be off, not the one that is its value. */
+const activeSwitch = ".script-nui-switch";
+const invalidField = "input:invalid";
 
 /** One setting per kind of options: where it is on the page and in an entry of the configuration. */
 interface OptionKind {
@@ -108,10 +115,44 @@ class OpenSettings extends Fixture {
         await page.press("Tab");
     }
 
+    /** Flips the switch in front of a setting that can be off. */
+    async toggle(settingId: string): Promise<void> {
+        await this.application.page.element(`[id="${settingId}"] ${activeSwitch}`).at(0).click();
+    }
+
+    fieldValue(settingId: string): Promise<string> {
+        return this.application.page.evaluate(`document.querySelector('[id="${settingId}"] .script-nui-text-input').value`);
+    }
+
     async waitForFieldValue(settingId: string, value: string): Promise<void> {
         const field = JSON.stringify(`[id="${settingId}"] .script-nui-text-input`);
         await this.application.page.waitFor(`document.querySelector(${field}).value === ${JSON.stringify(value)}`, `${value} in ${settingId}`);
     }
+
+    async isMarkedInvalid(settingId: string): Promise<boolean> {
+        return this.application.page.element(`[id="${settingId}"] ${invalidField}`).exists();
+    }
+}
+
+/** An application with its settings open and two servers, both with a port of their own. */
+class OpenSettingsWithServers extends OpenSettings {
+    protected readonly ports: Record<string, number> = {first: 1081, second: 1082};
+
+    protected override configure(configuration: Configuration, home: Home): void {
+        const noServer = {user: "test", privateKeyFile: "/nowhere/key", publicKeyFile: "/nowhere/key.pub"} as Parameters<typeof sshSession>[1];
+        for (const [name, port] of Object.entries(this.ports))
+            configuration.sessions[name] = sshSession(home, noServer, {host: `${name}.test`, port});
+    }
+
+    /** Shows a server, whose values are there once its host is. */
+    async showServer(name: string): Promise<void> {
+        await this.application.page.byTestId("settings-section", {session: name}).click();
+        await this.waitForFieldValue(hostSetting, `${name}.test`);
+    }
+}
+
+class OpenSettingsWithServersOnOnePort extends OpenSettingsWithServers {
+    protected override readonly ports: Record<string, number> = {first: 1081, second: 1081};
 }
 
 /** The option groups of every kind in the configuration. */
@@ -148,5 +189,51 @@ new Suite("Saving the settings").define((suite) => {
 
         expected.queueOptions.work.liveQueuePageSize = 555;
         assert.deepEqual(optionsOf(saved), expected);
+    });
+
+    suite.test(OpenSettingsWithServers, "a port is reset after an invalid port of another server", async (fixture) => {
+        await fixture.showServer("first");
+        await fixture.configurationAfter(() => fixture.typeNumber(portSetting, tooLarge));
+        await fixture.showServer("second");
+        assert.equal(await fixture.isMarkedInvalid(portSetting), false);
+
+        const saved = await fixture.configurationAfter(() => fixture.application.settings.reset(portSetting));
+
+        assert.equal(saved.sessions.first.engine.port, 1081);
+        assert.equal(saved.sessions.second.engine.port, undefined);
+    });
+
+    suite.test(OpenSettingsWithServersOnOnePort, "a server shows its own port after an invalid port of another one", async (fixture) => {
+        await fixture.showServer("first");
+        await fixture.configurationAfter(() => fixture.typeNumber(portSetting, tooLarge));
+
+        await fixture.showServer("second");
+
+        assert.equal(await fixture.fieldValue(portSetting), "1081");
+        assert.equal(await fixture.isMarkedInvalid(portSetting), false);
+    });
+
+    suite.test(OpenSettingsWithServers, "a port is switched off after an invalid value", async (fixture) => {
+        await fixture.showServer("first");
+        await fixture.configurationAfter(() => fixture.typeNumber(portSetting, tooLarge));
+
+        const saved = await fixture.configurationAfter(() => fixture.toggle(portSetting));
+
+        assert.equal(saved.sessions.first.engine.port, undefined);
+        assert.equal(await fixture.isMarkedInvalid(portSetting), false);
+    });
+
+    suite.test(OpenSettings, "an invalid number in one group does not reach the next group", async (fixture) => {
+        await fixture.showInheritable();
+        const groups = fixture.groupsOf(pageSizeSetting);
+        await groups.select("default");
+        await fixture.configurationAfter(() => fixture.typeNumber(pageSizeSetting, tooLarge));
+        await groups.select("work");
+        await fixture.waitForFieldValue(pageSizeSetting, "112");
+        assert.equal(await fixture.isMarkedInvalid(pageSizeSetting), false);
+
+        const saved = await fixture.configurationAfter(() => fixture.toggle(startPausedSetting));
+
+        assert.equal(saved.queueOptions.work.liveQueuePageSize, 112);
     });
 });

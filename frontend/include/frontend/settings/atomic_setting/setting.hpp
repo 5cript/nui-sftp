@@ -116,6 +116,7 @@ class Setting
         {
             engaged_ = true;
         }
+        discardInvalidInput();
         state_ = value;
         updateStateWithInheritance();
     }
@@ -143,6 +144,7 @@ class Setting
             this->value(*value);
             return;
         }
+        discardInvalidInput();
         state_ = fallback_.value_or(ValueType{});
         updateStateWithInheritance();
     }
@@ -252,6 +254,7 @@ class Setting
                         Nui::WebApi::Console::log(
                             "Setting: Engaged state changed to {}, triggering onChange.", engaged_.value()
                         );
+                        discardInvalidInput();
                         updateStateWithInheritance();
                         onChange_();
                     },
@@ -350,6 +353,14 @@ class Setting
      * @param labelText The translated label.
      */
     virtual Nui::ElementRenderer renderRow(LanguageObservedText labelText) = 0;
+
+    /**
+     * @brief Forgets that the last input was invalid, because the setting shows its own value again.
+     */
+    virtual void discardInvalidInput()
+    {
+        valueIsValid_ = true;
+    }
 
     SettingIdentity identity_;
     SettingsSearchIndex::Registration registration_;
