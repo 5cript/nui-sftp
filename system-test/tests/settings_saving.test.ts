@@ -6,6 +6,7 @@ const inheritableSection = "Inheritable Settings";
 const pageSizeSetting = "setting-inheritable-queueOptions-liveQueuePageSize";
 const startPausedSetting = "setting-inheritable-queueOptions-startInPausedState";
 const filePermissionsSetting = "setting-inheritable-sftpOptions-downloadOptions-customFilePermissions";
+const quitCharacterSetting = "setting-inheritable-termios-cc-VQUIT";
 const hostSetting = "setting-session-sessionOptions-host";
 const portSetting = "setting-session-sessionOptions-port";
 const sessionFilePermissionsSetting = "setting-session-sftpOptions-downloadOptions-customFilePermissions";
@@ -298,6 +299,31 @@ new Suite("Saving the settings").define((suite) => {
         const off = await fixture.configurationAfter(() => fixture.toggleBlockOf(sessionFilePermissionsSetting));
 
         assert.equal(off.sessions.first.engine.sftpOptions.downloadOptions, undefined);
+    });
+
+    suite.test(OpenSettings, "a control character is saved as the number that was typed", async (fixture) => {
+        await fixture.showInheritable();
+        await fixture.groupsOf(quitCharacterSetting).select("default");
+
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(quitCharacterSetting, "26"));
+        assert.equal(saved.termios.default.cc.VQUIT, 26);
+        assert.equal(await fixture.fieldValue(quitCharacterSetting), "26");
+
+        const afterInvalid = await fixture.configurationAfter(() => fixture.typeNumber(quitCharacterSetting, "999"));
+        assert.equal(afterInvalid.termios.default.cc.VQUIT, 26);
+        assert.equal(await fixture.isMarkedInvalid(quitCharacterSetting), true);
+    });
+
+    suite.test(OpenSettings, "file permissions beyond 16 bits are invalid, not cut", async (fixture) => {
+        await fixture.showInheritable();
+        await fixture.groupsOf(filePermissionsSetting).select("default");
+        await fixture.configurationAfter(() => fixture.toggle(filePermissionsSetting));
+        const before = await fixture.configurationAfter(() => fixture.typeNumber(filePermissionsSetting, "0640"));
+
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(filePermissionsSetting, "0200600"));
+
+        assert.equal(await fixture.isMarkedInvalid(filePermissionsSetting), true);
+        assert.deepEqual(saved.sftpOptions, before.sftpOptions);
     });
 
     suite.test(OpenSettingsWithServers, "a port inserted without a key press is checked", async (fixture) => {
