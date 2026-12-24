@@ -39,6 +39,7 @@ namespace FileTransferProtocol
             std::pair{Verb::MachineListSingle, std::string_view{"MLST"}},
             std::pair{Verb::MachineListDirectory, std::string_view{"MLSD"}},
             std::pair{Verb::Status, std::string_view{"STAT"}},
+            std::pair{Verb::System, std::string_view{"SYST"}},
             std::pair{Verb::ExtendedPassive, std::string_view{"EPSV"}},
             std::pair{Verb::Passive, std::string_view{"PASV"}},
             std::pair{Verb::Restart, std::string_view{"REST"}},

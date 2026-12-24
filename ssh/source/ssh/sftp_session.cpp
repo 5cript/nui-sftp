@@ -372,6 +372,11 @@ namespace SecureShell
         return later(RemoteIo::RemoveEmptyDirectory{.path = path});
     }
 
+    RemoteIo::OperationResult<RemoteIo::RemoveBeforeDescent> SftpSession::run(RemoteIo::RemoveBeforeDescent const&)
+    {
+        return RemoteIo::BeforeDescent::MayDescend;
+    }
+
     RemoteIo::OperationResult<RemoteIo::FilterOutEmptyDirectories>
     SftpSession::run(RemoteIo::FilterOutEmptyDirectories const& operation)
     {

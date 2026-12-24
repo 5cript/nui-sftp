@@ -312,6 +312,12 @@ namespace FileTransferProtocol
         co_return RemoteIo::OperationResult<RemoteIo::RemoveAll>{};
     }
 
+    asio::awaitable<RemoteIo::OperationResult<RemoteIo::RemoveBeforeDescent>>
+    runOperation(MetadataSession session, RemoteIo::RemoveBeforeDescent operation)
+    {
+        co_return co_await removeBeforeDescent(std::move(session), operation.path.value());
+    }
+
     asio::awaitable<RemoteIo::OperationResult<RemoteIo::FilterOutEmptyDirectories>>
     runOperation(MetadataSession session, RemoteIo::FilterOutEmptyDirectories operation)
     {

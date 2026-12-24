@@ -199,6 +199,20 @@ namespace FileTransferProtocol::Test
             );
         }
 
+        using BeforeDescentResult = std::expected<RemoteIo::BeforeDescent, RemoteIo::RemoteError>;
+
+        BeforeDescentResult
+        removeBeforeDescentIn(std::shared_ptr<ControlConnection> const& connection, std::string path)
+        {
+            return run(
+                connection,
+                [session = sessionOf(connection), path = std::move(path)]() -> asio::awaitable<BeforeDescentResult>
+                {
+                    co_return co_await removeBeforeDescent(session, path);
+                }
+            );
+        }
+
         static std::chrono::sys_seconds someTime()
         {
             using namespace std::chrono;
@@ -1088,6 +1102,95 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(removed.error().kind, RemoteIo::RemoteErrorKind::Failure) << removed.error().toString();
         EXPECT_EQ(removed.error().message, "The directory is not empty");
         EXPECT_EQ(removed.error().protocolCode, 550);
+    }
+
+    TEST_F(MetadataTests, AServerThatIsNotWindowsIsAskedForItsSystemOnceAndRemovesNothing)
+    {
+        Script script{};
+        script.reply("220 Ready").expect("SYST").reply("215 UNIX Type: L8").expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        EXPECT_EQ(removeBeforeDescentIn(connection, "/dir/a"), RemoteIo::BeforeDescent::MayDescend);
+        EXPECT_EQ(removeBeforeDescentIn(connection, "/dir/b"), RemoteIo::BeforeDescent::MayDescend);
+    }
+
+    TEST_F(MetadataTests, AServerWithoutSystIsNotTakenForWindows)
+    {
+        Script script{};
+        script.reply("220 Ready").expect("SYST").reply("502 Command not implemented.").expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        EXPECT_EQ(removeBeforeDescentIn(connection, "/dir/a"), RemoteIo::BeforeDescent::MayDescend);
+        EXPECT_EQ(removeBeforeDescentIn(connection, "/dir/b"), RemoteIo::BeforeDescent::MayDescend);
+    }
+
+    TEST_F(MetadataTests, ASystThatFailedForNowDecidesNothing)
+    {
+        Script script{};
+        script.reply("220 Ready").expect("SYST").reply("450 Try again.");
+        script.expect("SYST").reply("215 Windows_NT");
+        script.expect("RMD", "/dir/a").reply("250 RMD command successful.").expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        const auto undecided = removeBeforeDescentIn(connection, "/dir/a");
+        ASSERT_FALSE(undecided) << "the directory may be a link";
+        EXPECT_EQ(undecided.error().protocolCode, 450) << undecided.error().toString();
+        EXPECT_EQ(removeBeforeDescentIn(connection, "/dir/a"), RemoteIo::BeforeDescent::Removed);
+    }
+
+    TEST_F(MetadataTests, OnWindowsTheRmdTellsWhetherADirectoryMayBeEntered)
+    {
+        Script script{};
+        script.reply("220 Ready").expect("SYST").reply("215 Windows_NT");
+        script.expect("RMD", "/dir/link").reply("250 RMD command successful.");
+        script.expect("RMD", "/dir/gone").reply("550 The system cannot find the file specified. ");
+        script.expect("RMD", "/dir/full").reply("550 The directory is not empty. ");
+        script.expect("RMD", "/dir/denied").reply("550 Access is denied. ").expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        EXPECT_EQ(removeBeforeDescentIn(connection, "/dir/link"), RemoteIo::BeforeDescent::Removed);
+        EXPECT_EQ(removeBeforeDescentIn(connection, "/dir/gone"), RemoteIo::BeforeDescent::Removed);
+        EXPECT_EQ(removeBeforeDescentIn(connection, "/dir/full"), RemoteIo::BeforeDescent::MayDescend);
+        const auto denied = removeBeforeDescentIn(connection, "/dir/denied");
+        ASSERT_FALSE(denied);
+        EXPECT_EQ(denied.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied) << denied.error().toString();
+    }
+
+    TEST_F(MetadataTests, ARefusalInAnotherLanguageIsToldFromADeniedOneByTheRefusalOfSize)
+    {
+        Script script{};
+        script.reply("220 Ready").expect("SYST").reply("215 Windows_NT");
+        script.expect("RMD", "/dir/full").reply("550 Das Verzeichnis ist nicht leer. ");
+        script.expect("SIZE", "/dir/full").reply("550 Zugriff verweigert ");
+        script.expect("RMD", "/dir/denied").reply("550 Zugriff verweigert ");
+        script.expect("SIZE", "/dir/denied").reply("550 Zugriff verweigert ").expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        EXPECT_EQ(removeBeforeDescentIn(connection, "/dir/full"), RemoteIo::BeforeDescent::MayDescend);
+        const auto denied = removeBeforeDescentIn(connection, "/dir/denied");
+        ASSERT_FALSE(denied);
+        EXPECT_EQ(denied.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied) << denied.error().toString();
+    }
+
+    TEST_F(MetadataTests, ARefusalThatNeitherTellsOfContentNorOfADenialKeepsTheDirectoryShut)
+    {
+        const std::string inUse =
+            "550 The process cannot access the file because it is being used by another process. ";
+        Script script{};
+        script.reply("220 Ready").expect("SYST").reply("215 Windows_NT");
+        script.expect("RMD", "/dir/used").reply(inUse).expect("SIZE", "/dir/used").reply("550 Access is denied. ");
+        script.expect("RMD", "/dir/file").reply("550 The directory name is invalid. ");
+        script.expect("SIZE", "/dir/file").reply("213 5");
+        script.expect("RMD", "/dir/untold").reply(inUse);
+        script.expect("SIZE", "/dir/untold").reply("500 Unknown command.").expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        for (auto const* path : {"/dir/used", "/dir/file", "/dir/untold"})
+        {
+            const auto refused = removeBeforeDescentIn(connection, path);
+            ASSERT_FALSE(refused) << path;
+            EXPECT_EQ(refused.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied) << path;
+        }
     }
 
     TEST_F(MetadataTests, AServerThatDoublesTheTelnetEscapeByteInRepliesIsAskedOnce)

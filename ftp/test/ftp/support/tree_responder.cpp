@@ -734,6 +734,8 @@ namespace FileTransferProtocol::Test
         if (verb == "SIZE" && features_.size)
         {
             const auto content = tree_->contentOf(absolute(argument));
+            if (!content && features_.system == ServedSystem::Windows && tree_->directoryAt(absolute(argument)))
+                return replying("550 Access is denied. ");
             if (!content)
                 return replying("550 Could not get file size.");
             return replying(fmt::format("213 {}", content->size()));

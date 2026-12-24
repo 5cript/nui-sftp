@@ -89,6 +89,10 @@ namespace FileTransferProtocol
     boost::asio::awaitable<RemoteIo::OperationResult<RemoteIo::RemoveAll>>
     runOperation(MetadataSession session, RemoteIo::RemoveAll operation);
 
+    /** @brief removeBeforeDescent(). */
+    boost::asio::awaitable<RemoteIo::OperationResult<RemoteIo::RemoveBeforeDescent>>
+    runOperation(MetadataSession session, RemoteIo::RemoveBeforeDescent operation);
+
     /**
      * @brief Lists each directory, a path that cannot be listed is looked up: what is no directory is left out, what
      *        does not exist fails.

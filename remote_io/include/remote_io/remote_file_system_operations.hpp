@@ -192,6 +192,32 @@ namespace RemoteIo
     BOOST_DESCRIBE_STRUCT(RemoveAll, (), (paths))
 
     /**
+     * @brief What a RemoveBeforeDescent did.
+     */
+    enum class BeforeDescent
+    {
+        /** @brief Nothing is at the path any more, it has no content to delete. */
+        Removed,
+        /** @brief A directory with content, or a server that lists a link to a directory as a link. */
+        MayDescend,
+    };
+    BOOST_DESCRIBE_ENUM(BeforeDescent, Removed, MayDescend)
+
+    /**
+     * @brief Asked by a recursive delete for each listed directory before it deletes the content: a server may list a
+     *        link to a directory as a directory, and what is below it is the content of the target. Where the server
+     *        does, this removes the link, or a directory that is empty, and leaves the target alone. Elsewhere it
+     *        removes nothing. Fails with PermissionDenied for a directory that cannot be removed and may be such a
+     *        link, its content must stay.
+     */
+    struct RemoveBeforeDescent
+    {
+        using Result = BeforeDescent;
+        Paths::RemotePath path;
+    };
+    BOOST_DESCRIBE_STRUCT(RemoveBeforeDescent, (), (path))
+
+    /**
      * @brief The directories that are not empty.
      */
     struct FilterOutEmptyDirectories
@@ -393,6 +419,7 @@ namespace RemoteIo
         RemoveFile,
         RemoveEmptyDirectory,
         RemoveAll,
+        RemoveBeforeDescent,
         FilterOutEmptyDirectories,
         Rename,
         LinkIntoPlace,
