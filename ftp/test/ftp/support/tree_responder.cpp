@@ -202,6 +202,16 @@ namespace FileTransferProtocol::Test
             return {};
         }
 
+        /**
+         * @brief The line IIS lists for @p entry, which it shows as @p shownAs. A link to a file has no size there.
+         */
+        std::string dosLine(ServedEntry const& entry, ServedEntry::Type shownAs)
+        {
+            if (shownAs == ServedEntry::Type::Directory)
+                return fmt::format("01-02-26  03:04AM       <DIR>          {}\r\n", entry.name);
+            return fmt::format("01-02-26  03:04AM {:>20} {}\r\n", entry.content.size(), entry.name);
+        }
+
         std::pair<std::string_view, std::string_view> verbAndArgument(std::string_view line)
         {
             const auto space = line.find(' ');
@@ -217,6 +227,27 @@ namespace FileTransferProtocol::Test
             return script;
         }
 
+        /**
+         * @brief How IIS words a refused RMD, or a refused DELE as @p ofFile.
+         */
+        std::string_view windowsRemovalReply(ServedTree::Removal removal, std::string_view done, bool ofFile)
+        {
+            switch (removal)
+            {
+                case ServedTree::Removal::Removed:
+                    return done;
+                case ServedTree::Removal::Missing:
+                    return "550 The system cannot find the file specified. ";
+                case ServedTree::Removal::WrongType:
+                    return ofFile ? "550 Access is denied. " : "550 The directory name is invalid. ";
+                case ServedTree::Removal::NotEmpty:
+                    return "550 The directory is not empty. ";
+                case ServedTree::Removal::Denied:
+                    return "550 Access is denied. ";
+            }
+            return "550 Failed.";
+        }
+
         std::string_view removalReply(ServedTree::Removal removal, std::string_view done)
         {
             switch (removal)
@@ -229,6 +260,8 @@ namespace FileTransferProtocol::Test
                     return "550 Not the right type.";
                 case ServedTree::Removal::NotEmpty:
                     return "550 Directory not empty.";
+                case ServedTree::Removal::Denied:
+                    return "550 Permission denied.";
             }
             return "550 Failed.";
         }
@@ -267,7 +300,7 @@ namespace FileTransferProtocol::Test
         return pathOf(*chain);
     }
 
-    std::optional<std::string> ServedTree::listingOf(std::string_view path)
+    std::optional<std::string> ServedTree::listingOf(std::string_view path, ServedSystem system)
     {
         std::scoped_lock lock{mutex_};
         int hops{0};
@@ -276,8 +309,17 @@ namespace FileTransferProtocol::Test
             return std::nullopt;
         listed_.push_back(pathOf(*chain));
         std::string lines{};
-        for (auto const& child : chain->back()->children)
-            lines += listedLine(child);
+        for (auto& child : chain->back()->children)
+        {
+            if (system == ServedSystem::Unix)
+            {
+                lines += listedLine(child);
+                continue;
+            }
+            auto toChild = *chain;
+            toChild.push_back(&child);
+            lines += dosLine(child, typeOn(system, toChild));
+        }
         return lines;
     }
 
@@ -302,17 +344,28 @@ namespace FileTransferProtocol::Test
         return chain->back()->content;
     }
 
-    ServedTree::Removal ServedTree::removeFile(std::string_view path)
+    ServedTree::Removal ServedTree::removeFile(std::string_view path, ServedSystem system)
     {
-        return remove(path, ServedEntry::Type::File);
+        return remove(path, ServedEntry::Type::File, system);
     }
 
-    ServedTree::Removal ServedTree::removeDirectory(std::string_view path)
+    ServedTree::Removal ServedTree::removeDirectory(std::string_view path, ServedSystem system)
     {
-        return remove(path, ServedEntry::Type::Directory);
+        return remove(path, ServedEntry::Type::Directory, system);
     }
 
-    ServedTree::Removal ServedTree::remove(std::string_view path, ServedEntry::Type type)
+    ServedEntry::Type ServedTree::typeOn(ServedSystem system, std::vector<ServedEntry*> const& chain)
+    {
+        auto const& entry = *chain.back();
+        if (system == ServedSystem::Unix || entry.type != ServedEntry::Type::Link)
+            return entry.type;
+        int hops{0};
+        const auto target = walk(Chain{chain.begin(), chain.end() - 1}, entry.target, true, hops);
+        const auto leadsToDirectory = target && target->back()->type == ServedEntry::Type::Directory;
+        return leadsToDirectory ? ServedEntry::Type::Directory : ServedEntry::Type::File;
+    }
+
+    ServedTree::Removal ServedTree::remove(std::string_view path, ServedEntry::Type type, ServedSystem system)
     {
         std::scoped_lock lock{mutex_};
         int hops{0};
@@ -320,9 +373,11 @@ namespace FileTransferProtocol::Test
         if (!chain || chain->size() < 2u)
             return Removal::Missing;
         auto* entry = chain->back();
-        const bool isDirectory = entry->type == ServedEntry::Type::Directory;
+        const bool isDirectory = typeOn(system, *chain) == ServedEntry::Type::Directory;
         if ((type == ServedEntry::Type::Directory) != isDirectory)
             return Removal::WrongType;
+        if (entry->removalDenied)
+            return Removal::Denied;
         if (isDirectory && !entry->children.empty())
             return Removal::NotEmpty;
         auto& siblings = (*chain)[chain->size() - 2u]->children;
@@ -574,6 +629,19 @@ namespace FileTransferProtocol::Test
         return script;
     }
 
+    Script TreeResponder::remove(std::string_view verb, std::string_view argument)
+    {
+        const bool ofFile = verb == "DELE";
+        const auto path = absolute(argument);
+        const auto removal =
+            ofFile ? tree_->removeFile(path, features_.system) : tree_->removeDirectory(path, features_.system);
+        if (features_.system == ServedSystem::Windows)
+            return replying(windowsRemovalReply(removal, fmt::format("250 {} command successful.", verb), ofFile));
+        return replying(removalReply(
+            removal, ofFile ? "250 Delete operation successful." : "250 Remove directory operation successful."
+        ));
+    }
+
     Script TreeResponder::renameTo(std::optional<std::string> from, std::string_view argument)
     {
         if (!from)
@@ -655,7 +723,7 @@ namespace FileTransferProtocol::Test
                 return replying("425 Use PORT or PASV first.");
             passiveOpen_ = false;
             // The client lists the working directory, an argument is only -a.
-            const auto lines = tree_->listingOf(workingDirectory_);
+            const auto lines = tree_->listingOf(workingDirectory_, features_.system);
             Script script{};
             script.reply("150 Here comes the directory listing.")
                 .beginData(DataPlan{}.send(lines.value_or("")))
@@ -726,12 +794,10 @@ namespace FileTransferProtocol::Test
             return renameTo(std::move(renameFrom), argument);
         if (verb == "MFMT")
             return setModified(argument);
-        if (verb == "DELE")
-            return replying(removalReply(tree_->removeFile(absolute(argument)), "250 Delete operation successful."));
-        if (verb == "RMD")
-            return replying(
-                removalReply(tree_->removeDirectory(absolute(argument)), "250 Remove directory operation successful.")
-            );
+        if (verb == "DELE" || verb == "RMD")
+            return remove(verb, argument);
+        if (verb == "SYST")
+            return replying(features_.system == ServedSystem::Windows ? "215 Windows_NT" : "215 UNIX Type: L8");
         if (verb == "ABOR")
             return replying("225 No transfer to ABOR.");
         if (verb == "QUIT")
