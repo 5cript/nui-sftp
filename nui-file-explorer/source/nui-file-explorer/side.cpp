@@ -157,6 +157,11 @@ namespace NuiFileExplorer
             Nui::val::global("clearTimeout")(impl_->typeAheadTimerHandle);
             impl_->typeAheadTimerHandle = Nui::val::undefined();
         }
+        if (impl_ && !impl_->loadingHintTimerHandle.isUndefined() && !impl_->loadingHintTimerHandle.isNull())
+        {
+            Nui::val::global("clearTimeout")(impl_->loadingHintTimerHandle);
+            impl_->loadingHintTimerHandle = Nui::val::undefined();
+        }
         if (impl_)
             *impl_->alive = false;
     }
