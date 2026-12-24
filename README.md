@@ -201,6 +201,7 @@ You can download and upload files and folders directly as tar archives, no manua
 
 # Documentation
 - [File transfer behavior](docs/file-transfer-behavior.md): how uploads check, replace and continue files, per protocol.
+- [Proxies](docs/proxies.md): settings, environment variables and what a proxy has to allow for FTP.
 
 # No intention to support for now:
 - FTP active mode and ASCII transfers: FTP uses passive mode and binary transfers only.

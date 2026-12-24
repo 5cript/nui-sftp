@@ -28,7 +28,9 @@ one, and can override single settings. The setting Proxy decides where the proxy
 - **Hosts Without Proxy** (SOCKS5 and HTTP CONNECT): servers that are connected to directly. An entry is
   - a name, which also covers its subdomains: `example.com` covers `ftp.example.com`,
   - an IP address or a range like `10.0.0.0/8`, for servers that are given by address,
-  - `*` for every server.
+  - `*` alone for every server. Forms like `*.example.com` or `example.com:21` match nothing.
+
+  For SSH, the `HostName` of your SSH configuration file is compared, not the alias.
 
 An FTP session opens a new connection for each listing and each transfer. All of them go through the proxy.
 
@@ -42,7 +44,9 @@ An FTP session opens a new connection for each listing and each transfer. All of
 `no_proxy` and `NO_PROXY` list the servers to connect to directly, separated by commas, with the same entries as Hosts
 Without Proxy. `http_proxy` and `https_proxy` are not used, they are meant for web traffic.
 
-A value looks like `scheme://user:password@host:port`. User, password and port are optional.
+A value looks like `scheme://user:password@host:port`. User, password and port are optional. Special characters in the
+user name and the password are percent-encoded, `%` as `%25`, `/` as `%2F` and `@` as `%40`. A user name cannot contain
+a `:`.
 
 | Scheme | Proxy |
 |---|---|
@@ -58,8 +62,8 @@ from that shell, so not one started from the desktop menu or the Finder.
 ## User name and password
 
 The user name is a setting. The password is asked for at the first connect that needs it, kept until the application
-ends and never stored. A password in an environment variable is used as it is. The proxy receives both unencrypted,
-so do not use one that also protects something else.
+ends and never stored. A password in an environment variable is used without asking. The proxy receives both
+unencrypted, so do not use one that also protects something else.
 
 What passes through the proxy is as protected as without one: SSH, SFTP and FTP over TLS stay encrypted, plain FTP is
 readable for the proxy.
@@ -74,6 +78,10 @@ Proxy Jump and Proxy Command can be set in the SSH options or in your SSH config
 | No proxy | Proxy Jump or Proxy Command is used | A Proxy Jump is ignored, the session connects directly. A Proxy Command makes the connect fail. |
 | SOCKS5, HTTP CONNECT | The connect is refused, unless the server is one of the Hosts Without Proxy | A Proxy Jump is ignored and the proxy is used. A Proxy Command makes the connect fail. |
 
+If your SSH configuration file uses `Match exec` or `Match localnetwork`, the app may not be able to tell whether a
+Proxy Jump or Proxy Command applies. With SOCKS5 and HTTP CONNECT the connect is refused then as well. Ignore SSH
+Configuration File in the SSH options of the session leaves the file out.
+
 On Windows neither of the two is available. A Proxy Command that a session inherits is turned off with `none` in the
 session.
 
@@ -85,7 +93,8 @@ SSH and SFTP need tunnels to the server's port, usually 22. FTP needs more:
   to port 443 only.
 - **One outgoing address**: FTP servers refuse a transfer that comes from another address than the login.
 - **Idle time**: the connection of the login is silent during a transfer. A proxy that closes silent connections has to
-  wait longer than the longest transfer takes. Otherwise the file arrives, but the transfer is reported as failed.
+  wait longer than the longest transfer takes. Otherwise an upload fails at its end, although all of it was sent, and
+  the file does not appear under its name.
 - **Number of connections**: a session holds several connections, and all users of a proxy count as one address for the
   limits of the server.
 
@@ -101,11 +110,10 @@ acl Safe_ports port 21 22 990 30000-30999
 
 `read_timeout` closes a silent connection, after 15 minutes by default.
 
-**Dante** (`sockd.conf`) allows every port unless a rule names some. With several outgoing addresses, set:
+The stock rules also let only the proxy's own machine in. `http_access allow localnet` admits the local network.
 
-```
-external.rotation: same-same
-```
+**Dante** (`sockd.conf`) allows every port unless a rule names some. It uses one outgoing address as long as
+`external.rotation` is not set.
 
 **tinyproxy** (`tinyproxy.conf`) allows every port as long as there is no `ConnectPort` line. `ConnectPort` takes single
 ports, no ranges. `Timeout` is the idle time in seconds, 600 by default.
@@ -117,12 +125,14 @@ login. Switch Resolve Server Names Through the Proxy off if transfers fail for t
 
 | Message | Reason |
 |---|---|
+| "Could not connect to the proxy: ...", for FTP "Could not connect: ..." | The proxy does not run, or its host or port is wrong. |
 | "The proxy requires a user name" | Set the Proxy User Name. |
-| "The proxy refused the user name or password" | The password is asked for again at the next connect. |
+| "The proxy refused the user name or password" | The password is asked for again at the next connect. One from an environment variable has to be corrected there. |
 | "The proxy answered ..." with the status 403, or "The SOCKS5 proxy answered that its rules do not allow the connection" | The proxy does not allow tunnels to this server or port. |
 | "The proxy answered ..." with the status 500 or 503, or "The SOCKS5 proxy answered that the host is unreachable" | The proxy cannot reach the server or does not know its name. |
-| "The proxy did not answer in time" | The proxy waits for a server that does not answer, or has too many connections. |
-| "The proxy does not speak SOCKS5" | The port belongs to another kind of proxy, HTTP for example. |
+| "The proxy did not answer in time" | The proxy waits for a server that does not answer, or has too many connections. With SOCKS5, the port may belong to an HTTP proxy. |
+| "The proxy closed the connection during the handshake" | With HTTP CONNECT, the port may belong to a SOCKS5 proxy. |
+| "The proxy does not speak SOCKS5" | The port belongs to another kind of server. |
 
 A file whose upload is cut off can look complete to an FTP server behind a proxy, as proxies end the connection
 normally.
