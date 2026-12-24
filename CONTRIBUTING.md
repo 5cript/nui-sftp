@@ -282,6 +282,11 @@ Tests must place transient files under the build tree (typically `programDirecto
 not `/tmp` or `std::filesystem::temp_directory_path()`. This keeps runs isolated
 and reproducible across machines.
 
+The remote_io, ssh and FTP tests are also built with ThreadSanitizer (`Tsan.*`), the
+remote_io and FTP tests with AddressSanitizer too (`Asan.*`). Configure with
+`-DNUI_SFTP_SANITIZED_TESTS=OFF` to leave these copies and the fuzz targets out, as
+CI does: run them locally before a pull request.
+
 ### FTP tests
 
 `nui-sftp-ftp-test` covers the FTP client, `nui-sftp-ftp-asan-test` and

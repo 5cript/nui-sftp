@@ -43,10 +43,10 @@ function(add_sanitized_remote_io_test variant testPrefix environment)
     )
 endfunction()
 
-# The processing thread and strands share state across threads, so their tests always run a second time with
+# The processing thread and strands share state across threads, so their tests run a second time with
 # ThreadSanitizer, and a third time with AddressSanitizer and UndefinedBehaviorSanitizer for lifetime bugs. The ssh
 # tests link the ThreadSanitizer copy too.
-if (NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+if (NUI_SFTP_SANITIZED_TESTS AND NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     add_sanitized_remote_io_test(
         tsan
         Tsan

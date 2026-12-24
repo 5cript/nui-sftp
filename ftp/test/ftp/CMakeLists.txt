@@ -146,7 +146,7 @@ function(add_sanitized_ftp_test variant testPrefix environment)
     discover_ftp_tests(nui-sftp-ftp-${variant}-test "${testPrefix}." "${environment}")
 endfunction()
 
-if (NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+if (NUI_SFTP_SANITIZED_TESTS AND NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     add_sanitized_ftp_test(
         tsan
         Tsan
@@ -174,8 +174,9 @@ if (NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     )
 endif()
 
-# Apple's clang has no libFuzzer, and the coverage configure measures the tests above alone.
-if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT WIN32 AND NOT APPLE AND NOT CODE_COVERAGE)
+# Apple's clang has no libFuzzer, and the coverage configure measures the tests above alone. The fuzz targets link the
+# AddressSanitizer copy of remote_io.
+if (NUI_SFTP_SANITIZED_TESTS AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT WIN32 AND NOT APPLE AND NOT CODE_COVERAGE)
     add_subdirectory(fuzz)
 endif()
 
