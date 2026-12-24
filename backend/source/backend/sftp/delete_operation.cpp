@@ -1,6 +1,14 @@
 #include <backend/sftp/compared_state_check.hpp>
 #include <backend/sftp/delete_operation.hpp>
 
+#include <algorithm>
+#include <functional>
+#include <future>
+#include <iterator>
+#include <ranges>
+#include <set>
+#include <utility>
+
 namespace
 {
     /**
@@ -22,6 +30,25 @@ namespace
         return *type == SharedData::FileType::Directory
             ? fileSystem.inStrand(RemoteIo::RemoveEmptyDirectory{.path = path})
             : fileSystem.inStrand(RemoteIo::RemoveFile{.path = path});
+    }
+
+    /**
+     * @brief The paths of @p targets that have another target below them, sorted, so a parent comes first.
+     */
+    std::set<Paths::RemotePath> directoriesWithTargetsBelow(std::vector<DeleteOperation::Target> const& targets)
+    {
+        const auto paths =
+            targets | std::views::transform(&DeleteOperation::Target::path) | std::ranges::to<std::set>();
+        std::set<Paths::RemotePath> directories{};
+        for (auto const& path : paths)
+        {
+            for (auto parent = path.parent(); parent; parent = parent->parent())
+            {
+                if (paths.contains(*parent))
+                    directories.insert(*parent);
+            }
+        }
+        return directories;
     }
 }
 
@@ -51,6 +78,15 @@ std::expected<DeleteOperation::WorkStatus, DeleteOperation::Error> DeleteOperati
         if (!result.has_value())
             return enterErrorState<WorkStatus>(std::move(result).error());
         return result;
+    }
+    if (state_ == NotStarted && !directoriesToAsk_.empty())
+    {
+        return askBeforeDescent().transform(
+            []()
+            {
+                return WorkStatus::MoreWork;
+            }
+        );
     }
 
     switch (state_)
@@ -249,6 +285,52 @@ void DeleteOperation::setTargets(std::vector<Target> targets)
     if (invalidScanEntry_)
         targets_.clear();
     totalToDelete_ = targets_.size();
+    directoriesToAsk_ = directoriesWithTargetsBelow(targets_) | std::views::reverse | std::ranges::to<std::vector>();
+}
+
+std::vector<DeleteOperation::Target> DeleteOperation::takeTargetsBelow(Paths::RemotePath const& directory)
+{
+    const auto isBelow = [&directory](Paths::RemotePath const& path)
+    {
+        return path != directory && path.isWithin(directory);
+    };
+    const auto below = std::ranges::stable_partition(targets_, std::not_fn(isBelow), &Target::path);
+    std::vector<Target> taken{std::make_move_iterator(below.begin()), std::make_move_iterator(below.end())};
+    targets_.erase(below.begin(), below.end());
+    std::erase_if(directoriesToAsk_, isBelow);
+    totalToDelete_ = targets_.size();
+    return taken;
+}
+
+std::expected<void, DeleteOperation::Error> DeleteOperation::askBeforeDescent()
+{
+    const auto fileSystem = openSession(fileSystem_);
+    if (!fileSystem)
+        return enterErrorState<void>(channelClosedError());
+    const auto directory = std::move(directoriesToAsk_.back());
+    directoriesToAsk_.pop_back();
+    auto future = fileSystem->later(RemoteIo::RemoveBeforeDescent{.path = directory});
+    if (future.wait_for(futureTimeout_) != std::future_status::ready)
+        return enterErrorState<void>({.type = ErrorType::FutureTimeout});
+    const auto result = future.get();
+    if (!result && result.error().kind != RemoteIo::RemoteErrorKind::PermissionDenied)
+        return enterErrorState<void>({.type = ErrorType::SftpError, .remoteError = result.error()});
+    if (result == RemoteIo::BeforeDescent::MayDescend)
+        return {};
+
+    // The directory stays a target: it counts as deleted when it is gone, its delete reports why it cannot be.
+    const auto below = takeTargetsBelow(directory);
+    if (result)
+        return {};
+    Log::warn(
+        "DeleteOperation: '{}' cannot be removed and may be a link, {} items below it stay: {}",
+        directory.value(),
+        below.size(),
+        result.error().toString()
+    );
+    for (auto const& target : below)
+        addFailedTarget(target.path, Error{.type = ErrorType::DeleteFailed, .remoteError = result.error()});
+    return {};
 }
 
 void DeleteOperation::addScanRoot(std::unique_ptr<ScanOperation> scan)

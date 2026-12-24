@@ -70,7 +70,10 @@ class DeleteOperation : public Operation
     void appendScanResult(Paths::RemotePath const& root, std::vector<SharedData::DirectoryEntry> const& entries);
 
     /**
-     * @brief Deletes exactly @p targets, last first, without a scan. For the files of a bulk delete.
+     * @brief Deletes exactly @p targets, last first, without a scan. For the files of a bulk delete. A directory with
+     *        other targets below it gets a RemoteIo::RemoveBeforeDescent first, the server may have listed a link as
+     *        a directory: once that removed it, the targets below are dropped, and they fail with it when it was
+     *        refused.
      */
     void setTargets(std::vector<Target> targets);
 
@@ -130,6 +133,16 @@ class DeleteOperation : public Operation
   private:
     std::expected<void, DeleteOperation::Error> removeOnce(Target const& target);
 
+    /**
+     * @brief Asks for the next of directoriesToAsk_ whether the targets below it may be deleted, and drops them if not.
+     */
+    std::expected<void, DeleteOperation::Error> askBeforeDescent();
+
+    /**
+     * @brief Takes the targets below @p directory out of the delete.
+     */
+    std::vector<Target> takeTargetsBelow(Paths::RemotePath const& directory);
+
   private:
     std::weak_ptr<RemoteIo::IRemoteFileSystem> fileSystem_;
     Paths::RemotePath remotePath_;
@@ -141,6 +154,8 @@ class DeleteOperation : public Operation
     std::size_t removalFailures_{0};
     /** @brief Deleted from the back, so a scanned directory goes after its content. */
     std::vector<Target> targets_{};
+    /** @brief The directories of setTargets() with targets below them, asked from the back, parents first. */
+    std::vector<Paths::RemotePath> directoriesToAsk_{};
     /** @brief Why a scan result was refused, nothing may be deleted then. */
     std::optional<std::string> invalidScanEntry_{};
     std::vector<std::pair<std::string, Error>> failedEntries_{};
