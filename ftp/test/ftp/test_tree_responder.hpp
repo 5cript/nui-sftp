@@ -151,6 +151,35 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(tree_->stored(), (std::vector<std::string>{"/dir/new.txt"}));
     }
 
+    TEST_F(TreeResponderTests, OnWindowsOnlyRmdRemovesALinkToADirectoryAndLeavesItsTarget)
+    {
+        auto lockedLink = servedLink("locked", "/target");
+        lockedLink.removalDenied = true;
+        serve(
+            {
+                servedDirectory("target", {servedFile("keep.txt", "keep")}),
+                servedDirectory("dir", {servedLink("link", "/target"), std::move(lockedLink)}),
+            },
+            {.system = ServedSystem::Windows}
+        );
+        EXPECT_EQ(textOf("SYST"), "215 Windows_NT");
+        EXPECT_EQ(codeOf("CWD /dir"), 250);
+        EXPECT_EQ(startTransfer("LIST"), 150);
+        EXPECT_EQ(
+            client_.readData(),
+            "01-02-26  03:04AM       <DIR>          link\r\n01-02-26  03:04AM       <DIR>          locked\r\n"
+        );
+        EXPECT_TRUE(client_.readReply().has_value());
+
+        EXPECT_EQ(textOf("DELE /dir/link"), "550 Access is denied. ");
+        EXPECT_EQ(textOf("RMD /dir/locked"), "550 Access is denied. ");
+        EXPECT_EQ(textOf("RMD /dir"), "550 The directory is not empty. ");
+        EXPECT_EQ(codeOf("RMD /dir/link"), 250);
+        EXPECT_FALSE(tree_->exists("/dir/link"));
+        EXPECT_TRUE(tree_->exists("/dir/locked"));
+        EXPECT_EQ(tree_->contentOf("/target/keep.txt"), "keep");
+    }
+
     TEST_F(TreeResponderTests, AStoreReplacesAFileFromItsStart)
     {
         serve({servedFile("file.txt", "old content")});

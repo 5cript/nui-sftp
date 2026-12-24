@@ -36,6 +36,21 @@ namespace FileTransferProtocol::Test
         std::vector<ServedEntry> children{};
         /** @brief The time MFMT set, as YYYYMMDDHHMMSS in UTC. Unset, every entry shows the same time. */
         std::optional<std::string> modified{};
+        /** @brief The user may not remove the entry itself. */
+        bool removalDenied{false};
+    };
+
+    /**
+     * @brief The kind of server a ServedTree is served like.
+     */
+    enum class ServedSystem
+    {
+        Unix,
+        /**
+         * @brief IIS: SYST tells Windows_NT, LIST is in DOS format and lists a link like what it leads to, only RMD
+         *        removes a link to a directory.
+         */
+        Windows,
     };
 
     ServedEntry servedFile(std::string name, std::string content);
@@ -56,6 +71,7 @@ namespace FileTransferProtocol::Test
             Missing,
             WrongType,
             NotEmpty,
+            Denied,
         };
 
         /**
@@ -80,9 +96,9 @@ namespace FileTransferProtocol::Test
         std::optional<std::string> directoryAt(std::string_view path);
 
         /**
-         * @brief The lines LIST gives for the directory @p path, nothing for no directory.
+         * @brief The lines LIST gives on @p system for the directory @p path, nothing for no directory.
          */
-        std::optional<std::string> listingOf(std::string_view path);
+        std::optional<std::string> listingOf(std::string_view path, ServedSystem system = ServedSystem::Unix);
 
         /**
          * @brief The content of the file @p path leads to, nothing for no file.
@@ -95,14 +111,16 @@ namespace FileTransferProtocol::Test
         std::optional<std::string> retrieve(std::string_view path);
 
         /**
-         * @brief Removes the file or link @p path is, its last segment is not followed.
+         * @brief Removes the file or link @p path is, its last segment is not followed. On Windows a link to a
+         *        directory is none of them.
          */
-        Removal removeFile(std::string_view path);
+        Removal removeFile(std::string_view path, ServedSystem system = ServedSystem::Unix);
 
         /**
-         * @brief Removes the empty directory @p path is, its last segment is not followed.
+         * @brief Removes the empty directory @p path is, its last segment is not followed. On Windows also a link to a
+         *        directory, whatever that holds.
          */
-        Removal removeDirectory(std::string_view path);
+        Removal removeDirectory(std::string_view path, ServedSystem system = ServedSystem::Unix);
 
         /**
          * @brief Whether @p path leads to an entry, its last segment not followed.
@@ -195,7 +213,12 @@ namespace FileTransferProtocol::Test
         std::vector<std::string> stored() const;
 
       private:
-        Removal remove(std::string_view path, ServedEntry::Type type);
+        Removal remove(std::string_view path, ServedEntry::Type type, ServedSystem system);
+
+        /**
+         * @brief The type @p system gives the last entry of @p chain. Needs the lock.
+         */
+        ServedEntry::Type typeOn(ServedSystem system, std::vector<ServedEntry*> const& chain);
 
         /**
          * @brief The file @p path leads to, created in an existing directory where none is. Needs the lock.
@@ -223,11 +246,12 @@ namespace FileTransferProtocol::Test
          *        look up a single path.
          */
         bool size{true};
+        ServedSystem system{ServedSystem::Unix};
     };
 
     /**
-     * @brief Serves a ServedTree on one control connection like a Unix server: a plain login, LIST in the format of
-     *        vsftpd, RETR, STOR and APPE with REST, SIZE, MDTM, MFMT, MKD, RNFR and RNTO, DELE and RMD. STAT, MLSD
+     * @brief Serves a ServedTree on one control connection, unless told otherwise like a Unix server: a plain login,
+     *        SYST, LIST in the format of vsftpd, RETR, STOR and APPE with REST, SIZE, MDTM, MFMT, MKD, RNFR and RNTO, DELE and RMD. STAT, MLSD
      *        and MLST are unknown, SITE is denied.
      */
     class TreeResponder : public Responder
@@ -245,6 +269,8 @@ namespace FileTransferProtocol::Test
       private:
         std::string absolute(std::string_view path) const;
         Script upload(std::string_view verb, std::string_view argument);
+        /** @brief DELE or RMD. */
+        Script remove(std::string_view verb, std::string_view argument);
         Script renameTo(std::optional<std::string> from, std::string_view argument);
         Script setModified(std::string_view argument);
         /** @brief SITE CHMOD, the only SITE command it takes. */
