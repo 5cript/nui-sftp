@@ -324,7 +324,8 @@ void RpcFilesystem::registerListFiles()
                         Paths::nativeToUtf8(directoryPath),
                         Utility::errorMessage(ec)
                     );
-                    return reply.error(Utility::errorMessage(ec));
+                    const bool isGone = ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory;
+                    return reply({{"success", false}, {"error", Utility::errorMessage(ec)}, {"isGone", isGone}});
                 }
 
 #ifndef _WIN32

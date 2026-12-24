@@ -256,16 +256,6 @@ class SideModel
     void navigateInto(NuiFileExplorer::Item const& item);
 
     /**
-     * @brief Lists the shown directory again. Shows the parent directory when that fails, as after deleting or moving
-     *        the shown one on another side.
-     */
-    void refreshOrLeave()
-    {
-        leaveWhenGone_ = currentPath_.value();
-        onRefresh();
-    }
-
-    /**
      * @brief See @ref setOnFilesChanged.
      */
     void announceFilesChanged()
@@ -680,8 +670,6 @@ class SideModel
     std::function<void(bool, bool)> refreshCallback_{nullptr};
     std::function<void(std::vector<std::filesystem::path> const&)> pendingDeleteCallback_{};
     bool reapplySelectionOnce_{false};
-    /** @brief The directory whose failed listing shows its parent instead of an error, see refreshOrLeave. */
-    std::optional<std::filesystem::path> leaveWhenGone_{};
     std::shared_ptr<Nui::Observed<std::vector<std::filesystem::path>>> favorites_{
         std::make_shared<Nui::Observed<std::vector<std::filesystem::path>>>()
     };
