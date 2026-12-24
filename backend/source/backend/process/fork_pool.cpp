@@ -669,14 +669,15 @@ struct ForkPool::Implementation : std::enable_shared_from_this<Implementation>
 
     void enqueue(nlohmann::json const& payload)
     {
-        spdlog::debug("Enqueueing message to worker: {}", payload.dump());
+        // Text that is not UTF-8 has to throw here, to the caller, and not later within the strand.
+        auto frame = JsonFraming::buildFrame(payload);
         // The pipes are only used within the strand, the io thread may be in the middle of reading.
         boost::asio::post(
             strand,
-            [self = shared_from_this(), payload]()
+            [self = shared_from_this(), frame = std::move(frame)]() mutable
             {
                 self->io.write(
-                    payload,
+                    std::move(frame),
                     [self](bool success)
                     {
                         if (!success)

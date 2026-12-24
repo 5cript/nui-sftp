@@ -1,7 +1,10 @@
 #pragma once
 
 #ifndef _WIN32
+#    include "error_log_capture.hpp"
+
 #    include <backend/process/fork_pool.hpp>
+#    include <backend/process/json_process_io.hpp>
 #    include <persistence/state/termios.hpp>
 #    include <roar/utility/base64.hpp>
 
@@ -15,12 +18,16 @@
 #    include <condition_variable>
 #    include <cstdlib>
 #    include <filesystem>
+#    include <fstream>
 #    include <functional>
+#    include <iterator>
 #    include <mutex>
 #    include <optional>
 #    include <string>
 #    include <thread>
 #    include <vector>
+
+#    include <unistd.h>
 
 extern std::filesystem::path programDirectory;
 extern std::filesystem::path temporaryRoot;
@@ -66,7 +73,12 @@ namespace Test
                 ::unsetenv("XDG_STATE_HOME");
         }
 
-        void spawn(std::string const& id, std::string const& exe, std::vector<std::string> const& args)
+        void spawn(
+            std::string const& id,
+            std::string const& exe,
+            std::vector<std::string> const& args,
+            nlohmann::json const& environment = {{"PATH", "/usr/bin:/bin"}}
+        )
         {
             pool_.send({
                 {"id", id},
@@ -75,7 +87,7 @@ namespace Test
                     {
                         {"exe", exe},
                         {"args", args},
-                        {"env", nlohmann::json{{"PATH", "/usr/bin:/bin"}}},
+                        {"env", environment},
                         {"termios", Persistence::Termios::saneDefaults()},
                         {"responseId", id + "-open"},
                     }},
@@ -144,6 +156,12 @@ namespace Test
                     return output.find(needle) != std::string::npos;
                 }
             ).has_value();
+        }
+
+        static std::string workerLog()
+        {
+            std::ifstream file{temporaryRoot / "fork_pool_state" / "nui-sftp" / "logs" / "worker.log"};
+            return std::string{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
         }
 
         boost::asio::io_context context_{};
@@ -256,6 +274,96 @@ namespace Test
         });
         EXPECT_TRUE(waitForOutput("size", "45 123"));
         EXPECT_TRUE(waitForType("size", "exit").has_value());
+    }
+
+    TEST_F(ForkPoolTests, NeitherLogShowsTheEnvironmentTheArgumentsOrTheTypedInput)
+    {
+        // Lengths divisible by 3, so their Base64 is a prefix of that of any text they start.
+        const std::string environmentSecret{"environment-secret"};
+        const std::string argumentSecret{"argument-secret"};
+        const std::string typedSecret{"typed-secret"};
+        const LogCapture log{spdlog::level::trace};
+
+        spawn(
+            "secrets",
+            "/bin/sh",
+            {"-c", "cat; :", argumentSecret},
+            {{"PATH", "/usr/bin:/bin"}, {"TOKEN", environmentSecret}}
+        );
+        ASSERT_TRUE(waitForType("secrets", "open").has_value());
+        pool_.send({
+            {"id", "secrets"},
+            {"command", "stdin"},
+            {"payload", {{"data", Roar::base64Encode(typedSecret + "\n")}}},
+        });
+        ASSERT_TRUE(waitForOutput("secrets", typedSecret));
+        // Nothing logs anymore once the pool stopped, only then the capture may end.
+        pool_.stop();
+
+        const auto worker = workerLog();
+        // Both logs recorded something at all.
+        EXPECT_GE(log.mentioning(""), 1u);
+        EXPECT_NE(worker.find("spawn id='secrets'"), std::string::npos);
+        for (auto const& secret : {environmentSecret, argumentSecret, typedSecret})
+        {
+            for (auto const& text : {secret, Roar::base64Encode(secret)})
+            {
+                EXPECT_EQ(log.mentioning(text), 0u) << text;
+                EXPECT_EQ(worker.find(text), std::string::npos) << text;
+            }
+        }
+    }
+
+    TEST_F(ForkPoolTests, AMessageThatIsNotUtf8ThrowsToTheSender)
+    {
+        EXPECT_THROW(
+            pool_.send({{"id", "latin"}, {"command", "spawn"}, {"payload", {{"env", {{"NAME", "\xFC"}}}}}}),
+            nlohmann::json::exception
+        );
+    }
+
+    /**
+     * @brief The error a reader reports for @p bytes on its pipe.
+     */
+    inline std::string framingErrorOf(std::string const& bytes)
+    {
+        int descriptors[2]{-1, -1};
+        if (::pipe(descriptors) != 0)
+            return "no pipe";
+        const auto written = ::write(descriptors[1], bytes.data(), bytes.size());
+        ::close(descriptors[1]);
+
+        std::string error{};
+        FdJsonIo reader{descriptors[0], -1};
+        reader.readAvailable(
+            [&error](FdJsonIo::ResultType const& result)
+            {
+                error = result ? "no error" : result.error();
+            }
+        );
+        ::close(descriptors[0]);
+        return written == static_cast<ssize_t>(bytes.size()) ? error : "short write";
+    }
+
+    TEST(JsonFramingTests, ABrokenBodyIsReportedWithoutItsText)
+    {
+        const std::string body{R"({"env": typed-secret})"};
+        std::string size(4u, '\0');
+        JsonFraming::writeU32LE(size.data(), static_cast<std::uint32_t>(body.size()));
+
+        const auto error = framingErrorOf(std::string{JsonFraming::MAGIC} + size + body);
+
+        EXPECT_EQ(error, "JSON parse error at byte 10 of 21");
+    }
+
+    TEST(JsonFramingTests, ABrokenHeaderIsLoggedWithoutItsText)
+    {
+        const LogCapture log{spdlog::level::trace};
+
+        EXPECT_EQ(framingErrorOf("typed-secret and more text"), "Invalid frame header");
+
+        EXPECT_EQ(log.mentioning("Invalid frame header"), 1u);
+        EXPECT_EQ(log.mentioning("typed-secret"), 0u);
     }
 }
 #endif
