@@ -108,6 +108,8 @@ fileExplorer:
     local: "Locale"
     remote: "Remoto"
     showOnThisSide: "Mostra su questo lato"
+    swapSides: "Scambia i lati"
+    remoteOnlyOnce: "Solo un lato può mostrare il server."
   errors:
     dropOnSameSide: "Lo spostamento di elementi tramite trascinamento all'interno dello stesso lato non è supportato."
     dropDataUnreadable: "Impossibile leggere i dati del trascinamento: {}"
@@ -1391,7 +1393,7 @@ settings:
       darkLightMode: "Modalità scura/chiara"
       fileGridPathBarOnTopHelpText: "Se attivato, la barra del percorso nella vista FileGrid viene mostrata in alto invece che in basso."
       fileGridPathBarOnTop: "Barra del percorso di FileGrid in alto"
-      fileGridRemoteOnLeftHelpText: "Se attivato, FileGrid mostra il lato remoto nella colonna sinistra e quello locale nella destra. Anche il menu di origine di un lato, che si apre dalla sua etichetta «Locale» o «Remoto», modifica questa opzione."
+      fileGridRemoteOnLeftHelpText: "Se attivato, FileGrid mostra il lato remoto nella colonna sinistra e quello locale nella destra. Anche «Scambia i lati» nel menu di un lato, che si apre dalla sua etichetta «Locale» o «Remoto», modifica questa opzione. Le schede con due lati locali mantengono la loro disposizione."
       fileGridRemoteOnLeftSearchTags: "scambia, colonne, lati, ordine, disposizione"
       fileGridRemoteOnLeft: "Lato remoto di FileGrid a sinistra"
       fileGridPageSize: "Elementi per pagina di FileGrid"

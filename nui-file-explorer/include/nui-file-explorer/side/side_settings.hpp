@@ -4,8 +4,6 @@
 #include <nui-file-explorer/texts.hpp>
 #include <nui-file-explorer/tile_size.hpp>
 
-#include <nui/frontend/element_renderer.hpp>
-
 #include <functional>
 #include <optional>
 #include <string>
@@ -25,22 +23,6 @@ namespace NuiFileExplorer
          * @brief What the warning means for the user, shown when hovering the warning.
          */
         std::string description;
-    };
-
-    /**
-     * @brief How a side names what it shows.
-     */
-    struct OriginSettings
-    {
-        /**
-         * @brief A word for the kind of the side, Side::originLabel replaces it.
-         */
-        std::string label{};
-        std::function<Nui::ElementRenderer()> icon{Nui::nil};
-        /**
-         * @brief The origin menu lists the side with the lower position first, whatever columns the sides are in.
-         */
-        int menuPosition{0};
     };
 
     struct SideSettings
@@ -67,11 +49,5 @@ namespace NuiFileExplorer
 
         // Texts the side renders, English unless translations are passed.
         Texts texts{};
-
-        /**
-         * @brief Shows the origin of the side in the path bar and on top of Places. The user and host are set
-         * through Side::originHost.
-         */
-        std::optional<OriginSettings> origin{};
     };
 }

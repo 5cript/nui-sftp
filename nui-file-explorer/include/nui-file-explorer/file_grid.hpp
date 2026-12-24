@@ -3,6 +3,7 @@
 #include <nui-file-explorer/flavor.hpp>
 #include <nui-file-explorer/side.hpp>
 #include <nui-file-explorer/side_identity.hpp>
+#include <nui-file-explorer/side_kind_settings.hpp>
 #include <nui/utility/move_detector.hpp>
 
 #include <nui/frontend/element_renderer.hpp>
@@ -21,12 +22,15 @@ namespace NuiFileExplorer
         /**
          * @param first Shown in the left column.
          * @param second Of another kind, shown in the right column. Without it there is only the left column.
+         * @param kinds The kinds a column can show, in the order of the origin menu. There is no menu for a single one.
          * @param makeSide Makes a second side of a kind, with settings and model but not initialized, when the user
-         *        first needs it. Without this function the user has no choice between one and two columns.
+         *        first needs it, nullptr for a kind that has only one side. Without this function the user has no
+         *        choice between one and two columns.
          */
         FileGrid(
             std::shared_ptr<Side> first,
             std::shared_ptr<Side> second,
+            std::vector<SideKindSettings> kinds,
             std::function<std::shared_ptr<Side>(SideKind const&)> makeSide
         );
         ~FileGrid();
@@ -63,21 +67,30 @@ namespace NuiFileExplorer
         std::vector<Side*> shownSides() const;
 
         /**
-         * @brief Shows the first side in the right column and the second one in the left column, or the other way
-         * round.
+         * @brief Shows the kind of the first side in the right column and the other kind in the left one, or the other
+         * way round. Does nothing while both columns show the same kind.
          */
         void swapSides(bool doSwap);
 
         /**
-         * @brief Whether the first side is in the right column.
+         * @brief Shows a side of the kind @p kind to the user. A single column gets a second one with it, of two
+         *        columns without that kind the right one changes.
+         *
+         * @return The side, nullptr when there is none of that kind.
          */
-        bool sidesSwapped() const;
+        Side* reveal(SideKind const& kind);
 
         /**
          * @brief Sets a callback called when the user swaps the sides through the origin menu of a side, with whether
-         * they are swapped now. Not called by swapSides.
+         * the kind of the first side is in the right column now. Not called by swapSides.
          */
         void onSidesSwapped(std::function<void(bool)> callback);
+
+        /**
+         * @brief Replaces the labels and reasons of the kinds, for example after a language change. They have to be the
+         *        same kinds in the same order. Syncing the change is left to the caller.
+         */
+        void kinds(std::vector<SideKindSettings> value);
 
         /**
          * @brief Replaces the texts of all sides, for example after a language change. Syncing the change is

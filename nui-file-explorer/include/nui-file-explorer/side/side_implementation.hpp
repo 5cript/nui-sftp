@@ -55,7 +55,6 @@ namespace NuiFileExplorer
         Nui::Observed<std::pair<SortCriterion, bool>> sorting{{SortCriterion::Name, true}};
         Nui::Observed<bool> showHiddenFiles{false};
         Nui::Observed<Texts> texts{};
-        Nui::Observed<std::string> originLabel{};
         Nui::Observed<std::string> originHost{};
         Nui::Observed<std::optional<OriginWarning>> originWarning{};
 
@@ -116,7 +115,6 @@ namespace NuiFileExplorer
         /**
          * @brief Asks the file grid to swap the columns of both sides. Unset while the sides cannot be swapped.
          */
-        std::function<void()> onSwapRequested{};
 
         /**
          * @brief The column that shows this side, nothing while it is hidden. The left one has the border between the
@@ -132,7 +130,10 @@ namespace NuiFileExplorer
         /**
          * @brief There is no other column next to this side.
          */
-        Nui::Observed<bool> isOnlyColumn{false};
+        /**
+         * @brief The kind of the side in the other column, nothing while there is no other column.
+         */
+        Nui::Observed<std::optional<SideKind>> kindNextTo{};
 
         /**
          * @brief The menus of the origin card and the origin chip that choose what this side shows. Made once both
@@ -353,7 +354,6 @@ namespace NuiFileExplorer
             , tileSize{this->settings.tileSize}
             , showHiddenFiles{this->settings.showHiddenFiles}
             , texts{this->settings.texts}
-            , originLabel{this->settings.origin ? this->settings.origin->label : std::string{}}
             , pageSize{std::max(1, this->settings.pageSize)}
         {
             newItemMenu.setOnOpen(

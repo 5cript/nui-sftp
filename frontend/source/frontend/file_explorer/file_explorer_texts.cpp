@@ -98,6 +98,7 @@ NuiFileExplorer::Texts fileExplorerTexts()
         .origin =
             {
                 .showOnThisSide = language->get("fileExplorer", "origin", "showOnThisSide"),
+                .swapSides = language->get("fileExplorer", "origin", "swapSides"),
             },
     };
 }

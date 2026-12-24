@@ -108,6 +108,8 @@ fileExplorer:
     local: "Lokal"
     remote: "Remote"
     showOnThisSide: "Auf dieser Seite zeigen"
+    swapSides: "Seiten tauschen"
+    remoteOnlyOnce: "Nur eine Seite kann den Server zeigen."
   errors:
     dropOnSameSide: "Das Verschieben von Elementen per Drag and Drop innerhalb derselben Seite wird nicht unterstützt."
     dropDataUnreadable: "Die Drag-and-Drop-Daten konnten nicht gelesen werden: {}"
@@ -1389,7 +1391,7 @@ settings:
       darkLightMode: "Dunkel/Hell Modus"
       fileGridPathBarOnTopHelpText: "Wenn aktiviert, wird die Pfadleiste in der Dateiansicht oben anstelle von unten angezeigt."
       fileGridPathBarOnTop: "Dateiansicht Pfadleiste oben"
-      fileGridRemoteOnLeftHelpText: "Wenn aktiviert, zeigt die Dateiansicht die Remote-Seite in der linken Spalte und die lokale Seite in der rechten. Das Ursprungsmenü einer Seite, geöffnet über ihre Beschriftung Lokal oder Remote, ändert dies ebenfalls."
+      fileGridRemoteOnLeftHelpText: "Wenn aktiviert, zeigt die Dateiansicht die Remote-Seite in der linken Spalte und die lokale Seite in der rechten. „Seiten tauschen“ im Menü einer Seite, geöffnet über ihre Beschriftung Lokal oder Remote, ändert dies ebenfalls. Tabs mit zwei lokalen Seiten behalten ihre Anordnung."
       fileGridRemoteOnLeftSearchTags: "tauschen, Spalten, Seiten, Reihenfolge, Anordnung"
       fileGridRemoteOnLeft: "Dateiansicht Remote-Seite links"
       fileGridPageSize: "Dateiansicht Einträge pro Seite"

@@ -38,23 +38,21 @@ new Suite("File explorer").define((suite) => {
         const fileGrid = await fileGridOf(await fixture.application.connect());
 
         assert.deepEqual(await fileGrid.originsByColumn(), ["local", "remote"]);
-        // Only a local session offers one or two columns.
-        assert.equal(await fileGrid.otherColumnButton(0).count(), 0);
     });
 
-    suite.test(ApplicationWithServer, "picking the remote origin on the left shows the remote side there", async (fixture) => {
+    suite.test(ApplicationWithServer, "swapping the sides shows the remote side on the left", async (fixture) => {
         const fileGrid = await fileGridOf(await fixture.application.connect());
 
-        await fileGrid.showOtherOrigin(0);
+        await fileGrid.swapSides(0);
 
         assert.deepEqual(await fileGrid.originsByColumn(), ["remote", "local"]);
     });
 
-    suite.test(ApplicationWithServer, "picking the local origin on the left again swaps back", async (fixture) => {
+    suite.test(ApplicationWithServer, "swapping the sides again swaps them back", async (fixture) => {
         const fileGrid = await fileGridOf(await fixture.application.connect());
 
-        await fileGrid.showOtherOrigin(0);
-        await fileGrid.showOtherOrigin(0);
+        await fileGrid.swapSides(0);
+        await fileGrid.swapSides(0);
 
         assert.deepEqual(await fileGrid.originsByColumn(), ["local", "remote"]);
     });
@@ -68,7 +66,7 @@ new Suite("File explorer").define((suite) => {
 
     suite.test(ApplicationWithServer, "the next session shows the columns as the last one left them", async (fixture) => {
         const first = await fixture.application.connect();
-        await (await fileGridOf(first)).showOtherOrigin(1);
+        await (await fileGridOf(first)).swapSides(1);
         await first.end();
 
         const next = await fileGridOf(await fixture.application.connect());
@@ -81,7 +79,7 @@ new Suite("File explorer").define((suite) => {
         const first = await application.connect();
         const second = await application.connect();
 
-        await (await fileGridOf(second)).showOtherOrigin(0);
+        await (await fileGridOf(second)).swapSides(0);
         await first.select();
 
         assert.deepEqual(await (await fileGridOf(first)).originsByColumn(), ["remote", "local"]);

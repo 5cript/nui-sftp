@@ -145,9 +145,11 @@ class FileExplorerPanel
     void configureRemoteSides(std::function<void(RemoteSideModel&)> configure);
 
     /**
-     * @brief The first side of @p origin that is shown, a hidden one when none is, nullptr when there is none at all.
+     * @brief Shows a side of @p origin unless one is shown: next to a single column, or in the right one of two.
+     *
+     * @return The side, nullptr when the session has none of @p origin.
      */
-    NuiFileExplorer::Side* shownSide(SideOrigin origin);
+    NuiFileExplorer::Side* revealSide(SideOrigin origin);
 
     /**
      * @brief Lists the shown sides of @p origin again, after an operation that may have changed their files.

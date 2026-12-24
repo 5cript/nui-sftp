@@ -2,6 +2,9 @@
 
 #include <nui-file-explorer/item.hpp>
 #include <nui-file-explorer/side_id.hpp>
+#include <nui-file-explorer/side_kind_settings.hpp>
+
+#include <nui/event_system/observed_value.hpp>
 
 #include <cstdint>
 #include <vector>
@@ -51,11 +54,21 @@ namespace NuiFileExplorer
         virtual Side* partnerOf(Side const& side) = 0;
 
         /**
+         * @brief The first side of the kind @p kind, also a hidden one, nullptr when there is none.
+         */
+        virtual Side* firstOf(SideKind const& kind) = 0;
+
+        /**
          * @brief The side with the id @p id, also a hidden one, nullptr when it is none of this file explorer.
          */
         virtual Side* findSide(SideId const& id) = 0;
 
         virtual Clipboard& clipboard() = 0;
+
+        /**
+         * @brief The kinds a column can show, in the order of the origin menu. Only the labels and reasons change.
+         */
+        virtual Nui::Observed<std::vector<SideKindSettings>> const& kinds() const = 0;
 
         /**
          * @brief Whether the user can switch between one and two columns.
@@ -66,5 +79,12 @@ namespace NuiFileExplorer
          * @brief Hides the other column, or shows it again when @p side is the only one shown.
          */
         virtual void toggleOtherColumn(Side& side) = 0;
+
+        /**
+         * @brief Shows a side of the kind @p kind in the column of @p side.
+         */
+        virtual void showInColumnOf(Side& side, SideKind const& kind) = 0;
+
+        virtual void swapColumns() = 0;
     };
 }

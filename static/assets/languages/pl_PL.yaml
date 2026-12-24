@@ -108,6 +108,8 @@ fileExplorer:
     local: "Lokalne"
     remote: "Zdalne"
     showOnThisSide: "Pokaż po tej stronie"
+    swapSides: "Zamień strony"
+    remoteOnlyOnce: "Tylko jedna strona może pokazywać serwer."
   errors:
     dropOnSameSide: "Przenoszenie elementów metodą przeciągnij i upuść w obrębie tej samej strony nie jest obsługiwane."
     dropDataUnreadable: "Nie udało się odczytać danych przeciągania i upuszczania: {}"
@@ -1391,7 +1393,7 @@ settings:
       darkLightMode: "Tryb ciemny/jasny"
       fileGridPathBarOnTopHelpText: "Po włączeniu pasek ścieżki w widoku listy plików jest wyświetlany na górze zamiast na dole."
       fileGridPathBarOnTop: "Pasek ścieżki listy plików na górze"
-      fileGridRemoteOnLeftHelpText: "Po włączeniu lista plików pokazuje stronę zdalną w lewej kolumnie, a lokalną w prawej. Zmienia to też menu źródła strony, otwierane z jej etykiety Lokalne lub Zdalne."
+      fileGridRemoteOnLeftHelpText: "Po włączeniu lista plików pokazuje stronę zdalną w lewej kolumnie, a lokalną w prawej. Zmienia to też polecenie „Zamień strony” w menu strony, otwieranym z jej etykiety Lokalne lub Zdalne. Karty z dwiema lokalnymi stronami zachowują swój układ."
       fileGridRemoteOnLeftSearchTags: "zamiana, kolumny, strony, kolejność, układ"
       fileGridRemoteOnLeft: "Strona zdalna po lewej w liście plików"
       fileGridPageSize: "Elementy na stronę listy plików"

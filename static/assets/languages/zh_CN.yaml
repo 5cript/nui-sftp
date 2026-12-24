@@ -108,6 +108,8 @@ fileExplorer:
     local: "本地"
     remote: "远程"
     showOnThisSide: "在此侧显示"
+    swapSides: "交换两侧"
+    remoteOnlyOnce: "只有一侧可以显示服务器。"
   errors:
     dropOnSameSide: "不支持在同一侧内通过拖放移动项目。"
     dropDataUnreadable: "无法读取拖放数据：{}"
@@ -1391,7 +1393,7 @@ settings:
       darkLightMode: "深色/浅色模式"
       fileGridPathBarOnTopHelpText: "启用后，文件网格视图中的路径栏显示在顶部而不是底部。"
       fileGridPathBarOnTop: "文件网格路径栏置顶"
-      fileGridRemoteOnLeftHelpText: "启用后，文件网格在左栏显示远程端，在右栏显示本地端。也可以通过某一侧“本地”或“远程”标签打开的来源菜单进行更改。"
+      fileGridRemoteOnLeftHelpText: "启用后，文件网格在左栏显示远程端，在右栏显示本地端。也可以在某一侧“本地”或“远程”标签打开的菜单中用“交换两侧”进行更改。显示两个本地端的标签页保持原有布局。"
       fileGridRemoteOnLeftSearchTags: "交换, 互换, 列, 两侧, 顺序, 布局"
       fileGridRemoteOnLeft: "文件网格远程端在左侧"
       fileGridPageSize: "文件网格每页项目数"

@@ -108,6 +108,8 @@ fileExplorer:
     local: "Local"
     remote: "Distant"
     showOnThisSide: "Afficher de ce côté"
+    swapSides: "Permuter les côtés"
+    remoteOnlyOnce: "Un seul côté peut afficher le serveur."
   errors:
     dropOnSameSide: "Le déplacement d'éléments par glisser-déposer du même côté n'est pas pris en charge."
     dropDataUnreadable: "Impossible de lire les données du glisser-déposer : {}"
@@ -1391,7 +1393,7 @@ settings:
       darkLightMode: "Mode sombre/clair"
       fileGridPathBarOnTopHelpText: "Si activé, la barre de chemin de la vue en grille des fichiers est affichée en haut au lieu d'en bas."
       fileGridPathBarOnTop: "Barre de chemin FileGrid en haut"
-      fileGridRemoteOnLeftHelpText: "Si activé, la grille de fichiers affiche le côté distant dans la colonne de gauche et le côté local dans celle de droite. Le menu d'origine d'un côté, ouvert depuis son libellé Local ou Distant, permet aussi de changer cela."
+      fileGridRemoteOnLeftHelpText: "Si activé, la grille de fichiers affiche le côté distant dans la colonne de gauche et le côté local dans celle de droite. « Permuter les côtés » dans le menu d'un côté, ouvert depuis son libellé Local ou Distant, permet aussi de changer cela. Les onglets avec deux côtés locaux gardent leur disposition."
       fileGridRemoteOnLeftSearchTags: "intervertir, colonnes, côtés, ordre, disposition"
       fileGridRemoteOnLeft: "FileGrid : côté distant à gauche"
       fileGridPageSize: "FileGrid : éléments par page"
