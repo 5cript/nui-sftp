@@ -3,8 +3,11 @@
 #include <compare>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <vector>
 
 namespace Log
 {
@@ -19,6 +22,11 @@ namespace Log
 
         constexpr auto operator<=>(ReleaseVersion const&) const = default;
     };
+
+    /**
+     * @brief The first release whose log files hold no content of terminals.
+     */
+    constexpr ReleaseVersion firstReleaseWithCleanLogs{.major = 1, .minor = 16, .patch = 0};
 
     /**
      * @brief How many old files the rotation of a log keeps.
@@ -49,4 +57,49 @@ namespace Log
      *        every "{appName}" are replaced, other braces are part of the path.
      */
     std::filesystem::path resolveLogDirectory(std::filesystem::path const& directory);
+
+    /**
+     * @brief A log file that could not be removed, and why.
+     */
+    struct LogRemovalFailure
+    {
+        std::filesystem::path path;
+        std::error_code error;
+    };
+
+    /**
+     * @brief Which log files were removed and which were not.
+     */
+    struct LogRemovalResult
+    {
+        std::vector<std::filesystem::path> removed{};
+        std::vector<LogRemovalFailure> failures{};
+    };
+
+    /**
+     * @brief Overwrites the log files in @p directory that releases before @p version wrote with random data and
+     *        removes them. Log files without a version in their name are older than every version. A missing directory
+     *        is no error.
+     *
+     * @param stems The logs that are written to @p directory, see @ref logFileName. Only regular files with such a
+     *        name are touched, "worker.log" may belong to another program in a directory the user chose.
+     */
+    LogRemovalResult wipeLogsBefore(
+        std::filesystem::path const& directory,
+        std::span<std::string_view const> stems,
+        ReleaseVersion const& version
+    );
+
+    /**
+     * @brief Wipes the log files that may hold content of terminals and logs the outcome. Does nothing when
+     *        @p running is itself a release that writes such logs. Never throws, the application starts without it.
+     *
+     * @param configuredDirectory The log directory setting, only the application itself logs there.
+     * @param workerDirectory Where the worker logs, and the application too unless the setting says otherwise.
+     */
+    void tidyLogs(
+        std::filesystem::path const& configuredDirectory,
+        std::filesystem::path const& workerDirectory,
+        ReleaseVersion const& running = applicationVersion()
+    );
 }
