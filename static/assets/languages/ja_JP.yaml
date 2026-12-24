@@ -108,6 +108,8 @@ fileExplorer:
     local: "ローカル"
     remote: "リモート"
     showOnThisSide: "この側に表示"
+    swapSides: "左右を入れ替え"
+    remoteOnlyOnce: "サーバーを表示できるのは片側だけです。"
   errors:
     dropOnSameSide: "同じ側の中でのドラッグ＆ドロップによる項目の移動には対応していません。"
     dropDataUnreadable: "ドラッグ＆ドロップのデータの読み取りに失敗しました：{}"
@@ -1391,7 +1393,7 @@ settings:
       darkLightMode: "ダーク/ライトモード"
       fileGridPathBarOnTopHelpText: "有効にすると、ファイル一覧表示のパスバーを下部ではなく上部に表示します。"
       fileGridPathBarOnTop: "ファイル一覧のパスバーを上部に表示"
-      fileGridRemoteOnLeftHelpText: "有効にすると、ファイル一覧の左の列にリモート側、右の列にローカル側を表示します。各側の「ローカル」または「リモート」の見出しから開くメニューでも変更できます。"
+      fileGridRemoteOnLeftHelpText: "有効にすると、ファイル一覧の左の列にリモート側、右の列にローカル側を表示します。各側の「ローカル」または「リモート」の見出しから開くメニューの「左右を入れ替え」でも変更できます。ローカル側を2つ表示しているタブの配置は変わりません。"
       fileGridRemoteOnLeftSearchTags: "入れ替え, 列, 左右, 順序, レイアウト"
       fileGridRemoteOnLeft: "ファイル一覧のリモート側を左に表示"
       fileGridPageSize: "ファイル一覧の1ページの項目数"

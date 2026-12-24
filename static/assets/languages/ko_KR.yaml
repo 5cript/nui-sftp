@@ -108,6 +108,8 @@ fileExplorer:
     local: "로컬"
     remote: "원격"
     showOnThisSide: "이쪽에 표시"
+    swapSides: "양쪽 바꾸기"
+    remoteOnlyOnce: "서버는 한쪽에만 표시할 수 있습니다."
   errors:
     dropOnSameSide: "같은 쪽 안에서 끌어서 놓아 항목을 이동하는 기능은 지원하지 않습니다."
     dropDataUnreadable: "끌어서 놓기 데이터를 읽지 못했습니다: {}"
@@ -1391,7 +1393,7 @@ settings:
       darkLightMode: "다크/라이트 모드"
       fileGridPathBarOnTopHelpText: "사용하면 파일 그리드 보기의 경로 표시줄을 아래가 아닌 위에 표시합니다."
       fileGridPathBarOnTop: "FileGrid 경로 표시줄을 위에 표시"
-      fileGridRemoteOnLeftHelpText: "사용하면 파일 그리드의 왼쪽 열에 원격 쪽을, 오른쪽 열에 로컬 쪽을 표시합니다. 각 쪽의 로컬 또는 원격 라벨을 눌러 여는 출처 메뉴에서도 바꿀 수 있습니다."
+      fileGridRemoteOnLeftHelpText: "사용하면 파일 그리드의 왼쪽 열에 원격 쪽을, 오른쪽 열에 로컬 쪽을 표시합니다. 각 쪽의 로컬 또는 원격 라벨을 눌러 여는 메뉴의 '양쪽 바꾸기'로도 바꿀 수 있습니다. 로컬 쪽이 두 개인 탭은 배치를 유지합니다."
       fileGridRemoteOnLeftSearchTags: "교체, 열, 좌우, 순서, 배치"
       fileGridRemoteOnLeft: "FileGrid 원격 쪽을 왼쪽에 표시"
       fileGridPageSize: "FileGrid 페이지당 항목 수"

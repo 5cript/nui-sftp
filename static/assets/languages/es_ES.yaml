@@ -108,6 +108,8 @@ fileExplorer:
     local: "Local"
     remote: "Remoto"
     showOnThisSide: "Mostrar en este lado"
+    swapSides: "Intercambiar lados"
+    remoteOnlyOnce: "Solo un lado puede mostrar el servidor."
   errors:
     dropOnSameSide: "No se admite mover elementos arrastrando y soltando dentro del mismo lado."
     dropDataUnreadable: "No se pudieron leer los datos de arrastrar y soltar: {}"
@@ -1391,7 +1393,7 @@ settings:
       darkLightMode: "Modo oscuro/claro"
       fileGridPathBarOnTopHelpText: "Si está activado, la barra de ruta de la vista FileGrid se muestra arriba en lugar de abajo."
       fileGridPathBarOnTop: "Barra de ruta de FileGrid arriba"
-      fileGridRemoteOnLeftHelpText: "Si está activado, FileGrid muestra el lado remoto en la columna izquierda y el local en la derecha. El menú de origen de un lado, que se abre desde su etiqueta Local o Remoto, también lo cambia."
+      fileGridRemoteOnLeftHelpText: "Si está activado, FileGrid muestra el lado remoto en la columna izquierda y el local en la derecha. «Intercambiar lados» en el menú de un lado, que se abre desde su etiqueta Local o Remoto, también lo cambia. Las pestañas con dos lados locales mantienen su disposición."
       fileGridRemoteOnLeftSearchTags: "intercambiar, columnas, lados, orden, disposición"
       fileGridRemoteOnLeft: "Lado remoto de FileGrid a la izquierda"
       fileGridPageSize: "Elementos por página en FileGrid"

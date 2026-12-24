@@ -107,7 +107,7 @@ new Suite("Drag and drop, cut and paste in the file explorer").define((suite) =>
     });
 
     suite.test(ConnectedToServer, "a swap of the columns does not change who takes a drop", async ({application, fileGrid}) => {
-        await fileGrid.showOtherOrigin(0);
+        await fileGrid.swapSides(0);
         await fileGrid.localItem(localFile).click();
 
         assert.equal(await fileGrid.localItem(localFile).dragOnto(fileGrid.remoteItem(remoteFile)), "copy");

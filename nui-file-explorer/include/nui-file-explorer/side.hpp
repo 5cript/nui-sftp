@@ -139,12 +139,6 @@ namespace NuiFileExplorer
         Texts const& texts() const;
 
         /**
-         * @brief Replaces OriginSettings::label, for example after a language change. Syncing the change is left to
-         * the caller.
-         */
-        void originLabel(std::string value);
-
-        /**
          * @brief Sets the user and host the origin card names. Syncing the change is left to the caller.
          */
         void originHost(std::string value);
@@ -156,21 +150,17 @@ namespace NuiFileExplorer
         void originWarning(std::optional<OriginWarning> value);
 
         /**
-         * @brief Lets the origin card and the origin chip open a menu that chooses what this side shows. Picking the
-         * origin of the other side calls @p requestSwap. Does nothing unless both sides have an origin. An empty
-         * callback renders the card and the chip without the menu again.
-         *
-         * @param requestSwap Swaps the columns of both sides.
-         */
-        void onSwapRequested(std::function<void()> requestSwap);
-
-        /**
          * @brief Tells the side which column shows it, nothing hides it. It moves there on the next sync of events,
          * without being rendered again.
          *
-         * @param isOnly There is no other column.
+         * @param kindNextTo The kind of the side in the other column, nothing without one.
          */
-        void showInColumn(std::optional<Column> column, bool isOnly);
+        void showInColumn(std::optional<Column> column, std::optional<SideKind> kindNextTo);
+
+        /**
+         * @brief Gives the side the keyboard focus. It has to be displayed.
+         */
+        void focus();
 
         /**
          * @brief Returns the paths of all selected items.
@@ -235,6 +225,10 @@ namespace NuiFileExplorer
         Nui::ElementRenderer operator()();
 
       private:
+        /**
+         * @brief How the file explorer names the kind of this side, nullptr without a name.
+         */
+        SideKindSettings const* kindSettings() const;
         Nui::ElementRenderer originIconAndKind();
         std::string originClass(std::string const& baseClass) const;
         Nui::ElementRenderer originChip();
@@ -243,14 +237,15 @@ namespace NuiFileExplorer
         Nui::ElementRenderer originCardContent(bool withChevron);
         Nui::ElementRenderer originCardWarning();
         Nui::ElementRenderer originMenu(std::optional<ScriptNuiComponents::Popover>* menu);
-        Nui::ElementRenderer originMenuItem(Side& shown, std::optional<ScriptNuiComponents::Popover>* menu);
+        Nui::ElementRenderer
+        originMenuItem(SideKindSettings const& shown, std::optional<ScriptNuiComponents::Popover>* menu);
+        Nui::ElementRenderer swapMenuItem(std::optional<ScriptNuiComponents::Popover>* menu);
         Nui::ElementRenderer headMenu();
         Nui::ElementRenderer headTools();
         Nui::ElementRenderer pathBar();
         Nui::ElementRenderer filter();
         Nui::ElementRenderer pathBarSuggestions();
         Nui::ElementRenderer otherColumnButton();
-        void focus();
 
         /**
          * @brief Calls @p callback with each element that scrolls the items and its index.

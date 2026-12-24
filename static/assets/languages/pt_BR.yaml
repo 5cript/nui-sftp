@@ -108,6 +108,8 @@ fileExplorer:
     local: "Local"
     remote: "Remoto"
     showOnThisSide: "Exibir neste lado"
+    swapSides: "Trocar os lados"
+    remoteOnlyOnce: "Somente um lado pode mostrar o servidor."
   errors:
     dropOnSameSide: "Não há suporte para mover itens arrastando e soltando dentro do mesmo lado."
     dropDataUnreadable: "Falha ao ler os dados de arrastar e soltar: {}"
@@ -1391,7 +1393,7 @@ settings:
       darkLightMode: "Modo escuro/claro"
       fileGridPathBarOnTopHelpText: "Se ativado, a barra de caminho na grade de arquivos é exibida no topo em vez de embaixo."
       fileGridPathBarOnTop: "Barra de caminho no topo da grade de arquivos"
-      fileGridRemoteOnLeftHelpText: "Se ativado, a grade de arquivos mostra o lado remoto na coluna esquerda e o lado local na direita. O menu de origem de um lado, aberto pelo rótulo Local ou Remoto, também altera isso."
+      fileGridRemoteOnLeftHelpText: "Se ativado, a grade de arquivos mostra o lado remoto na coluna esquerda e o lado local na direita. “Trocar os lados” no menu de um lado, aberto pelo rótulo Local ou Remoto, também altera isso. Abas com dois lados locais mantêm a disposição."
       fileGridRemoteOnLeftSearchTags: "trocar, colunas, lados, ordem, layout"
       fileGridRemoteOnLeft: "Lado remoto à esquerda na grade de arquivos"
       fileGridPageSize: "Itens por página na grade de arquivos"

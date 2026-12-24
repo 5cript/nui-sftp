@@ -108,6 +108,8 @@ fileExplorer:
     local: "Local"
     remote: "Remote"
     showOnThisSide: "Show on this side"
+    swapSides: "Swap Sides"
+    remoteOnlyOnce: "Only one side can show the server."
   errors:
     dropOnSameSide: "Moving items by drag and drop within the same side is not supported."
     dropDataUnreadable: "Failed to read the drag and drop data: {}"
@@ -1391,7 +1393,7 @@ settings:
       darkLightMode: "Dark/Light Mode"
       fileGridPathBarOnTopHelpText: "If enabled, the path bar in the file grid view will be displayed at the top instead of the bottom."
       fileGridPathBarOnTop: "FileGrid path bar on top"
-      fileGridRemoteOnLeftHelpText: "If enabled, the file grid shows the remote side in the left column and the local side in the right one. The origin menu of a side, opened from its Local or Remote label, changes this too."
+      fileGridRemoteOnLeftHelpText: "If enabled, the file grid shows the remote side in the left column and the local side in the right one. Swap Sides in the menu of a side, opened from its Local or Remote label, changes this too. Tabs with two local sides keep their layout."
       fileGridRemoteOnLeftSearchTags: "swap, columns, sides, order, layout"
       fileGridRemoteOnLeft: "FileGrid remote side on the left"
       fileGridPageSize: "FileGrid items per page"
