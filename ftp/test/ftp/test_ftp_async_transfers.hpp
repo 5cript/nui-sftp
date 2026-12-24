@@ -438,6 +438,53 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(uploadedContent(server_->transcript()), std::optional<std::string>{std::string{sixteenBytes}});
     }
 
+    TEST_P(FtpAsyncTransferTests, AnAsynchronousUploadOfAnEmptyFileCompletes)
+    {
+        auto metadata = loggedInScript();
+        metadata.expectDisconnect();
+        auto transfer = loggedInScript();
+        completed(transferring(transfer, DataPlan{}.expectUpload(1024u), "STOR", "/dir/new")).expectDisconnect();
+        connectSmall(std::move(metadata), std::move(transfer));
+
+        const auto stream = open("/dir/new", writeMode);
+        const auto state = std::make_shared<AsyncState>(3u);
+        const auto context = writeAsync(stream, state);
+        ASSERT_TRUE(context) << context.error().toString();
+        expectEnd(state);
+        EXPECT_EQ((*context)->outcome(), Outcome::Completed) << (*context)->error().value_or({}).toString();
+        closeOnThread(stream);
+        EXPECT_EQ(uploadedContent(server_->transcript()).value_or(""), "");
+    }
+
+    TEST_P(FtpAsyncTransferTests, AContinuedAsynchronousUploadCompletesWithTheRestOfTheFile)
+    {
+        auto metadata = loggedInScript();
+        metadata.expectDisconnect();
+        auto transfer = loggedInScript();
+        restartedBehindSize(transfer, "213 3").expectDisconnect();
+        connectSmall(std::move(metadata), std::move(transfer));
+
+        const auto stream = open("/dir/part", RemoteIo::OpenMode::Write);
+        const auto sought = onThread(
+            [stream]()
+            {
+                return stream->seekInStrand(3u);
+            }
+        );
+        ASSERT_TRUE(sought) << sought.error().toString();
+        const auto state = std::make_shared<AsyncState>(3u);
+        state->content = std::string{sixteenBytes.substr(3u)};
+        const auto context = writeAsync(stream, state);
+        ASSERT_TRUE(context) << context.error().toString();
+        expectEnd(state);
+        EXPECT_EQ((*context)->outcome(), Outcome::Completed) << (*context)->error().value_or({}).toString();
+        EXPECT_EQ((*context)->bytesTransferred(), 13);
+        closeOnThread(stream);
+        EXPECT_EQ(
+            uploadedContent(server_->transcript()), std::optional<std::string>{std::string{sixteenBytes.substr(3u)}}
+        );
+    }
+
     TEST_P(FtpAsyncTransferTests, CancellingAPausedUploadAbortsIt)
     {
         auto metadata = loggedInScript();

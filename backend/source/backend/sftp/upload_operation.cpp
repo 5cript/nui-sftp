@@ -270,9 +270,12 @@ std::expected<UploadOperation::WorkStatus, UploadOperation::Error> UploadOperati
                 if (asyncTransferContext_->hasEnded())
                 {
                     if (asyncTransferContext_->outcome() != RemoteIo::AsyncTransferContext::Outcome::Completed)
-                        return enterErrorState<WorkStatus>(
-                            readFailure_.value_or(asyncTransferError(*asyncTransferContext_))
-                        );
+                    {
+                        auto error = readFailure_.value_or(asyncTransferError(*asyncTransferContext_));
+                        partHasGaps_ =
+                            error.remoteError && error.remoteError->kind == RemoteIo::RemoteErrorKind::Truncated;
+                        return enterErrorState<WorkStatus>(std::move(error));
+                    }
                     leftToUpload_ = 0;
                     options_.progressCallback(0ull, totalSize_, totalSize(), asyncTransferContext_->bytesPerSecond());
                     state_ = Finalizing;
@@ -1092,7 +1095,8 @@ void UploadOperation::cancelInStrand(bool adoptCancelState)
     const bool openedTemporaryFile = std::exchange(openedTemporaryFile_, false);
     // Nothing continues the partial file of content, a failed one leaves none either.
     const bool removesPart = adoptCancelState || (options_.content && state_ == OperationState::Failed);
-    if (removesPart && partialFileOnCancel_ == PartialFile::Discarded && openedTemporaryFile)
+    const bool discardsPart = removesPart && partialFileOnCancel_ == PartialFile::Discarded;
+    if (openedTemporaryFile && (discardsPart || partHasGaps_))
         removeRemoteFile(tempPath_);
     // Nothing continues a partial destination, so a stopped or failed upload leaves none.
     if (std::exchange(openedDestination_, false) && (adoptCancelState || state_ == OperationState::Failed))
