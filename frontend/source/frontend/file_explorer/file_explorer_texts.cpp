@@ -87,19 +87,20 @@ NuiFileExplorer::Texts fileExplorerTexts()
             },
         .contextMenu =
             {
-                .synchronize = language->get("fileExplorer", "contextMenu", "synchronize"),
-                .synchronizeHint = language->get("fileExplorer", "contextMenu", "synchronizeHint"),
                 .cut = language->get("fileExplorer", "contextMenu", "cut"),
                 .copy = language->get("fileExplorer", "contextMenu", "copy"),
                 .paste = language->get("fileExplorer", "contextMenu", "paste"),
             },
         .origin =
             {
-                .local = language->get("fileExplorer", "origin", "local"),
-                .remote = language->get("fileExplorer", "origin", "remote"),
                 .showOnThisSide = language->get("fileExplorer", "origin", "showOnThisSide"),
             },
     };
+}
+
+std::string sideOriginLabel(SideOrigin origin)
+{
+    return language->get("fileExplorer", "origin", origin == SideOrigin::Local ? "local" : "remote");
 }
 
 std::string fileExplorerErrorText(NuiFileExplorer::Error const& error)

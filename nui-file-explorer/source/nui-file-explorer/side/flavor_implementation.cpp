@@ -3,6 +3,7 @@
 #include <nui-file-explorer/side.hpp>
 #include <nui-file-explorer/preprocessor.hpp>
 #include <nui-file-explorer/drop_event_extractor.hpp>
+#include <nui-file-explorer/drop_handler.hpp>
 #include <nui-file-explorer/side_drag_type.hpp>
 
 #include <nui/frontend/api/json.hpp>
@@ -27,23 +28,12 @@ namespace NuiFileExplorer
         }
     }
 
-    FlavorImplementation::FlavorImplementation(Side& side, Side* otherSide)
+    FlavorImplementation::FlavorImplementation(Side& side)
         : side_{&side}
-        , otherSide_{otherSide}
     {}
     SideImplementation& FlavorImplementation::impl() const
     {
         return *side_->impl_;
-    }
-    SideImplementation* FlavorImplementation::otherImpl() const
-    {
-        return otherSide_ ? &*otherSide_->impl_ : nullptr;
-    }
-    DropHandler FlavorImplementation::handlerOf(std::optional<Ids::SideId> const& source) const
-    {
-        return dropHandlerOf(
-            source, side_->identity(), otherSide_ ? std::optional{otherSide_->identity()} : std::nullopt
-        );
     }
     void FlavorImplementation::onDrop(Nui::WebApi::DragEvent event, std::optional<Item> const& droppedOnItem)
     {
@@ -59,42 +49,29 @@ namespace NuiFileExplorer
 
         if (eventExtracted->externDroppedItems.has_value())
         {
-            if (handlerOf(std::nullopt) == DropHandler::TargetSide)
-            {
-                side_->model().onDropOnSide(
-                    *eventExtracted->externDroppedItems,
-                    eventExtracted->internalDropSubdir,
-                    suggestedDropAction(event, true)
-                );
-                return;
-            }
-            Nui::WebApi::Console::log("External items dropped: ", eventExtracted->externDroppedItems->size());
-            if (otherImpl())
-            {
-                otherSide_->model().onDropExternal(
-                    *eventExtracted->externDroppedItems,
-                    eventExtracted->internalDropSubdir,
-                    eventExtracted->issueWebkitWarning
-                );
-            }
+            side_->model().onDropExternal(
+                *eventExtracted->externDroppedItems,
+                eventExtracted->internalDropSubdir,
+                suggestedDropAction(event, true),
+                eventExtracted->mayBeIncomplete
+            );
             return;
         }
 
         if (!eventExtracted->sourceSide)
             return;
 
-        const auto handler = handlerOf(eventExtracted->sourceSide);
-        if (handler == DropHandler::Nobody)
+        auto* const source = impl().findSide(*eventExtracted->sourceSide);
+        if (!source)
         {
             Nui::WebApi::Console::log("Items of another file explorer were dropped, they are ignored.");
             return;
         }
 
-        const auto fromThisSide = *eventExtracted->sourceSide == side_->identity().id;
-        const auto draggedItems = fromThisSide ? side_->selectedItems() : otherSide_->selectedItems();
-        if (handler == DropHandler::SourceSide)
+        const auto draggedItems = source->selectedItems();
+        if (dropHandlerOf(source->identity().kind, side_->identity().kind) == DropHandler::SourceSide)
         {
-            otherSide_->model().onTransfer(draggedItems, eventExtracted->internalDropSubdir);
+            source->model().onTransfer(draggedItems, eventExtracted->internalDropSubdir);
             return;
         }
 
@@ -186,13 +163,15 @@ namespace NuiFileExplorer
         const auto dataTransfer = event.dataTransfer();
         if (!dataTransfer)
             return;
-        const auto source = sideOfDragTypes(dataTransfer->types());
-        const auto handler = handlerOf(source);
+        const auto sourceId = sideOfDragTypes(dataTransfer->types());
         const auto effect = [&]() -> std::string
         {
-            if (handler == DropHandler::Nobody)
+            if (!sourceId)
+                return "copy";
+            auto* const source = impl().findSide(*sourceId);
+            if (!source)
                 return "none";
-            if (source && handler == DropHandler::TargetSide)
+            if (dropHandlerOf(source->identity().kind, side_->identity().kind) == DropHandler::TargetSide)
                 return dropEffectOf(side_->model().actionsOnSide(), suggestedDropAction(event, false));
             return "copy";
         }();

@@ -9,6 +9,8 @@ const localDirectory = "local folder";
 const remoteFile = "remote.txt";
 const remoteDirectory = "remote folder";
 
+const desktopFileName = "desktop.txt";
+
 const fileTimeoutMilliseconds = 5_000;
 const filePollMilliseconds = 20;
 
@@ -26,6 +28,8 @@ class ConnectedToServer extends Fixture {
     application!: Application;
     fileGrid!: FileGrid;
     localHome!: string;
+    /** A file below a directory no side lists. */
+    desktopFile!: string;
 
     override async setup(): Promise<void> {
         const server = await this.startSshServer();
@@ -41,6 +45,9 @@ class ConnectedToServer extends Fixture {
         this.localHome = home.directory;
         fs.writeFileSync(path.join(this.localHome, localFile), "local\n");
         fs.mkdirSync(path.join(this.localHome, localDirectory));
+        this.desktopFile = path.join(this.localHome, "desktop", desktopFileName);
+        fs.mkdirSync(path.dirname(this.desktopFile));
+        fs.writeFileSync(this.desktopFile, "desktop\n");
         await trustHostKeys(home, server);
         this.application = await this.startApplication({home});
         this.fileGrid = await this.connect();
@@ -139,6 +146,40 @@ new Suite("Drag and drop, cut and paste in the file explorer").define((suite) =>
 
         await fileGrid.localItem(remoteFile).waitForCount(1);
         await waitForFile(path.join(localHome, remoteFile), "remote\n");
+    });
+
+    // The sessions list different directories, a drop that finds the wrong one leaves its file in the other directory.
+    suite.test(ConnectedToServer, "a file dropped from the desktop is copied to the local side it hits", async (fixture) => {
+        const {application, fileGrid, localHome} = fixture;
+        await fixture.connect();
+        await fileGrid.session.select();
+        await fileGrid.doubleClickLocal(localDirectory);
+        await fileGrid.localItem(localFile).waitForCount(0);
+
+        await fileGrid.dropFromDesktop("local", fixture.desktopFile);
+        await confirmDialog(application).waitForFocus("no");
+        await confirmDialog(application).press("no");
+
+        await waitForFile(path.join(localHome, localDirectory, desktopFileName), "desktop\n");
+        assert.ok(fs.existsSync(fixture.desktopFile));
+        assert.ok(!fs.existsSync(path.join(localHome, desktopFileName)));
+    });
+
+    suite.test(ConnectedToServer, "a file dropped from the desktop is uploaded by the remote side it hits", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const other = await fixture.connect();
+        await fileGrid.session.select();
+        await fileGrid.doubleClickRemote(remoteDirectory);
+        await fileGrid.remoteItem(remoteFile).waitForCount(0);
+        // The side takes the drop also while another session is in front.
+        await other.session.select();
+
+        await fileGrid.dropFromDesktop("remote", fixture.desktopFile);
+        await confirmDialog(application).press("yes");
+
+        await fileGrid.remoteItem(desktopFileName).waitForCount(1);
+        assert.ok(fs.existsSync(fixture.desktopFile));
+        await other.remoteItem(desktopFileName).waitForCount(0);
     });
 
     suite.test(ConnectedToServer, "the file explorer of another session takes no items", async (fixture) => {

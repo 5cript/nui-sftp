@@ -26,12 +26,9 @@
 #include <ui5-sap-icons/icons/refresh.hpp>
 #include <ui5-sap-icons/icons/search.hpp>
 #include <ui5-sap-icons/icons/menu.hpp>
-#include <ui5-sap-icons/icons/synchronize.hpp>
 #include <ui5-sap-icons/icons/copy.hpp>
 #include <ui5-sap-icons/icons/paste.hpp>
 #include <ui5-sap-icons/icons/scissors.hpp>
-#include <ui5-sap-icons/icons/laptop.hpp>
-#include <ui5-sap-icons/icons/it-host.hpp>
 #include <ui5-sap-icons/icons/warning.hpp>
 #include <ui5-sap-icons/icons/slim-arrow-down.hpp>
 #include <ui5-sap-icons/icons/accept.hpp>
@@ -83,12 +80,13 @@ namespace NuiFileExplorer
         , tableFlavor_{}
         , places_{}
     {}
-    void Side::initialize(Side* otherSide)
+    void Side::initialize(Side* otherSide, std::function<Side*(SideId const&)> findSide)
     {
-        iconFlavor_ = std::make_unique<IconFlavor>(*this, otherSide, IconFlavor::Layout::Icons);
-        tilesFlavor_ = std::make_unique<IconFlavor>(*this, otherSide, IconFlavor::Layout::Tiles);
-        tableFlavor_ = std::make_unique<TableFlavor>(*this, otherSide);
+        iconFlavor_ = std::make_unique<IconFlavor>(*this, IconFlavor::Layout::Icons);
+        tilesFlavor_ = std::make_unique<IconFlavor>(*this, IconFlavor::Layout::Tiles);
+        tableFlavor_ = std::make_unique<TableFlavor>(*this);
         impl_->otherSide = otherSide;
+        impl_->findSide = std::move(findSide);
 
         // Any path change is a navigation start. updateItems() clears the loading state when the
         // listing arrives, so the listener only has to mark the start.
@@ -281,7 +279,7 @@ namespace NuiFileExplorer
             return;
         auto& clipboard = *clipboardPointer;
         const auto fromOtherSide = &clipboard != &impl_->clipboard;
-        const auto source = fromOtherSide ? impl_->otherSide->identity() : identity();
+        Side& source = fromOtherSide ? *impl_->otherSide : *this;
 
         // A directory that is one of the items cannot take them, the directory this side shows does.
         const auto intoOneOfThem = into && std::ranges::any_of(
@@ -296,9 +294,8 @@ namespace NuiFileExplorer
         if (!target)
             return impl_->model->onError(target.error());
 
-        const auto other = impl_->otherSide ? std::optional{impl_->otherSide->identity()} : std::nullopt;
-        if (dropHandlerOf(source.id, identity(), other) == DropHandler::SourceSide)
-            return impl_->otherSide->model().onTransfer(clipboard.items, *target);
+        if (dropHandlerOf(source.identity().kind, identity().kind) == DropHandler::SourceSide)
+            return source.model().onTransfer(clipboard.items, *target);
         const auto action = clipboard.cut ? DropAction::Move : DropAction::Copy;
         impl_->model->onPasteOnSide(
             clipboard.items,
@@ -444,7 +441,7 @@ namespace NuiFileExplorer
 
     SideIdentity Side::identity() const
     {
-        return {.id = impl_->id, .origin = impl_->model->origin()};
+        return {.id = impl_->id, .kind = impl_->model->kind()};
     }
 
     void Side::updateItems(bool sorted, bool reapplySelection)
@@ -739,45 +736,12 @@ namespace NuiFileExplorer
         if (impl_->otherSide)
             impl_->otherSide->closeMenus();
 
-        const auto otherSelected = impl_->otherSide ? impl_->otherSide->selectedItems() : std::vector<Item>{};
-        auto menuItems = impl_->model->contextMenuItems(clickItems, otherSelected);
-
-        if (impl_->onSynchronize && impl_->otherSide)
-        {
-            namespace Snc = ScriptNuiComponents;
-
-            // A directory whose name is not valid UTF-8 has no path to synchronize.
-            const auto isSyncRoot = [](std::vector<Item> const& items)
-            {
-                return items.size() == 1 && items[0].isDirectoryLike() && items[0].nameIsValidUtf8;
-            };
-            const bool thisSideOk = isSyncRoot(clickItems);
-            const bool otherSideOk = isSyncRoot(otherSelected);
-
-            menuItems.push_back(Snc::PopupMenu::separator());
-            if (thisSideOk && otherSideOk)
-            {
-                const bool thisIsLocal = impl_->model->origin() == SideOrigin::Local;
-                const auto localPath = thisIsLocal ? clickItems[0].fullPath : otherSelected[0].fullPath;
-                const auto remotePath = thisIsLocal ? otherSelected[0].fullPath : clickItems[0].fullPath;
-                menuItems.push_back(Snc::PopupMenu::item(
-                    impl_->texts.value().contextMenu.synchronize,
-                    Ui5Icons::synchronize(),
-                    [this, localPath, remotePath]() { impl_->onSynchronize(localPath, remotePath); }
-                ));
-            }
-            else
-            {
-                menuItems.push_back(Snc::PopupMenu::item(
-                    impl_->texts.value().contextMenu.synchronize,
-                    Ui5Icons::synchronize(),
-                    {},
-                    /*disabled=*/true,
-                    /*shortcut=*/{},
-                    impl_->texts.value().contextMenu.synchronizeHint
-                ));
-            }
-        }
+        const auto otherSide = impl_->otherSide ? std::optional{OtherSide{
+                                                      .kind = impl_->otherSide->identity().kind,
+                                                      .selectedItems = impl_->otherSide->selectedItems(),
+                                                  }}
+                                                : std::nullopt;
+        auto menuItems = impl_->model->contextMenuItems(clickItems, otherSide);
 
         if (impl_->model->actionsOnSide().any())
         {
@@ -871,6 +835,11 @@ namespace NuiFileExplorer
         return impl_->texts.value();
     }
 
+    void Side::originLabel(std::string value)
+    {
+        impl_->originLabel = std::move(value);
+    }
+
     void Side::originHost(std::string value)
     {
         impl_->originHost = std::move(value);
@@ -886,8 +855,8 @@ namespace NuiFileExplorer
         impl_->onSwapRequested = std::move(requestSwap);
         // Rendered menu items keep pointing at the menus, so they are never replaced.
         auto const* other = impl_->otherSide;
-        if (impl_->originCardMenu || !impl_->onSwapRequested || !impl_->settings.showOrigin || !other ||
-            !other->impl_->settings.showOrigin)
+        if (impl_->originCardMenu || !impl_->onSwapRequested || !impl_->settings.origin || !other ||
+            !other->impl_->settings.origin)
             return;
         impl_->originCardMenu.emplace(
             ScriptNuiComponents::Popover::Options{.id = nextOriginMenuId("card")}, originMenu(&impl_->originCardMenu)
@@ -900,13 +869,6 @@ namespace NuiFileExplorer
     void Side::displayedOnLeft(bool value)
     {
         impl_->displayedOnLeft = value;
-    }
-
-    void Side::setOnSynchronize(
-        std::function<void(std::filesystem::path, std::filesystem::path)> callback
-    )
-    {
-        impl_->onSynchronize = std::move(callback);
     }
 
     std::vector<std::filesystem::path> Side::selectedPaths() const
@@ -941,14 +903,12 @@ namespace NuiFileExplorer
         using Nui::Elements::span;
         using Nui::Elements::fragment;
 
-        const bool isLocal = impl_->model->origin() == SideOrigin::Local;
-
         // clang-format off
         return fragment(
-            isLocal ? Ui5Icons::laptop() : Ui5Icons::it_host(),
+            impl_->settings.origin->icon(),
             span{class_ = "nui-file-grid-origin-kind"}(
-                observe(impl_->texts).generate([this, isLocal]() {
-                    return isLocal ? impl_->texts.value().origin.local : impl_->texts.value().origin.remote;
+                observe(impl_->originLabel).generate([this]() {
+                    return impl_->originLabel.value();
                 })
             )
         );
@@ -957,11 +917,7 @@ namespace NuiFileExplorer
 
     std::string Side::originClass(std::string const& baseClass) const
     {
-        return fmt::format(
-            "{} {}",
-            baseClass,
-            impl_->model->origin() == SideOrigin::Local ? "nui-file-grid-origin-local" : "nui-file-grid-origin-remote"
-        );
+        return fmt::format("{0} nui-file-grid-origin nui-file-grid-origin-{1}", baseClass, impl_->model->kind().name);
     }
 
     Nui::ElementRenderer Side::originChip()
@@ -972,7 +928,7 @@ namespace NuiFileExplorer
         using Nui::Elements::fragment;
         using Nui::Elements::span;
 
-        if (!impl_->settings.showOrigin)
+        if (!impl_->settings.origin)
             return Nui::nil();
 
         const auto hostTitle = [this]()
@@ -1076,7 +1032,7 @@ namespace NuiFileExplorer
         using Nui::Elements::div;
         using Nui::Elements::fragment;
 
-        if (!impl_->settings.showOrigin)
+        if (!impl_->settings.origin)
             return Nui::nil();
 
         // clang-format off
@@ -1153,8 +1109,8 @@ namespace NuiFileExplorer
         using namespace Nui::Attributes::Literals;
         using Nui::Elements::div;
 
-        Side& local = impl_->model->origin() == SideOrigin::Local ? *this : *impl_->otherSide;
-        Side& remote = &local == this ? *impl_->otherSide : *this;
+        Side& other = *impl_->otherSide;
+        const bool otherFirst = other.impl_->settings.origin->menuPosition < impl_->settings.origin->menuPosition;
         const auto heading = [this]()
         {
             return observe(impl_->texts).generate([this]() {
@@ -1180,8 +1136,8 @@ namespace NuiFileExplorer
             }(
                 heading()
             ),
-            originMenuItem(local, menu),
-            originMenuItem(remote, menu)
+            originMenuItem(otherFirst ? other : *this, menu),
+            originMenuItem(otherFirst ? *this : other, menu)
         );
         // clang-format on
     }
@@ -1194,7 +1150,6 @@ namespace NuiFileExplorer
         using Nui::Elements::span;
 
         const bool isCurrent = &shown == this;
-        const bool isLocal = shown.impl_->model->origin() == SideOrigin::Local;
         auto* const impl = impl_.get();
         auto* const shownImpl = shown.impl_.get();
 
@@ -1212,11 +1167,11 @@ namespace NuiFileExplorer
                     impl->onSwapRequested();
             },
         }(
-            isLocal ? Ui5Icons::laptop() : Ui5Icons::it_host(),
+            shownImpl->settings.origin->icon(),
             span{class_ = "nui-file-grid-origin-menu-item-text"}(
                 span{class_ = "nui-file-grid-origin-menu-item-label"}(
-                    observe(impl->texts).generate([impl, isLocal]() {
-                        return isLocal ? impl->texts.value().origin.local : impl->texts.value().origin.remote;
+                    observe(shownImpl->originLabel).generate([shownImpl]() {
+                        return shownImpl->originLabel.value();
                     })
                 ),
                 span{class_ = "nui-file-grid-origin-host"}(

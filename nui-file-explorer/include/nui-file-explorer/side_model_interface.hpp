@@ -4,13 +4,14 @@
 #include <nui-file-explorer/drop_action.hpp>
 #include <nui-file-explorer/error.hpp>
 #include <nui-file-explorer/flavor.hpp>
-#include <nui-file-explorer/side_identity.hpp>
+#include <nui-file-explorer/side_kind.hpp>
 #include <nui-file-explorer/places_provider_interface.hpp>
 #include <nui-file-explorer/favorites_provider_interface.hpp>
 #include <nui/event_system/observed_value.hpp>
 #include <nui-file-explorer/context_menu_item.hpp>
 
 #include <functional>
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -29,6 +30,15 @@ namespace NuiFileExplorer
         {
             return move || copy;
         }
+    };
+
+    /**
+     * @brief The side in the other column, for a side whose context menu opens.
+     */
+    struct OtherSide
+    {
+        SideKind kind{};
+        std::vector<Item> selectedItems{};
     };
 
     class ISideModel
@@ -51,9 +61,9 @@ namespace NuiFileExplorer
         virtual void setItemUpdateFunction(std::function<void(bool, bool)> doUpdate) = 0;
 
         /**
-         * @brief Which machine this side shows.
+         * @brief What this side shows.
          */
-        virtual SideOrigin origin() const = 0;
+        virtual SideKind kind() const = 0;
 
         /**
          * @brief Navigate to the given (full) path.
@@ -119,7 +129,7 @@ namespace NuiFileExplorer
         virtual void onProperties(Item const& item) = 0;
 
         /**
-         * @brief Triggered when items are requested to be downloaded / uploaded.
+         * @brief Triggered when items of this side are requested to go to the other side, which is of another kind.
          *
          * @param subDir Where the items go below the directory the other side shows: a child directory, ".." for
          *        its parent, nothing for the directory itself (see transferTargetOf).
@@ -127,16 +137,18 @@ namespace NuiFileExplorer
         virtual void onTransfer(std::vector<Item> const& items, std::optional<std::string> const& subDir) = 0;
 
         /**
-         * @brief Triggered when items are requested to be downloaded / uploaded via drop.
+         * @brief Items from the desktop were dropped on this side.
          *
-         * @param subDir Where the items go, as for @ref onTransfer.
-         * @param issueWebkitWarning Whether to show a warning that dropping external items is not fully supported on
-         * WebKit-based engines due to technical limitations and bugs.
+         * @param items Known by their absolute path on this machine only, see Item::dropped.
+         * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
+         * @param suggested What the modifier keys held during the drop ask for.
+         * @param mayBeIncomplete Whether the browser engine may have passed on only some of the dropped items.
          */
         virtual void onDropExternal(
             std::vector<Item> const& items,
             std::optional<std::string> const& subDir,
-            bool issueWebkitWarning
+            DropAction suggested,
+            bool mayBeIncomplete
         ) = 0;
 
         /**
@@ -197,22 +209,6 @@ namespace NuiFileExplorer
         ) = 0;
 
         /**
-         * @brief Store some metadata that is to be attached to file drops from the desktop for
-         * postMessageWithAdditionalObjects in webview2.
-         *
-         * @param data
-         */
-        virtual void dropMetadata(std::string const& data) = 0;
-
-        /**
-         * @brief Retrieve the metadata that is to be attached to file drops from the desktop for
-         * postMessageWithAdditionalObjects in webview2.
-         *
-         * @return std::string
-         */
-        virtual std::string dropMetadata() const = 0;
-
-        /**
          * @brief Goes back to the previous path, if any.
          */
         virtual void goBack() = 0;
@@ -224,11 +220,11 @@ namespace NuiFileExplorer
          * expose exactly the actions that make sense for its context.
          *
          * @param selectedItems The items currently selected (may be empty).
-         * @param otherSideSelectedItems The items selected on the other side (may be empty).
+         * @param otherSide The side in the other column, nothing when only this side is shown.
          * @return std::vector<ContextMenuItem>
          */
         virtual std::vector<ContextMenuItem>
-        contextMenuItems(std::vector<Item> const& selectedItems, std::vector<Item> const& otherSideSelectedItems) = 0;
+        contextMenuItems(std::vector<Item> const& selectedItems, std::optional<OtherSide> const& otherSide) = 0;
 
         /**
          * @brief Optional interface: provides default system places (XDG / Windows known folders).

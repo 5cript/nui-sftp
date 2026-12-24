@@ -6,6 +6,7 @@
 #include <frontend/dialog/archive_transfer_dialog.hpp>
 #include <frontend/file_explorer/name_rejection.hpp>
 #include <frontend/file_explorer/overwrite_decisions.hpp>
+#include <frontend/file_explorer/side_origin.hpp>
 #include <frontend/file_explorer/side_paths.hpp>
 #include <frontend/terminal/file_engine.hpp>
 #include <frontend/test_injections.hpp>
@@ -82,6 +83,16 @@ class SideModel
     SideModel(SideModel&&) = default;
     SideModel& operator=(SideModel&&) = default;
 
+    /**
+     * @brief Which machine this side shows.
+     */
+    virtual SideOrigin origin() const = 0;
+
+    NuiFileExplorer::SideKind kind() const override
+    {
+        return sideKindOf(origin());
+    }
+
     void engine(std::shared_ptr<FileEngine> fileEngine);
     std::shared_ptr<FileEngine> engine();
 
@@ -138,16 +149,6 @@ class SideModel
         navigateTo(preNavigatePath_);
     }
 
-    std::string dropMetadata() const override
-    {
-        return dropMetadata_;
-    }
-
-    void dropMetadata(std::string const& value) override
-    {
-        dropMetadata_ = value;
-    }
-
     /**
      *  @brief Current snapshot of the platform opener probe result. Defaults to all-capable;
      *         LocalSideModel overrides this once the backend probe completes. RemoteSideModel
@@ -158,6 +159,13 @@ class SideModel
     {
         return {};
     }
+
+    /**
+     * @brief Sets the function the "Synchronize..." entry of the context menu calls. The menu has no such entry
+     *        without one.
+     */
+    void
+    setOnSynchronize(std::function<void(std::filesystem::path localPath, std::filesystem::path remotePath)> callback);
 
     /**
      * @brief Sets the callback invoked whenever the favorites list changes. The callback
@@ -197,6 +205,22 @@ class SideModel
      */
     std::vector<NuiFileExplorer::ContextMenuItem>
     renameAndDeleteMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems);
+
+    /**
+     * @brief A separator and the context menu entry to synchronize the selected directory with the one selected on the
+     *        other side. Disabled with a hint unless the other side is of the other kind and each side has exactly one
+     *        selected. Empty when setOnSynchronize was not called.
+     */
+    std::vector<NuiFileExplorer::ContextMenuItem> synchronizeMenuItems(
+        std::vector<NuiFileExplorer::Item> const& selectedItems,
+        std::optional<NuiFileExplorer::OtherSide> const& otherSide
+    );
+
+    /**
+     * @brief The item of @p items when it is a single directory with a path, nullptr otherwise. A directory whose name
+     *        is not valid UTF-8 has none.
+     */
+    static NuiFileExplorer::Item const* onlyDirectoryOf(std::vector<NuiFileExplorer::Item> const& items);
 
     /**
      * @brief The UTF-8 path of @p item on its side, refused for the ".." entry and for names that are no single
@@ -369,7 +393,7 @@ class SideModel
      */
     char const* languageGroup() const
     {
-        return origin() == NuiFileExplorer::SideOrigin::Local ? "localSideModel" : "remoteSideModel";
+        return origin() == SideOrigin::Local ? "localSideModel" : "remoteSideModel";
     }
 
     /**
@@ -627,11 +651,11 @@ class SideModel
     std::function<void(bool, bool)> refreshCallback_{nullptr};
     std::function<void(std::vector<std::filesystem::path> const&)> pendingDeleteCallback_{};
     bool reapplySelectionOnce_{false};
-    std::string dropMetadata_{};
     std::shared_ptr<Nui::Observed<std::vector<std::filesystem::path>>> favorites_{
         std::make_shared<Nui::Observed<std::vector<std::filesystem::path>>>()
     };
     std::function<void(std::vector<std::string>)> onFavoritesChanged_{};
+    std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize_{};
     /** @brief Guards callbacks that can arrive after the side model is gone, like RPC replies and dialog closes. */
     Utility::LifetimeToken lifetime_{};
 };

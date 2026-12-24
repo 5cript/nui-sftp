@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ids/ids.hpp>
+#include <nui-file-explorer/side_id.hpp>
 
 #include <fmt/format.h>
 
@@ -20,7 +20,7 @@ namespace NuiFileExplorer
      * @brief The drag data type that marks a drag of items from the side @p id. Unlike the data, the types can be
      *        read while the drag is still over a side. Browsers turn types into lower case, which the ids already are.
      */
-    inline std::string sideDragTypeOf(Ids::SideId const& id)
+    inline std::string sideDragTypeOf(SideId const& id)
     {
         return fmt::format("{}{}", Detail::sideDragTypePrefix, id.value());
     }
@@ -28,12 +28,12 @@ namespace NuiFileExplorer
     /**
      * @brief The side a drag with the data types @p types comes from, nothing for a drag from elsewhere.
      */
-    inline std::optional<Ids::SideId> sideOfDragTypes(std::vector<std::string> const& types)
+    inline std::optional<SideId> sideOfDragTypes(std::vector<std::string> const& types)
     {
         for (auto const& type : types)
         {
             if (type.starts_with(Detail::sideDragTypePrefix))
-                return Ids::makeSideId(type.substr(Detail::sideDragTypePrefix.size()));
+                return SideId{type.substr(Detail::sideDragTypePrefix.size())};
         }
         return std::nullopt;
     }

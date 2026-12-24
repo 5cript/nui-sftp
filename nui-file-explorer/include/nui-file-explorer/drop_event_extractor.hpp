@@ -13,10 +13,11 @@ namespace NuiFileExplorer
         bool delegatedToBackend = false;
         std::optional<std::vector<Item>> externDroppedItems = std::nullopt;
         /** @brief The side the items come from, unset for items from the desktop. */
-        std::optional<Ids::SideId> sourceSide = std::nullopt;
+        std::optional<SideId> sourceSide = std::nullopt;
         /** @brief Where the items go below the directory of the side they were dropped on, see transferTargetOf. */
         std::optional<std::string> internalDropSubdir = std::nullopt;
-        bool issueWebkitWarning = false;
+        /** @brief Whether the browser engine may have passed on only some of the dropped items. */
+        bool mayBeIncomplete = false;
     };
 
     /**
@@ -34,7 +35,7 @@ namespace NuiFileExplorer
      */
     std::optional<DropEventResult> extractDropEvent(
         Nui::WebApi::DragEvent event,
-        Ids::SideId const& sideId,
+        SideId const& sideId,
         ISideModel& sideModel,
         std::optional<Item> const& droppedOnItem
     );

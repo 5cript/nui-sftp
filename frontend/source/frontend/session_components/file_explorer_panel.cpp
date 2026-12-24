@@ -15,6 +15,9 @@
 
 #include <nui-file-explorer/file_grid.hpp>
 
+#include <ui5-sap-icons/icons/it-host.hpp>
+#include <ui5-sap-icons/icons/laptop.hpp>
+
 #include <fmt/format.h>
 
 #include <nui/event_system/event_context.hpp>
@@ -177,6 +180,16 @@ namespace
         std::function<void(NuiFileExplorer::Flavor)> onRightChanged;
     };
 
+    NuiFileExplorer::OriginSettings originSettingsOf(SideOrigin origin)
+    {
+        const auto isLocal = origin == SideOrigin::Local;
+        return {
+            .label = sideOriginLabel(origin),
+            .icon = isLocal ? Ui5Icons::laptop : Ui5Icons::it_host,
+            .menuPosition = isLocal ? 0 : 1,
+        };
+    }
+
     NuiFileExplorer::FileGrid buildFileGrid(
         FileExplorerPanel::Params& params,
         Persistence::SessionOptions const& engineOptions,
@@ -213,7 +226,7 @@ namespace
                     .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                     .pageSize = uiOptions.fileGridPageSize,
                     .texts = fileExplorerTexts(),
-                    .showOrigin = true,
+                    .origin = originSettingsOf(SideOrigin::Local),
                 },
                 {
                     .pathBarOnTop = uiOptions.fileGridPathBarOnTop,
@@ -234,7 +247,7 @@ namespace
                     .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                     .pageSize = uiOptions.fileGridPageSize,
                     .texts = fileExplorerTexts(),
-                    .showOrigin = true,
+                    .origin = originSettingsOf(SideOrigin::Remote),
                 },
                 std::make_unique<LocalSideModel>(
                     uiOptions, confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
@@ -271,7 +284,7 @@ namespace
                 .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
                 .pageSize = uiOptions.fileGridPageSize,
                 .texts = fileExplorerTexts(),
-                .showOrigin = true,
+                .origin = originSettingsOf(SideOrigin::Local),
             },
             std::make_unique<LocalSideModel>(
                 uiOptions, confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
@@ -520,6 +533,9 @@ void FileExplorerPanel::setup()
         [this](std::string const&)
         {
             impl_->fileGrid.texts(fileExplorerTexts());
+            localFileGridSide().originLabel(sideOriginLabel(SideOrigin::Local));
+            if (auto* remote = remoteFileGridSide(); remote)
+                remote->originLabel(sideOriginLabel(SideOrigin::Remote));
             // The default place names come from the side models, which translate them when they are requested.
             for (auto* side : {&impl_->fileGrid.leftSide(), impl_->fileGrid.rightSide()})
             {
@@ -590,9 +606,11 @@ void FileExplorerPanel::setUploadsNeedUnsafeFastMode(bool value)
 
 void FileExplorerPanel::setOnSynchronize(std::function<void(std::filesystem::path, std::filesystem::path)> onSync)
 {
-    localFileGridSide().setOnSynchronize(onSync);
-    if (auto* remote = remoteFileGridSide(); remote)
-        remote->setOnSynchronize(std::move(onSync));
+    auto* const remote = remoteSideModel();
+    if (!remote)
+        return;
+    localSideModel().setOnSynchronize(onSync);
+    remote->setOnSynchronize(std::move(onSync));
 }
 
 Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
@@ -622,7 +640,7 @@ Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
 }
 
 void FileExplorerPanel::onDrop(
-    Ids::SideId const& targetSide,
+    NuiFileExplorer::SideId const& targetSide,
     std::vector<SharedData::DroppedItem> entries,
     std::optional<std::string> const& subdir,
     NuiFileExplorer::DropAction suggested
@@ -644,16 +662,7 @@ void FileExplorerPanel::onDrop(
         }
     );
 
-    if (side->identity().origin == NuiFileExplorer::SideOrigin::Local)
-        return side->model().onDropOnSide(items, subdir, suggested);
-    localSideModel().onTransfer(items, subdir);
-}
-
-void FileExplorerPanel::dropLayoutMetadata(std::string const& sessionLayoutId)
-{
-    impl_->fileGrid.leftModel().dropMetadata(sessionLayoutId);
-    if (impl_->fileGrid.rightModel())
-        impl_->fileGrid.rightModel()->dropMetadata(sessionLayoutId);
+    side->model().onDropExternal(items, subdir, suggested, false);
 }
 
 NuiFileExplorer::FileGrid& FileExplorerPanel::fileGrid()

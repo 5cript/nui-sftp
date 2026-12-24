@@ -15,6 +15,7 @@
 #include <nui/frontend/api/keyboard_event.hpp>
 #include <nui/frontend/api/mouse_event.hpp>
 
+#include <functional>
 #include <memory>
 
 namespace NuiFileExplorer
@@ -44,8 +45,9 @@ namespace NuiFileExplorer
          *
          * @param otherSide Other side of the file grid. Its optionally can be nullptr if the file grid only has one
          * side.
+         * @param findSide Finds a side of the file grid by its id, nullptr when it is none of it.
          */
-        void initialize(Side* otherSide);
+        void initialize(Side* otherSide, std::function<Side*(SideId const&)> findSide);
 
         ISideModel& model();
 
@@ -140,6 +142,12 @@ namespace NuiFileExplorer
         Texts const& texts() const;
 
         /**
+         * @brief Replaces OriginSettings::label, for example after a language change. Syncing the change is left to
+         * the caller.
+         */
+        void originLabel(std::string value);
+
+        /**
          * @brief Sets the user and host the origin card names. Syncing the change is left to the caller.
          */
         void originHost(std::string value);
@@ -164,19 +172,6 @@ namespace NuiFileExplorer
          * without being rendered again.
          */
         void displayedOnLeft(bool value);
-
-        /**
-         * @brief Sets a callback invoked when both sides have exactly one directory-like item
-         *        selected and the user triggers the "Synchronize..." context menu entry.
-         *        The callback receives (localPath, remotePath) regardless of which side's
-         *        context menu was opened.
-         *
-         * @param callback Called with (localPath, remotePath).
-         */
-        void setOnSynchronize(
-            std::function<void(std::filesystem::path localPath, std::filesystem::path remotePath)>
-                callback
-        );
 
         /**
          * @brief Returns the paths of all selected items.
@@ -271,8 +266,8 @@ namespace NuiFileExplorer
         SideImplementation::Clipboard* pasteableClipboard();
 
         /**
-         * @brief Pastes what was copied or cut last on either side: items of the other side are transferred, items of
-         *        this side are copied or moved within it.
+         * @brief Pastes what was copied or cut last on either side: items of a side of another kind are transferred, all
+         *        others are copied or moved.
          *
          * @param into The directory that takes the items, the directory this side shows when unset.
          */

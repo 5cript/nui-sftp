@@ -91,8 +91,6 @@ namespace NuiFileExplorer
 
         struct ContextMenu
         {
-            std::string synchronize{"Synchronize..."};
-            std::string synchronizeHint{"Select exactly one directory on each side to synchronize."};
             std::string cut{"Cut"};
             std::string copy{"Copy"};
             std::string paste{"Paste"};
@@ -100,8 +98,6 @@ namespace NuiFileExplorer
 
         struct Origin
         {
-            std::string local{"Local"};
-            std::string remote{"Remote"};
             std::string showOnThisSide{"Show on this side"};
         };
 

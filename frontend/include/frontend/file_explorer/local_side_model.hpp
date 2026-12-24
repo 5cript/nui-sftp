@@ -73,15 +73,15 @@ class LocalSideModel
      *        is refused before anything is uploaded.
      */
     void onUploadAndWatch(NuiFileExplorer::Item const& item, std::optional<std::string> const& subDir);
-    std::vector<NuiFileExplorer::ContextMenuItem>
-    contextMenuItems(
+    std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
-        std::vector<NuiFileExplorer::Item> const& otherSideSelectedItems
+        std::optional<NuiFileExplorer::OtherSide> const& otherSide
     ) override;
     void onDropExternal(
         std::vector<NuiFileExplorer::Item> const& items,
         std::optional<std::string> const& subDir,
-        bool issueWebkitWarning
+        NuiFileExplorer::DropAction suggested,
+        bool mayBeIncomplete
     ) override;
     NuiFileExplorer::SideActions actionsOnSide() const override
     {
@@ -132,9 +132,9 @@ class LocalSideModel
      */
     void onOpenInFileManager(NuiFileExplorer::Item const& item);
 
-    NuiFileExplorer::SideOrigin origin() const override
+    SideOrigin origin() const override
     {
-        return NuiFileExplorer::SideOrigin::Local;
+        return SideOrigin::Local;
     }
     SharedData::OpenerCapabilities openerCapabilities() const override
     {

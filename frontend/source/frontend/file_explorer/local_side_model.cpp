@@ -639,26 +639,12 @@ void LocalSideModel::confirmUploads(
 void LocalSideModel::onDropExternal(
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir,
-    bool issueWebkitWarning
+    NuiFileExplorer::DropAction suggested,
+    bool /*mayBeIncomplete*/
 )
 {
-    if (issueWebkitWarning && STRINGIZE_EXPANDED(BROWSER_ENGINE) == "webkitgtk"s)
-    {
-        confirmDialog_->open({
-            .styleVariant = ScriptNuiComponents::StyleVariant::Primary,
-            .headerText = language->get("sessionFrontend", "externalDropWebkitWarningTitle"),
-            .text = language->get("sessionFrontend", "externalDropWebkitWarningText"),
-            .buttons = ConfirmDialog::Button::Ok,
-            .onClose = lifetime_.guarded(
-                [this, items, subDir](std::optional<ConfirmDialog::Button>)
-                {
-                    onDropExternal(items, subDir, false);
-                }
-            ),
-        });
-    }
-    else
-        onTransfer(items, subDir);
+    // No warning here, the question to move or copy lists the items that arrived.
+    onDropOnSide(items, subDir, suggested);
 }
 
 std::expected<std::vector<SharedData::LocalCopyEntry>, Paths::PathError> LocalSideModel::localCopyCandidates(
@@ -1083,20 +1069,19 @@ void LocalSideModel::enqueueSingleUpload(
     );
 }
 
-std::vector<NuiFileExplorer::ContextMenuItem>
-LocalSideModel::contextMenuItems(
+std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::contextMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
-    std::vector<NuiFileExplorer::Item> const& otherSideSelectedItems
+    std::optional<NuiFileExplorer::OtherSide> const& otherSide
 )
 {
     namespace Snc = ScriptNuiComponents;
     const bool hasItems = !selectedItems.empty();
     const bool singleItem = selectedItems.size() == 1;
     // A single directory selected on the remote side receives a watched upload, any other selection is ignored.
-    const auto watchTarget = otherSideSelectedItems.size() == 1 && otherSideSelectedItems.front().isDirectoryLike() &&
-            !otherSideSelectedItems.front().isParentLink && otherSideSelectedItems.front().nameIsValidUtf8
-        ? std::optional{otherSideSelectedItems.front().name}
-        : std::nullopt;
+    auto const* const remoteDirectory = otherSide && otherSide->kind == sideKindOf(SideOrigin::Remote)
+        ? onlyDirectoryOf(otherSide->selectedItems)
+        : nullptr;
+    const auto watchTarget = remoteDirectory ? std::optional{remoteDirectory->name} : std::nullopt;
 
     auto items = renameAndDeleteMenuItems(selectedItems);
 
@@ -1213,6 +1198,7 @@ LocalSideModel::contextMenuItems(
             !singleItem
         )
     );
+    std::ranges::move(synchronizeMenuItems(selectedItems, otherSide), std::back_inserter(items));
     return items;
 }
 

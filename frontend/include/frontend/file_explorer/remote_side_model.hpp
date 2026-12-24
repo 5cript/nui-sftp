@@ -67,23 +67,23 @@ class RemoteSideModel
      *        tar archive in the listed local directory.
      */
     void onTransferAsArchive(std::vector<NuiFileExplorer::Item> const& items);
-    std::vector<NuiFileExplorer::ContextMenuItem>
-    contextMenuItems(
+    std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
-        std::vector<NuiFileExplorer::Item> const& otherSideSelectedItems
+        std::optional<NuiFileExplorer::OtherSide> const& otherSide
     ) override;
     void onDropExternal(
         std::vector<NuiFileExplorer::Item> const& items,
         std::optional<std::string> const& subDir,
-        bool issueWebkitWarning
+        NuiFileExplorer::DropAction suggested,
+        bool mayBeIncomplete
     ) override;
     void onRename(NuiFileExplorer::Item const& item) override;
     void onProperties(NuiFileExplorer::Item const& item) override;
     void onError(NuiFileExplorer::Error const& error) override;
 
-    NuiFileExplorer::SideOrigin origin() const override
+    SideOrigin origin() const override
     {
-        return NuiFileExplorer::SideOrigin::Remote;
+        return SideOrigin::Remote;
     }
     void navigateTo(std::filesystem::path const& path) override;
     void setLocalModel(LocalSideModel* model);

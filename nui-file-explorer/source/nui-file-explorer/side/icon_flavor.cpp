@@ -88,8 +88,8 @@ namespace NuiFileExplorer
         }
     }
 
-    IconFlavor::IconFlavor(Side& side, Side* otherSide, Layout layout)
-        : FlavorImplementation{side, otherSide}
+    IconFlavor::IconFlavor(Side& side, Layout layout)
+        : FlavorImplementation{side}
         , layout_{layout}
     {}
 

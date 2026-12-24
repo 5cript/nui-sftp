@@ -61,6 +61,24 @@ namespace NuiFileExplorer
             , rightSide{std::nullopt}
         {}
 
+        Side* findSide(SideId const& id)
+        {
+            for (auto* side : {&leftSide, rightSide ? &*rightSide : nullptr})
+            {
+                if (side && side->identity().id == id)
+                    return side;
+            }
+            return nullptr;
+        }
+
+        std::function<Side*(SideId const&)> sideFinder()
+        {
+            return [this](SideId const& id)
+            {
+                return findSide(id);
+            };
+        }
+
         std::string gridColumns() const
         {
             if (!rightSide)
@@ -134,8 +152,8 @@ namespace NuiFileExplorer
               std::make_unique<Implementation>(leftSettings, std::move(leftModel), rightSettings, std::move(rightModel))
           )
     {
-        impl_->leftSide.initialize(&impl_->rightSide.value());
-        impl_->rightSide->initialize(&impl_->leftSide);
+        impl_->leftSide.initialize(&impl_->rightSide.value(), impl_->sideFinder());
+        impl_->rightSide->initialize(&impl_->leftSide, impl_->sideFinder());
         impl_->showSwapped(false);
 
         const auto swapByUser = [impl = impl_.get()]()
@@ -148,7 +166,7 @@ namespace NuiFileExplorer
     FileGrid::FileGrid(SideSettings const& leftSettings, std::unique_ptr<ISideModel> leftModel)
         : impl_(std::make_unique<Implementation>(leftSettings, std::move(leftModel)))
     {
-        impl_->leftSide.initialize(nullptr);
+        impl_->leftSide.initialize(nullptr, impl_->sideFinder());
     }
     FileGrid::~FileGrid()
     {
@@ -170,14 +188,9 @@ namespace NuiFileExplorer
         return impl_->rightSide ? &impl_->rightSide.value() : nullptr;
     }
 
-    Side* FileGrid::findSide(Ids::SideId const& id)
+    Side* FileGrid::findSide(SideId const& id)
     {
-        for (auto* side : {&impl_->leftSide, rightSide()})
-        {
-            if (side && side->identity().id == id)
-                return side;
-        }
-        return nullptr;
+        return impl_->findSide(id);
     }
 
     void FileGrid::onUneventfulClick()
