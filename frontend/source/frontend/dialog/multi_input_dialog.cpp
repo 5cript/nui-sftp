@@ -91,7 +91,6 @@ Nui::ElementRenderer MultiInputDialog::dialogBody()
                         }
                     },
                     .onChange = [this, field](std::string const& value, auto const&) {
-                        Nui::WebApi::Console::log("Input changed for field {}: {}", field.key, value);
                         impl_->values[field.key] = value;
                     },
                     .dontUpdateValue = true,

@@ -209,11 +209,8 @@ namespace RpcHelper
         {
             if (called_)
             {
-                Log::warn(
-                    "RPC response with id '{}' already sent. Not sending: {}",
-                    responseId_,
-                    json.dump(4, ' ', false, nlohmann::json::error_handler_t::replace)
-                );
+                // Without the answer, it may hold secrets.
+                Log::warn("RPC response with id '{}' already sent. Not sending another one.", responseId_);
                 return;
             }
             called_ = true;
