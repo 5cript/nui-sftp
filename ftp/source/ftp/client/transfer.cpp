@@ -676,10 +676,23 @@ namespace FileTransferProtocol
         co_return std::expected<void, RemoteIo::RemoteError>{};
     }
 
+    void Upload::expectBytes(std::uint64_t count)
+    {
+        expectedBytes_ = bytes_ + count;
+    }
+
     asio::awaitable<std::expected<UploadResult, RemoteIo::RemoteError>> Upload::finish()
     {
         if (aborted_)
             co_return std::unexpected(aborted());
+        if (bytes_ < expectedBytes_)
+        {
+            abort();
+            co_return std::unexpected(errorOf(
+                RemoteErrorKind::Truncated,
+                fmt::format("The upload is incomplete, only {} of {} bytes were sent", bytes_, expectedBytes_)
+            ));
+        }
         ending_ = true;
         const auto ended = co_await data_->finishUpload();
         // An abort meanwhile reset the data, a 226 behind it would not complete the upload.

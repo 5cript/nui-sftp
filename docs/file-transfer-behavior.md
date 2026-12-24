@@ -10,6 +10,9 @@ The default. A file is written to `<name>.filepart` next to its destination and 
 nobody sees a half written file and a failed upload leaves the destination as it was. An interrupted upload continues
 its `.filepart` file later.
 
+An FTP upload that sent fewer bytes than its file has fails, even where the server would have taken it. Its `.filepart`
+file is removed instead of continued, since nobody knows which bytes it lacks.
+
 The destination is checked when the file is moved into place: an existing file is only replaced when overwriting
 was allowed. A file larger than 4 KiB that may not overwrite is checked before the upload too, so it is not sent for
 nothing. A smaller one is not: sending it costs less than checking every file, as long as existing destinations are

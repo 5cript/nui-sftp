@@ -11,6 +11,7 @@
 #include "operation_runs.hpp"
 #include "real_server_tests.hpp"
 
+#include <fmt/format.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -60,6 +61,33 @@ namespace Test
             );
             fake->addDirectory(remote("/home/test"));
             return fake;
+        }
+
+        /**
+         * @brief A fake whose asynchronous writes leave out what follows @p bytes and fail as Truncated.
+         */
+        std::shared_ptr<RemoteIo::Test::FakeRemoteFileSystem> makeTruncating(std::size_t bytes)
+        {
+            RemoteIo::Test::FakeRemoteFileSystem::Options options{
+                .capabilities = {.setModificationTime = true, .probeEntries = true}
+            };
+            options.truncatedAsyncWrite = bytes;
+            auto fake = std::make_shared<RemoteIo::Test::FakeRemoteFileSystem>(strand_.get(), std::move(options));
+            fake->addDirectory(remote("/home/test"));
+            return fake;
+        }
+
+        /**
+         * @brief Returns once every task queued on the strand of @p fake ran, the removal of a part among them.
+         */
+        static void flushStrand(RemoteIo::Test::FakeRemoteFileSystem& fake)
+        {
+            fake.performPromise(
+                    []()
+                    {
+                        return true;
+                    }
+            ).wait();
         }
 
         Paths::LocalPath writeLocalFile(std::string const& name, std::string const& content) const
@@ -181,6 +209,99 @@ namespace Test
         EXPECT_EQ(fake->contentOf(remote("/home/test/safe.txt")), "safe content");
         EXPECT_GT(fake->started<RemoteIo::ProbeEntry>(), 0u);
         EXPECT_EQ(fake->started<RemoteIo::Lstat>(), 0u);
+    }
+
+    TEST_F(UploadCheckTests, ATruncatedUploadKeepsTheDestinationAndLeavesNoPartToContinue)
+    {
+        for (const bool unsafeFast : {false, true})
+        {
+            const auto name = fmt::format("cut-{}.txt", unsafeFast);
+            const auto fake = makeTruncating(6u);
+            if (!unsafeFast)
+                fake->addFile(remote("/home/test/" + name), "old content");
+            auto options = uploadOf(name, "new content", unsafeFast);
+            options.mayOverwrite = true;
+            options.bigFileOptimized = true;
+            UploadOperation operation{fake, std::move(options)};
+
+            const auto result = runToEnd(operation);
+            flushStrand(*fake);
+
+            ASSERT_FALSE(result.has_value()) << name << " completed";
+            ASSERT_TRUE(result.error().remoteError.has_value()) << result.error().toString();
+            EXPECT_EQ(result.error().remoteError->kind, RemoteIo::RemoteErrorKind::Truncated);
+            EXPECT_EQ(operation.state(), SharedData::OperationState::Failed);
+            EXPECT_EQ(fake->started<RemoteIo::Rename>(), 0u) << name;
+            EXPECT_FALSE(fake->exists(remote("/home/test/" + name + ".filepart"))) << name;
+            if (unsafeFast)
+                EXPECT_FALSE(fake->exists(remote("/home/test/" + name)));
+            else
+                EXPECT_EQ(fake->contentOf(remote("/home/test/" + name)), "old content");
+        }
+    }
+
+    TEST_F(UploadCheckTests, ATruncatedUploadThatContinuedAPartRemovesIt)
+    {
+        const auto fake = makeTruncating(2u);
+        fake->addFile(remote("/home/test/cut.txt.filepart"), "new ");
+        auto options = uploadOf("cut.txt", "new content", false);
+        options.tryContinue = true;
+        options.bigFileOptimized = true;
+        UploadOperation operation{fake, std::move(options)};
+
+        const auto result = runToEnd(operation);
+        flushStrand(*fake);
+
+        ASSERT_FALSE(result.has_value());
+        EXPECT_FALSE(fake->exists(remote("/home/test/cut.txt.filepart")));
+        EXPECT_FALSE(fake->exists(remote("/home/test/cut.txt")));
+    }
+
+    TEST_F(UploadCheckTests, AnAsynchronousUploadThatFailsOtherwiseKeepsItsPart)
+    {
+        const auto fake = makeFake(true, 6u);
+        auto options = uploadOf("full.txt", "new content", false);
+        options.tryContinue = true;
+        options.bigFileOptimized = true;
+        fake->addFile(remote("/home/test/full.txt.filepart"), "new ");
+        UploadOperation operation{fake, std::move(options)};
+
+        const auto result = runToEnd(operation);
+        flushStrand(*fake);
+
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(fake->contentOf(remote("/home/test/full.txt.filepart")), "new ");
+    }
+
+    TEST_F(UploadCheckTests, AnAsynchronousUploadCompletesNewEmptyAndContinued)
+    {
+        struct Case
+        {
+            std::string name;
+            std::string content;
+            std::string part;
+        };
+        const std::vector<Case> cases{
+            {"new.txt", "new content", ""},
+            {"empty.txt", "", ""},
+            {"continued.txt", "new content", "new "},
+        };
+        for (auto const& [name, content, part] : cases)
+        {
+            const auto fake = makeFake(true);
+            if (!part.empty())
+                fake->addFile(remote("/home/test/" + name + ".filepart"), part);
+            auto options = uploadOf(name, content, false);
+            options.tryContinue = true;
+            options.bigFileOptimized = true;
+            UploadOperation operation{fake, std::move(options)};
+
+            const auto result = runToEnd(operation);
+
+            ASSERT_TRUE(result.has_value()) << name << ": " << result.error().toString();
+            EXPECT_EQ(fake->contentOf(remote("/home/test/" + name)), content) << name;
+            EXPECT_FALSE(fake->exists(remote("/home/test/" + name + ".filepart"))) << name;
+        }
     }
 
     TEST_F(UploadCheckTests, WithoutProbesASafeUploadIsRefusedBeforeItTouchesTheServer)

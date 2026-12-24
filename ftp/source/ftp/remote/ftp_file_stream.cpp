@@ -353,7 +353,15 @@ namespace FileTransferProtocol
             session_.engine,
             control,
             context,
-            runUploadRing(transfer_, ring, context, session_.engine, uploadStart(), std::move(source)),
+            runUploadRing(
+                transfer_,
+                ring,
+                context,
+                session_.engine,
+                uploadStart(),
+                std::move(source),
+                static_cast<std::uint64_t>(std::max<SignedSizeType>(totalFileSize, 0))
+            ),
             std::nullopt
         ));
         if (!spawned)
@@ -794,11 +802,13 @@ namespace FileTransferProtocol
         std::shared_ptr<Context> context,
         std::shared_ptr<Engine> engine,
         UploadStart start,
-        SupplyRing::Source source
+        SupplyRing::Source source,
+        std::uint64_t expectedBytes
     )
     {
         if (auto started = co_await startUploadOn(transfer, std::move(start)); !started)
             co_return started;
+        transfer->upload->expectBytes(expectedBytes);
         const auto ran = co_await ring->run(
             std::move(source),
             [transfer, context, engine](asio::const_buffer data) -> asio::awaitable<Result<void>>

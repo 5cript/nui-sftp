@@ -117,6 +117,35 @@ namespace FileTransferProtocol::Test
         }
 
         /**
+         * @brief An upload of @p content to "file" that has to have @p expected bytes.
+         */
+        UploadOutcome uploadExpecting(
+            std::shared_ptr<ControlConnection> const& connection,
+            std::string content,
+            std::uint64_t expected
+        )
+        {
+            const TransferSession session{.control = connection, .passiveChoice = std::make_shared<PassiveChoice>()};
+            return run(
+                connection,
+                [session, content = std::move(content), expected]() -> asio::awaitable<UploadOutcome>
+                {
+                    auto started = co_await Upload::start(session, {.path = "file"}, quickTransferOptions());
+                    if (!started)
+                        co_return std::unexpected(std::move(started).error());
+                    auto const upload = std::move(started).value();
+                    upload->expectBytes(expected);
+                    if (!content.empty())
+                    {
+                        if (auto written = co_await upload->write(asio::buffer(content)); !written)
+                            co_return std::unexpected(std::move(written).error());
+                    }
+                    co_return co_await upload->finish();
+                }
+            );
+        }
+
+        /**
          * @brief A TLS upload of "file" that is aborted before its first byte and finished then.
          */
         UploadOutcome abortBeforeTheFirstByte(
@@ -416,6 +445,58 @@ namespace FileTransferProtocol::Test
         ASSERT_FALSE(finished);
         EXPECT_EQ(finished.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << finished.error().toString();
         expectReply(execute(connection, command(Verb::Noop)), 200);
+    }
+
+    TEST_F(UploadTests, AnUploadShortOfItsExpectedBytesIsAbortedAsTruncated)
+    {
+        Script script{};
+        script.reply("220 Ready");
+        storeWith(script, DataPlan{}.expectUpload(1024u), "150 Ok to send data.")
+            .beginData()
+            .abortSequence(AbortReplies::FinalOnly)
+            .expect("PWD")
+            .reply(currentDirectory)
+            .expect("NOOP")
+            .reply("200 Fine")
+            .expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+        const auto finished = uploadExpecting(connection, "partial", 8u);
+        ASSERT_FALSE(finished) << "a cut upload completed";
+        EXPECT_EQ(finished.error().kind, RemoteIo::RemoteErrorKind::Truncated) << finished.error().toString();
+        EXPECT_TRUE(finished.error().message.contains("7 of 8 bytes")) << finished.error().toString();
+        expectReply(execute(connection, command(Verb::Noop)), 200);
+    }
+
+    TEST_F(UploadTests, AnUploadOfItsExpectedBytesCompletes)
+    {
+        Script script{};
+        script.reply("220 Ready");
+        storeWith(script, DataPlan{}.expectUpload(1024u), "150 Ok to send data.")
+            .beginData()
+            .awaitData()
+            .reply("226 Transfer complete.")
+            .expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+        const auto finished = uploadExpecting(connection, "content", 7u);
+        ASSERT_TRUE(finished) << finished.error().toString();
+        EXPECT_EQ(finished->bytes, 7u);
+        EXPECT_EQ(uploadedAfterDisconnect(connection).value_or(""), "content");
+    }
+
+    TEST_F(UploadTests, AnUploadOfNoBytesThatExpectsNoneCompletes)
+    {
+        Script script{};
+        script.reply("220 Ready");
+        storeWith(script, DataPlan{}.expectUpload(1024u), "150 Ok to send data.")
+            .beginData()
+            .awaitData()
+            .reply("226 Transfer complete.")
+            .expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+        const auto finished = uploadExpecting(connection, "", 0u);
+        ASSERT_TRUE(finished) << finished.error().toString();
+        EXPECT_EQ(finished->bytes, 0u);
+        EXPECT_EQ(uploadedAfterDisconnect(connection).value_or(""), "");
     }
 
     TEST_F(UploadTests, AbortDuringTheWaitForTheFinalReplyIsNotComplete)

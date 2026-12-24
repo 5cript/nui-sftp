@@ -291,13 +291,19 @@ namespace FileTransferProtocol
         boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>> write(boost::asio::const_buffer buffer);
 
         /**
-         * @brief Ends the data so the server takes all of it, then the final reply.
+         * @brief Lets finish() fail unless @p count more bytes are written from here on.
+         */
+        void expectBytes(std::uint64_t count);
+
+        /**
+         * @brief Ends the data so the server takes all of it, then the final reply. An upload short of its
+         *        expectBytes() is aborted instead, the server must not take the cut file for a complete one.
          *
          * @return The result. The replyError() of a negative final reply. The error of a data end that failed, unless
          *         a positive final reply within the refusal wait confirms the upload. TimedOut when the control
          *         connection ended without the final reply, at its deadline, by the keepalive or by the server: the
          *         upload is complete only when SIZE on another connection shows the offset plus the bytes written.
-         *         Its text names how the connection ended.
+         *         Its text names how the connection ended. Truncated for fewer bytes than expected.
          */
         boost::asio::awaitable<std::expected<UploadResult, RemoteIo::RemoteError>> finish();
 
@@ -338,6 +344,8 @@ namespace FileTransferProtocol
         std::shared_ptr<PendingCommand> store_;
         std::optional<Reply> earlyFinalReply_{};
         std::uint64_t bytes_{0u};
+        /** @brief What bytes_ has to reach for finish(), see expectBytes(). */
+        std::uint64_t expectedBytes_{0u};
         /** @brief The data ended so that the server took all of it. */
         bool dataEnded_{false};
         bool aborted_{false};

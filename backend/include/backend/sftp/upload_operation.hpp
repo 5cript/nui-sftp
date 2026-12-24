@@ -436,6 +436,8 @@ class UploadOperation : public Operation
     /** @brief The unsafe fast mode opened the destination, which holds a partial file until the upload completes. */
     bool openedDestination_{false};
     PartialFile partialFileOnCancel_{PartialFile::Discarded};
+    /** @brief Bytes were left out of the part, nobody knows where: continuing it could complete a corrupt file. */
+    bool partHasGaps_{false};
     std::size_t leftToUpload_{0};
     std::size_t totalSize_{0};
     RemoteIo::BufferLease buffer_;

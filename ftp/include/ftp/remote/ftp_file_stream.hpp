@@ -172,7 +172,8 @@ namespace FileTransferProtocol
 
         /**
          * @brief Writes @p totalFileSize bytes asynchronously, @p doRead fills the slots of the ring through
-         *        @p buffer. A @p doRead that gives nothing before the end fails the transfer.
+         *        @p buffer. A @p doRead that gives nothing before the end fails the transfer. Fewer bytes sent than
+         *        @p totalFileSize abort it as Truncated.
          */
         std::expected<std::shared_ptr<RemoteIo::AsyncTransferContext>, RemoteIo::RemoteError> writeAsyncInStrand(
             SignedSizeType totalFileSize,
@@ -298,6 +299,8 @@ namespace FileTransferProtocol
         /**
          * @brief Writes the slots of @p ring to the connection. What a write took counts as transferred in a task
          *        on the processing thread of @p engine.
+         * @param expectedBytes What the slots have to hold in all, less aborts the upload as Truncated. Counted on the
+         *        connection's strand: at the end of a session the tasks of the context's count may still wait.
          */
         static boost::asio::awaitable<Result<void>> runUploadRing(
             std::shared_ptr<Transfer> transfer,
@@ -305,7 +308,8 @@ namespace FileTransferProtocol
             std::shared_ptr<Context> context,
             std::shared_ptr<Engine> engine,
             UploadStart start,
-            SupplyRing::Source source
+            SupplyRing::Source source,
+            std::uint64_t expectedBytes
         );
         /**
          * @brief Runs @p ringSide on the connection's strand, then ends the context with its outcome in a task on the

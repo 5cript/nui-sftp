@@ -61,15 +61,15 @@ namespace RemoteIo::Test
         {
             return std::unexpected(RemoteError{.kind = RemoteErrorKind::Unsupported});
         }
+        /**
+         * @brief Writes everything before it returns, or fails as Options::truncatedAsyncWrite says.
+         */
         std::expected<std::shared_ptr<AsyncTransferContext>, RemoteError> writeAsyncInStrand(
-            SignedSizeType,
-            char*,
-            SignedSizeType,
-            std::function<SignedSizeType(SignedSizeType)>
-        ) override
-        {
-            return std::unexpected(RemoteError{.kind = RemoteErrorKind::Unsupported});
-        }
+            SignedSizeType totalFileSize,
+            char* buffer,
+            SignedSizeType bufferSize,
+            std::function<SignedSizeType(SignedSizeType)> doRead
+        ) override;
         std::expected<void, RemoteError> finishInStrand() override
         {
             return {};
@@ -117,6 +117,8 @@ namespace RemoteIo::Test
             std::uint64_t probeTimeShift{0u};
             /** @brief A write that would make a file larger fails, as on a full disk. */
             std::optional<std::size_t> writableBytes{};
+            /** @brief An asynchronous write leaves out what follows this many bytes and fails as Truncated. */
+            std::optional<std::size_t> truncatedAsyncWrite{};
             /** @brief The mode of every file an open creates, whatever it asks for, as over FTP. */
             std::optional<std::filesystem::perms> createdMode{};
             /** @brief ProbeEntry tells where a link ends, not the link, as MLST and SIZE over FTP. */
@@ -819,6 +821,42 @@ namespace RemoteIo::Test
         std::ranges::copy(data, node->content.begin() + static_cast<std::ptrdiff_t>(position_));
         position_ += data.size();
         return {};
+    }
+
+    inline std::expected<std::shared_ptr<AsyncTransferContext>, RemoteError> FakeRemoteFileStream::writeAsyncInStrand(
+        SignedSizeType totalFileSize,
+        char* buffer,
+        SignedSizeType bufferSize,
+        std::function<SignedSizeType(SignedSizeType)> doRead
+    )
+    {
+        const auto fileSystem = fileSystem_.lock();
+        if (!fileSystem)
+            return std::unexpected(RemoteError{.wrapperError = WrapperErrors::SharedPtrDestroyed});
+        const auto truncatedAt = fileSystem->options_.truncatedAsyncWrite;
+        const auto end =
+            truncatedAt ? std::min(totalFileSize, static_cast<SignedSizeType>(*truncatedAt)) : totalFileSize;
+        auto context = std::make_shared<AsyncTransferContext>();
+        while (context->bytesTransferred() < end)
+        {
+            const auto count = doRead(std::min(bufferSize, end - context->bytesTransferred()));
+            if (count <= 0)
+            {
+                context->fail(RemoteError{.wrapperError = WrapperErrors::LocalIoFailure});
+                return context;
+            }
+            if (auto written = writeInStrand(std::string_view{buffer, static_cast<std::size_t>(count)}); !written)
+            {
+                context->fail(std::move(written).error());
+                return context;
+            }
+            context->addBytesTransferred(count);
+        }
+        if (truncatedAt)
+            context->fail(RemoteError{.kind = RemoteErrorKind::Truncated, .message = "The upload is incomplete"});
+        else
+            context->complete();
+        return context;
     }
 
     inline void FakeRemoteFileStream::close()
