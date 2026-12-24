@@ -84,6 +84,11 @@ struct FrontendEvents : public AppWideEvents
      * @brief View mode of the right side of every file grid, see fileGridLeftSideViewMode.
      */
     Nui::Observed<SharedData::FileGridViewMode> fileGridRightSideViewMode{SharedData::defaultFileGridViewMode};
+    /**
+     * @brief View mode the user picked for the second local side since the start, nothing before. Whoever changes it
+     * also saves it.
+     */
+    Nui::Observed<std::optional<SharedData::FileGridViewMode>> fileGridSecondLocalSideViewMode{};
 
     /// Open the settings dialog and scroll it to the element with the given
     /// DOM id. The id must be present on something inside a rendered settings

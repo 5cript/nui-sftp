@@ -18,13 +18,17 @@ namespace NuiFileExplorer
     class FileGrid
     {
       public:
+        /**
+         * @param first Shown in the left column.
+         * @param second Of another kind, shown in the right column. Without it there is only the left column.
+         * @param makeSide Makes a second side of a kind, with settings and model but not initialized, when the user
+         *        first needs it. Without this function the user has no choice between one and two columns.
+         */
         FileGrid(
-            SideSettings const& leftSettings,
-            SideSettings const& rightSettings,
-            std::unique_ptr<ISideModel> leftModel,
-            std::unique_ptr<ISideModel> rightModel
+            std::shared_ptr<Side> first,
+            std::shared_ptr<Side> second,
+            std::function<std::shared_ptr<Side>(SideKind const&)> makeSide
         );
-        FileGrid(SideSettings const& leftSettings, std::unique_ptr<ISideModel> leftModel);
         ~FileGrid();
         FileGrid(const FileGrid&) = delete;
         FileGrid& operator=(const FileGrid&) = delete;
@@ -43,24 +47,29 @@ namespace NuiFileExplorer
 
         Nui::ElementRenderer operator()(std::vector<Nui::Attribute>&& attributes = {});
 
-        Side& leftSide();
-        Side* rightSide();
-
         /**
-         * @brief The side with the given id, nullptr when it is none of this grid.
+         * @brief The side with the given id, also a hidden one, nullptr when it is none of this grid.
          */
         Side* findSide(SideId const& id);
 
-        ISideModel& leftModel();
-        ISideModel* rightModel();
+        /**
+         * @brief All sides, hidden ones included. The first side of a kind comes before the second one.
+         */
+        std::vector<Side*> sides() const;
 
         /**
-         * @brief Only visually, does not change what the methods leftSide and rightSide return.
+         * @brief The sides the columns show, from left to right.
+         */
+        std::vector<Side*> shownSides() const;
+
+        /**
+         * @brief Shows the first side in the right column and the second one in the left column, or the other way
+         * round.
          */
         void swapSides(bool doSwap);
 
         /**
-         * @brief Whether the right side is shown in the left column.
+         * @brief Whether the first side is in the right column.
          */
         bool sidesSwapped() const;
 
@@ -71,7 +80,7 @@ namespace NuiFileExplorer
         void onSidesSwapped(std::function<void(bool)> callback);
 
         /**
-         * @brief Replaces the texts of both sides, for example after a language change. Syncing the change is
+         * @brief Replaces the texts of all sides, for example after a language change. Syncing the change is
          * left to the caller.
          */
         void texts(Texts const& value);

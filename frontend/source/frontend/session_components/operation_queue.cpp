@@ -2,8 +2,6 @@
 #include <frontend/test_injections.hpp>
 #include <frontend/session_components/local_operation_router.hpp>
 #include <frontend/observed_random_access_map.hpp>
-#include <frontend/file_explorer/local_side_model.hpp>
-#include <frontend/file_explorer/remote_side_model.hpp>
 #include <frontend/state_holder_with_dialog.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
 
@@ -80,8 +78,7 @@ struct OperationQueue::Implementation
     Ids::SessionId sessionId;
     ConfirmDialog* confirmDialog;
     std::shared_ptr<FileEngine> fileEngine;
-    LocalSideModel* localModel;
-    RemoteSideModel* remoteModel;
+    std::function<void(SideOrigin)> refreshSides;
 
     std::vector<Nui::RpcClient::AutoUnregister> onUpdate;
     Nui::Observed<bool> paused{true};
@@ -394,8 +391,7 @@ struct OperationQueue::Implementation
         FrontendEvents* events,
         std::optional<std::string> persistenceSessionName,
         ConfirmDialog* confirmDialog,
-        LocalSideModel* localModel,
-        RemoteSideModel* remoteModel,
+        std::function<void(SideOrigin)> refreshSides,
         std::function<void(TransferLimit::Limits const&)> onTransferLimitChange
     )
         : stateHolder{stateHolder}
@@ -404,8 +400,7 @@ struct OperationQueue::Implementation
         , sessionId{}
         , confirmDialog{confirmDialog}
         , fileEngine{nullptr}
-        , localModel{localModel}
-        , remoteModel{remoteModel}
+        , refreshSides{std::move(refreshSides)}
         , onUpdate{}
         , operations{}
         , autoCleanTimer{}
@@ -422,8 +417,7 @@ OperationQueue::OperationQueue(
     std::optional<std::string> persistenceSessionName,
     Persistence::QueueOptions const& queueOptions,
     ConfirmDialog* confirmDialog,
-    LocalSideModel* localModel,
-    RemoteSideModel* remoteModel
+    std::function<void(SideOrigin)> refreshSides
 )
     : impl_{
           std::make_unique<Implementation>(
@@ -431,8 +425,7 @@ OperationQueue::OperationQueue(
               events,
               std::move(persistenceSessionName),
               confirmDialog,
-              localModel,
-              remoteModel,
+              std::move(refreshSides),
               [this](TransferLimit::Limits const& limits) {
                   changeTransferLimit(limits);
               }
@@ -815,13 +808,12 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         if (added.insertRefresh)
             localRefresh = [this]()
             {
-                impl_->localModel->onRefresh();
+                impl_->refreshSides(SideOrigin::Local);
             };
         if (added.insertRefresh)
             remoteRefresh = [this]()
             {
-                if (impl_->remoteModel)
-                    impl_->remoteModel->onRefresh();
+                impl_->refreshSides(SideOrigin::Remote);
             };
 
         Log::info("Operation of type '{}' added to frontend queue", Utility::enumToString(added.type));

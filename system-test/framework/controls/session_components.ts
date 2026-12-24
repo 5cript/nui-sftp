@@ -15,7 +15,13 @@ const enabledAttribute = "data-test-enabled";
 const remoteListedAttribute = "data-test-remote-listed";
 /** The file explorer component renders the local side first, its items carry their index. */
 const sideSelector = ".nui-file-grid-side";
+const favoriteSelector = ".nui-file-grid-places-item-label";
+const viewMenuButtonSelector = "[id^=nfe-view-]";
+const tilesSelector = ".nui-file-grid-tiles";
+const iconsSelector = ".nui-file-grid-icons";
+const otherColumnButtonSelector = ".nui-file-grid-head-end button";
 const itemSelector = "[data-index]";
+const tileNameSelector = ".nui-file-grid-tile-name";
 const remoteOriginSelector = ".nui-file-grid-origin-remote";
 const originChipSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-chip";
 const otherOriginSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-menu-item[aria-checked=false]";
@@ -102,6 +108,53 @@ export class FileGrid extends SessionComponent {
         return this.element.element(sideSelector).at(0).element(itemSelector, name);
     }
 
+    /** The second local side, which a local session makes when it first shows two columns. */
+    secondLocalItem(name: string): PageElement {
+        return this.element.element(sideSelector).at(1).element(itemSelector, name);
+    }
+
+    /** The name of an item in the tiles view of a side, sides in the order they were made. */
+    tileName(side: number, name: string): PageElement {
+        return this.element.element(sideSelector).at(side).element(tileNameSelector, name);
+    }
+
+    /** The button of a side that hides the other column or shows it again, sides in the order they were made. */
+    otherColumnButton(side: number): PageElement {
+        return this.element.element(sideSelector).at(side).element(otherColumnButtonSelector);
+    }
+
+    /** A favorite in the Places of a side, sides in the order they were made. */
+    favorite(side: number, name: string): PageElement {
+        return this.element.element(sideSelector).at(side).element(favoriteSelector, name);
+    }
+
+    /** The tiles view of a side, there while the side shows it. */
+    tilesView(side: number): PageElement {
+        return this.element.element(sideSelector).at(side).element(tilesSelector);
+    }
+
+    /** Picks a view by its label in the View menu of a side: "Icons", "Tiles", "Table". */
+    async chooseView(side: number, label: string, options: WaitOptions = {}): Promise<void> {
+        await this.element.element(sideSelector).at(side).element(viewMenuButtonSelector).click(options);
+        await this.chooseMenuEntry(label, options);
+    }
+
+    /** How far a side in the icons view is scrolled down, in pixels. */
+    scrollPosition(side: number): Promise<number> {
+        return this.session.owner.page.evaluate<number>(`${this.iconsExpression(side)}.scrollTop`);
+    }
+
+    /** Scrolls a side in the icons view. */
+    async scrollTo(side: number, position: number): Promise<void> {
+        await this.session.owner.page.evaluate(`void (${this.iconsExpression(side)}.scrollTop = ${position})`);
+    }
+
+    /** Which sides the columns show, in the order the sides were made: a hidden one is false. */
+    async shownSides(): Promise<boolean[]> {
+        const styles = await this.element.element(sideSelector).attributes("style");
+        return styles.map((style) => !/display:\s*none/.test(style ?? ""));
+    }
+
     /** Opens the context menu of a local item, after bringing the file explorer's tab to the front. */
     async openLocalMenu(name: string, options: WaitOptions = {}): Promise<void> {
         await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
@@ -143,6 +196,11 @@ export class FileGrid extends SessionComponent {
         return this.session.owner.page.element(menuItemSelector).texts();
     }
 
+    /** An entry of the open context menu, if it is disabled. */
+    disabledMenuEntry(label: string): PageElement {
+        return this.session.owner.page.element(disabledMenuItemSelector, label);
+    }
+
     /** What the disabled entry of the open context menu says as its hint. */
     async disabledMenuEntryHint(label: string, options: WaitOptions = {}): Promise<string | null> {
         return this.session.owner.page.element(disabledMenuItemSelector, label).attribute("title", options);
@@ -151,11 +209,13 @@ export class FileGrid extends SessionComponent {
     /**
      * Tells the application that a file was dropped from the desktop on a side, as the backend does on Windows, macOS
      * and with CEF. The drop is a copy into the directory the side shows.
+     *
+     * @param side Its origin in a session with a server, its place in the order the sides were made in a local one.
      */
-    async dropFromDesktop(side: Origin, file: string): Promise<void> {
+    async dropFromDesktop(side: Origin | number, file: string): Promise<void> {
         const menuId = await this.element
             .element(sideSelector)
-            .at(side === "local" ? 0 : 1)
+            .at(typeof side === "number" ? side : ["local", "remote"].indexOf(side))
             .element(`[id^="${sideIdPrefix}"]`)
             .attribute("id");
         const message = {
@@ -253,6 +313,10 @@ export class FileGrid extends SessionComponent {
         const labels = await side.element(originMenuLabelSelector).texts();
         await this.session.owner.page.press("Escape");
         return labels;
+    }
+
+    private iconsExpression(side: number): string {
+        return `document.querySelectorAll("${sideSelector}")[${side}].querySelector("${iconsSelector}")`;
     }
 
     /** The sides from the left column to the right one, with their place among the sides in the page. */

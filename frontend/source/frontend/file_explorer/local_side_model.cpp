@@ -40,7 +40,8 @@ LocalSideModel::LocalSideModel(
     ConfirmDialog* confirmDialog,
     InputDialog* inputDialog,
     FilePropertyDialog* filePropertyDialog,
-    ArchiveTransferDialog* archiveTransferDialog
+    ArchiveTransferDialog* archiveTransferDialog,
+    LocalSideModel const* firstSide
 )
     : SideModel{
           std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
@@ -97,7 +98,10 @@ LocalSideModel::LocalSideModel(
           0.,
       }
 {
-    setFavorites(uiOptions_.localFavorites);
+    if (firstSide)
+        favorites_ = firstSide->favorites_;
+    else
+        setFavorites(uiOptions_.localFavorites);
     probeOpenerCapabilities();
 }
 
@@ -352,7 +356,10 @@ void LocalSideModel::createItem(
                     return language->translate(val["error"].as<std::string>());
                 }();
                 if (!error)
+                {
+                    announceFilesChanged();
                     return navigateTo(currentPath_.value());
+                }
 
                 Log::error("{} failed: {}", function, *error);
                 confirmDialog_->open({
@@ -479,6 +486,7 @@ void LocalSideModel::deleteFilesDirectly(std::vector<Paths::LocalPath> const& ta
                 else
                     Log::info("Local items deleted");
                 // The listing shows what is gone, also after a failure that kept some items.
+                announceFilesChanged();
                 navigateTo(currentPath_.value());
             }
         ),
@@ -967,7 +975,20 @@ std::optional<std::filesystem::path> LocalSideModel::parentOf(std::filesystem::p
     return FileExplorer::parentOf<Paths::LocalPath>(directory.generic_string());
 }
 
+void LocalSideModel::onOutdated()
+{
+    reapplySelectionOnce_ = true;
+    // A directory the user is just opening is not left, its error is for them to see.
+    const auto whenGone = currentPath_.value() == listedPath_ ? WhenGone::ShowParent : WhenGone::ShowError;
+    listDirectory(currentPath_.value(), whenGone);
+}
+
 void LocalSideModel::navigateTo(std::filesystem::path const& path)
+{
+    listDirectory(path, WhenGone::ShowError);
+}
+
+void LocalSideModel::listDirectory(std::filesystem::path const& path, WhenGone whenGone)
 {
     const auto target = FileExplorer::navigationTarget<Paths::LocalPath>(path.generic_string());
     Log::info("Local navigating to: {}", target);
@@ -980,12 +1001,16 @@ void LocalSideModel::navigateTo(std::filesystem::path const& path)
     Nui::RpcClient::callWithBackChannel(
         "RpcFilesystem::listFiles",
         lifetime_.guarded(
-            [this, directory = currentPath_.value()](Nui::val val)
+            [this, whenGone, directory = currentPath_.value()](Nui::val val)
             {
                 if (!val.hasOwnProperty("success"))
                     return onDirectoryListing(
                         directory, std::nullopt, language->get("localSideModel", "invalidResponseFromBackend")
                     );
+                const bool leaves = whenGone == WhenGone::ShowParent && val.hasOwnProperty("isGone") &&
+                    val["isGone"].as<bool>() && directory == currentPath_.value();
+                if (const auto parent = leaves ? parentOf(directory) : std::nullopt)
+                    return listDirectory(*parent, whenGone);
                 if (!val["success"].as<bool>())
                     return onDirectoryListing(
                         directory, std::nullopt, language->translate(val["error"].as<std::string>())
@@ -1084,6 +1109,8 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::contextMenuItems(
     const auto watchTarget = remoteDirectory ? std::optional{remoteDirectory->name} : std::nullopt;
 
     auto items = renameAndDeleteMenuItems(selectedItems);
+    if (otherSide)
+        std::ranges::copy(otherSide->transferMenuItems, std::back_inserter(items));
 
     if (remoteModel_)
     {

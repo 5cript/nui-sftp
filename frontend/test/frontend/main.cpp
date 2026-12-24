@@ -16,6 +16,7 @@
 #include "test_proxy_notices.hpp"
 #include "test_save_failure.hpp"
 #include "test_selection_model.hpp"
+#include "test_side_columns.hpp"
 #include "test_side_paths.hpp"
 #include "test_tile_size.hpp"
 #include "test_tracking_model.hpp"

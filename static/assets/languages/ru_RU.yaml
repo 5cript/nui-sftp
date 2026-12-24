@@ -54,12 +54,16 @@ fileExplorer:
     cut: "Вырезать"
     copy: "Копировать"
     paste: "Вставить"
+    copyToOtherSide: "Копировать на другую сторону"
+    moveToOtherSide: "Переместить на другую сторону"
   archiveDefaultName: "архив"
   toolbar:
     newMenu: "Создать"
     sortMenu: "Сортировка"
     viewMenu: "Вид"
     searchPlaceholder: "Поиск"
+    onlyThisSide: "Только эта сторона"
+    twoSides: "Две стороны"
   newMenu:
     file: "Файл"
     folder: "Папка"

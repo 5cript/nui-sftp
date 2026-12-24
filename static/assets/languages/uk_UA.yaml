@@ -54,12 +54,16 @@ fileExplorer:
     cut: "Вирізати"
     copy: "Копіювати"
     paste: "Вставити"
+    copyToOtherSide: "Копіювати на інший бік"
+    moveToOtherSide: "Перемістити на інший бік"
   archiveDefaultName: "архів"
   toolbar:
     newMenu: "Створити"
     sortMenu: "Порядок"
     viewMenu: "Вигляд"
     searchPlaceholder: "Пошук"
+    onlyThisSide: "Лише цей бік"
+    twoSides: "Два боки"
   newMenu:
     file: "Файл"
     folder: "Каталог"

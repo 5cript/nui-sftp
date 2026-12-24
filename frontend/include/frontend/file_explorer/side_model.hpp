@@ -175,6 +175,15 @@ class SideModel
      */
     void setOnFavoritesChanged(std::function<void(std::vector<std::string>)> callback);
 
+    /**
+     * @brief Sets the function called when this side created, renamed or deleted something without the operation
+     *        queue, which leaves other sides outdated.
+     */
+    void setOnFilesChanged(std::function<void()> callback)
+    {
+        onFilesChanged_ = std::move(callback);
+    }
+
     NuiFileExplorer::IFavoritesProvider* favoritesProvider() override
     {
         return this;
@@ -245,6 +254,15 @@ class SideModel
      *        already be loading another directory.
      */
     void navigateInto(NuiFileExplorer::Item const& item);
+
+    /**
+     * @brief See @ref setOnFilesChanged.
+     */
+    void announceFilesChanged()
+    {
+        if (onFilesChanged_)
+            onFilesChanged_();
+    }
 
     /**
      * @brief Tells the user the name in @p error cannot be used and why.
@@ -484,6 +502,7 @@ class SideModel
                 if (success)
                 {
                     Log::info("Renamed '{}' to '{}'.", FileExplorer::pathText(from), FileExplorer::pathText(to));
+                    announceFilesChanged();
                     return onRefresh();
                 }
                 if (info == "backend.rename.targetExists" && !overwrite)
@@ -655,6 +674,7 @@ class SideModel
         std::make_shared<Nui::Observed<std::vector<std::filesystem::path>>>()
     };
     std::function<void(std::vector<std::string>)> onFavoritesChanged_{};
+    std::function<void()> onFilesChanged_{};
     std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize_{};
     /** @brief Guards callbacks that can arrive after the side model is gone, like RPC replies and dialog closes. */
     Utility::LifetimeToken lifetime_{};

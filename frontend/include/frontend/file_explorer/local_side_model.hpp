@@ -35,12 +35,16 @@ class LocalSideModel
     , public NuiFileExplorer::IDrivesProvider
 {
   public:
+    /**
+     * @param firstSide The first local side when this is the second one of a file explorer. They share the favorites.
+     */
     LocalSideModel(
         Persistence::UiOptions uiOptions,
         ConfirmDialog* confirmDialog,
         InputDialog* inputDialog,
         FilePropertyDialog* filePropertyDialog,
-        ArchiveTransferDialog* archiveTransferDialog
+        ArchiveTransferDialog* archiveTransferDialog,
+        LocalSideModel const* firstSide = nullptr
     );
 
     // --- IPlacesProvider ---
@@ -58,6 +62,11 @@ class LocalSideModel
 
     void onActivateItem(NuiFileExplorer::Item const& item) override;
     void onNewItem(NuiFileExplorer::Item::Type type) override;
+    /**
+     * @brief Lists the shown directory again. One that is gone, as after deleting or moving it on another side, is left
+     *        for the nearest parent that is still there.
+     */
+    void onOutdated() override;
     void onDelete(std::vector<NuiFileExplorer::Item> const& items) override;
     void onTransfer(std::vector<NuiFileExplorer::Item> const& items, std::optional<std::string> const& subDir) override;
 
@@ -225,6 +234,20 @@ class LocalSideModel
     void showDeleteFailed(std::string const& reason);
 
   private:
+    /**
+     * @brief What a listing does when its directory does not exist.
+     */
+    enum class WhenGone
+    {
+        ShowError,
+        ShowParent
+    };
+
+    /**
+     * @brief Navigates to @p path. Any other failure than a missing directory shows the error and stays.
+     */
+    void listDirectory(std::filesystem::path const& path, WhenGone whenGone);
+
     /**
      *  @brief Ask the backend once which external-open operations the platform can perform
      *         (xdg-desktop-portal probe on Linux). The result is stashed in @ref openerCaps_

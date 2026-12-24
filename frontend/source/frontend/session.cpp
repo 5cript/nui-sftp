@@ -258,7 +258,7 @@ struct Session::Implementation
             .engineOptions = this->engineOptions,
             .isInLostConnectionState = &this->isInLostConnectionState,
           }}
-        , operationQueue{this->stateHolder, this->events, this->persistenceName, this->engineOptions.queueOptions.value(), this->confirmDialog, &fileExplorerPanel.localSideModel(), fileExplorerPanel.remoteSideModel()}
+        , operationQueue{this->stateHolder, this->events, this->persistenceName, this->engineOptions.queueOptions.value(), this->confirmDialog, [this](SideOrigin origin) { fileExplorerPanel.refreshShownSides(origin); }}
         , frontendSessionManager{}
         , sessionOptions{params.stateHolder, params.events, this->persistenceName, this->sessionLayoutId, params.confirmDialog}
         , fileTrackingPanel{FileTrackingPanel::Params{
@@ -309,12 +309,17 @@ struct Session::Implementation
             }
         );
 
-        fileExplorerPanel.localSideModel().setDocumentTabs(&documentTabs);
+        fileExplorerPanel.configureLocalSides(
+            [this](LocalSideModel& side)
+            {
+                side.setDocumentTabs(&documentTabs);
+            }
+        );
 
         fileTrackingPanel.setRevealOnServer(
             [this](Paths::RemotePath const& path)
             {
-                auto* const side = fileExplorerPanel.remoteFileGridSide();
+                auto* const side = fileExplorerPanel.shownSide(SideOrigin::Remote);
                 if (side == nullptr)
                     return;
                 Nui::val::global("contentPanelManager").call<bool>("activateFileExplorer", sessionLayoutId);
@@ -340,26 +345,23 @@ struct Session::Implementation
     }
 
     /**
-     * @brief Lists the folder of a file Save as wrote again on the side that shows it.
+     * @brief Lists the folder of a file Save as wrote again on the sides that show it.
      */
     void showSavedAs(Documents::Origin const& origin)
     {
         if (auto const* const local = std::get_if<Paths::LocalPath>(&origin))
         {
             if (const auto folder = local->parent())
-                fileExplorerPanel.localSideModel().refreshIfShowing(std::filesystem::path{folder->toUtf8()});
+                fileExplorerPanel.refreshSidesShowing(SideOrigin::Local, std::filesystem::path{folder->toUtf8()});
             return;
         }
-        auto* const remoteSide = fileExplorerPanel.remoteSideModel();
         auto const& remote = std::get<Documents::RemoteOrigin>(origin);
-        if (remoteSide == nullptr)
-            return;
         const auto folder = remote.path.parent();
         if (folder)
-            remoteSide->refreshIfShowing(std::filesystem::path{folder->value()});
+            fileExplorerPanel.refreshSidesShowing(SideOrigin::Remote, std::filesystem::path{folder->value()});
         // A link may end in another folder.
         if (const auto targetFolder = remote.savedTo.parent(); targetFolder && targetFolder != folder)
-            remoteSide->refreshIfShowing(std::filesystem::path{targetFolder->value()});
+            fileExplorerPanel.refreshSidesShowing(SideOrigin::Remote, std::filesystem::path{targetFolder->value()});
     }
 
     /**
@@ -596,10 +598,6 @@ NuiFileExplorer::Side* Session::remoteFileGridSide()
 {
     return impl_->fileExplorerPanel.remoteFileGridSide();
 }
-NuiFileExplorer::Side& Session::localFileGridSide()
-{
-    return impl_->fileExplorerPanel.localFileGridSide();
-}
 
 auto Session::makeFileExplorerElement() -> Nui::ElementRenderer
 {
@@ -822,7 +820,12 @@ void Session::setupFileGrid()
 {
     impl_->fileExplorerPanel.setup();
     // Local deletes need no connection, their cards show in this queue from the start.
-    localSideModel().operationQueue(&impl_->operationQueue);
+    impl_->fileExplorerPanel.configureLocalSides(
+        [this](LocalSideModel& side)
+        {
+            side.operationQueue(&impl_->operationQueue);
+        }
+    );
 
     // Sync dialog + progress dialog stay on Session; wire them through the
     // panel's synchronize callback.  Every flow scans and diffs with the
@@ -973,7 +976,7 @@ void Session::openLocalFilesystem()
             }
 
             const auto homePath = response["path"].as<std::string>();
-            localFileGridSide().path(homePath);
+            impl_->fileExplorerPanel.showLocalDirectory(homePath);
         }
     );
 }
@@ -1029,19 +1032,27 @@ void Session::openSftp(std::string const& username, bool forceOpen)
             }
         ));
     }
-    if (remoteSideModel())
-        remoteSideModel()->engine(fileEngine);
-    localSideModel().engine(std::move(fileEngine));
+    impl_->fileExplorerPanel.configureRemoteSides(
+        [this, fileEngine](RemoteSideModel& side)
+        {
+            side.engine(fileEngine);
+            side.operationQueue(&impl_->operationQueue);
+            side.setFileTracking(&impl_->fileTrackingPanel);
+            side.setDocumentTabs(&impl_->documentTabs);
+        }
+    );
+    impl_->fileExplorerPanel.configureLocalSides(
+        [this, fileEngine](LocalSideModel& side)
+        {
+            side.engine(fileEngine);
+            side.setFileTracking(&impl_->fileTrackingPanel);
+        }
+    );
     if (remoteSideModel())
         impl_->operationQueue.activate(remoteSideModel()->engine(), remoteSession->sessionId());
     impl_->fileTrackingPanel.activate(remoteSession->sessionId());
-    localSideModel().operationQueue(&impl_->operationQueue);
-    localSideModel().setFileTracking(&impl_->fileTrackingPanel);
     if (remoteSideModel())
     {
-        remoteSideModel()->operationQueue(&impl_->operationQueue);
-        remoteSideModel()->setFileTracking(&impl_->fileTrackingPanel);
-        remoteSideModel()->setDocumentTabs(&impl_->documentTabs);
         if (transferOptions->defaultDirectory)
         {
             remoteFileGridSide()->path(
@@ -1469,8 +1480,4 @@ Nui::ElementRenderer Session::operator()()
 RemoteSideModel* Session::remoteSideModel()
 {
     return impl_->fileExplorerPanel.remoteSideModel();
-}
-LocalSideModel& Session::localSideModel()
-{
-    return impl_->fileExplorerPanel.localSideModel();
 }

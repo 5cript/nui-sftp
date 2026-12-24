@@ -61,7 +61,7 @@ namespace NuiFileExplorer
         if (!eventExtracted->sourceSide)
             return;
 
-        auto* const source = impl().findSide(*eventExtracted->sourceSide);
+        auto* const source = impl().host->findSide(*eventExtracted->sourceSide);
         if (!source)
         {
             Nui::WebApi::Console::log("Items of another file explorer were dropped, they are ignored.");
@@ -168,7 +168,7 @@ namespace NuiFileExplorer
         {
             if (!sourceId)
                 return "copy";
-            auto* const source = impl().findSide(*sourceId);
+            auto* const source = impl().host->findSide(*sourceId);
             if (!source)
                 return "none";
             if (dropHandlerOf(source->identity().kind, side_->identity().kind) == DropHandler::TargetSide)

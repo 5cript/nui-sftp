@@ -39,6 +39,11 @@ namespace NuiFileExplorer
     {
         SideKind kind{};
         std::vector<Item> selectedItems{};
+        /**
+         * @brief Entries that copy or move the items the menu is for to that side, for the model to put in the menu.
+         *        None when the side is of another kind.
+         */
+        std::vector<ContextMenuItem> transferMenuItems{};
     };
 
     class ISideModel
@@ -108,6 +113,15 @@ namespace NuiFileExplorer
         virtual void onRefresh() = 0;
 
         /**
+         * @brief The side is shown again after it was hidden, or something changed its files. Its listing may be out of
+         *        date and its directory may be gone.
+         */
+        virtual void onOutdated()
+        {
+            onRefresh();
+        }
+
+        /**
          * @brief Triggered when items are requested to be deleted.
          *
          * @param callback
@@ -175,10 +189,11 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief Items cut (@p action Move) or copied on this side were pasted on it, see @ref actionsOnSide.
+         * @brief Items of a side of this kind were pasted on this one or sent to it with "Copy to Other Side" or "Move
+         *        to Other Side", see @ref actionsOnSide.
          *
          * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
-         * @param onQueued Called once the items are on their way, a cut is then taken off the clipboard.
+         * @param onQueued Called once the items are on their way, a cut is then taken off the clipboard. May be empty.
          */
         virtual void onPasteOnSide(
             std::vector<Item> const& /*items*/,

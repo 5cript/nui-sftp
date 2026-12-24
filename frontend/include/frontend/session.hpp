@@ -274,10 +274,8 @@ class Session
      */
     void wireCommandCapture();
 
-    NuiFileExplorer::Side& localFileGridSide();
     NuiFileExplorer::Side* remoteFileGridSide();
 
-    LocalSideModel& localSideModel();
     RemoteSideModel* remoteSideModel();
 
     void onConnectionLoss();

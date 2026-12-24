@@ -52,6 +52,8 @@ NuiFileExplorer::Texts fileExplorerTexts()
                 .sortMenu = language->get("fileExplorer", "toolbar", "sortMenu"),
                 .viewMenu = language->get("fileExplorer", "toolbar", "viewMenu"),
                 .searchPlaceholder = language->get("fileExplorer", "toolbar", "searchPlaceholder"),
+                .onlyThisSide = language->get("fileExplorer", "toolbar", "onlyThisSide"),
+                .twoSides = language->get("fileExplorer", "toolbar", "twoSides"),
             },
         .newMenu =
             {
@@ -90,6 +92,8 @@ NuiFileExplorer::Texts fileExplorerTexts()
                 .cut = language->get("fileExplorer", "contextMenu", "cut"),
                 .copy = language->get("fileExplorer", "contextMenu", "copy"),
                 .paste = language->get("fileExplorer", "contextMenu", "paste"),
+                .copyToOtherSide = language->get("fileExplorer", "contextMenu", "copyToOtherSide"),
+                .moveToOtherSide = language->get("fileExplorer", "contextMenu", "moveToOtherSide"),
             },
         .origin =
             {

@@ -41,13 +41,9 @@ namespace NuiFileExplorer
         Side& operator=(Side&&);
 
         /**
-         * @brief Initialize passing a pointer to the other side, so that they can interact with each other if needed.
-         *
-         * @param otherSide Other side of the file grid. Its optionally can be nullptr if the file grid only has one
-         * side.
-         * @param findSide Finds a side of the file grid by its id, nullptr when it is none of it.
+         * @brief Makes the side part of a file explorer, which has to outlive it.
          */
-        void initialize(Side* otherSide, std::function<Side*(SideId const&)> findSide);
+        void initialize(ISideHost& host);
 
         ISideModel& model();
 
@@ -57,7 +53,8 @@ namespace NuiFileExplorer
         SideIdentity identity() const;
 
         /**
-         * @brief Pulls items from model and displays them.
+         * @brief Pulls items from model and displays them. With @p reapplySelection, items of the same directory as
+         *        before also keep the page and the scroll position.
          */
         void updateItems(bool sorted, bool reapplySelection);
 
@@ -168,10 +165,12 @@ namespace NuiFileExplorer
         void onSwapRequested(std::function<void()> requestSwap);
 
         /**
-         * @brief Tells the side whether it is shown in the left column. It moves there on the next sync of events,
+         * @brief Tells the side which column shows it, nothing hides it. It moves there on the next sync of events,
          * without being rendered again.
+         *
+         * @param isOnly There is no other column.
          */
-        void displayedOnLeft(bool value);
+        void showInColumn(std::optional<Column> column, bool isOnly);
 
         /**
          * @brief Returns the paths of all selected items.
@@ -246,27 +245,46 @@ namespace NuiFileExplorer
         Nui::ElementRenderer originMenu(std::optional<ScriptNuiComponents::Popover>* menu);
         Nui::ElementRenderer originMenuItem(Side& shown, std::optional<ScriptNuiComponents::Popover>* menu);
         Nui::ElementRenderer headMenu();
+        Nui::ElementRenderer headTools();
         Nui::ElementRenderer pathBar();
         Nui::ElementRenderer filter();
         Nui::ElementRenderer pathBarSuggestions();
+        Nui::ElementRenderer otherColumnButton();
+        void focus();
+
+        /**
+         * @brief Calls @p callback with each element that scrolls the items and its index.
+         */
+        void forEachScroller(std::function<void(std::size_t, Nui::val)> const& callback);
+        std::vector<double> scrollerPositions();
+
+        /**
+         * @brief Scrolls each scroller to its position in @p positions, to the top without one.
+         */
+        void scrollTo(std::vector<double> const& positions);
         void onContextMenu(ItemWithInternals* item, Nui::val event);
+
+        /**
+         * @brief The context menu entries that copy or move @p items to the directory @p other shows, none when it is
+         *        of another kind.
+         */
+        std::vector<ContextMenuItem> otherSideMenuItems(std::vector<Item> const& items, Side& other);
         void onItemClicked(ItemWithInternals const& item, Nui::WebApi::MouseEvent event);
         void processKeyboardEvent(Nui::WebApi::KeyboardEvent event);
 
         /**
-         * @brief Puts @p items on this side's clipboard, @p cut moves them when they are pasted on this side. Only a
+         * @brief Puts @p items on the clipboard, @p cut moves them when they are pasted on a side of this kind. Only a
          *        side that can move items within itself can cut.
          */
         void copyToClipboard(std::vector<Item> items, bool cut);
 
         /**
-         * @brief The clipboard a paste on this side takes: the one of either side copied or cut to last, nullptr when
-         *        there is nothing this side can paste.
+         * @brief The clipboard if this side can paste what is on it, nullptr otherwise.
          */
-        SideImplementation::Clipboard* pasteableClipboard();
+        Clipboard* pasteableClipboard();
 
         /**
-         * @brief Pastes what was copied or cut last on either side: items of a side of another kind are transferred, all
+         * @brief Pastes what was copied or cut last on any side: items of a side of another kind are transferred, all
          *        others are copied or moved.
          *
          * @param into The directory that takes the items, the directory this side shows when unset.

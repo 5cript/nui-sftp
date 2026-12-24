@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/file_explorer/side_origin.hpp>
 #include <ids/ids.hpp>
 #include <persistence/state/session_options.hpp>
 #include <persistence/state/ui_options.hpp>
@@ -14,6 +15,8 @@
 
 #include <roar/detail/pimpl_special_functions.hpp>
 
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -131,7 +134,40 @@ class FileExplorerPanel
         NuiFileExplorer::DropAction suggested
     );
 
+    /**
+     * @brief Runs @p configure for the model of each local side, also for one that is made later.
+     */
+    void configureLocalSides(std::function<void(LocalSideModel&)> configure);
+
+    /**
+     * @brief Runs @p configure for the model of each remote side, also for one that is made later.
+     */
+    void configureRemoteSides(std::function<void(RemoteSideModel&)> configure);
+
+    /**
+     * @brief The first side of @p origin that is shown, a hidden one when none is, nullptr when there is none at all.
+     */
+    NuiFileExplorer::Side* shownSide(SideOrigin origin);
+
+    /**
+     * @brief Lists the shown sides of @p origin again, after an operation that may have changed their files.
+     */
+    void refreshShownSides(SideOrigin origin);
+
+    /**
+     * @brief Lists the shown sides of @p origin again that show @p directory.
+     */
+    void refreshSidesShowing(SideOrigin origin, std::filesystem::path const& directory);
+
+    /**
+     * @brief Shows @p directory on the first local side, and on the second one if that shows none yet.
+     */
+    void showLocalDirectory(std::filesystem::path const& directory);
+
     NuiFileExplorer::FileGrid& fileGrid();
+    /**
+     * @brief The first local side, also while it is hidden.
+     */
     NuiFileExplorer::Side& localFileGridSide();
     NuiFileExplorer::Side* remoteFileGridSide();
     LocalSideModel& localSideModel();
