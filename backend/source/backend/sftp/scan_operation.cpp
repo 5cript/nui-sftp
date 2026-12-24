@@ -50,6 +50,26 @@ namespace
     }
 }
 
+std::expected<bool, ScanOperation::Error>
+ScanOperation::mayDescendForDelete(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path)
+{
+    auto future = fileSystem.later(RemoteIo::RemoveBeforeDescent{.path = path});
+    if (future.wait_for(futureTimeout_) != std::future_status::ready)
+        return enterErrorState<bool>({.type = ErrorType::FutureTimeout});
+    const auto result = future.get();
+    if (result)
+        return *result == RemoteIo::BeforeDescent::MayDescend;
+    if (result.error().kind != RemoteIo::RemoteErrorKind::PermissionDenied)
+        return enterErrorState<bool>({.type = ErrorType::SftpError, .remoteError = result.error()});
+    // The delete of the directory itself fails later and reports it.
+    Log::warn(
+        "ScanOperation: '{}' cannot be removed and may be a link, its content stays: {}",
+        path.value(),
+        result.error().toString()
+    );
+    return false;
+}
+
 std::expected<std::vector<SharedData::DirectoryEntry>, ScanOperation::Error>
 ScanOperation::scanner(Paths::RelativePath const& relative)
 {
@@ -61,6 +81,14 @@ ScanOperation::scanner(Paths::RelativePath const& relative)
     if (!fileSystem)
         return enterErrorState<std::vector<SharedData::DirectoryEntry>>(channelClosedError());
     const auto path = remotePath_ / relative;
+    if (forDelete_)
+    {
+        const auto mayDescend = mayDescendForDelete(*fileSystem, path);
+        if (!mayDescend)
+            return std::unexpected(mayDescend.error());
+        if (!*mayDescend)
+            return std::vector<SharedData::DirectoryEntry>{};
+    }
     auto fut = fileSystem->later(RemoteIo::ListDirectory{.path = path});
     if (fut.wait_for(futureTimeout_) != std::future_status::ready)
         return enterErrorState<std::vector<SharedData::DirectoryEntry>>({.type = ErrorType::FutureTimeout});

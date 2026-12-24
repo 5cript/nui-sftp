@@ -82,6 +82,7 @@
 #include "test_rpc_helper.hpp"
 #include "test_rpc_answers.hpp"
 #include "test_file_system_answers.hpp"
+#include "test_ftp_delete_through_links.hpp"
 #include "test_ftp_hostile_listings.hpp"
 #include "test_ftp_downloads.hpp"
 #include "test_ftp_engine_context.hpp"
