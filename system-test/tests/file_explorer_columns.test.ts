@@ -37,10 +37,22 @@ class OpenLocalShell extends Fixture {
         fs.mkdirSync(this.inHome(directoryName));
         fs.writeFileSync(this.inHome(directoryName, pictureName), "picture\n");
         this.application = await this.startApplication({home});
+        this.fileGrid = await this.connect();
+    }
+
+    /** Opens the session in one more tab, resolves with its file explorer once it lists the home. */
+    async connect() {
         const fileGrid = await (await this.application.connect()).fileGrid();
         assert.ok(fileGrid !== null);
-        this.fileGrid = fileGrid;
-        await this.fileGrid.localItem(fileName).waitForCount(1);
+        await fileGrid.localItem(fileName).waitForCount(1);
+        return fileGrid;
+    }
+
+    /** Ends the application, starts it again on the same home and opens the session. */
+    async restart(): Promise<void> {
+        await this.application.stop();
+        await this.application.start();
+        this.fileGrid = await this.connect();
     }
 
     /** Renames an item of the first side with the dialog that F2 opens. */
@@ -230,28 +242,49 @@ new Suite("One or two columns in the file explorer").define((suite) => {
         await fileGrid.favorite(second, directoryName).waitForCount(1);
     });
 
-    suite.test(OpenLocalShell, "both columns show and hide hidden files together", async ({application, fileGrid}) => {
+    suite.test(OpenLocalShell, "a second column starts with the view and the hidden files of the first one", async ({application, fileGrid}) => {
+        await fileGrid.localItem(fileName).click();
+        await application.page.press("Control+h");
+        await fileGrid.chooseView(first, "Tiles");
+
+        await fileGrid.otherColumnButton(first).click();
+
+        await fileGrid.tilesView(second).waitForCount(1);
+        await fileGrid.tileName(second, hiddenFileName).waitForCount(1);
+    });
+
+    suite.test(OpenLocalShell, "each column has its own view and hidden files, also after a restart", async (fixture) => {
+        const {application, fileGrid} = fixture;
         await fileGrid.otherColumnButton(first).click();
         await fileGrid.secondLocalItem(fileName).click();
         await application.page.press("Control+h");
-
-        await fileGrid.localItem(hiddenFileName).waitForCount(1);
         await fileGrid.secondLocalItem(hiddenFileName).waitForCount(1);
+        await fileGrid.chooseView(second, "Tiles");
+        await fileGrid.tilesView(second).waitForCount(1);
+        assert.equal(await fileGrid.localItem(hiddenFileName).count(), 0);
+        assert.equal(await fileGrid.tilesView(first).count(), 0);
 
-        await application.page.press("Control+h");
+        await fixture.restart();
+        await fixture.fileGrid.otherColumnButton(first).click();
 
-        await fileGrid.localItem(hiddenFileName).waitForCount(0);
-        await fileGrid.secondLocalItem(hiddenFileName).waitForCount(0);
+        await fixture.fileGrid.tilesView(second).waitForCount(1);
+        await fixture.fileGrid.tileName(second, hiddenFileName).waitForCount(1);
+        assert.equal(await fixture.fileGrid.localItem(hiddenFileName).count(), 0);
+        assert.equal(await fixture.fileGrid.tilesView(first).count(), 0);
     });
 
-    suite.test(OpenLocalShell, "both columns change to the view picked in one of them", async ({fileGrid}) => {
-        await fileGrid.otherColumnButton(first).click();
-        await fileGrid.secondLocalItem(fileName).waitForCount(1);
+    suite.test(OpenLocalShell, "a view picked in the second column is also in the second column of another session", async (fixture) => {
+        await fixture.fileGrid.otherColumnButton(first).click();
+        await fixture.fileGrid.secondLocalItem(fileName).waitForCount(1);
+        const other = await fixture.connect();
+        await other.otherColumnButton(first).click();
+        await other.secondLocalItem(fileName).waitForCount(1);
 
-        await fileGrid.chooseView(second, "Tiles");
+        await other.chooseView(second, "Tiles");
 
-        await fileGrid.tilesView(first).waitForCount(1);
-        await fileGrid.tilesView(second).waitForCount(1);
+        await fixture.fileGrid.tilesView(second).waitForCount(1);
+        assert.equal(await fixture.fileGrid.tilesView(first).count(), 0);
+        assert.equal(await other.tilesView(first).count(), 0);
     });
 
     suite.test(TwoDirectories, "a file dropped from the desktop is copied to the second column it hits", async (fixture) => {
