@@ -67,6 +67,21 @@ namespace Test
             return operation;
         }
 
+        /**
+         * @brief A delete of exactly @p paths, a directory before its content, as a sync lists them.
+         */
+        std::unique_ptr<DeleteOperation> deleteOf(std::vector<std::string> const& paths) const
+        {
+            auto operation = std::make_unique<DeleteOperation>(
+                fileSystem(), DeleteOperation::DeleteOperationOptions{.recursive = true}
+            );
+            std::vector<DeleteOperation::Target> targets{};
+            for (auto const& path : paths)
+                targets.push_back({.path = remote(path)});
+            operation->setTargets(std::move(targets));
+            return operation;
+        }
+
         static std::vector<std::string> failedPathsOf(DeleteOperation const& operation)
         {
             return operation.getFailed() | std::views::keys | std::ranges::to<std::vector>();
@@ -159,5 +174,34 @@ namespace Test
         EXPECT_EQ(tree_->contentOf("/outside/keep.txt"), "keep");
         EXPECT_EQ(sentCount("SYST"), 1u);
         EXPECT_EQ(sentCount("RMD"), 3u) << "tree, sub and empty, once each";
+    }
+
+    TEST_F(FtpDeleteThroughLinksTests, ListedTargetsBelowALinkGoWithTheLinkAndKeepItsTarget)
+    {
+        serveTreeWith({servedLink("link", "/outside")});
+        const auto operation = deleteOf({"/tree", "/tree/link", "/tree/link/keep.txt", "/tree/sub", "/tree/sub/b.txt"});
+
+        const auto result = runToEnd(*operation, operationLimit);
+
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_FALSE(tree_->exists("/tree/link"));
+        EXPECT_FALSE(tree_->exists("/tree/sub"));
+        EXPECT_EQ(tree_->contentOf("/outside/keep.txt"), "keep");
+        EXPECT_EQ(failedPathsOf(*operation), (std::vector<std::string>{"/tree"})) << "a.txt was not listed";
+    }
+
+    TEST_F(FtpDeleteThroughLinksTests, ListedTargetsBelowALinkThatMayNotBeRemovedFailWithIt)
+    {
+        auto link = servedLink("link", "/outside");
+        link.removalDenied = true;
+        serveTreeWith({std::move(link)});
+        const auto operation = deleteOf({"/tree/link", "/tree/link/keep.txt", "/tree/a.txt"});
+
+        const auto result = runToEnd(*operation, operationLimit);
+
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_EQ(failedPathsOf(*operation), (std::vector<std::string>{"/tree/link/keep.txt", "/tree/link"}));
+        EXPECT_FALSE(tree_->exists("/tree/a.txt"));
+        EXPECT_EQ(tree_->contentOf("/outside/keep.txt"), "keep");
     }
 }
