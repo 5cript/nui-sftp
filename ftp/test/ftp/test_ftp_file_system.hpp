@@ -431,6 +431,19 @@ namespace FileTransferProtocol::Test
         EXPECT_TRUE(removed) << removed.error().toString();
     }
 
+    TEST_P(FtpFileSystemTests, ADeniedDeleteOfALinkToADirectoryStaysDenied)
+    {
+        auto script = loggedInScript();
+        script.expect("DELE", "/dir/up").reply("550 Permission denied.");
+        // No RMD follows.
+        listsIn(script, "/dir", std::string{listedLinkToDirectory}).expectDisconnect();
+        connect(std::move(script));
+
+        const auto removed = later(RemoteIo::RemoveAll{.paths = {remote("/dir/up")}});
+        ASSERT_FALSE(removed) << "removed what the server refused to delete";
+        EXPECT_EQ(removed.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied) << removed.error().toString();
+    }
+
     TEST_P(FtpFileSystemTests, ADeniedDeleteThatNoLookupExplainsStaysDenied)
     {
         auto script = loggedInScript();
