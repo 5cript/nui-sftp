@@ -150,11 +150,27 @@ class ScanOperation : public Operation
     std::uint64_t totalBytes() const;
 
     /**
+     * @brief The scanned entries are going to be deleted: each directory, the root included, gets a
+     *        RemoteIo::RemoveBeforeDescent before it is listed. One that this removed or that must not be entered
+     *        stays in the result without content, so nothing behind a link is deleted.
+     */
+    void scanForDelete()
+    {
+        forDelete_ = true;
+    }
+
+    /**
      * @brief Lists the directory at @p relative below the scanned root.
      */
     std::expected<std::vector<SharedData::DirectoryEntry>, Error> scanner(Paths::RelativePath const& relative);
 
   private:
+    /**
+     * @brief Whether the content of the directory @p path may be listed for a delete.
+     */
+    std::expected<bool, Error>
+    mayDescendForDelete(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path);
+
     std::weak_ptr<RemoteIo::IRemoteFileSystem> fileSystem_;
     Paths::RemotePath remotePath_;
     std::function<void(std::uint64_t totalBytes, std::uint64_t currentIndex, std::uint64_t totalScanned)>
@@ -166,6 +182,7 @@ class ScanOperation : public Operation
     bool buildTree_;
     std::vector<std::string> excludedSuffixes_;
     bool rootScanned_{false};
+    bool forDelete_{false};
     SharedData::IgnoreMatcher ignoreMatcher_;
     std::unique_ptr<Utility::BaseDirectoryWalker> walker_;
 };

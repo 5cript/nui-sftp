@@ -273,6 +273,7 @@ void DeleteOperation::addScanRoot(std::unique_ptr<ScanOperation> scan)
             }
         );
     }
+    scan->scanForDelete();
     scanPhase_->addRoot(std::move(scan));
 }
 

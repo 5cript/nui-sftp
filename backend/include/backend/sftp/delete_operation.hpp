@@ -76,7 +76,8 @@ class DeleteOperation : public Operation
 
     /**
      * @brief Scans with @p scan before deleting; every scanned entry is deleted, deepest first. One operation can
-     *        take several roots. A root whose scan fails is a failed entry and the other roots are still deleted.
+     *        take several roots. A root whose scan fails is a failed entry and the other roots are still deleted. The
+     *        scan removes links to directories that the server lists as directories, see ScanOperation::scanForDelete.
      */
     void addScanRoot(std::unique_ptr<ScanOperation> scan);
 
