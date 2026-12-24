@@ -91,6 +91,7 @@
 #include "test_session_manager_host_keys.hpp"
 #include "test_rpc_path_parameters.hpp"
 #include "test_logger.hpp"
+#include "test_log_files.hpp"
 
 #include <log/log.hpp>
 

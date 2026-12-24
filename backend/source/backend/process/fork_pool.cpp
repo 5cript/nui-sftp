@@ -1,4 +1,6 @@
 #include <backend/process/fork_pool.hpp>
+#include <constants/persistence.hpp>
+#include <log/log_files.hpp>
 #include <utility/error_message.hpp>
 #include <utility/output_credit.hpp>
 
@@ -612,10 +614,13 @@ namespace
     {
         try
         {
-            auto logPath = Nui::resolvePath("%state_home2%/nui-sftp/logs/worker.log");
+            const auto logPath =
+                Log::resolveLogDirectory(Constants::workerLogDirectory) / Log::logFileName(Constants::workerLogName);
             std::error_code mkdirEc;
             std::filesystem::create_directories(logPath.parent_path(), mkdirEc);
-            return std::make_shared<spdlog::sinks::rotating_file_sink_mt>(logPath.native(), 2 * 1024 * 1024, 3, true);
+            return std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+                logPath.native(), 2 * 1024 * 1024, Log::rotatedLogFiles, true
+            );
         }
         catch (std::exception const&)
         {

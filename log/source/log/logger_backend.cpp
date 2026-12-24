@@ -1,5 +1,5 @@
 #include <log/logger_backend.hpp>
-#include <nui/backend/filesystem/special_paths.hpp>
+#include <log/log_files.hpp>
 #include <constants/persistence.hpp>
 #include <paths/native.hpp>
 #include <paths/utf8.hpp>
@@ -18,7 +18,6 @@ namespace Log
 
     void Logger::setupGlobalSinks(Log::Level level, std::filesystem::path const& directory, bool disableFileLog)
     {
-        const auto sinkDir = Nui::resolvePath(directory);
         const auto spdlogLevel = toSpdlogLevel(level);
 
         auto dist_sink = std::make_shared<spdlog::sinks::dist_sink_st>();
@@ -31,17 +30,16 @@ namespace Log
         // ---- File sink (optional) ----
         if (!disableFileLog)
         {
-            const auto logDirectory = Paths::nativeFromUtf8(
-                fmt::format(fmt::runtime(Paths::nativeToUtf8(sinkDir)), fmt::arg("appName", Constants::appName))
-            );
+            const auto logDirectory = resolveLogDirectory(directory);
             std::error_code ec;
             fs::create_directories(logDirectory, ec); // best-effort
 
-            const auto logFile = logDirectory / Paths::nativeFromUtf8(fmt::format("{}.log", Constants::appName));
+            const auto logFile = logDirectory / logFileName(Constants::appName);
 
-            // 5 MB per file, keep 3 rotated files. The native name is wide on Windows (SPDLOG_WCHAR_FILENAMES).
-            auto file_sink =
-                std::make_shared<spdlog::sinks::rotating_file_sink_mt>(logFile.native(), 5 * 1024 * 1024, 3, true);
+            // 5 MB per file. The native name is wide on Windows (SPDLOG_WCHAR_FILENAMES).
+            auto file_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+                logFile.native(), 5 * 1024 * 1024, rotatedLogFiles, true
+            );
 
             file_sink->set_level(spdlogLevel);
             dist_sink->add_sink(file_sink);

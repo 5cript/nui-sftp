@@ -32,5 +32,8 @@ else()
         log
         PRIVATE
             logger_backend.cpp
+            log_files.cpp
     )
+    # For version.hpp.
+    target_include_directories(log PRIVATE "${CMAKE_BINARY_DIR}/include")
 endif()
