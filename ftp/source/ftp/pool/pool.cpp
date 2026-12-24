@@ -360,7 +360,7 @@ namespace FileTransferProtocol
     asio::awaitable<Pool::ConnectionResult> Pool::logInConnection(bool metadata)
     {
         const auto name = metadata ? std::string{"C0"} : fmt::format("C{}", ++transferNumber_);
-        auto connection = co_await logInAs(name);
+        auto connection = co_await logInAs(name, metadata);
         if (!connection && reachedNoEndpoint(connection.error()) && !closed_ &&
             !isCancelled(co_await asio::this_coro::cancellation_state))
         {
@@ -372,7 +372,7 @@ namespace FileTransferProtocol
             {
                 Log::info("FTP: The server's addresses changed, logging in at the new ones");
                 endpoints_ = *found;
-                connection = co_await logInAs(name);
+                connection = co_await logInAs(name, metadata);
             }
         }
         if (!connection && connection.error().kind == RemoteErrorKind::ConnectionLimit)
@@ -380,7 +380,7 @@ namespace FileTransferProtocol
         co_return connection;
     }
 
-    asio::awaitable<Pool::ConnectionResult> Pool::logInAs(std::string name)
+    asio::awaitable<Pool::ConnectionResult> Pool::logInAs(std::string name, bool metadata)
     {
         const auto connection = makeConnection(std::move(name));
         connecting_.push_back(connection);
@@ -411,8 +411,9 @@ namespace FileTransferProtocol
         auto& [loggedIn, refused] = outcome;
         if (refused)
             untrustedCertificate_ = std::move(refused);
-        // A server that serves the session's other connections is not gone, this one was too many.
-        if (!loggedIn && isUnexplainedClosing(loggedIn.error()) && (metadata_ || !transfers_.empty()))
+        // A server that serves the session's other connections is not gone, this one was too many. C0 tries again
+        // first, the refusal may pass.
+        if (!metadata && !loggedIn && isUnexplainedClosing(loggedIn.error()) && (metadata_ || !transfers_.empty()))
             loggedIn.error().kind = RemoteErrorKind::ConnectionLimit;
         if (!loggedIn)
             co_return std::unexpected(std::move(loggedIn.error()));
@@ -586,21 +587,30 @@ namespace FileTransferProtocol
             failure = std::move(connection.error());
             if (failure.kind == RemoteErrorKind::ConnectionLimit && !transfers_.empty())
             {
-                // One may have become free during the login.
-                if (const auto idleConnection = idleTransfer())
-                {
-                    promote(idleConnection);
-                    co_return;
-                }
-                Log::info("FTP: The session's transfer connections hold every slot, the next one free becomes C0");
-                metadataFromNextRelease_ = true;
+                takeMetadataFromTransfers();
                 co_return;
             }
             if (!worthAnotherLogin(failure))
                 break;
         }
-        if (!closed_)
+        if (closed_ || health_ != PoolHealth::Degraded)
+            co_return;
+        if (isUnexplainedClosing(failure) && !transfers_.empty())
+            takeMetadataFromTransfers();
+        else
             loseSession(std::move(failure));
+    }
+
+    void Pool::takeMetadataFromTransfers()
+    {
+        // One may have become free during the login.
+        if (const auto connection = idleTransfer())
+        {
+            promote(connection);
+            return;
+        }
+        Log::info("FTP: The session's transfer connections hold every slot, the next one free becomes C0");
+        metadataFromNextRelease_ = true;
     }
 
     asio::awaitable<void> Pool::sendNoop(std::shared_ptr<PooledConnection> connection)

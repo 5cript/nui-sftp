@@ -69,13 +69,14 @@ namespace FileTransferProtocol
      *        needed, with the endpoints the start looked up; they are looked up again once all of them failed.
      *
      * A refused login (ConnectionLimit) lowers the number of connections to those the session has, for
-     * connectionLimitBackoff. A 421 without a reason as the greeting counts as such while the session has another
-     * connection, as IIS does not name its limit. With only C0 left, transfers take C0 when it is idle. Once that time
-     * is over the kept wakes run, a transfer that waited may try another login.
+     * connectionLimitBackoff. A 421 without a reason as the greeting of a transfer connection counts as such while
+     * the session has another connection, as IIS does not name its limit. With only C0 left, transfers take C0 when it
+     * is idle. Once that time is over the kept wakes run, a transfer that waited may try another login.
      *
      * C0 lost during use makes the session Degraded: it logs in again in the background, a few times with a growing
      * wait, and waits for commands up to the connect timeout meanwhile. If that fails, the session is Lost and the
-     * lost handler runs. C0 that ends while idle, at the server's idle timeout say, logs in again at its next use.
+     * lost handler runs, but where the limit or such a 421 refused C0 beside transfer connections, the next one free
+     * becomes C0. C0 that ends while idle, at the server's idle timeout say, logs in again at its next use.
      * Credentials and the pin of the start are used again, nothing asks the user.
      *
      * Everything runs on the strand the pool is given, but the thread-safe health(), connectionLimit() and the release
@@ -186,7 +187,7 @@ namespace FileTransferProtocol
         std::shared_ptr<PooledConnection> makeConnection(std::string name);
         boost::asio::awaitable<ResolveResult> lookUp();
         boost::asio::awaitable<ConnectionResult> logInConnection(bool metadata);
-        boost::asio::awaitable<ConnectionResult> logInAs(std::string name);
+        boost::asio::awaitable<ConnectionResult> logInAs(std::string name, bool metadata);
         /**
          * @return Nothing after a refusal that lowered the limit.
          */
@@ -198,6 +199,10 @@ namespace FileTransferProtocol
         boost::asio::awaitable<LeaseResult> waitForMetadata();
         boost::asio::awaitable<void> logInMetadataOnce();
         boost::asio::awaitable<void> logInMetadataInBackground(RemoteIo::RemoteError failure);
+        /**
+         * @brief Makes an idle transfer connection C0, or else the next one that is released.
+         */
+        void takeMetadataFromTransfers();
         boost::asio::awaitable<void> sendNoop(std::shared_ptr<PooledConnection> connection);
         boost::asio::awaitable<void> quitAll(std::vector<std::shared_ptr<PooledConnection>> connections);
         void spawn(boost::asio::awaitable<void> work);

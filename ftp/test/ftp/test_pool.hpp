@@ -640,6 +640,43 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(lookups_, 1u) << "a server that answered was looked up again";
     }
 
+    TEST_F(PoolTests, LoginBesideC0AloneRefusedWithoutAReasonLowersTheLimit)
+    {
+        server_->addConnection(loginThenDisconnect());
+        server_->addConnection(refusedWithoutAReason());
+        const auto pool = startedPool();
+        const auto transfer = leaseFrom(run(pool->acquireTransfer()));
+        EXPECT_EQ(transfer.name(), "C0");
+        EXPECT_EQ(pool->connectionLimit(), 1u);
+        EXPECT_EQ(lookups_, 1u) << "a server that answered was looked up again";
+    }
+
+    TEST_F(PoolTests, LoginBesideATransferAloneRefusedWithoutAReasonLowersTheLimit)
+    {
+        server_->addConnection(loginThenResetOn("NOOP"));
+        server_->addConnection(loginThenDisconnect());
+        Script slow{};
+        server_->addConnection(afterLogin(slow.login().awaitRelease("login")).expectDisconnect());
+        server_->addConnection(refusedWithoutAReason());
+        const auto pool = startedPool();
+        const auto first = leaseFrom(run(pool->acquireTransfer()));
+        auto command = leaseFrom(run(pool->acquireCommand()));
+        ASSERT_FALSE(execute(command, Verb::Noop));
+        giveBack(command);
+        ASSERT_TRUE(eventually(
+            [this]()
+            {
+                return connectionsAccepted() == 3u;
+            }
+        ));
+
+        expectError(run(pool->acquireTransfer()), RemoteErrorKind::Busy);
+        EXPECT_EQ(pool->connectionLimit(), 2u);
+        EXPECT_EQ(lookups_, 1u) << "a server that answered was looked up again";
+        server_->release("login");
+        EXPECT_EQ(leaseFrom(run(pool->acquireCommand())).name(), "C0");
+    }
+
     TEST_F(PoolTests, FirstLoginRefusedWithoutAReasonIsNoConnection)
     {
         server_->addConnection(refusedWithoutAReason());
@@ -1304,6 +1341,53 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(pool->health(), PoolHealth::Healthy);
         EXPECT_TRUE(losses_->recorded().empty());
         EXPECT_EQ(connectionsAccepted(), 4u);
+    }
+
+    TEST_F(PoolTests, C0RefusedOnceWithoutAReasonLogsInBesideARunningTransfer)
+    {
+        server_->addConnection(loginThenResetOn("NOOP"));
+        server_->addConnection(loginThenDisconnect());
+        server_->addConnection(refusedWithoutAReason());
+        server_->addConnection(loginThenDisconnect());
+        auto poolOptions = options();
+        poolOptions.reloginBackoff = 10ms;
+        const auto pool = startedPool(std::move(poolOptions));
+        const auto transfer = leaseFrom(run(pool->acquireTransfer()));
+        auto command = leaseFrom(run(pool->acquireCommand()));
+        ASSERT_FALSE(execute(command, Verb::Noop));
+        giveBack(command);
+
+        EXPECT_EQ(leaseFrom(run(pool->acquireCommand())).name(), "C0");
+        EXPECT_EQ(pool->health(), PoolHealth::Healthy);
+        EXPECT_EQ(connectionsAccepted(), 4u);
+    }
+
+    TEST_F(PoolTests, TransferConnectionBecomesC0WhenEveryLoginIsRefusedWithoutAReason)
+    {
+        server_->addConnection(loginThenResetOn("NOOP"));
+        server_->addConnection(loginThenDisconnect());
+        server_->addConnection(refusedWithoutAReason());
+        server_->addConnection(refusedWithoutAReason());
+        auto poolOptions = options();
+        poolOptions.reloginAttempts = 2u;
+        poolOptions.reloginBackoff = 10ms;
+        const auto pool = startedPool(std::move(poolOptions));
+        auto transfer = leaseFrom(run(pool->acquireTransfer()));
+        auto command = leaseFrom(run(pool->acquireCommand()));
+        ASSERT_FALSE(execute(command, Verb::Noop));
+        giveBack(command);
+        auto waiting = spawn(pool->acquireCommand());
+        ASSERT_TRUE(eventually(
+            [this]()
+            {
+                return connectionsAccepted() == 4u;
+            }
+        ));
+
+        giveBack(transfer);
+        EXPECT_EQ(leaseFrom(waitFor(waiting)).name(), "C1");
+        EXPECT_EQ(pool->health(), PoolHealth::Healthy);
+        EXPECT_TRUE(losses_->recorded().empty());
     }
 
     TEST_F(PoolTests, C0ThatEndedBeforeThePoolKnewIsNotHandedOut)
