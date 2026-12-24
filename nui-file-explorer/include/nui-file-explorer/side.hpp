@@ -53,7 +53,8 @@ namespace NuiFileExplorer
         SideIdentity identity() const;
 
         /**
-         * @brief Pulls items from model and displays them.
+         * @brief Pulls items from model and displays them. With @p reapplySelection, items of the same directory as
+         *        before also keep the page and the scroll position.
          */
         void updateItems(bool sorted, bool reapplySelection);
 
@@ -249,6 +250,18 @@ namespace NuiFileExplorer
         Nui::ElementRenderer filter();
         Nui::ElementRenderer pathBarSuggestions();
         Nui::ElementRenderer otherColumnButton();
+        void focus();
+
+        /**
+         * @brief Calls @p callback with each element that scrolls the items and its index.
+         */
+        void forEachScroller(std::function<void(std::size_t, Nui::val)> const& callback);
+        std::vector<double> scrollerPositions();
+
+        /**
+         * @brief Scrolls each scroller to its position in @p positions, to the top without one.
+         */
+        void scrollTo(std::vector<double> const& positions);
         void onContextMenu(ItemWithInternals* item, Nui::val event);
 
         /**

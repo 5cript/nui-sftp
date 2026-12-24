@@ -125,6 +125,11 @@ namespace NuiFileExplorer
         Nui::Observed<std::optional<Column>> column{Column::Left};
 
         /**
+         * @brief The directory of the listed items, a new listing of it keeps page and scroll position.
+         */
+        std::filesystem::path listedDirectory{};
+
+        /**
          * @brief There is no other column next to this side.
          */
         Nui::Observed<bool> isOnlyColumn{false};
