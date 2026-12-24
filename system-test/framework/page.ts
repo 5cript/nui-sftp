@@ -80,7 +80,8 @@ export interface HeldBackendCalls {
     release(): Promise<void>;
     /**
      * Answers the held call of that index, counted from 0, without the backend: calls the page's function its first
-     * argument names as callbackId, as the backend's answer would. For calls like Nui::showSaveDialog.
+     * argument names, itself or as callbackId, as the backend's answer would. For calls like RpcFilesystem::listFiles
+     * and Nui::showSaveDialog.
      */
     answer(index: number, value: unknown): Promise<void>;
 }
@@ -397,7 +398,8 @@ export class Page {
             },
             answer: async (index: number, value: unknown) => {
                 await this.evaluate(`(() => {
-                    const {callbackId} = ${calls}.held[${index}][0];
+                    const [first] = ${calls}.held[${index}];
+                    const callbackId = typeof first === "string" ? first : first.callbackId;
                     globalThis.nui_rpc.frontend[callbackId](${JSON.stringify(value)});
                 })()`);
             },
