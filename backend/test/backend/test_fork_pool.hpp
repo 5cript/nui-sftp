@@ -7,6 +7,7 @@
 #    include <backend/process/json_process_io.hpp>
 #    include <persistence/state/termios.hpp>
 #    include <roar/utility/base64.hpp>
+#    include <version.hpp>
 
 #    include <boost/asio/executor_work_guard.hpp>
 #    include <fmt/format.h>
@@ -158,10 +159,23 @@ namespace Test
             ).has_value();
         }
 
-        static std::string workerLog()
+        /**
+         * @brief The logs of the worker, rotated ones too. Their names may hold the version.
+         */
+        static std::string workerLogs()
         {
-            std::ifstream file{temporaryRoot / "fork_pool_state" / "nui-sftp" / "logs" / "worker.log"};
-            return std::string{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+            std::string text{};
+            for (
+                auto const& entry :
+                std::filesystem::directory_iterator{temporaryRoot / "fork_pool_state" / "nui-sftp" / "logs"}
+            )
+            {
+                if (!entry.path().filename().string().starts_with("worker"))
+                    continue;
+                std::ifstream file{entry.path()};
+                text.append(std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{});
+            }
+            return text;
         }
 
         boost::asio::io_context context_{};
@@ -261,6 +275,20 @@ namespace Test
         EXPECT_TRUE(waitForType("sleeper", "exit").has_value());
     }
 
+    TEST_F(ForkPoolTests, TheLogOfTheWorkerNamesTheVersion)
+    {
+        spawn("logged", "/bin/sh", {"-c", "exit 0"});
+        ASSERT_TRUE(waitForType("logged", "exit").has_value());
+
+        const std::string version{VERSION};
+        EXPECT_TRUE(
+            std::filesystem::exists(
+                temporaryRoot / "fork_pool_state" / "nui-sftp" / "logs" /
+                fmt::format("worker-{}.log", version.substr(0, version.find('-')))
+            )
+        );
+    }
+
     TEST_F(ForkPoolTests, ResizeDoesNotDisturbTheProcess)
     {
         spawn("size", "/bin/sh", {"-c", "read line; stty size"});
@@ -300,7 +328,7 @@ namespace Test
         // Nothing logs anymore once the pool stopped, only then the capture may end.
         pool_.stop();
 
-        const auto worker = workerLog();
+        const auto worker = workerLogs();
         // Both logs recorded something at all.
         EXPECT_GE(log.mentioning(""), 1u);
         EXPECT_NE(worker.find("spawn id='secrets'"), std::string::npos);

@@ -31,6 +31,9 @@ endif()
 # For sftp_server.mjs bundled
 add_dependencies(nui-sftp-backend-test nui-sftp-ssh-test)
 
+# For version.hpp.
+target_include_directories(nui-sftp-backend-test PRIVATE "${CMAKE_BINARY_DIR}/include")
+
 # The shell integration tests build their zsh/fish image from here.
 target_compile_definitions(nui-sftp-backend-test PRIVATE NUI_SFTP_TEST_DOCKER_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/docker")
 
