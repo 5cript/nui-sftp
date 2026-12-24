@@ -453,9 +453,49 @@ namespace NuiFileExplorer
         return {.id = impl_->id, .kind = impl_->model->kind()};
     }
 
+    void Side::forEachScroller(std::function<void(std::size_t, Nui::val)> const& callback)
+    {
+        const auto contentElement = impl_->scrollContainer.lock();
+        if (!contentElement)
+            return;
+        const auto scrollers = contentElement->val().call<Nui::val>(
+            "querySelectorAll", std::string{".nui-file-grid-icons, .nui-file-grid-table"}
+        );
+        const auto count = scrollers["length"].as<int>();
+        for (int index = 0; index < count; ++index)
+            callback(static_cast<std::size_t>(index), scrollers[index]);
+    }
+
+    std::vector<double> Side::scrollerPositions()
+    {
+        std::vector<double> positions;
+        forEachScroller(
+            [&positions](std::size_t, Nui::val scroller)
+            {
+                positions.push_back(scroller["scrollTop"].as<double>());
+            }
+        );
+        return positions;
+    }
+
+    void Side::scrollTo(std::vector<double> const& positions)
+    {
+        forEachScroller(
+            [&positions](std::size_t index, Nui::val scroller)
+            {
+                scroller.set("scrollTop", index < positions.size() ? positions[index] : 0.);
+            }
+        );
+    }
+
     void Side::updateItems(bool sorted, bool reapplySelection)
     {
         const auto& items = impl_->model->items();
+
+        const auto directory = impl_->model->currentPath().value();
+        const bool isSameListing = reapplySelection && directory == impl_->listedDirectory;
+        const auto scrollPositions = isSameListing ? scrollerPositions() : std::vector<double>{};
+        impl_->listedDirectory = directory;
 
         const auto selectedPaths = impl_->selectionManager.selectedPaths();
         impl_->selectionManager.loseTrackToAllSelections();
@@ -491,7 +531,7 @@ namespace NuiFileExplorer
             impl_->filterQuery = "";
 
         // Recompute paging derived state from the new items count. Reset to page 0 on every
-        // navigation so users always start from the top of a freshly-loaded directory.
+        // navigation so users always start from the top of another directory.
         const auto pageSizeValue = std::max(1, impl_->pageSize.value());
         const auto itemCount = impl_->items.value().size();
         const int newPageCount =
@@ -499,8 +539,9 @@ namespace NuiFileExplorer
                                          static_cast<std::size_t>(pageSizeValue)));
         if (impl_->pageCount.value() != newPageCount)
             impl_->pageCount = newPageCount;
-        if (impl_->currentPage.value() != 0)
-            impl_->currentPage = 0;
+        const int newPage = isSameListing ? std::min(impl_->currentPage.value(), newPageCount - 1) : 0;
+        if (impl_->currentPage.value() != newPage)
+            impl_->currentPage = newPage;
 
         impl_->items.modifyNow();
 
@@ -530,17 +571,9 @@ namespace NuiFileExplorer
 
         clearNavigationLoading();
 
-        // Reset scroll on the actual scrolling flavor container so a fresh listing always
-        // starts from the top, regardless of where the previous directory was scrolled to.
-        if (auto contentEl = impl_->scrollContainer.lock(); contentEl)
-        {
-            const auto scrollers = contentEl->val().call<Nui::val>(
-                "querySelectorAll", std::string{".nui-file-grid-icons, .nui-file-grid-table"}
-            );
-            const auto count = scrollers["length"].as<int>();
-            for (int idx = 0; idx < count; ++idx)
-                scrollers[idx].set("scrollTop", 0);
-        }
+        // The rendering moves the scroll position. Another directory starts from the top, regardless of where the
+        // previous one was scrolled to.
+        scrollTo(scrollPositions);
 
         Nui::globalEventContext.executeActiveEventsImmediately();
         selectPendingItem();
@@ -856,13 +889,18 @@ namespace NuiFileExplorer
         if (!itemPath || !impl_->selectionManager.jumpTo(*itemPath))
             return;
         closeMenus();
-        if (const auto sideElement = impl_->sideElement.lock(); sideElement)
-        {
-            auto options = Nui::val::object();
-            options.set("preventScroll", true);
-            sideElement->val().call<void>("focus", options);
-        }
+        focus();
         Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
+    void Side::focus()
+    {
+        const auto sideElement = impl_->sideElement.lock();
+        if (!sideElement)
+            return;
+        auto options = Nui::val::object();
+        options.set("preventScroll", true);
+        sideElement->val().call<void>("focus", options);
     }
 
     std::filesystem::path Side::path()
@@ -1338,6 +1376,8 @@ namespace NuiFileExplorer
                             // A click that reaches the file grid would clear the selection.
                             event.stopPropagation();
                             impl_->host->toggleOtherColumn(*this);
+                            // The button is rendered again and loses the focus.
+                            focus();
                         },
                     },
                 });
