@@ -189,10 +189,11 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief Items cut (@p action Move) or copied on this side were pasted on it, see @ref actionsOnSide.
+         * @brief Items of a side of this kind were pasted on this one or sent to it with "Copy to Other Side" or "Move
+         *        to Other Side", see @ref actionsOnSide.
          *
          * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
-         * @param onQueued Called once the items are on their way, a cut is then taken off the clipboard.
+         * @param onQueued Called once the items are on their way, a cut is then taken off the clipboard. May be empty.
          */
         virtual void onPasteOnSide(
             std::vector<Item> const& /*items*/,

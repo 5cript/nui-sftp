@@ -598,10 +598,6 @@ NuiFileExplorer::Side* Session::remoteFileGridSide()
 {
     return impl_->fileExplorerPanel.remoteFileGridSide();
 }
-NuiFileExplorer::Side& Session::localFileGridSide()
-{
-    return impl_->fileExplorerPanel.localFileGridSide();
-}
 
 auto Session::makeFileExplorerElement() -> Nui::ElementRenderer
 {
@@ -1484,8 +1480,4 @@ Nui::ElementRenderer Session::operator()()
 RemoteSideModel* Session::remoteSideModel()
 {
     return impl_->fileExplorerPanel.remoteSideModel();
-}
-LocalSideModel& Session::localSideModel()
-{
-    return impl_->fileExplorerPanel.localSideModel();
 }

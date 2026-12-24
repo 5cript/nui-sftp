@@ -256,8 +256,10 @@ struct FileExplorerPanel::Implementation
         return {
             makeSide(SideOrigin::Local),
             nullptr,
-            [this](NuiFileExplorer::SideKind const&)
+            [this](NuiFileExplorer::SideKind const& kind) -> std::shared_ptr<NuiFileExplorer::Side>
             {
+                if (kind != sideKindOf(SideOrigin::Local))
+                    return nullptr;
                 auto side = makeSide(SideOrigin::Local, &firstModel<LocalSideModel>());
                 for (auto const& configure : sideConfigurations)
                     configure(*side);
