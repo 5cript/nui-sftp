@@ -98,6 +98,17 @@ namespace FileTransferProtocol::Test
             );
         }
 
+        EntryResult statIn(std::shared_ptr<ControlConnection> const& connection, std::string path)
+        {
+            return run(
+                connection,
+                [session = sessionOf(connection), path = std::move(path)]() -> asio::awaitable<EntryResult>
+                {
+                    co_return co_await statPath(session, path);
+                }
+            );
+        }
+
         EntryResult probeIn(
             std::shared_ptr<ControlConnection> const& connection,
             std::string path,
@@ -664,6 +675,25 @@ namespace FileTransferProtocol::Test
         const auto probed = probeIn(connection, "/dir/secret", RemoteIo::ProbeFor::File);
         ASSERT_FALSE(probed);
         EXPECT_EQ(probed.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied) << probed.error().toString();
+    }
+
+    TEST_F(MetadataTests, AFileThatMayNotBeReadIsFoundInTheListingOfItsParent)
+    {
+        dialect_->learnStatus(Support::Refused);
+        dialect_->learnListAll(Support::Works);
+        Script script{};
+        script.reply("220 Ready")
+            .expect("SIZE", "/dir/a")
+            .reply("550 Access is denied. ")
+            .expect("CWD", "/dir/a")
+            .reply("550 The directory name is invalid. ");
+        listingOf(enters(script, "/dir"), "LIST", "-a", std::string{listedFile}).expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        const auto found = statIn(connection, "/dir/a");
+        ASSERT_TRUE(found) << found.error().toString();
+        EXPECT_EQ(found->type, SharedData::FileType::Regular);
+        EXPECT_EQ(found->size, 5u);
     }
 
     TEST_F(MetadataTests, AnMlstTheServerLacksIsLearnedAndSizeAnswers)
