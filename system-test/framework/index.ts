@@ -17,7 +17,7 @@ export {
     Terminal,
     TransferLimit,
 } from "./controls/session_components.ts";
-export type {Origin} from "./controls/session_components.ts";
+export type {Origin, TableWidths, View} from "./controls/session_components.ts";
 export {ConfirmDialog, confirmDialog} from "./controls/confirm_dialog.ts";
 export type {ConfirmButton} from "./controls/confirm_dialog.ts";
 export {DocumentEditor, documentEditor, documentEditors} from "./controls/editor.ts";
@@ -34,7 +34,7 @@ export type {FixtureContext} from "./fixture.ts";
 export {Home} from "./home.ts";
 export type {Configuration} from "./home.ts";
 export {byAttribute, byTestId, defaultPageTimeoutMilliseconds, Page, PageElement, PageError} from "./page.ts";
-export type {HeldBackendCalls, MouseButton, WaitOptions} from "./page.ts";
+export type {Box, HeldBackendCalls, MouseButton, WaitOptions} from "./page.ts";
 export {ContainerServer} from "./container_server.ts";
 export type {ContainerServerOptions} from "./container_server.ts";
 export {FtpServer} from "./ftp_server.ts";

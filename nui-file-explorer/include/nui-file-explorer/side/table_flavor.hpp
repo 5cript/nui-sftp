@@ -23,14 +23,42 @@ namespace NuiFileExplorer
         Nui::ElementRenderer operator()() override;
 
       private:
-        void setupResizeObserver();
+        /**
+         * @brief Watches the size of the table element rendered last, and of no other.
+         */
+        void observeTableSize();
+
         void initPixelWidths();
+
+        /**
+         * @brief Takes the current column widths as those the user chose for the current width of the table.
+         */
+        void rememberChosenWidths();
+
+        /**
+         * @brief Scales the chosen column widths to the new width of the table.
+         */
+        void onTableWidthChanged(double tableWidth);
 
         static constexpr int columnCount = 4;
         static constexpr int resizeDragThreshold = 4;
+        static constexpr int minimumColumnWidth = 40;
+
+        /**
+         * @brief Column widths and the width of the table they were chosen for. Every scaling starts from these, so
+         * neither rounding nor the minimum width adds up over many size changes.
+         */
+        struct ChosenWidths
+        {
+            std::vector<std::optional<int>> columns{};
+            double tableWidth{0.0};
+        };
 
         Nui::Observed<std::vector<std::optional<int>>> columnPixelWidths_;
-        double lastContainerWidth_{0.0};
+        ChosenWidths chosenWidths_{};
+        double tableWidth_{0.0};
+        /** @brief Expires with this flavor, a late callback of the observer does nothing then. */
+        std::shared_ptr<bool> alive_{std::make_shared<bool>(true)};
         Nui::val resizeObserver_;
         Nui::WebApi::AbortController mouseMoveAbort_;
         std::weak_ptr<Nui::Dom::BasicElement> tableRef_;
