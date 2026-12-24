@@ -374,6 +374,11 @@ export class PageElement {
         return describe(this.spec);
     }
 
+    /** JavaScript that evaluates to the element in the page, null while nothing matches: for Page.evaluate and waitFor. */
+    lookup(): string {
+        return `__systemTest.first(${this.specText()})`;
+    }
+
     /** An element inside this one. */
     element(css: string, text?: string): PageElement {
         return new PageElement(this.page, {css, text, within: this.spec});
