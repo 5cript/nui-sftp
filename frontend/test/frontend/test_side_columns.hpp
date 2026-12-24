@@ -196,4 +196,101 @@ namespace NuiFileExplorer::Test
         EXPECT_EQ(columns.shownNextTo(blueSide), nullptr);
         EXPECT_EQ(columns.shownNextTo(redSide), nullptr);
     }
+
+    TEST_F(SideColumnsTests, ItemsGoToTheSideInTheOtherColumn)
+    {
+        auto columns = redAndBlue();
+        auto* const red1 = columns.shownIn(Column::Left);
+        auto* const blue2 = columns.shownIn(Column::Right);
+        EXPECT_EQ(columns.partnerOf(*red1), blue2);
+
+        columns.show(red, Column::Right);
+        EXPECT_EQ(columns.partnerOf(*red1), columns.shownIn(Column::Right));
+        EXPECT_EQ(columns.partnerOf(*blue2), nullptr);
+    }
+
+    TEST_F(SideColumnsTests, ItemsOfASingleColumnGoToAHiddenSideOfAnotherKind)
+    {
+        auto columns = redAndBlue();
+        auto* const blue2 = columns.shownIn(Column::Right);
+        columns.showOnly(Column::Left);
+        EXPECT_EQ(columns.partnerOf(*columns.shownIn(Column::Left)), blue2);
+
+        columns.showBoth();
+        columns.show(red, Column::Right);
+        auto* const red3 = columns.shownIn(Column::Right);
+        columns.showOnly(Column::Left);
+        EXPECT_EQ(columns.partnerOf(*columns.shownIn(Column::Left)), blue2);
+
+        // The side in the hidden column comes before the first one of its kind.
+        columns.showBoth();
+        columns.show(blue, Column::Left);
+        columns.showOnly(Column::Left);
+        EXPECT_EQ(columns.partnerOf(*blue2), red3);
+    }
+
+    TEST_F(SideColumnsTests, ItemsOfTheOnlyKindGoNowhere)
+    {
+        auto columns = redOnly();
+        columns.showBoth();
+        columns.showOnly(Column::Left);
+        EXPECT_EQ(columns.partnerOf(*columns.shownIn(Column::Left)), nullptr);
+    }
+
+    TEST_F(SideColumnsTests, ColumnsFollowTheOrderOfTheKinds)
+    {
+        auto columns = redAndBlue();
+        EXPECT_EQ(columns.isFirstKindOnRight(), false);
+        EXPECT_FALSE(columns.showFirstKindOnRight(false));
+
+        EXPECT_TRUE(columns.showFirstKindOnRight(true));
+        EXPECT_EQ(shown(columns), "blue2 red1");
+        EXPECT_EQ(columns.isFirstKindOnRight(), true);
+    }
+
+    TEST_F(SideColumnsTests, TwoSidesOfOneKindHaveNoOrderToFollow)
+    {
+        auto columns = redAndBlue();
+        columns.show(red, Column::Right);
+        EXPECT_EQ(columns.isFirstKindOnRight(), std::nullopt);
+        EXPECT_FALSE(columns.showFirstKindOnRight(true));
+        EXPECT_FALSE(columns.showFirstKindOnRight(false));
+        EXPECT_EQ(shown(columns), "red1 red3");
+    }
+
+    TEST_F(SideColumnsTests, RevealingAShownKindChangesNothing)
+    {
+        auto columns = redAndBlue();
+        EXPECT_EQ(columns.reveal(blue), columns.shownIn(Column::Right));
+        EXPECT_EQ(shown(columns), "red1 blue2");
+    }
+
+    TEST_F(SideColumnsTests, RevealingAddsAColumnToASingleOne)
+    {
+        auto columns = redAndBlue();
+        columns.showOnly(Column::Left);
+        EXPECT_EQ(columns.reveal(blue)->identity().id.value(), "blue2");
+        EXPECT_EQ(shown(columns), "red1 blue2");
+
+        // Also when the hidden column has another side.
+        columns.show(red, Column::Right);
+        columns.showOnly(Column::Right);
+        columns.reveal(blue);
+        EXPECT_EQ(shown(columns), "blue2 red3");
+    }
+
+    TEST_F(SideColumnsTests, RevealingChangesTheRightOfTwoColumns)
+    {
+        auto columns = redAndBlue();
+        columns.show(red, Column::Right);
+        columns.reveal(blue);
+        EXPECT_EQ(shown(columns), "red1 blue2");
+    }
+
+    TEST_F(SideColumnsTests, AKindThatCannotBeMadeIsNotRevealed)
+    {
+        auto columns = Columns{make(red), nullptr, {}};
+        EXPECT_EQ(columns.reveal(blue), nullptr);
+        EXPECT_EQ(shown(columns), "red1 -");
+    }
 }
