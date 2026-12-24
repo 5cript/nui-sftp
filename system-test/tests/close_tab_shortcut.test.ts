@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {confirmDialog, Fixture, shellSession, skipOnboarding, Suite, TimeoutError} from "../framework/index.ts";
-import type {Application, ConfirmDialog, DocumentEditor, FileGrid, Home, Session} from "../framework/index.ts";
+import type {Application, ConfirmDialog, DocumentEditor, FileGrid, Home, PageElement, Session, Terminal} from "../framework/index.ts";
 
 const sessionName = "workstation";
 const script = "#!/bin/sh\necho hello\n";
@@ -14,9 +14,9 @@ const discardAnswer = "no";
 /** Lumino renders the label of a dock tab with this class. */
 const dockTabLabelSelector = ".lm-TabBar-tabLabel";
 const fileExplorerTabLabel = "File Explorer";
-const terminalTabLabel = "Terminal";
 const fileWaitMilliseconds = 5_000;
 const filePollMilliseconds = 50;
+const failureOutputLines = 60;
 
 /** An application with a local shell open: a terminal, and the file explorer listing the home with the test files. */
 class OpenLocalShell extends Fixture {
@@ -61,6 +61,28 @@ class OpenLocalShell extends Fixture {
 
     tabCount(label: string): Promise<number> {
         return this.application.page.element(dockTabLabelSelector, label).count();
+    }
+
+    /** The only terminal of the session. */
+    async terminal(): Promise<Terminal> {
+        const terminals = await this.session.terminals();
+        if (terminals.length !== 1)
+            assert.fail(`the session has ${terminals.length} terminals instead of 1, ${await this.stateNote()}`);
+        return terminals[0]!;
+    }
+
+    /** Checks that the terminal and its tab are still there. */
+    async expectTerminalOpen(terminalTab: PageElement): Promise<void> {
+        await this.terminal();
+        const tabCount = await terminalTab.count();
+        if (tabCount !== 1)
+            assert.fail(`${tabCount} tabs are the terminal's instead of 1, ${await this.stateNote()}`);
+    }
+
+    /** What tells why a terminal is missing, as a part of an error message. */
+    private async stateNote(): Promise<string> {
+        const labels = await this.application.page.element(dockTabLabelSelector).texts();
+        return `the dock tabs are ${JSON.stringify(labels)}, the application's output ends with:\n${this.application.outputTail(failureOutputLines)}`;
     }
 
     /** Waits until the shell wrote the file. */
@@ -117,8 +139,9 @@ new Suite("Close tab shortcut").define((suite) => {
     });
 
     suite.test(OpenLocalShell, "Ctrl+W typed into a focused terminal goes to the shell and closes no tab", async (fixture) => {
-        const [terminal] = await fixture.session.terminals();
-        await terminal!.element.click();
+        const terminal = await fixture.terminal();
+        const terminalTab = await terminal.tab();
+        await terminal.element.click();
         // Ctrl+W deletes the word before the cursor: the file stays because rm loses its operand.
         await fixture.application.page.insertText(`echo kept > ${fixture.pathOf("word.txt")}; rm ${fixture.pathOf("word.txt")}`);
         // A press on a tab leaves the focus in the terminal, typing there makes it the area worked in again.
@@ -128,19 +151,19 @@ new Suite("Close tab shortcut").define((suite) => {
         await fixture.application.page.press("Enter");
         await fixture.waitForFile("word.txt");
         assert.equal(fs.readFileSync(fixture.pathOf("word.txt"), "utf8"), "kept\n");
-        assert.equal((await fixture.session.terminals()).length, 1);
-        assert.equal(await fixture.tabCount(terminalTabLabel), 1);
+        await fixture.expectTerminalOpen(terminalTab);
         assert.equal(await fixture.fileGrid.element.count(), 1);
     });
 
     suite.test(OpenLocalShell, "Ctrl+W with a terminal current but not focused leaves it open", async (fixture) => {
+        const terminal = await fixture.terminal();
+        const terminalTab = await terminal.tab();
         await fixture.fileGrid.element.element("input").at(0).click();
-        await fixture.clickTab(terminalTabLabel);
+        await terminalTab.click();
         await fixture.application.page.press(closeTab);
         await fixture.clickTab(fileExplorerTabLabel);
         await fixture.application.page.press(closeTab);
         await fixture.fileGrid.element.waitForCount(0);
-        assert.equal((await fixture.session.terminals()).length, 1);
-        assert.equal(await fixture.tabCount(terminalTabLabel), 1);
+        await fixture.expectTerminalOpen(terminalTab);
     });
 });

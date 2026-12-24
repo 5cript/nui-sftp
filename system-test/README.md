@@ -196,8 +196,9 @@ has no such panel, a local shell for example has no operation queue:
 | `session.commandHistory()` | `CommandHistory \| null` |
 | `session.commandSnippets()` | `CommandSnippets \| null` |
 
-So far a panel says little more than that it is there, with `session` and its root `element`. They are the places
-for what tests need next.
+So far a panel says little more than that it is there, with `session`, its root `element` and `tab()`, its dock tab.
+They are the places for what tests need next. Take a terminal's tab from `tab()`, not by its label: the application
+renames it after the process that runs in it.
 
 A session is open before it has everything it asks its server for. `session.terminals()` waits for the channels of
 the terminals, `fileGrid.waitForRemoteListing()` until the remote side of the file explorer shows a listing, the

@@ -1,5 +1,6 @@
 // The panels of a session. A session has those its layout contains, the accessors of Session resolve null for the
 // others. So far they say little more than that the panel is there, they are the places for what tests need next.
+import {byAttribute} from "../page.ts";
 import type {PageElement, WaitOptions} from "../page.ts";
 import {documentEditor} from "./editor.ts";
 import type {DocumentEditor} from "./editor.ts";
@@ -24,6 +25,9 @@ const openInEditorLabel = "Open in Editor";
 const dockTabLabelSelector = ".lm-TabBar-tabLabel";
 const fileExplorerTabLabel = "File Explorer";
 const fileTrackingTabLabel = "File Tracking";
+/** Lumino marks the widget of a dock tab with this role and names the tab's element in the attribute. */
+const dockWidgetSelector = "[role=tabpanel]";
+const dockTabIdAttribute = "aria-labelledby";
 
 export class SessionComponent {
     readonly session: Session;
@@ -33,6 +37,20 @@ export class SessionComponent {
     constructor(session: Session, element: PageElement) {
         this.session = session;
         this.element = element;
+    }
+
+    /**
+     * The dock tab of the panel, found by its id and not by its label: a terminal's tab is renamed after its process.
+     * It stays the same tab for as long as it is open, so take it before the panel closes.
+     */
+    async tab(options: WaitOptions = {}): Promise<PageElement> {
+        const page = this.session.owner.page;
+        const id = await page.waitFor<string>(
+            `${this.element.lookup()}?.closest("${dockWidgetSelector}")?.getAttribute("${dockTabIdAttribute}")`,
+            `the dock tab of ${this.element}`,
+            options,
+        );
+        return page.element(byAttribute("id", id));
     }
 }
 
