@@ -15,6 +15,11 @@
 
 #include <exception>
 
+#ifndef _WIN32
+#    include <sys/resource.h>
+#    include <unistd.h>
+#endif
+
 namespace Proxy::Test
 {
     namespace TunnelSupport
@@ -118,6 +123,35 @@ namespace Proxy::Test
                 return run(connectThrough(socket, std::move(route), std::move(target), Clock::now() + time));
             }
         };
+
+#ifndef _WIN32
+        /** @brief The process gets no further descriptor while this lives. */
+        class NoMoreDescriptors
+        {
+          public:
+            NoMoreDescriptors()
+            {
+                EXPECT_EQ(getrlimit(RLIMIT_NOFILE, &saved_), 0);
+                const auto lowestFree = dup(STDERR_FILENO);
+                EXPECT_GE(lowestFree, 0);
+                close(lowestFree);
+                auto exhausted = saved_;
+                exhausted.rlim_cur = static_cast<rlim_t>(lowestFree);
+                EXPECT_EQ(setrlimit(RLIMIT_NOFILE, &exhausted), 0);
+            }
+            ~NoMoreDescriptors()
+            {
+                setrlimit(RLIMIT_NOFILE, &saved_);
+            }
+            NoMoreDescriptors(NoMoreDescriptors const&) = delete;
+            NoMoreDescriptors& operator=(NoMoreDescriptors const&) = delete;
+            NoMoreDescriptors(NoMoreDescriptors&&) = delete;
+            NoMoreDescriptors& operator=(NoMoreDescriptors&&) = delete;
+
+          private:
+            rlimit saved_{};
+        };
+#endif
 
         inline std::string kindName(::testing::TestParamInfo<ProxyKind> const& info)
         {
@@ -422,6 +456,25 @@ namespace Proxy::Test
         EXPECT_EQ(proxy.connections(), 0);
         EXPECT_FALSE(socket.is_open());
     }
+
+#ifndef _WIN32
+    TEST_F(ConnectTests, ASocketThatCannotBeOpenedIsNoConnectionAndNamesTheReason)
+    {
+        const auto endpoint = tcp::endpoint{asio::ip::make_address("127.0.0.1"), 9u};
+        const auto target = [&]
+        {
+            const NoMoreDescriptors exhausted{};
+            return connectWith(
+                {.kind = ProxyKind::Socks5, .host = "proxy.test", .port = endpoint.port()},
+                lookupOf({{"proxy.test", {endpoint, endpoint}}})
+            );
+        }();
+        ASSERT_FALSE(target);
+        EXPECT_EQ(target.error().kind, ProxyErrorKind::NoConnection) << target.error().message;
+        const auto reason = make_error_code(boost::system::errc::too_many_files_open).message();
+        EXPECT_NE(target.error().message.find(reason), std::string::npos) << target.error().message;
+    }
+#endif
 
     TEST_F(ConnectTests, ACancelThroughTheSlotEndsTheTcpConnect)
     {

@@ -148,6 +148,9 @@ namespace Proxy
                 const auto shareEnd = Clock::now() + share;
                 boost::system::error_code ignored{};
                 socket.close(ignored);
+                // Opened here, a connect that cannot open the socket would look like the caller's close().
+                if (socket.open(proxyEndpoints[index].protocol(), lastError))
+                    continue;
                 const auto [error] =
                     co_await socket.async_connect(proxyEndpoints[index], asio::cancel_after(share, useTuple));
                 if (Detail::isCancelled(co_await asio::this_coro::cancellation_state))
