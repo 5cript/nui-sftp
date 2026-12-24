@@ -32,21 +32,35 @@ mode.
 | FTP, server lists neither | none, see below |
 
 Each check is one to three commands, none of them lists the directory. The `.filepart` file and the destination
-right before the rename are looked up as files only, which is `SIZE` alone: only a file can be continued, and a file
-renamed onto a directory fails by itself.
+right before the rename are looked up as files only, which is `SIZE` alone unless the server denies it: only a file can
+be continued, and a file renamed onto a directory fails by itself.
 
 FTP has no command that reliably tells whether a path exists:
 
 - On many servers `MLST`, `SIZE` and `CWD` follow symbolic links (seen on proftpd, pyftpdlib and vsftpd; pure-ftpd's
   `MLST` shows links as links). A link then counts as what it points to.
-- A dangling link, or a path the server cannot reach, counts as free. A safe upload replaces such a link, an unsafe
-  fast upload writes through it.
+- A dangling link, or a path the server cannot reach, counts as free, unless the server denies its `SIZE`, see below. A
+  safe upload replaces such a link, an unsafe fast upload writes through it.
 - Without `MLST` a special file (FIFO, socket, device) counts as free too: `SIZE` and `CWD` both refuse it.
 - Without `MLST` a symbolic link to a directory that appears at the destination during an upload is replaced by the
   rename: the lookup right before it asks for a file only.
 
 A command that fails for now (a `4yz` reply) tells nothing of the path: the upload fails, the path does not count as
 free.
+
+#### When the server denies `SIZE`
+
+Without `MLST`, a `SIZE` refused with "permission denied" does not mean that the path is free: IIS answers like that for
+every directory and for a file that may not be read. `CWD` then decides. A directory it enters exists, a path it calls
+missing is free. With any other refusal the check fails with "permission denied", and so does an upload that may not
+replace a file. This also stops uploads that would do no harm:
+
+- that create missing directories, into a folder that may be written but not read at all (seen on IIS): the lookup of
+  that folder fails;
+- of every new file or directory to a server that has `SIZE` switched off but still lists it in `FEAT`, and
+  whose `CWD` does not say that a path is missing (vsftpd with `cmds_denied=SIZE`).
+
+Only the listing of the directory would tell more, and nui-sftp does not ask for one per file.
 
 ### FTP servers without `MLST` and `SIZE`
 
