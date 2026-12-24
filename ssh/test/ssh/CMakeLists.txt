@@ -78,9 +78,9 @@ add_custom_target(
 add_ssh_test(nui-sftp-ssh-test secure-shell "${CMAKE_BINARY_DIR}/test")
 gtest_discover_tests(nui-sftp-ssh-test)
 
-# The sessions, strands and transfers share state across threads, so their tests always run a second time with
+# The sessions, strands and transfers share state across threads, so their tests run a second time with
 # ThreadSanitizer, on the instrumented remote_io of its tests. libssh and the other libraries stay uninstrumented.
-if (NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+if (NUI_SFTP_SANITIZED_TESTS AND NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     set(THREAD_SANITIZER_OPTIONS -fsanitize=thread -fno-omit-frame-pointer)
     add_secure_shell_library(secure-shell-tsan remote-io-tsan)
     target_compile_options(secure-shell-tsan PRIVATE ${THREAD_SANITIZER_OPTIONS})

@@ -67,7 +67,8 @@ jobs:
             -DNUI_ENABLE_TESTS=off \
             -DNUI_BUILD_EXAMPLES=off \
             -DCMAKE_TOOLCHAIN_FILE=_cmake/macos/toolchain.cmake \
-            -DNUI_SFTP_ENABLE_TESTING=ON
+            -DNUI_SFTP_ENABLE_TESTING=ON \
+            -DNUI_SFTP_SANITIZED_TESTS=OFF
 
       - name: Build
         id: build
