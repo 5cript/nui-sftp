@@ -54,12 +54,16 @@ fileExplorer:
     cut: "切り取り"
     copy: "コピー"
     paste: "貼り付け"
+    copyToOtherSide: "反対側にコピー"
+    moveToOtherSide: "反対側に移動"
   archiveDefaultName: "archive"
   toolbar:
     newMenu: "新規作成"
     sortMenu: "並べ替え"
     viewMenu: "表示"
     searchPlaceholder: "検索"
+    onlyThisSide: "この側のみ"
+    twoSides: "両側を表示"
   newMenu:
     file: "ファイル"
     folder: "フォルダー"

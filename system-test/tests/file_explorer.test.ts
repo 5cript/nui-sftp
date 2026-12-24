@@ -38,6 +38,8 @@ new Suite("File explorer").define((suite) => {
         const fileGrid = await fileGridOf(await fixture.application.connect());
 
         assert.deepEqual(await fileGrid.originsByColumn(), ["local", "remote"]);
+        // Only a local session offers one or two columns.
+        assert.equal(await fileGrid.otherColumnButton(0).count(), 0);
     });
 
     suite.test(ApplicationWithServer, "picking the remote origin on the left shows the remote side there", async (fixture) => {

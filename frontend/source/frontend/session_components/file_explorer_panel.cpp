@@ -247,13 +247,23 @@ struct FileExplorerPanel::Implementation
     {}
 
     /**
-     * @brief Both sides for a remote session, a single side for a local one.
+     * @brief Both sides for a remote session. A local one starts with a single side and can show a second one.
      */
     NuiFileExplorer::FileGrid makeFileGrid()
     {
         if (remoteFavoritesOf(engineOptions))
             return {makeSide(SideOrigin::Local), makeSide(SideOrigin::Remote), {}};
-        return {makeSide(SideOrigin::Local), nullptr, {}};
+        return {
+            makeSide(SideOrigin::Local),
+            nullptr,
+            [this](NuiFileExplorer::SideKind const&)
+            {
+                auto side = makeSide(SideOrigin::Local, &firstModel<LocalSideModel>());
+                for (auto const& configure : sideConfigurations)
+                    configure(*side);
+                return side;
+            },
+        };
     }
 
     /**

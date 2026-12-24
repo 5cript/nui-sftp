@@ -54,12 +54,16 @@ fileExplorer:
     cut: "剪切"
     copy: "复制"
     paste: "粘贴"
+    copyToOtherSide: "复制到另一侧"
+    moveToOtherSide: "移动到另一侧"
   archiveDefaultName: "归档"
   toolbar:
     newMenu: "新建"
     sortMenu: "排序"
     viewMenu: "视图"
     searchPlaceholder: "搜索"
+    onlyThisSide: "仅此侧"
+    twoSides: "两侧"
   newMenu:
     file: "文件"
     folder: "文件夹"

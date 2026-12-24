@@ -54,12 +54,16 @@ fileExplorer:
     cut: "Taglia"
     copy: "Copia"
     paste: "Incolla"
+    copyToOtherSide: "Copia sull'altro lato"
+    moveToOtherSide: "Sposta sull'altro lato"
   archiveDefaultName: "archivio"
   toolbar:
     newMenu: "Nuovo"
     sortMenu: "Ordina"
     viewMenu: "Vista"
     searchPlaceholder: "Cerca"
+    onlyThisSide: "Solo questo lato"
+    twoSides: "Due lati"
   newMenu:
     file: "File"
     folder: "Cartella"

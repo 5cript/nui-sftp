@@ -54,12 +54,16 @@ fileExplorer:
     cut: "Cortar"
     copy: "Copiar"
     paste: "Pegar"
+    copyToOtherSide: "Copiar al otro lado"
+    moveToOtherSide: "Mover al otro lado"
   archiveDefaultName: "archivo"
   toolbar:
     newMenu: "Nuevo"
     sortMenu: "Ordenar"
     viewMenu: "Vista"
     searchPlaceholder: "Buscar"
+    onlyThisSide: "Solo este lado"
+    twoSides: "Dos lados"
   newMenu:
     file: "Archivo"
     folder: "Carpeta"
