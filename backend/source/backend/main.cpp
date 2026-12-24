@@ -42,6 +42,7 @@
 #include <roar/mime_type.hpp>
 #include <efsw/efsw.hpp>
 #include <log/log.hpp>
+#include <log/log_files.hpp>
 #include <libssh/libsshpp.hpp>
 #include <boost/dll/runtime_symbol_info.hpp>
 
@@ -238,6 +239,7 @@ Main::LoggerSetup::LoggerSetup(Persistence::StateHolder& stateHolder)
             Log::Logger::setupGlobalSinks(
                 state.logOptions.logLevel, state.logOptions.logDirectory, state.logOptions.disableFileLogging
             );
+            Log::tidyLogs(state.logOptions.logDirectory, Constants::workerLogDirectory);
         }
     );
 }
