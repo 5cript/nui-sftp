@@ -21,6 +21,7 @@ const tilesSelector = ".nui-file-grid-tiles";
 const iconsSelector = ".nui-file-grid-icons";
 const otherColumnButtonSelector = ".nui-file-grid-head-end button";
 const itemSelector = "[data-index]";
+const tileNameSelector = ".nui-file-grid-tile-name";
 const remoteOriginSelector = ".nui-file-grid-origin-remote";
 const originChipSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-chip";
 const otherOriginSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-menu-item[aria-checked=false]";
@@ -110,6 +111,11 @@ export class FileGrid extends SessionComponent {
     /** The second local side, which a local session makes when it first shows two columns. */
     secondLocalItem(name: string): PageElement {
         return this.element.element(sideSelector).at(1).element(itemSelector, name);
+    }
+
+    /** The name of an item in the tiles view of a side, sides in the order they were made. */
+    tileName(side: number, name: string): PageElement {
+        return this.element.element(sideSelector).at(side).element(tileNameSelector, name);
     }
 
     /** The button of a side that hides the other column or shows it again, sides in the order they were made. */

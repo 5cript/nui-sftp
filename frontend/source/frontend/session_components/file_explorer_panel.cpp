@@ -137,31 +137,63 @@ namespace
     }
 
     /**
-     * @brief The view mode of the sides of @p origin, shared by every file grid.
+     * @brief The sides whose view mode and hidden files are remembered apart from each other.
      */
-    Nui::Observed<SharedData::FileGridViewMode>& globalViewMode(FrontendEvents& events, SideOrigin origin)
+    enum class SideSlot
     {
-        if (origin == SideOrigin::Local)
-            return events.fileGridLeftSideViewMode;
-        return events.fileGridRightSideViewMode;
+        FirstLocal,
+        SecondLocal,
+        Remote
+    };
+
+    SideOrigin originOf(SideSlot slot)
+    {
+        return slot == SideSlot::Remote ? SideOrigin::Remote : SideOrigin::Local;
     }
 
     /**
-     * @brief The saved view mode of the sides of @p origin.
+     * @brief The view mode every file grid shows @p slot in. Nothing for a second local side the user picked none for
+     *        since the start.
      */
-    std::optional<SharedData::FileGridViewMode>& savedViewMode(Persistence::UiOptions& options, SideOrigin origin)
+    std::optional<SharedData::FileGridViewMode> globalViewMode(FrontendEvents const& events, SideSlot slot)
     {
-        if (origin == SideOrigin::Local)
+        if (slot == SideSlot::SecondLocal)
+            return events.fileGridSecondLocalSideViewMode.value();
+        if (slot == SideSlot::FirstLocal)
+            return events.fileGridLeftSideViewMode.value();
+        return events.fileGridRightSideViewMode.value();
+    }
+
+    void setGlobalViewMode(FrontendEvents& events, SideSlot slot, SharedData::FileGridViewMode mode)
+    {
+        if (slot == SideSlot::SecondLocal)
+            events.fileGridSecondLocalSideViewMode = mode;
+        else if (slot == SideSlot::FirstLocal)
+            events.fileGridLeftSideViewMode = mode;
+        else
+            events.fileGridRightSideViewMode = mode;
+    }
+
+    /**
+     * @brief The saved view mode of @p slot.
+     */
+    std::optional<SharedData::FileGridViewMode>& savedViewMode(Persistence::UiOptions& options, SideSlot slot)
+    {
+        if (slot == SideSlot::SecondLocal)
+            return options.fileGridSecondLocalSideViewMode;
+        if (slot == SideSlot::FirstLocal)
             return options.fileGridLeftSideViewMode;
         return options.fileGridRightSideViewMode;
     }
 
-    /**
-     * @brief Whether the sides of @p origin show hidden files, according to @p options.
-     */
-    bool& showsHiddenFiles(Persistence::UiOptions& options, SideOrigin origin)
+    void setShowsHiddenFiles(Persistence::UiOptions& options, SideSlot slot, bool value)
     {
-        return origin == SideOrigin::Local ? options.showHiddenFilesLocally : options.showHiddenFilesRemotely;
+        if (slot == SideSlot::SecondLocal)
+            options.showHiddenFilesOnSecondLocalSide = value;
+        else if (slot == SideSlot::FirstLocal)
+            options.showHiddenFilesLocally = value;
+        else
+            options.showHiddenFilesRemotely = value;
     }
 
     NuiFileExplorer::OriginSettings originSettingsOf(SideOrigin origin)
@@ -201,6 +233,7 @@ struct FileExplorerPanel::Implementation
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridTileSize>> tileSizeListener;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> leftViewModeListener;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> rightViewModeListener;
+    Nui::ListenRemover<decltype(FrontendEvents::fileGridSecondLocalSideViewMode)> secondLocalViewModeListener;
     TwoSidedGridRegistration gridRegistration{fileGrid};
     Nui::Observed<std::shared_ptr<Nui::Dom::Element>> fileExplorerElement{};
     LanguageChangeListener languageListener{};
@@ -234,14 +267,21 @@ struct FileExplorerPanel::Implementation
               events->fileGridLeftSideViewMode,
               [this](SharedData::FileGridViewMode)
               {
-                  showViewMode(SideOrigin::Local);
+                  showViewMode(SideSlot::FirstLocal);
               }
           )}
         , rightViewModeListener{Nui::smartListen(
               events->fileGridRightSideViewMode,
               [this](SharedData::FileGridViewMode)
               {
-                  showViewMode(SideOrigin::Remote);
+                  showViewMode(SideSlot::Remote);
+              }
+          )}
+        , secondLocalViewModeListener{Nui::smartListen(
+              events->fileGridSecondLocalSideViewMode,
+              [this](std::optional<SharedData::FileGridViewMode> const&)
+              {
+                  showViewMode(SideSlot::SecondLocal);
               }
           )}
     {}
@@ -252,15 +292,21 @@ struct FileExplorerPanel::Implementation
     NuiFileExplorer::FileGrid makeFileGrid()
     {
         if (remoteFavoritesOf(engineOptions))
-            return {makeSide(SideOrigin::Local), makeSide(SideOrigin::Remote), {}};
+        {
+            return {
+                makeSide(SideSlot::FirstLocal, uiOptions.showHiddenFilesLocally),
+                makeSide(SideSlot::Remote, uiOptions.showHiddenFilesRemotely),
+                {}
+            };
+        }
         return {
-            makeSide(SideOrigin::Local),
+            makeSide(SideSlot::FirstLocal, uiOptions.showHiddenFilesLocally),
             nullptr,
             [this](NuiFileExplorer::SideKind const& kind) -> std::shared_ptr<NuiFileExplorer::Side>
             {
                 if (kind != sideKindOf(SideOrigin::Local))
                     return nullptr;
-                auto side = makeSide(SideOrigin::Local, &firstModel<LocalSideModel>());
+                auto side = makeSecondLocalSide();
                 for (auto const& configure : sideConfigurations)
                     configure(*side);
                 return side;
@@ -269,33 +315,53 @@ struct FileExplorerPanel::Implementation
     }
 
     /**
+     * @brief The side has the settings the user picked for a second local side, those of the first one before.
+     */
+    std::shared_ptr<NuiFileExplorer::Side> makeSecondLocalSide()
+    {
+        auto const& first = *firstSideOf(SideOrigin::Local);
+        auto const& saved = stateHolder->stateCache().uiOptions;
+        return makeSide(
+            SideSlot::SecondLocal,
+            saved.showHiddenFilesOnSecondLocalSide.value_or(first.showHiddenFiles()),
+            saved.fileGridSecondLocalSideViewMode.value_or(first.flavor()),
+            &firstModel<LocalSideModel>()
+        );
+    }
+
+    /**
+     * @param viewMode Used when no file grid shows @p slot in another one.
      * @param firstLocalModel The model of the first local side when a second one is made.
      */
-    std::shared_ptr<NuiFileExplorer::Side> makeSide(SideOrigin origin, LocalSideModel const* firstLocalModel = nullptr)
+    std::shared_ptr<NuiFileExplorer::Side> makeSide(
+        SideSlot slot,
+        bool showHiddenFiles,
+        SharedData::FileGridViewMode viewMode = SharedData::defaultFileGridViewMode,
+        LocalSideModel const* firstLocalModel = nullptr
+    )
     {
-        const auto isLocal = origin == SideOrigin::Local;
         return std::make_shared<NuiFileExplorer::Side>(
             NuiFileExplorer::SideSettings{
                 .pathBarOnTop = uiOptions.fileGridPathBarOnTop,
-                .showHiddenFiles = showsHiddenFiles(uiOptions, origin),
+                .showHiddenFiles = showHiddenFiles,
                 .onShowHiddenFilesChanged =
-                    [this, origin](bool value)
+                    [this, slot](bool value)
                 {
-                    shareHiddenFiles(origin, value);
+                    saveHiddenFiles(slot, value);
                 },
-                .flavor = globalViewMode(*events, origin).value(),
+                .flavor = globalViewMode(*events, slot).value_or(viewMode),
                 .onFlavorChanged =
-                    [this, origin](NuiFileExplorer::Flavor mode)
+                    [this, slot](NuiFileExplorer::Flavor mode)
                 {
-                    saveViewMode(origin, mode);
+                    saveViewMode(slot, mode);
                 },
                 .tileSize = events->fileGridTileSize.value(),
                 .onTileSizeChanged = tileSizeSaver(events, stateHolder),
                 .pageSize = uiOptions.fileGridPageSize,
                 .texts = fileExplorerTexts(),
-                .origin = originSettingsOf(origin),
+                .origin = originSettingsOf(originOf(slot)),
             },
-            isLocal ? makeLocalModel(firstLocalModel) : makeRemoteModel()
+            slot == SideSlot::Remote ? makeRemoteModel() : makeLocalModel(firstLocalModel)
         );
     }
 
@@ -386,49 +452,47 @@ struct FileExplorerPanel::Implementation
         );
     }
 
-    /**
-     * @brief Shows or hides hidden files on every side of @p origin and saves that. A side that changes calls this
-     *        again, so it is saved once, when all agree.
-     */
-    void shareHiddenFiles(SideOrigin origin, bool value)
+    void saveHiddenFiles(SideSlot slot, bool value)
     {
-        showsHiddenFiles(uiOptions, origin) = value;
-        for (auto* const side : sidesOf(origin))
-        {
-            if (side->showHiddenFiles() != value)
-                return side->showHiddenFiles(value);
-        }
         stateHolder->loadModifySave(
-            [origin, value](Persistence::State& state)
+            [slot, value](Persistence::State& state)
             {
-                showsHiddenFiles(state.uiOptions, origin) = value;
+                setShowsHiddenFiles(state.uiOptions, slot, value);
             }
         );
     }
 
     /**
-     * @brief Shows the sides of @p origin in their view mode, unless they already are.
+     * @brief The side of @p slot, nullptr when there is none (yet).
      */
-    void showViewMode(SideOrigin origin)
+    NuiFileExplorer::Side* sideAt(SideSlot slot) const
     {
-        const auto mode = globalViewMode(*events, origin).value();
-        for (auto* const side : sidesOf(origin))
-        {
-            if (side->flavor() != mode)
-                side->flavor(mode);
-        }
+        const auto sides = sidesOf(originOf(slot));
+        const auto index = slot == SideSlot::SecondLocal ? 1u : 0u;
+        return index < sides.size() ? sides[index] : nullptr;
     }
 
     /**
-     * @brief Shares the view mode the user picked on a side of @p origin with every file grid and saves it.
+     * @brief Shows the side of @p slot in its view mode, unless it already is.
      */
-    void saveViewMode(SideOrigin origin, SharedData::FileGridViewMode mode)
+    void showViewMode(SideSlot slot)
     {
-        globalViewMode(*events, origin) = mode;
+        auto* const side = sideAt(slot);
+        const auto mode = globalViewMode(*events, slot);
+        if (side && mode && side->flavor() != *mode)
+            side->flavor(*mode);
+    }
+
+    /**
+     * @brief Shares the view mode the user picked for @p slot with every file grid and saves it.
+     */
+    void saveViewMode(SideSlot slot, SharedData::FileGridViewMode mode)
+    {
+        setGlobalViewMode(*events, slot, mode);
         stateHolder->loadModifySave(
-            [origin, mode](Persistence::State& state)
+            [slot, mode](Persistence::State& state)
             {
-                savedViewMode(state.uiOptions, origin) = mode;
+                savedViewMode(state.uiOptions, slot) = mode;
             },
             [](std::optional<std::string> const& error)
             {
