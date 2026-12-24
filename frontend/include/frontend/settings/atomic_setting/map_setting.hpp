@@ -213,7 +213,7 @@ class MapSetting : public Setting<Disengageable, std::map<std::string, std::stri
                         return;
                     }
 
-                    Nui::WebApi::Console::log("Adding entry: {}={}", key, value);
+                    Nui::WebApi::Console::log("Adding entry: {}", key);
                     state_.value().emplace(key, value);
                     updateStateWithInheritance();
                     state_.modifyNow();

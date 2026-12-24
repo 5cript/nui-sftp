@@ -85,12 +85,23 @@ namespace Persistence
             return fmt::format("{}", fmt::join(lines, "\n"));
         }
 
+        /**
+         * @brief The message of @p exception without the config text a JSON parse error quotes at its end. That can be
+         *        a secret, like the value of an environment variable, and the message is logged.
+         */
+        std::string messageWithoutConfigText(std::exception const& exception)
+        {
+            const auto message = Utility::errorMessage(exception);
+            return message.substr(0, message.find("; last read: "));
+        }
+
         LoadWarning unreadableConfig(std::filesystem::path const& path, std::exception const& exception)
         {
-            Log::error("Failed to parse config file: {}", Utility::errorMessage(exception));
+            const auto message = messageWithoutConfigText(exception);
+            Log::error("Failed to parse config file: {}", message);
             return LoadWarning{
                 .kind = LoadWarningKind::ConfigUnreadable,
-                .arguments = {Paths::nativeToUtf8(makeBackup(path)), Utility::errorMessage(exception)},
+                .arguments = {Paths::nativeToUtf8(makeBackup(path)), message},
             };
         }
 

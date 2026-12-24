@@ -1,6 +1,7 @@
 #pragma once
 
 #include <backend/rpc_helper.hpp>
+#include "error_log_capture.hpp"
 #include "nui_env.hpp"
 #include "recording_reply.hpp"
 
@@ -72,5 +73,20 @@ namespace Test
 
         ASSERT_NE(answeredThrough, nullptr);
         EXPECT_TRUE(answeredThrough->answered());
+    }
+
+    TEST(RpcAnswerTests, ASecondAnswerIsReportedWithoutItsContent)
+    {
+        if (!NuiEnv::instance().available())
+            GTEST_SKIP() << "No display available";
+        auto& environment = NuiEnv::instance();
+        const RpcHelper::RpcOnce reply{*environment.window, *environment.hub, "RpcAnswerTests::result"};
+        const LogCapture log{spdlog::level::trace};
+
+        reply({{"value", "first"}});
+        reply({{"value", "dummy-secret"}});
+
+        EXPECT_EQ(log.mentioning("already sent"), 1u);
+        EXPECT_EQ(log.mentioning("dummy-secret"), 0u);
     }
 }

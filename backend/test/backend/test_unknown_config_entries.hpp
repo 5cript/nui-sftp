@@ -1,6 +1,7 @@
 #pragma once
 
 #include "test_environment.hpp"
+#include "error_log_capture.hpp"
 
 #include <persistence/state/state.hpp>
 #include <persistence/state_holder.hpp>
@@ -449,6 +450,34 @@ namespace Test
             shown += "\u00e4";
         shown += "...";
         EXPECT_EQ(unknownWarnings.front().arguments, (std::vector<std::string>{shown}));
+    }
+
+    TEST(UnknownConfigEntriesTests, StateHolderDoesNotTellTheTextOfAnUnreadableConfig)
+    {
+        const ScopedVariable configHomeVariable{"XDG_CONFIG_HOME", (temporaryRoot / "unreadable_config_text").string()};
+        const auto path = Nui::resolvePath(Constants::persistencePath);
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream{path, std::ios_base::binary} << R"({"environment": {"TOKEN": "dummy-secret)";
+
+        const LogCapture log{spdlog::level::trace};
+        Persistence::StateHolder holder{};
+        Persistence::LoadWarnings warnings{};
+        holder.load(
+            [&warnings](
+                std::optional<std::string> const&, Persistence::StateHolder&, Persistence::LoadWarnings const& loaded
+            )
+            {
+                warnings = loaded;
+            }
+        );
+
+        const auto unreadable = warningsOfKind(warnings, Persistence::LoadWarningKind::ConfigUnreadable);
+        ASSERT_EQ(unreadable.size(), 1u);
+        ASSERT_EQ(unreadable.front().arguments.size(), 2u);
+        EXPECT_TRUE(unreadable.front().arguments[1].contains("line 1, column 40")) << unreadable.front().arguments[1];
+        EXPECT_FALSE(unreadable.front().arguments[1].contains("dummy-secret")) << unreadable.front().arguments[1];
+        EXPECT_EQ(log.mentioning("Failed to parse config file"), 1u);
+        EXPECT_EQ(log.mentioning("dummy-secret"), 0u);
     }
 #endif
 }
