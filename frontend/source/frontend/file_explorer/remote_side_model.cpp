@@ -101,6 +101,16 @@ std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::downloadMenuItems
     const bool hasItems = !selectedItems.empty();
 
     std::vector<NuiFileExplorer::ContextMenuItem> items;
+    if (!local.isShown)
+    {
+        const auto directory = target->currentLocalPath().transform(
+            [](Paths::LocalPath const& path)
+            {
+                return std::string{path.toUtf8()};
+            }
+        );
+        items.push_back(transferTargetMenuItem("downloadTarget", directory.value_or(std::string{})));
+    }
     items.push_back(
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "download"),
