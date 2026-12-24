@@ -142,14 +142,13 @@ namespace NuiFileExplorer
          * @param items Known by their absolute path on this machine only, see Item::dropped.
          * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
          * @param suggested What the modifier keys held during the drop ask for.
-         * @param issueWebkitWarning Whether to show a warning that dropping external items is not fully supported on
-         * WebKit-based engines due to technical limitations and bugs.
+         * @param mayBeIncomplete Whether the browser engine may have passed on only some of the dropped items.
          */
         virtual void onDropExternal(
             std::vector<Item> const& items,
             std::optional<std::string> const& subDir,
             DropAction suggested,
-            bool issueWebkitWarning
+            bool mayBeIncomplete
         ) = 0;
 
         /**

@@ -649,12 +649,12 @@ void RemoteSideModel::onDropExternal(
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir,
     NuiFileExplorer::DropAction suggested,
-    bool issueWebkitWarning
+    bool mayBeIncomplete
 )
 {
     if (!localModel_)
         return Log::error("Cannot upload dropped items: local model is not set");
-    if (!issueWebkitWarning)
+    if (!mayBeIncomplete)
         return localModel_->onTransfer(items, subDir);
     confirmDialog_->open({
         .styleVariant = ScriptNuiComponents::StyleVariant::Primary,

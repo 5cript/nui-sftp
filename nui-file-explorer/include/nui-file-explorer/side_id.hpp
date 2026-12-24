@@ -32,7 +32,8 @@ namespace NuiFileExplorer
     };
 
     /**
-     * @brief A new id, a random UUID in lower case.
+     * @brief A new id, a random UUID in lower case. Needs crypto.randomUUID of the page. There is no fallback, a
+     * counter would give the sides of two running applications the same ids.
      */
     SideId generateSideId();
 }

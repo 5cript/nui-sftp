@@ -81,7 +81,7 @@ class LocalSideModel
         std::vector<NuiFileExplorer::Item> const& items,
         std::optional<std::string> const& subDir,
         NuiFileExplorer::DropAction suggested,
-        bool issueWebkitWarning
+        bool mayBeIncomplete
     ) override;
     NuiFileExplorer::SideActions actionsOnSide() const override
     {

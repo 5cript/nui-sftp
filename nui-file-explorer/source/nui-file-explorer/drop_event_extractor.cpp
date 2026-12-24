@@ -212,7 +212,7 @@ namespace NuiFileExplorer
                 {
                     result.externDroppedItems = result.externDroppedItems.value_or(std::vector<Item>{});
                     result.externDroppedItems->push_back(Item::dropped(SharedData::DirectoryEntry{}, *path));
-                    result.issueWebkitWarning = STRINGIZE_EXPANDED(BROWSER_ENGINE) == "webkitgtk"s;
+                    result.mayBeIncomplete = STRINGIZE_EXPANDED(BROWSER_ENGINE) == "webkitgtk"s;
                     return result;
                 }
             }
@@ -229,7 +229,7 @@ namespace NuiFileExplorer
             {
                 Nui::WebApi::Console::log("URI list dropped: " + uriList);
             }
-            result.issueWebkitWarning = STRINGIZE_EXPANDED(BROWSER_ENGINE) == "webkitgtk"s;
+            result.mayBeIncomplete = STRINGIZE_EXPANDED(BROWSER_ENGINE) == "webkitgtk"s;
             return result;
         }
 

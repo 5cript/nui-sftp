@@ -53,7 +53,7 @@ namespace NuiFileExplorer
                 *eventExtracted->externDroppedItems,
                 eventExtracted->internalDropSubdir,
                 suggestedDropAction(event, true),
-                eventExtracted->issueWebkitWarning
+                eventExtracted->mayBeIncomplete
             );
             return;
         }
@@ -69,7 +69,7 @@ namespace NuiFileExplorer
         }
 
         const auto draggedItems = source->selectedItems();
-        if (dropHandlerOf(source->identity(), side_->identity()) == DropHandler::SourceSide)
+        if (dropHandlerOf(source->identity().kind, side_->identity().kind) == DropHandler::SourceSide)
         {
             source->model().onTransfer(draggedItems, eventExtracted->internalDropSubdir);
             return;
@@ -171,7 +171,7 @@ namespace NuiFileExplorer
             auto* const source = impl().findSide(*sourceId);
             if (!source)
                 return "none";
-            if (dropHandlerOf(source->identity(), side_->identity()) == DropHandler::TargetSide)
+            if (dropHandlerOf(source->identity().kind, side_->identity().kind) == DropHandler::TargetSide)
                 return dropEffectOf(side_->model().actionsOnSide(), suggestedDropAction(event, false));
             return "copy";
         }();

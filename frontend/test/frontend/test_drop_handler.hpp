@@ -9,25 +9,15 @@
 
 namespace NuiFileExplorer::Test
 {
-    TEST(DropHandlerTests, ASideHandlesItsOwnItems)
+    TEST(DropHandlerTests, TheTargetHandlesItemsOfItsKind)
     {
-        const auto side = SideIdentity{.id = SideId{"a"}, .kind = {.name = "red"}};
-        EXPECT_EQ(dropHandlerOf(side, side), DropHandler::TargetSide);
-    }
-
-    TEST(DropHandlerTests, TheTargetHandlesItemsOfAnotherSideOfItsKind)
-    {
-        const auto source = SideIdentity{.id = SideId{"a"}, .kind = {.name = "red"}};
-        const auto target = SideIdentity{.id = SideId{"b"}, .kind = {.name = "red"}};
-        EXPECT_EQ(dropHandlerOf(source, target), DropHandler::TargetSide);
+        EXPECT_EQ(dropHandlerOf(SideKind{.name = "red"}, SideKind{.name = "red"}), DropHandler::TargetSide);
     }
 
     TEST(DropHandlerTests, TheSourceTransfersItsItemsToAnotherKind)
     {
-        const auto red = SideIdentity{.id = SideId{"a"}, .kind = {.name = "red"}};
-        const auto blue = SideIdentity{.id = SideId{"b"}, .kind = {.name = "blue"}};
-        EXPECT_EQ(dropHandlerOf(red, blue), DropHandler::SourceSide);
-        EXPECT_EQ(dropHandlerOf(blue, red), DropHandler::SourceSide);
+        EXPECT_EQ(dropHandlerOf(SideKind{.name = "red"}, SideKind{.name = "blue"}), DropHandler::SourceSide);
+        EXPECT_EQ(dropHandlerOf(SideKind{.name = "blue"}, SideKind{.name = "red"}), DropHandler::SourceSide);
     }
 
     TEST(SideDragTypeTests, TheSideOfADragIsFoundInItsTypes)
