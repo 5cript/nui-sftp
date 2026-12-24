@@ -217,13 +217,20 @@ class SideModel
 
     /**
      * @brief A separator and the context menu entry to synchronize the selected directory with the one selected on the
-     *        other side. Disabled with a hint unless the other side is of the other kind and each side has exactly one
-     *        selected. Empty when setOnSynchronize was not called.
+     *        other side. Disabled with a hint unless the other side is shown, of the other kind and each side has
+     * exactly one selected. Empty when setOnSynchronize was not called.
      */
     std::vector<NuiFileExplorer::ContextMenuItem> synchronizeMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
         std::optional<NuiFileExplorer::OtherSide> const& otherSide
     );
+
+    /**
+     * @brief The context menu line that names the @p directory transferred items go to, for one the user does not see.
+     *
+     * @param textKey The text of the context menu it is formatted into.
+     */
+    static NuiFileExplorer::ContextMenuItem transferTargetMenuItem(char const* textKey, std::string const& directory);
 
     /**
      * @brief The item of @p items when it is a single directory with a path, nullptr otherwise. A directory whose name

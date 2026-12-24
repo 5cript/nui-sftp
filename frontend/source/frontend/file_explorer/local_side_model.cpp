@@ -1111,7 +1111,24 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
     // A single directory selected on the remote side receives a watched upload, any other selection is ignored.
     auto const* const remoteDirectory = onlyDirectoryOf(remote.selectedItems);
     const auto watchTarget = remoteDirectory ? std::optional{remoteDirectory->name} : std::nullopt;
+    const auto watchHint = [&]()
+    {
+        if (watchTarget)
+            return "uploadAndWatchIntoSelectionHint";
+        return remote.isShown ? "uploadAndWatchHint" : "uploadAndWatchHiddenHint";
+    }();
+
     std::vector<NuiFileExplorer::ContextMenuItem> items;
+    if (!remote.isShown)
+    {
+        const auto directory = target->currentRemotePath().transform(
+            [](Paths::RemotePath const& path)
+            {
+                return std::string{path.value()};
+            }
+        );
+        items.push_back(transferTargetMenuItem("uploadTarget", directory.value_or(std::string{})));
+    }
     items.push_back(
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "upload"),
@@ -1145,11 +1162,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
             !singleItem || fileTracking_ == nullptr,
             /*shortcut=*/{},
             fmt::format(
-                fmt::runtime(language->get(
-                    "fileExplorer",
-                    "contextMenu",
-                    watchTarget ? "uploadAndWatchIntoSelectionHint" : "uploadAndWatchHint"
-                )),
+                fmt::runtime(language->get("fileExplorer", "contextMenu", watchHint)),
                 target->currentRemotePath()
                     .and_then(
                         [&watchTarget](Paths::RemotePath const& directory)
