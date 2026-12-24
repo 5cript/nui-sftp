@@ -35,12 +35,16 @@ class LocalSideModel
     , public NuiFileExplorer::IDrivesProvider
 {
   public:
+    /**
+     * @param firstSide The first local side when this is the second one of a file explorer. They share the favorites.
+     */
     LocalSideModel(
         Persistence::UiOptions uiOptions,
         ConfirmDialog* confirmDialog,
         InputDialog* inputDialog,
         FilePropertyDialog* filePropertyDialog,
-        ArchiveTransferDialog* archiveTransferDialog
+        ArchiveTransferDialog* archiveTransferDialog,
+        LocalSideModel const* firstSide = nullptr
     );
 
     // --- IPlacesProvider ---
@@ -58,6 +62,10 @@ class LocalSideModel
 
     void onActivateItem(NuiFileExplorer::Item const& item) override;
     void onNewItem(NuiFileExplorer::Item::Type type) override;
+    void onOutdated() override
+    {
+        refreshOrLeave();
+    }
     void onDelete(std::vector<NuiFileExplorer::Item> const& items) override;
     void onTransfer(std::vector<NuiFileExplorer::Item> const& items, std::optional<std::string> const& subDir) override;
 

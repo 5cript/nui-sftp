@@ -577,14 +577,29 @@
     font-weight: 600;
 }
 
-.nui-file-grid-head {
-    height: auto;
+.nui-file-grid-head-tools {
     display: flex;
+    flex: 1;
     flex-direction: row;
     flex-wrap: wrap;
     align-content: center;
     align-items: center;
     justify-content: flex-start;
+    gap: 5px;
+    min-width: 0;
+}
+
+/* Keeps the top right corner of a side, the other tools wrap beside it */
+.nui-file-grid-head-end {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.nui-file-grid-head {
+    height: auto;
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
     gap: 5px;
     padding: 5px;
     width: 100%;

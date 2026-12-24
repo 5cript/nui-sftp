@@ -4,6 +4,8 @@
 #include <nui-file-explorer/side_model_interface.hpp>
 #include <nui-file-explorer/item_with_internals.hpp>
 #include <nui-file-explorer/tile_size.hpp>
+#include <nui-file-explorer/side_columns.hpp>
+#include <nui-file-explorer/side/side_host.hpp>
 #include <nui-file-explorer/side/side_settings.hpp>
 #include <nui-file-explorer/side/selection_manager.hpp>
 #include <nui-file-explorer/side/pending_selection.hpp>
@@ -40,11 +42,10 @@ namespace NuiFileExplorer
     {
         SideId id{generateSideId()};
         SideSettings settings;
-        Side* otherSide{nullptr};
         /**
-         * @brief Finds a side of the same file grid by its id, nullptr when it is none of it.
+         * @brief The file explorer this side is part of, set by Side::initialize.
          */
-        std::function<Side*(SideId const&)> findSide{};
+        ISideHost* host{nullptr};
         std::unique_ptr<ISideModel> model;
 
         Nui::Observed<std::vector<ItemWithInternals>> items{};
@@ -107,17 +108,6 @@ namespace NuiFileExplorer
         std::map<long long, std::weak_ptr<Nui::Dom::BasicElement>> searchResultElements;
         std::weak_ptr<Nui::Dom::BasicElement> pathBoxElement{};
 
-        /** @brief Items copied or cut on this side, for a paste on either side. */
-        struct Clipboard
-        {
-            std::vector<Item> items{};
-            /** @brief The items move when they are pasted on this side. */
-            bool cut{false};
-            /** @brief Grows with every copy or cut on any side, the newest clipboard of both sides is pasted. */
-            std::uint64_t sequence{0};
-        };
-        Clipboard clipboard{};
-
         ScriptNuiComponents::DropdownMenu newItemMenu{};
         ScriptNuiComponents::DropdownMenu sortMenu{};
         ScriptNuiComponents::DropdownMenu viewMenu{};
@@ -129,9 +119,15 @@ namespace NuiFileExplorer
         std::function<void()> onSwapRequested{};
 
         /**
-         * @brief The side is shown in the left column, which puts the border between the sides on its right.
+         * @brief The column that shows this side, nothing while it is hidden. The left one has the border between the
+         * sides on its right.
          */
-        Nui::Observed<bool> displayedOnLeft{true};
+        Nui::Observed<std::optional<Column>> column{Column::Left};
+
+        /**
+         * @brief There is no other column next to this side.
+         */
+        Nui::Observed<bool> isOnlyColumn{false};
 
         /**
          * @brief The menus of the origin card and the origin chip that choose what this side shows. Made once both
