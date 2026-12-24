@@ -16,7 +16,8 @@ namespace NuiFileExplorer
         std::optional<SideId> sourceSide = std::nullopt;
         /** @brief Where the items go below the directory of the side they were dropped on, see transferTargetOf. */
         std::optional<std::string> internalDropSubdir = std::nullopt;
-        bool issueWebkitWarning = false;
+        /** @brief Whether the browser engine may have passed on only some of the dropped items. */
+        bool mayBeIncomplete = false;
     };
 
     /**

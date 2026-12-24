@@ -294,7 +294,7 @@ namespace NuiFileExplorer
         if (!target)
             return impl_->model->onError(target.error());
 
-        if (dropHandlerOf(source.identity(), identity()) == DropHandler::SourceSide)
+        if (dropHandlerOf(source.identity().kind, identity().kind) == DropHandler::SourceSide)
             return source.model().onTransfer(clipboard.items, *target);
         const auto action = clipboard.cut ? DropAction::Move : DropAction::Copy;
         impl_->model->onPasteOnSide(

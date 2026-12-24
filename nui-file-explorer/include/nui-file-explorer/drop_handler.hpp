@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nui-file-explorer/side_identity.hpp>
+#include <nui-file-explorer/side_kind.hpp>
 
 namespace NuiFileExplorer
 {
@@ -19,8 +19,11 @@ namespace NuiFileExplorer
         SourceSide,
     };
 
-    inline DropHandler dropHandlerOf(SideIdentity const& source, SideIdentity const& target)
+    /**
+     * @brief Who carries out a drop or paste from a side of the kind @p source on one of the kind @p target.
+     */
+    inline DropHandler dropHandlerOf(SideKind const& source, SideKind const& target)
     {
-        return source.id == target.id || source.kind == target.kind ? DropHandler::TargetSide : DropHandler::SourceSide;
+        return source == target ? DropHandler::TargetSide : DropHandler::SourceSide;
     }
 }
