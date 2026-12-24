@@ -266,6 +266,7 @@ explicitly, or use ctest:
 # Build every test target in one go.
 cmake --build build/clang_debug --target \
   nui-tests nui-sftp-backend-test nui-sftp-utility-test \
+  nui-sftp-shell-images \
   nui-sftp-shared-data-test nui-sftp-remote-io-test nui-sftp-ssh-test \
   nui-sftp-ftp-test nui-sftp-ftp-fleet nui-sftp-character-set-test \
   nui-sftp-tar-archive-test nui-sftp-command-store-test
@@ -286,6 +287,10 @@ The remote_io, ssh and FTP tests are also built with ThreadSanitizer (`Tsan.*`),
 remote_io and FTP tests with AddressSanitizer too (`Asan.*`). Configure with
 `-DNUI_SFTP_SANITIZED_TESTS=OFF` to leave these copies and the fuzz targets out, as
 CI does: run them locally before a pull request.
+
+The shell suites (`Shells/*`, `Bash/*`, label `shells`) start a docker container per
+test, one at a time for each shell. A new container shell gets an entry in
+`backend/test/backend/CMakeLists.txt`.
 
 ### FTP tests
 
