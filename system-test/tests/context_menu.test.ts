@@ -9,6 +9,7 @@ const directoryName = "photos";
 /** Only on the server, so a mix-up of the sides shows. */
 const remoteDirectoryName = "backup";
 const synchronize = "Synchronize...";
+const synchronizeHint = "Select exactly one directory on each side to synchronize.";
 const addToFavorites = "Add to Favorites";
 
 const localEntries = [
@@ -109,6 +110,11 @@ new Suite("Context menu of the file explorer").define((suite) => {
         await waitForSyncDialog(fileGrid);
     });
 
+    suite.test(ConnectedToServer, "Synchronize is disabled and says why without a directory selected on each side", async ({fileGrid}) => {
+        await fileGrid.openLocalMenu(directoryName);
+        assert.equal(await fileGrid.disabledMenuEntryHint(synchronize), synchronizeHint);
+    });
+
     suite.test(ConnectedToServer, "a local item has its entries and those for the server", async ({fileGrid}) => {
         await fileGrid.openLocalMenu(fileName);
         await assertMenuLists(fileGrid, [...localEntries, ...uploadEntries]);
@@ -132,5 +138,7 @@ new Suite("Context menu of the file explorer").define((suite) => {
     suite.test(OpenLocalShell, "a local item in a local shell session has its entries", async ({fileGrid}) => {
         await fileGrid.openLocalMenu(fileName);
         await assertMenuLists(fileGrid, localEntries);
+        const labels = await fileGrid.menuLabels();
+        assert.deepEqual(uploadEntries.filter((entry) => labels.includes(entry)), []);
     });
 });
