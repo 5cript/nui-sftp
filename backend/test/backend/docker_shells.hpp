@@ -7,6 +7,8 @@
 #    include <fmt/format.h>
 
 #    include <array>
+#    include <cstdlib>
+#    include <filesystem>
 #    include <optional>
 #    include <string>
 #    include <string_view>
@@ -31,7 +33,27 @@ namespace Test::DockerShells
     inline constexpr std::string_view shellsImage = "nui-sftp-test-shells";
 
     /**
-     * @brief Checks docker once per run and prepares every image (pulled only when missing).
+     * @brief Pulls the missing images and builds shellsImage.
+     *
+     * @return What failed, or nothing when all images are ready.
+     */
+    inline std::optional<std::string> prepareImages()
+    {
+        for (auto const image : bashImages)
+        {
+            if (const auto pulled = Docker::pullIfMissing(image); !pulled)
+                return pulled.error();
+        }
+
+        const std::filesystem::path directory = NUI_SFTP_TEST_DOCKER_DIRECTORY;
+        if (const auto built = Docker::buildImage(shellsImage, directory / "shells.Dockerfile", directory); !built)
+            return built.error();
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Checks docker once per process and prepares the images, unless a ctest fixture did that for the whole run
+     *        and says so with NUI_SFTP_SHELL_IMAGES_PREPARED.
      *
      * @return Why docker cannot be used, or nothing when all images are ready.
      */
@@ -41,16 +63,9 @@ namespace Test::DockerShells
             if (const auto available = Docker::checkAvailable(); !available)
                 return fmt::format("{}. The shell integration tests run shells in containers.", available.error());
 
-            for (auto const image : bashImages)
-            {
-                if (const auto pulled = Docker::pullIfMissing(image); !pulled)
-                    return pulled.error();
-            }
-
-            const std::filesystem::path directory = NUI_SFTP_TEST_DOCKER_DIRECTORY;
-            if (const auto built = Docker::buildImage(shellsImage, directory / "shells.Dockerfile", directory); !built)
-                return built.error();
-            return std::nullopt;
+            if (std::getenv("NUI_SFTP_SHELL_IMAGES_PREPARED") != nullptr)
+                return std::nullopt;
+            return prepareImages();
         }();
         return reason;
     }

@@ -202,4 +202,17 @@ jobs:
             --test-dir "${{ env.BUILD_DIR }}" \
             --build-config "${{ env.BUILD_TYPE }}" \
             --output-on-failure \
+            --label-exclude '^shells$' \
+            --repeat until-pass:3
+
+      # Mostly waiting for containers, so these alone run in parallel.
+      - name: Run Shell Tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.skip_tests }}
+        run: |
+          ctest \
+            --test-dir "${{ env.BUILD_DIR }}" \
+            --build-config "${{ env.BUILD_TYPE }}" \
+            --output-on-failure \
+            --label-regex '^shells$' \
+            --parallel 4 \
             --repeat until-pass:3

@@ -39,10 +39,42 @@ target_compile_definitions(nui-sftp-backend-test PRIVATE NUI_SFTP_TEST_DOCKER_DI
 
 set_target_properties(nui-sftp-backend-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test")
 
-# The docker shell suites prepare their images per process and start a container per test, so they run one at a
-# time; everything else runs in parallel (ctest -j).
 gtest_discover_tests(nui-sftp-backend-test TEST_FILTER "-Shells/*:Bash/*")
-gtest_discover_tests(nui-sftp-backend-test TEST_FILTER "Shells/*:Bash/*" PROPERTIES RESOURCE_LOCK docker)
+
+# The shell suites start a container per test. The tests of one container shell run one at a time, which limits the
+# containers of a parallel run to one per entry here. An entry is what the parameter names of its tests start with. The
+# label lets CI run these suites on their own.
+if (NOT WIN32)
+    set(containerShells Bash32 Bash44 Bash50 Bash51 Bash52 Bash53 AlpineZsh AlpineFish)
+    foreach(shell IN LISTS containerShells)
+        gtest_discover_tests(
+            nui-sftp-backend-test
+            TEST_FILTER "Shells/*/${shell}*:Bash/*/${shell}*"
+            PROPERTIES
+                LABELS shells
+                ENVIRONMENT NUI_SFTP_SHELL_IMAGES_PREPARED=1
+                FIXTURES_REQUIRED ShellImages
+                RESOURCE_LOCK "shell-${shell}"
+        )
+    endforeach()
+
+    # The shells of the host, and any container shell without an entry above, which prepares the images itself.
+    list(TRANSFORM containerShells PREPEND "*/" OUTPUT_VARIABLE listedShells)
+    list(TRANSFORM listedShells APPEND "*")
+    list(JOIN listedShells ":" listedShells)
+    gtest_discover_tests(
+        nui-sftp-backend-test
+        TEST_FILTER "Shells/*:Bash/*:-${listedShells}"
+        PROPERTIES LABELS shells RESOURCE_LOCK shell-other
+    )
+
+    add_executable(nui-sftp-shell-images shell_images_tool.cpp)
+    target_link_libraries(nui-sftp-shell-images PRIVATE docker-control)
+    target_compile_definitions(nui-sftp-shell-images PRIVATE NUI_SFTP_TEST_DOCKER_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/docker")
+    set_target_properties(nui-sftp-shell-images PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test")
+    add_test(NAME ShellImagesPrepare COMMAND nui-sftp-shell-images)
+    set_tests_properties(ShellImagesPrepare PROPERTIES FIXTURES_SETUP ShellImages LABELS shells TIMEOUT 900)
+endif()
 
 # If msys2, copy dynamic libraries to executable directory, visual studio does this automatically.
 # And there is no need on linux.
