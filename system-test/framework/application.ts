@@ -31,6 +31,9 @@ const setupCompleteLine = "Setup is complete";
 const readinessPollMilliseconds = 10;
 const outputPollMilliseconds = 10;
 const failureOutputLines = 30;
+/** The log has the request that spawns a shell with the environment of whoever runs the tests, secrets included. */
+const shellEnvironmentPattern = /"env":\{.*$/;
+const leftOutEnvironment = '"env":{...';
 /** The signals of a process that ended because it broke, not because it was told to. */
 const crashSignals = ["SIGSEGV", "SIGABRT", "SIGBUS", "SIGILL", "SIGFPE", "SIGTRAP"];
 /** An element only the test build of the frontend marks, see NUI_SFTP_TEST_INJECTIONS. */
@@ -262,9 +265,10 @@ export class Application {
         return readFrom(this.outputFile, this.outputStart).toString("utf8");
     }
 
-    /** The last lines the process wrote since its last start. */
+    /** The last lines the process wrote since its last start, without the environments of its shells. */
     outputTail(lines: number): string {
-        return this.output().trimEnd().split("\n").slice(-lines).join("\n");
+        const tail = this.output().trimEnd().split("\n").slice(-lines);
+        return tail.map((line) => line.replace(shellEnvironmentPattern, leftOutEnvironment)).join("\n");
     }
 
     /** Waits until the process wrote the text, or something the pattern matches, since its last start. */
