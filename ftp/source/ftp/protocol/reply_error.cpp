@@ -204,6 +204,11 @@ namespace FileTransferProtocol
         };
     }
 
+    bool tellsOfContent(RemoteIo::RemoteError const& refusal)
+    {
+        return refusal.protocolCode != 0 && aLineEndsWithAny(refusal.message, {"not empty"});
+    }
+
     bool tellsOfMissingSessionReuse(Reply const& reply)
     {
         if (reply.code == 522)

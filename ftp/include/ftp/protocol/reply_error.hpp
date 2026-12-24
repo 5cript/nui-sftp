@@ -23,6 +23,11 @@ namespace FileTransferProtocol
     RemoteIo::RemoteError replyError(Reply const& reply, std::optional<Verb> verb);
 
     /**
+     * @brief The refusal of an RMD that says the directory has content, as IIS and proftpd word it in English.
+     */
+    bool tellsOfContent(RemoteIo::RemoteError const& refusal);
+
+    /**
      * @brief A refused transfer whose reply fits a data connection that did not resume the TLS session of the control
      *        connection: a 522 (RFC 4217 10.2) as vsftpd sends it, a 425 or 450 that names the session as FileZilla
      *        Server does, or that ends in proftpd's "Operation not permitted". The reply alone proves nothing, the

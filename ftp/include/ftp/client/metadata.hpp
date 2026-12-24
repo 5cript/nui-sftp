@@ -84,6 +84,13 @@ namespace FileTransferProtocol
         Support size() const;
         void learnSize(Support support);
 
+        /**
+         * @brief LIST shows a link to a directory like a directory, as IIS does in both of its formats: SYST names
+         *        Windows_NT (RFC 959 4.1.3).
+         */
+        Support listsLinksAsDirectories() const;
+        void learnListsLinksAsDirectories(Support support);
+
         /** @brief Takes MLST and SIZE as working where @p features lists them, RFC 3659 asks servers to list both. */
         void learnFrom(Features const& features);
 
@@ -98,6 +105,7 @@ namespace FileTransferProtocol
         std::atomic<ModificationTimeSetter> modificationTimeSetter_{ModificationTimeSetter::Unknown};
         std::atomic<Support> machineListSingle_{Support::Unknown};
         std::atomic<Support> size_{Support::Unknown};
+        std::atomic<Support> listsLinksAsDirectories_{Support::Unknown};
     };
 
     /**
@@ -214,6 +222,19 @@ namespace FileTransferProtocol
      */
     boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
     removeEntry(MetadataSession session, std::string path);
+
+    /**
+     * @brief Keeps the delete of a tree from following a link that the server listed as a directory. Where the server
+     *        lists links so, asked once per session with SYST, sends RMD for the listed directory @p path: it removes a
+     *        link and leaves the target, removes an empty directory, and is refused for one with content. A refusal
+     *        that does not tell is compared with that of SIZE, which such a server denies for every directory.
+     *        Nothing but the SYST is sent to other servers.
+     *
+     * @return Removed also for a path that does not exist. PermissionDenied for a path that cannot be removed, it may
+     *         be a link and must not be entered; the error of a SYST that failed for now or of a broken connection.
+     */
+    boost::asio::awaitable<std::expected<RemoteIo::BeforeDescent, RemoteIo::RemoteError>>
+    removeBeforeDescent(MetadataSession session, std::string path);
 
     /**
      * @brief Renames @p from to @p to: RNFR, then RNTO on the same connection (RFC 959 4.1.3). vsftpd and proftpd

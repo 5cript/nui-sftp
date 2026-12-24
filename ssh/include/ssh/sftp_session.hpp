@@ -527,6 +527,10 @@ namespace SecureShell
         RemoteIo::OperationResult<RemoteIo::RemoveFile> run(RemoteIo::RemoveFile const& operation);
         RemoteIo::OperationResult<RemoteIo::RemoveEmptyDirectory> run(RemoteIo::RemoveEmptyDirectory const& operation);
         RemoteIo::OperationResult<RemoteIo::RemoveAll> run(RemoteIo::RemoveAll const& operation);
+        /**
+         * @brief Sends nothing, SFTP lists links as links.
+         */
+        RemoteIo::OperationResult<RemoteIo::RemoveBeforeDescent> run(RemoteIo::RemoveBeforeDescent const& operation);
         RemoteIo::OperationResult<RemoteIo::FilterOutEmptyDirectories>
         run(RemoteIo::FilterOutEmptyDirectories const& operation);
         RemoteIo::OperationResult<RemoteIo::Rename> run(RemoteIo::Rename const& operation);

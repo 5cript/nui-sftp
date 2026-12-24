@@ -5,6 +5,7 @@
 #include <ftp/protocol/reply_parsers.hpp>
 #include <paths/utf8.hpp>
 #include "../protocol/listing_lines.hpp"
+#include "../protocol/text.hpp"
 #include "client_commands.hpp"
 #include "client_support.hpp"
 
@@ -525,6 +526,16 @@ namespace FileTransferProtocol
             learnOnce(size_, support);
     }
 
+    Support ServerDialect::listsLinksAsDirectories() const
+    {
+        return listsLinksAsDirectories_.load();
+    }
+
+    void ServerDialect::learnListsLinksAsDirectories(Support support)
+    {
+        learnOnce(listsLinksAsDirectories_, support);
+    }
+
     void ServerDialect::learnFrom(Features const& features)
     {
         if (features.has("MLST"))
@@ -905,6 +916,56 @@ namespace FileTransferProtocol
         }
         error.kind = RemoteErrorKind::PermissionDenied;
         co_return std::unexpected(std::move(error));
+    }
+
+    namespace
+    {
+        asio::awaitable<std::expected<bool, RemoteIo::RemoteError>> listsLinksAsDirectories(MetadataSession session)
+        {
+            auto& dialect = *session.dialect;
+            if (const auto learned = dialect.listsLinksAsDirectories(); learned != Support::Unknown)
+                co_return learned == Support::Works;
+            const auto reply = co_await session.transfer.control->execute(Command{.verb = Verb::System});
+            if (!reply)
+                co_return std::unexpected(reply.error());
+            // A refusal for now tells nothing, and guessing wrong deletes the content of a link's target.
+            if (classifyReply(reply->code) == ReplyClass::TransientNegative)
+                co_return std::unexpected(replyError(*reply, Verb::System));
+            const auto isWindows = succeeded(*reply) && Detail::containsIgnoringCase(reply->text(), "windows_nt");
+            dialect.learnListsLinksAsDirectories(isWindows ? Support::Works : Support::Refused);
+            co_return isWindows;
+        }
+    }
+
+    asio::awaitable<std::expected<RemoteIo::BeforeDescent, RemoteIo::RemoteError>>
+    removeBeforeDescent(MetadataSession session, std::string path)
+    {
+        const auto linksLookLikeDirectories = co_await listsLinksAsDirectories(session);
+        if (!linksLookLikeDirectories)
+            co_return std::unexpected(linksLookLikeDirectories.error());
+        if (!*linksLookLikeDirectories)
+            co_return RemoteIo::BeforeDescent::MayDescend;
+
+        const auto control = session.transfer.control;
+        const auto removed = co_await perform(control, Command{.verb = Verb::RemoveEmptyDirectory, .argument = path});
+        if (removed)
+            co_return RemoteIo::BeforeDescent::Removed;
+        auto refusal = removed.error();
+        if (refusal.kind == RemoteErrorKind::NoSuchFile)
+            co_return RemoteIo::BeforeDescent::Removed;
+        if (tellsOfContent(refusal))
+            co_return RemoteIo::BeforeDescent::MayDescend;
+        if (!untold(refusal))
+            co_return std::unexpected(std::move(refusal));
+
+        // The refusal may be in another language. SIZE tells how that language denies access.
+        const auto size = co_await perform(control, Command{.verb = Verb::Size, .argument = path});
+        if (!size && size.error().protocolCode == 0)
+            co_return std::unexpected(size.error());
+        if (!size && untold(size.error()) && size.error().message != refusal.message)
+            co_return RemoteIo::BeforeDescent::MayDescend;
+        refusal.kind = RemoteErrorKind::PermissionDenied;
+        co_return std::unexpected(std::move(refusal));
     }
 
     asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
