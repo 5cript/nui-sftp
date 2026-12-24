@@ -32,12 +32,23 @@ namespace NuiFileExplorer
         }
     };
 
+    class ISideModel;
+
     /**
-     * @brief The side in the other column, for a side whose context menu opens.
+     * @brief The side that takes items of the side whose context menu opens: the one in the other column, or a hidden
+     *        one of another kind.
      */
     struct OtherSide
     {
         SideKind kind{};
+        ISideModel* model{nullptr};
+        /**
+         * @brief Whether the other column shows it. The user does not see where items go otherwise.
+         */
+        bool isShown{true};
+        /**
+         * @brief Empty while the side is hidden, what is selected there must have no effect.
+         */
         std::vector<Item> selectedItems{};
         /**
          * @brief Entries that copy or move the items the menu is for to that side, for the model to put in the menu.
@@ -143,12 +154,13 @@ namespace NuiFileExplorer
         virtual void onProperties(Item const& item) = 0;
 
         /**
-         * @brief Triggered when items of this side are requested to go to the other side, which is of another kind.
+         * @brief Triggered when items of this side are requested to go to @p target, a side of another kind.
          *
-         * @param subDir Where the items go below the directory the other side shows: a child directory, ".." for
+         * @param subDir Where the items go below the directory @p target shows: a child directory, ".." for
          *        its parent, nothing for the directory itself (see transferTargetOf).
          */
-        virtual void onTransfer(std::vector<Item> const& items, std::optional<std::string> const& subDir) = 0;
+        virtual void
+        onTransfer(ISideModel& target, std::vector<Item> const& items, std::optional<std::string> const& subDir) = 0;
 
         /**
          * @brief Items from the desktop were dropped on this side.
@@ -235,7 +247,7 @@ namespace NuiFileExplorer
          * expose exactly the actions that make sense for its context.
          *
          * @param selectedItems The items currently selected (may be empty).
-         * @param otherSide The side in the other column, nothing when only this side is shown.
+         * @param otherSide The side that takes the items, nothing when there is none.
          * @return std::vector<ContextMenuItem>
          */
         virtual std::vector<ContextMenuItem>

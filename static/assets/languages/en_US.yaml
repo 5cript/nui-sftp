@@ -350,7 +350,6 @@ localSideModel:
   deleteSelectedConfirm: "Are you sure you want to delete the selected items?"
   deleteLocalItemsQuestion: "Delete from This Computer?"
   deleteDirectoriesWithContent: "This also deletes everything inside the selected directories. It cannot be undone."
-  remoteSideUnavailable: "Remote side is not available"
   transferFailedTitle: "File Transfer Failed"
   uploadAndWatchFailedTitle: "Cannot Upload and Watch"
   dropConfirmTitle: "Move or Copy?"

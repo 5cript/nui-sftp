@@ -88,16 +88,56 @@ RemoteSideModel::RemoteSideModel(
     setFavorites(initialFavorites);
 }
 
+std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::downloadMenuItems(
+    std::vector<NuiFileExplorer::Item> const& selectedItems,
+    NuiFileExplorer::OtherSide const& local
+)
+{
+    namespace Snc = ScriptNuiComponents;
+
+    auto* const target = dynamic_cast<LocalSideModel*>(local.model);
+    if (!target)
+        return {};
+    const bool hasItems = !selectedItems.empty();
+
+    std::vector<NuiFileExplorer::ContextMenuItem> items;
+    items.push_back(
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "download"),
+            Ui5Icons::download(),
+            [this, selectedItems, target]()
+            {
+                onTransfer(*target, selectedItems, std::nullopt);
+            },
+            !hasItems
+        )
+    );
+    items.push_back(
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
+            Ui5Icons::download(),
+            [this, selectedItems, target]()
+            {
+                onTransferAsArchive(*target, selectedItems);
+            },
+            !hasItems || archiveTransferDialog_ == nullptr
+        )
+    );
+    items.push_back(Snc::PopupMenu::separator());
+    return items;
+}
+
 std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::contextMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
     std::optional<NuiFileExplorer::OtherSide> const& otherSide
 )
 {
     namespace Snc = ScriptNuiComponents;
-    const bool hasItems = !selectedItems.empty();
     const bool singleItem = selectedItems.size() == 1;
 
     auto items = renameAndDeleteMenuItems(selectedItems);
+    if (otherSide)
+        std::ranges::move(downloadMenuItems(selectedItems, *otherSide), std::back_inserter(items));
 
     // "Open" variants on the remote side ultimately route the downloaded file through the
     // local Opener (xdg-desktop-portal / ShellExecute), so gate them on the same capability
@@ -107,25 +147,6 @@ std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::contextMenuItems(
     const auto singleFile =
         singleItem && !selectedItems.front().isParentLink && !selectedItems.front().isDirectoryLike();
     const std::vector<NuiFileExplorer::ContextMenuItem> baseItems = {
-        Snc::PopupMenu::item(
-            language->get("fileExplorer", "contextMenu", "download"),
-            Ui5Icons::download(),
-            [this, selectedItems]()
-            {
-                onTransfer(selectedItems, std::nullopt);
-            },
-            !hasItems
-        ),
-        Snc::PopupMenu::item(
-            language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
-            Ui5Icons::download(),
-            [this, selectedItems]()
-            {
-                onTransferAsArchive(selectedItems);
-            },
-            !hasItems || archiveTransferDialog_ == nullptr
-        ),
-        Snc::PopupMenu::separator(),
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "openInEditor"),
             Ui5Icons::document_text(),
@@ -652,7 +673,7 @@ void RemoteSideModel::onDropExternal(
     if (!localModel_)
         return Log::error("Cannot upload dropped items: local model is not set");
     if (!mayBeIncomplete)
-        return localModel_->onTransfer(items, subDir);
+        return localModel_->onTransfer(*this, items, subDir);
     confirmDialog_->open({
         .styleVariant = ScriptNuiComponents::StyleVariant::Primary,
         .headerText = language->get("sessionFrontend", "externalDropWebkitWarningTitle"),
@@ -668,6 +689,7 @@ void RemoteSideModel::onDropExternal(
 }
 
 void RemoteSideModel::onTransfer(
+    NuiFileExplorer::ISideModel& target,
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir
 )
@@ -681,18 +703,15 @@ void RemoteSideModel::onTransfer(
         Log::error("No items selected for download");
         return;
     }
-
-    if (!localModel_)
-    {
-        Log::error("Cannot download items: local model is not set");
-        return;
-    }
+    auto const* const local = dynamic_cast<LocalSideModel*>(&target);
+    if (!local)
+        return Log::error("Only a local side takes downloads.");
 
     const auto refuse = [this](Paths::PathError const& error)
     {
         showPathRefused(language->get("remoteSideModel", "downloadFailed"), error);
     };
-    const auto destinationDirectory = localModel_->currentLocalPath().and_then(
+    const auto destinationDirectory = local->currentLocalPath().and_then(
         [&subDir](Paths::LocalPath const& directory)
         {
             return FileExplorer::targetDirectoryOf(directory, subDir);
@@ -731,7 +750,7 @@ void RemoteSideModel::onTransfer(
     );
 }
 
-void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> const& items)
+void RemoteSideModel::onTransferAsArchive(LocalSideModel& target, std::vector<NuiFileExplorer::Item> const& items)
 {
     CHECK_COMPLETE();
 
@@ -745,12 +764,6 @@ void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> con
         Log::error("ArchiveTransferDialog is not wired; cannot open archive download dialog");
         return;
     }
-    if (!localModel_)
-    {
-        Log::error("Cannot download as archive: local model is not wired");
-        return;
-    }
-
     // Root entries: files go straight in, directories are flattened on the
     // backend via a recursive SFTP listDirectory in the archive op's
     // prepareInStrand step. Symlinks and other non-regular / non-directory
@@ -778,18 +791,16 @@ void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> con
         .initialFileStem = defaultStem,
         .initialCodec = ArchiveCodec::Gzip,
         .onConfirm = lifetime_.guarded(
-            [this, roots = std::move(roots)](std::optional<ArchiveTransferResult> const& result) mutable
+            [this, &target, roots = std::move(roots)](std::optional<ArchiveTransferResult> const& result) mutable
             {
                 if (!result)
                 {
                     Log::info("Download as Archive: user cancelled");
                     return;
                 }
-                if (!localModel_)
-                    return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
-                auto archivePath = localModel_->currentLocalPath().and_then(
+                auto archivePath = target.currentLocalPath().and_then(
                     [&filename](Paths::LocalPath const& directory)
                     {
                         return Paths::LocalPathSegment::make(filename).transform(

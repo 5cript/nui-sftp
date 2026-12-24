@@ -350,7 +350,6 @@ localSideModel:
   deleteSelectedConfirm: "确定要删除所选项目吗？"
   deleteLocalItemsQuestion: "从此计算机删除？"
   deleteDirectoriesWithContent: "这也会删除所选目录中的所有内容。此操作无法撤销。"
-  remoteSideUnavailable: "远程端不可用"
   transferFailedTitle: "文件传输失败"
   uploadAndWatchFailedTitle: "无法上传并监视"
   dropConfirmTitle: "移动还是复制？"
