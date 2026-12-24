@@ -20,6 +20,8 @@
 #include <expected>
 #include <fstream>
 #include <functional>
+#include <iterator>
+#include <map>
 #include <optional>
 #include <random>
 #include <ranges>
@@ -191,7 +193,8 @@ namespace Log
                 );
         }
 
-        void tidyDirectory(fs::path const& directory, std::span<std::string_view const> stems)
+        void
+        tidyDirectory(fs::path const& directory, std::span<std::string_view const> stems, ReleaseVersion const& running)
         {
             const auto wiped = wipeLogsBefore(directory, stems, firstReleaseWithCleanLogs);
             for (auto const& file : wiped.removed)
@@ -201,6 +204,19 @@ namespace Log
                 Log::warn(
                     Log::Toast::Skip,
                     "Could not wipe the log file of an earlier version, the next start tries again: '{}': {}",
+                    Paths::nativeToUtf8(file),
+                    Utility::errorMessage(error)
+                );
+            }
+
+            const auto outdated = removeOutdatedLogs(directory, stems, running);
+            for (auto const& file : outdated.removed)
+                Log::info("Removed the outdated log file: '{}'", Paths::nativeToUtf8(file));
+            for (auto const& [file, error] : outdated.failures)
+            {
+                Log::warn(
+                    Log::Toast::Skip,
+                    "Could not remove the outdated log file: '{}': {}",
                     Paths::nativeToUtf8(file),
                     Utility::errorMessage(error)
                 );
@@ -251,6 +267,38 @@ namespace Log
         return result;
     }
 
+    LogRemovalResult removeOutdatedLogs(
+        fs::path const& directory,
+        std::span<std::string_view const> stems,
+        ReleaseVersion const& running
+    )
+    {
+        LogRemovalResult result{};
+        const auto logs = findLogs(directory, stems);
+        for (auto const stem : stems)
+        {
+            std::map<ReleaseVersion, std::vector<fs::path>> earlier{};
+            for (auto const& [path, name] : logs)
+            {
+                if (name.stem == stem && name.version >= firstReleaseWithCleanLogs && name.version < running)
+                    earlier[*name.version].push_back(path);
+            }
+            if (!earlier.empty())
+                earlier.erase(std::prev(earlier.end()));
+
+            for (auto const& path : earlier | std::views::values | std::views::join)
+            {
+                std::error_code error{};
+                Utility::removeNoFollow(path, error);
+                if (error)
+                    result.failures.push_back({.path = path, .error = error});
+                else
+                    result.removed.push_back(path);
+            }
+        }
+        return result;
+    }
+
     void tidyLogs(fs::path const& configuredDirectory, fs::path const& workerDirectory, ReleaseVersion const& running)
     {
         if (running < firstReleaseWithCleanLogs)
@@ -261,9 +309,9 @@ namespace Log
         {
             const auto configured = resolveLogDirectory(configuredDirectory).lexically_normal();
             const auto worker = resolveLogDirectory(workerDirectory).lexically_normal();
-            tidyDirectory(worker, stems);
+            tidyDirectory(worker, stems, running);
             if (configured != worker)
-                tidyDirectory(configured, std::span{stems}.first(1));
+                tidyDirectory(configured, std::span{stems}.first(1), running);
         }
         catch (std::exception const& exception)
         {
