@@ -107,7 +107,7 @@ class FileExplorerPanel
      * @brief Attaches the caller-provided synchronize callback to both sides
      *        of the grid.  Used by Session::setupFileGrid to wire in the
      *        sync-dialog + progress-dialog open flow, which themselves stay
-     *        on Session.
+     *        on Session. Without a remote side there is nothing to synchronize with, the callback is dropped then.
      */
     void setOnSynchronize(std::function<void(std::filesystem::path, std::filesystem::path)> onSync);
 

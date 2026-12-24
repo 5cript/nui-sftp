@@ -208,7 +208,8 @@ class SideModel
 
     /**
      * @brief A separator and the context menu entry to synchronize the selected directory with the one selected on the
-     *        other side, disabled with a hint unless each side has exactly one. Empty without another side.
+     *        other side. Disabled with a hint unless the other side is of the other kind and each side has exactly one
+     *        selected. Empty when setOnSynchronize was not called.
      */
     std::vector<NuiFileExplorer::ContextMenuItem> synchronizeMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
