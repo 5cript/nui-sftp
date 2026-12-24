@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -192,7 +193,11 @@ namespace Test
             }
 
             std::map<std::string, FileTracking::ServerState> server{};
-            std::vector<Queued> queued{};
+            /**
+             * @brief The operations in the order they were queued. A deque, since the end of one may queue the next
+             *        while the test still holds a reference to it.
+             */
+            std::deque<Queued> queued{};
             std::size_t stats{0};
             /** @brief The uploads the tracker stopped, by destination, in order. */
             std::vector<std::pair<std::string, FileTracking::PartialFile>> cancels{};
@@ -551,9 +556,7 @@ namespace Test
         static void endAs(FakeRemote::Queued& upload, FileTracking::UploadEnd const& ended)
         {
             upload.ended = true;
-            // The tracker queues what follows while it handles the end, which may move the queued operations.
-            const auto onUploadEnded = std::move(upload.onUploadEnded);
-            onUploadEnded(ended);
+            upload.onUploadEnded(ended);
         }
 
         std::optional<FileTracking::ServerState> serverStateAt(std::string const& path) const
@@ -715,9 +718,7 @@ namespace Test
             for (const auto index : stopped)
             {
                 remote_->queued[index].ended = true;
-                // A copy: what follows may queue more and move the queued operations.
-                const auto ended = remote_->queued[index].onUploadEnded;
-                ended({.reason = SharedData::OperationCompletionReason::Canceled});
+                remote_->queued[index].onUploadEnded({.reason = SharedData::OperationCompletionReason::Canceled});
             }
         }
 
