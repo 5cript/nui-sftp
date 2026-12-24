@@ -19,6 +19,14 @@ namespace NuiFileExplorer
             std::string sortMenu{"Sort"};
             std::string viewMenu{"View"};
             std::string searchPlaceholder{"Search"};
+            /**
+             * @brief Hides the other column.
+             */
+            std::string onlyThisSide{"Only This Side"};
+            /**
+             * @brief Shows the other column again.
+             */
+            std::string twoSides{"Two Sides"};
         };
 
         struct NewMenu
@@ -94,6 +102,8 @@ namespace NuiFileExplorer
             std::string cut{"Cut"};
             std::string copy{"Copy"};
             std::string paste{"Paste"};
+            std::string copyToOtherSide{"Copy to Other Side"};
+            std::string moveToOtherSide{"Move to Other Side"};
         };
 
         struct Origin

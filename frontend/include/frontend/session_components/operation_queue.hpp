@@ -3,6 +3,7 @@
 #include <persistence/state_holder.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/events/frontend_events.hpp>
+#include <frontend/file_explorer/side_origin.hpp>
 #include <frontend/terminal/file_engine.hpp>
 #include <frontend/resumable_op.hpp>
 #include <frontend/session_components/operation_queue/cancel_all.hpp>
@@ -41,10 +42,9 @@
 #include <roar/detail/pimpl_special_functions.hpp>
 
 #include <chrono>
+#include <functional>
 #include <unordered_set>
 
-class LocalSideModel;
-class RemoteSideModel;
 class LocalOperationRouter;
 
 class OperationQueue
@@ -56,6 +56,7 @@ class OperationQueue
      * @param persistenceSessionName The name of the session in the settings, which keeps queue options changed in the
      * queue. Nothing for direct connects, which are not in the settings.
      * @param queueOptions The resolved queue options of the session.
+     * @param refreshSides Lists the sides of the file explorer again that show files an operation may have changed.
      */
     OperationQueue(
         Persistence::StateHolder* stateHolder,
@@ -63,8 +64,7 @@ class OperationQueue
         std::optional<std::string> persistenceSessionName,
         Persistence::QueueOptions const& queueOptions,
         ConfirmDialog* confirmDialog,
-        LocalSideModel* localModel,
-        RemoteSideModel* remoteModel
+        std::function<void(SideOrigin)> refreshSides
     );
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_NO_MOVE(OperationQueue);

@@ -40,7 +40,8 @@ LocalSideModel::LocalSideModel(
     ConfirmDialog* confirmDialog,
     InputDialog* inputDialog,
     FilePropertyDialog* filePropertyDialog,
-    ArchiveTransferDialog* archiveTransferDialog
+    ArchiveTransferDialog* archiveTransferDialog,
+    LocalSideModel const* firstSide
 )
     : SideModel{
           std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
@@ -97,7 +98,10 @@ LocalSideModel::LocalSideModel(
           0.,
       }
 {
-    setFavorites(uiOptions_.localFavorites);
+    if (firstSide)
+        favorites_ = firstSide->favorites_;
+    else
+        setFavorites(uiOptions_.localFavorites);
     probeOpenerCapabilities();
 }
 
@@ -352,7 +356,10 @@ void LocalSideModel::createItem(
                     return language->translate(val["error"].as<std::string>());
                 }();
                 if (!error)
+                {
+                    announceFilesChanged();
                     return navigateTo(currentPath_.value());
+                }
 
                 Log::error("{} failed: {}", function, *error);
                 confirmDialog_->open({
@@ -479,6 +486,7 @@ void LocalSideModel::deleteFilesDirectly(std::vector<Paths::LocalPath> const& ta
                 else
                     Log::info("Local items deleted");
                 // The listing shows what is gone, also after a failure that kept some items.
+                announceFilesChanged();
                 navigateTo(currentPath_.value());
             }
         ),
@@ -1084,6 +1092,8 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::contextMenuItems(
     const auto watchTarget = remoteDirectory ? std::optional{remoteDirectory->name} : std::nullopt;
 
     auto items = renameAndDeleteMenuItems(selectedItems);
+    if (otherSide)
+        std::ranges::copy(otherSide->transferMenuItems, std::back_inserter(items));
 
     if (remoteModel_)
     {

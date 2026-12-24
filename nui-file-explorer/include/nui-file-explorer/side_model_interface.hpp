@@ -39,6 +39,11 @@ namespace NuiFileExplorer
     {
         SideKind kind{};
         std::vector<Item> selectedItems{};
+        /**
+         * @brief Entries that copy or move the items the menu is for to that side, for the model to put in the menu.
+         *        None when the side is of another kind.
+         */
+        std::vector<ContextMenuItem> transferMenuItems{};
     };
 
     class ISideModel
@@ -106,6 +111,15 @@ namespace NuiFileExplorer
          * @param callback Called when the refresh button is clicked
          */
         virtual void onRefresh() = 0;
+
+        /**
+         * @brief The side is shown again after it was hidden, or something changed its files. Its listing may be out of
+         *        date and its directory may be gone.
+         */
+        virtual void onOutdated()
+        {
+            onRefresh();
+        }
 
         /**
          * @brief Triggered when items are requested to be deleted.

@@ -17,6 +17,7 @@
 #include <iterator>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 
 void SideModel::operationQueue(OperationQueue* operationQueue)
 {
@@ -380,9 +381,15 @@ void SideModel::onDirectoryListing(
         return;
     }
 
+    const bool mayLeave = std::exchange(leaveWhenGone_, std::nullopt) == directory;
     if (!directoryEntries)
     {
         Log::error("Failed to list directory: {}", reason);
+        if (const auto parent = mayLeave ? parentOf(directory) : std::nullopt)
+        {
+            leaveWhenGone_ = *parent;
+            return navigateTo(*parent);
+        }
         const auto path = currentPath_->generic_string();
         auto text = reason.empty()
             ? fmt::format(fmt::runtime(language->get("sideModel", "failedToListDirectoryText")), path)

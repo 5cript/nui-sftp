@@ -27,8 +27,11 @@
 #include <ui5-sap-icons/icons/search.hpp>
 #include <ui5-sap-icons/icons/menu.hpp>
 #include <ui5-sap-icons/icons/copy.hpp>
+#include <ui5-sap-icons/icons/move.hpp>
 #include <ui5-sap-icons/icons/paste.hpp>
 #include <ui5-sap-icons/icons/scissors.hpp>
+#include <ui5-sap-icons/icons/screen-split-one.hpp>
+#include <ui5-sap-icons/icons/screen-split-two.hpp>
 #include <ui5-sap-icons/icons/warning.hpp>
 #include <ui5-sap-icons/icons/slim-arrow-down.hpp>
 #include <ui5-sap-icons/icons/accept.hpp>
@@ -45,8 +48,6 @@ namespace NuiFileExplorer
         // How long the type-ahead buffer survives between keystrokes. A new keystroke
         // resets this; once it expires the buffer is cleared and the highlight is lifted.
         constexpr int typeAheadIdleTimeoutMs = 750;
-
-        std::uint64_t clipboardSequence = 0;
 
         /**
          * @brief A document-wide unique id for an origin menu, several file explorers can be open at once.
@@ -80,13 +81,12 @@ namespace NuiFileExplorer
         , tableFlavor_{}
         , places_{}
     {}
-    void Side::initialize(Side* otherSide, std::function<Side*(SideId const&)> findSide)
+    void Side::initialize(ISideHost& host)
     {
         iconFlavor_ = std::make_unique<IconFlavor>(*this, IconFlavor::Layout::Icons);
         tilesFlavor_ = std::make_unique<IconFlavor>(*this, IconFlavor::Layout::Tiles);
         tableFlavor_ = std::make_unique<TableFlavor>(*this);
-        impl_->otherSide = otherSide;
-        impl_->findSide = std::move(findSide);
+        impl_->host = &host;
 
         // Any path change is a navigation start. updateItems() clears the loading state when the
         // listing arrives, so the listener only has to mark the start.
@@ -128,6 +128,9 @@ namespace NuiFileExplorer
                                                     if (!aliveWeak.lock())
                                                         return;
                                                     const auto width = entries[0]["contentRect"]["width"].as<double>();
+                                                    // A hidden side keeps its Places as they are.
+                                                    if (!impl_->column.value())
+                                                        return;
                                                     const bool wide = width >= 400.0;
                                                     if (wide != impl_->isPlacesWide.value())
                                                     {
@@ -256,20 +259,25 @@ namespace NuiFileExplorer
         // Only a side that moves items within itself can cut, the other side would copy them anyway.
         if (items.empty() || (cut && !impl_->model->actionsOnSide().move))
             return;
-        impl_->clipboard = {.items = std::move(items), .cut = cut, .sequence = ++clipboardSequence};
+        auto& clipboard = impl_->host->clipboard();
+        clipboard = {
+            .source = impl_->id,
+            .items = std::move(items),
+            .cut = cut,
+            .sequence = clipboard.sequence + 1,
+        };
     }
 
-    SideImplementation::Clipboard* Side::pasteableClipboard()
+    Clipboard* Side::pasteableClipboard()
     {
+        auto& clipboard = impl_->host->clipboard();
+        auto const* const source = impl_->host->findSide(clipboard.source);
+        if (!source || clipboard.items.empty())
+            return nullptr;
+        if (dropHandlerOf(source->identity().kind, identity().kind) == DropHandler::SourceSide)
+            return &clipboard;
         const auto actions = impl_->model->actionsOnSide();
-        const auto takesOwnItems = impl_->clipboard.cut ? actions.move : actions.copy;
-        auto* const ownClipboard = !impl_->clipboard.items.empty() && takesOwnItems ? &impl_->clipboard : nullptr;
-        auto* const otherClipboard = impl_->otherSide && !impl_->otherSide->impl_->clipboard.items.empty()
-            ? &impl_->otherSide->impl_->clipboard
-            : nullptr;
-        if (otherClipboard != nullptr && (ownClipboard == nullptr || otherClipboard->sequence > ownClipboard->sequence))
-            return otherClipboard;
-        return ownClipboard;
+        return (clipboard.cut ? actions.move : actions.copy) ? &clipboard : nullptr;
     }
 
     void Side::pasteClipboard(std::optional<Item> const& into)
@@ -277,9 +285,8 @@ namespace NuiFileExplorer
         auto* const clipboardPointer = pasteableClipboard();
         if (clipboardPointer == nullptr)
             return;
-        auto& clipboard = *clipboardPointer;
-        const auto fromOtherSide = &clipboard != &impl_->clipboard;
-        Side& source = fromOtherSide ? *impl_->otherSide : *this;
+        auto const& clipboard = *clipboardPointer;
+        Side& source = *impl_->host->findSide(clipboard.source);
 
         // A directory that is one of the items cannot take them, the directory this side shows does.
         const auto intoOneOfThem = into && std::ranges::any_of(
@@ -301,11 +308,11 @@ namespace NuiFileExplorer
             clipboard.items,
             *target,
             action,
-            [impl = impl_.get(), cut = clipboard.cut, sequence = clipboard.sequence]()
+            [host = impl_->host, cut = clipboard.cut, sequence = clipboard.sequence]()
             {
                 // Cut items are gone from where they were, they can be pasted only once.
-                if (cut && impl->clipboard.sequence == sequence)
-                    impl->clipboard = {};
+                if (cut && host->clipboard().sequence == sequence)
+                    host->clipboard().items.clear();
             }
         );
     }
@@ -330,8 +337,10 @@ namespace NuiFileExplorer
                         impl_->resizeObserver.call<void>("observe", elem->val());
                 }
             },
-            style = observe(impl_->displayedOnLeft).generate([this]() -> std::string {
-                if (impl_->displayedOnLeft.value())
+            style = observe(impl_->column).generate([this]() -> std::string {
+                if (!impl_->column.value())
+                    return "display: none;";
+                if (impl_->column.value() == Column::Left)
                     return "order: 0; border-right: 1px solid var(--nui-file-grid-border-color);";
                 return "order: 1;";
             }),
@@ -356,8 +365,8 @@ namespace NuiFileExplorer
                 placesPanel(),
                 div{
                     class_ = "nui-file-grid-side-content",
-                    style = observe(impl_->displayedOnLeft).generate([this]() -> std::string {
-                        if (impl_->displayedOnLeft.value())
+                    style = observe(impl_->column).generate([this]() -> std::string {
+                        if (impl_->column.value() == Column::Left)
                             return "padding-right: 1px;";
                         return "padding-left: 1px;";
                     }),
@@ -646,20 +655,23 @@ namespace NuiFileExplorer
     void Side::closePathSuggestions(bool otherSideToo) const
     {
         impl_->pathBoxSuggestions.clear();
-        if (otherSideToo && impl_->otherSide)
-            impl_->otherSide->closePathSuggestions(false);
+        if (!otherSideToo)
+            return;
+        if (auto const* const otherSide = impl_->host->shownNextTo(*this))
+            otherSide->closePathSuggestions(false);
     }
 
     void Side::onUneventfulClick()
     {
         closePathSuggestions(true);
         const auto localCloseResult = closeMenus();
-        const auto otherCloseResult = impl_->otherSide ? impl_->otherSide->closeMenus() : false;
+        auto* const otherSide = impl_->host->shownNextTo(*this);
+        const auto otherCloseResult = otherSide ? otherSide->closeMenus() : false;
         if (!localCloseResult && !otherCloseResult)
         {
             impl_->selectionManager.deselectAll();
-            if (impl_->otherSide)
-                impl_->otherSide->impl_->selectionManager.deselectAll();
+            if (otherSide)
+                otherSide->impl_->selectionManager.deselectAll();
         }
     }
 
@@ -733,14 +745,17 @@ namespace NuiFileExplorer
         );
 
         closeMenus();
-        if (impl_->otherSide)
-            impl_->otherSide->closeMenus();
-
-        const auto otherSide = impl_->otherSide ? std::optional{OtherSide{
-                                                      .kind = impl_->otherSide->identity().kind,
-                                                      .selectedItems = impl_->otherSide->selectedItems(),
-                                                  }}
-                                                : std::nullopt;
+        auto* const shownNextToThis = impl_->host->shownNextTo(*this);
+        std::optional<OtherSide> otherSide{};
+        if (shownNextToThis)
+        {
+            shownNextToThis->closeMenus();
+            otherSide = OtherSide{
+                .kind = shownNextToThis->identity().kind,
+                .selectedItems = shownNextToThis->selectedItems(),
+                .transferMenuItems = otherSideMenuItems(clickItems, *shownNextToThis),
+            };
+        }
         auto menuItems = impl_->model->contextMenuItems(clickItems, otherSide);
 
         if (impl_->model->actionsOnSide().any())
@@ -790,6 +805,37 @@ namespace NuiFileExplorer
 
         const auto mouseEvent = Nui::WebApi::MouseEvent{event};
         impl_->contextMenuPopup.openAt(mouseEvent.clientX(), mouseEvent.clientY());
+    }
+
+    std::vector<ContextMenuItem> Side::otherSideMenuItems(std::vector<Item> const& items, Side& other)
+    {
+        namespace Snc = ScriptNuiComponents;
+
+        const auto actions = other.model().actionsOnSide();
+        if (dropHandlerOf(identity().kind, other.identity().kind) != DropHandler::TargetSide || !actions.any())
+            return {};
+
+        const auto transfer = [&items, &other](DropAction action)
+        {
+            return [items, &other, action]()
+            {
+                other.model().onPasteOnSide(items, std::nullopt, action, {});
+            };
+        };
+        auto const& texts = impl_->texts.value().contextMenu;
+        return {
+            Snc::PopupMenu::item(
+                texts.copyToOtherSide, Ui5Icons::copy(), transfer(DropAction::Copy), items.empty() || !actions.copy
+            ),
+            // A move to the directory the items are in would do nothing.
+            Snc::PopupMenu::item(
+                texts.moveToOtherSide,
+                Ui5Icons::move(),
+                transfer(DropAction::Move),
+                items.empty() || !actions.move || other.path() == path()
+            ),
+            Snc::PopupMenu::separator(),
+        };
     }
 
     void Side::path(std::filesystem::path const& path)
@@ -854,7 +900,7 @@ namespace NuiFileExplorer
     {
         impl_->onSwapRequested = std::move(requestSwap);
         // Rendered menu items keep pointing at the menus, so they are never replaced.
-        auto const* other = impl_->otherSide;
+        auto const* const other = impl_->host->shownNextTo(*this);
         if (impl_->originCardMenu || !impl_->onSwapRequested || !impl_->settings.origin || !other ||
             !other->impl_->settings.origin)
             return;
@@ -866,9 +912,10 @@ namespace NuiFileExplorer
         );
     }
 
-    void Side::displayedOnLeft(bool value)
+    void Side::showInColumn(std::optional<Column> column, bool isOnly)
     {
-        impl_->displayedOnLeft = value;
+        impl_->column = column;
+        impl_->isOnlyColumn = isOnly;
     }
 
     std::vector<std::filesystem::path> Side::selectedPaths() const
@@ -1109,7 +1156,7 @@ namespace NuiFileExplorer
         using namespace Nui::Attributes::Literals;
         using Nui::Elements::div;
 
-        Side& other = *impl_->otherSide;
+        Side& other = *impl_->host->shownNextTo(*this);
         const bool otherFirst = other.impl_->settings.origin->menuPosition < impl_->settings.origin->menuPosition;
         const auto heading = [this]()
         {
@@ -1187,6 +1234,20 @@ namespace NuiFileExplorer
 
     Nui::ElementRenderer Side::headMenu()
     {
+        using Nui::Attributes::class_;
+
+        // clang-format off
+        return Nui::Elements::div{
+            class_ = "nui-file-grid-head"
+        }(
+            headTools(),
+            otherColumnButton()
+        );
+        // clang-format on
+    }
+
+    Nui::ElementRenderer Side::headTools()
+    {
         using namespace Nui;
         using namespace Nui::Elements;
         using namespace Nui::Attributes;
@@ -1206,7 +1267,7 @@ namespace NuiFileExplorer
 
         // clang-format off
         return div{
-            class_ = "nui-file-grid-head"
+            class_ = "nui-file-grid-head-tools"
         }(
             // Burger button: always visible when a places panel exists
             [this]() -> Nui::ElementRenderer {
@@ -1245,6 +1306,42 @@ namespace NuiFileExplorer
                 }
             ),
             filter()
+        );
+        // clang-format on
+    }
+
+    Nui::ElementRenderer Side::otherColumnButton()
+    {
+        using namespace Nui::Attributes;
+        using namespace Nui::Attributes::Literals;
+        using Nui::Elements::div;
+
+        if (!impl_->host->offersColumnChoice())
+            return Nui::nil();
+
+        // clang-format off
+        return div{
+            class_ = "nui-file-grid-head-end"
+        }(
+            observe(impl_->isOnlyColumn, impl_->texts),
+            [this]() -> Nui::ElementRenderer {
+                const bool isOnly = impl_->isOnlyColumn.value();
+                auto const& texts = impl_->texts.value().toolbar;
+                auto const& label = isOnly ? texts.twoSides : texts.onlyThisSide;
+                return ScriptNuiComponents::button({
+                    .text = isOnly ? label : std::string{},
+                    .icon = isOnly ? Ui5Icons::screen_split_two() : Ui5Icons::screen_split_one(),
+                    .attributes = {
+                        Nui::Attributes::title = label,
+                        "aria-label"_attr = label,
+                        onClick = [this](Nui::WebApi::Event event) {
+                            // A click that reaches the file grid would clear the selection.
+                            event.stopPropagation();
+                            impl_->host->toggleOtherColumn(*this);
+                        },
+                    },
+                });
+            }
         );
         // clang-format on
     }
