@@ -350,7 +350,6 @@ localSideModel:
   deleteSelectedConfirm: "¿Seguro que desea eliminar los elementos seleccionados?"
   deleteLocalItemsQuestion: "¿Eliminar de este equipo?"
   deleteDirectoriesWithContent: "Esto también elimina todo el contenido de los directorios seleccionados. No se puede deshacer."
-  remoteSideUnavailable: "El lado remoto no está disponible"
   transferFailedTitle: "Error al transferir archivos"
   uploadAndWatchFailedTitle: "No se puede subir y vigilar"
   dropConfirmTitle: "¿Mover o copiar?"

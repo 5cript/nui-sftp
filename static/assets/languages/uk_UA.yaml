@@ -350,7 +350,6 @@ localSideModel:
   deleteSelectedConfirm: "Справді видалити вибрані елементи?"
   deleteLocalItemsQuestion: "Видалити з цього комп'ютера?"
   deleteDirectoriesWithContent: "Це також видалить увесь вміст вибраних каталогів. Цю дію не можна скасувати."
-  remoteSideUnavailable: "Віддалений бік недоступний"
   transferFailedTitle: "Не вдалося передати файл"
   uploadAndWatchFailedTitle: "Не вдається вивантажити та стежити"
   dropConfirmTitle: "Перемістити чи скопіювати?"

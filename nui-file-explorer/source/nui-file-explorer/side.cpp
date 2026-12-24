@@ -302,7 +302,7 @@ namespace NuiFileExplorer
             return impl_->model->onError(target.error());
 
         if (dropHandlerOf(source.identity().kind, identity().kind) == DropHandler::SourceSide)
-            return source.model().onTransfer(clipboard.items, *target);
+            return source.model().onTransfer(model(), clipboard.items, *target);
         const auto action = clipboard.cut ? DropAction::Move : DropAction::Copy;
         impl_->model->onPasteOnSide(
             clipboard.items,
@@ -778,15 +778,17 @@ namespace NuiFileExplorer
         );
 
         closeMenus();
-        auto* const shownNextToThis = impl_->host->shownNextTo(*this);
         std::optional<OtherSide> otherSide{};
-        if (shownNextToThis)
+        if (auto* const partner = impl_->host->partnerOf(*this))
         {
-            shownNextToThis->closeMenus();
+            partner->closeMenus();
+            const bool isShown = impl_->host->shownNextTo(*this) != nullptr;
             otherSide = OtherSide{
-                .kind = shownNextToThis->identity().kind,
-                .selectedItems = shownNextToThis->selectedItems(),
-                .transferMenuItems = otherSideMenuItems(clickItems, *shownNextToThis),
+                .kind = partner->identity().kind,
+                .model = &partner->model(),
+                .isShown = isShown,
+                .selectedItems = isShown ? partner->selectedItems() : std::vector<Item>{},
+                .transferMenuItems = otherSideMenuItems(clickItems, *partner),
             };
         }
         auto menuItems = impl_->model->contextMenuItems(clickItems, otherSide);

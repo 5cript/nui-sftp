@@ -46,6 +46,11 @@ namespace NuiFileExplorer
         virtual Side* shownNextTo(Side const& side) = 0;
 
         /**
+         * @brief The side items of @p side go to, see SideColumns::partnerOf.
+         */
+        virtual Side* partnerOf(Side const& side) = 0;
+
+        /**
          * @brief The side with the id @p id, also a hidden one, nullptr when it is none of this file explorer.
          */
         virtual Side* findSide(SideId const& id) = 0;

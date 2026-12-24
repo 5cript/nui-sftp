@@ -68,20 +68,28 @@ class LocalSideModel
      */
     void onOutdated() override;
     void onDelete(std::vector<NuiFileExplorer::Item> const& items) override;
-    void onTransfer(std::vector<NuiFileExplorer::Item> const& items, std::optional<std::string> const& subDir) override;
+    void onTransfer(
+        NuiFileExplorer::ISideModel& target,
+        std::vector<NuiFileExplorer::Item> const& items,
+        std::optional<std::string> const& subDir
+    ) override;
 
     /**
      * @brief Asks for the name, codec and level of an archive and queues an upload of @p items packed into one
-     *        tar archive in the listed remote directory.
+     *        tar archive in the directory @p target lists.
      */
-    void onTransferAsArchive(std::vector<NuiFileExplorer::Item> const& items);
+    void onTransferAsArchive(RemoteSideModel& target, std::vector<NuiFileExplorer::Item> const& items);
 
     /**
-     * @brief Uploads @p item into the listed remote directory, or its subdirectory @p subDir, and watches it, so its
+     * @brief Uploads @p item into the directory @p target lists, or its subdirectory @p subDir, and watches it, so its
      *        changes go to the server too. A watch never overlaps another one, locally or on the server, such an item
      *        is refused before anything is uploaded.
      */
-    void onUploadAndWatch(NuiFileExplorer::Item const& item, std::optional<std::string> const& subDir);
+    void onUploadAndWatch(
+        RemoteSideModel& target,
+        NuiFileExplorer::Item const& item,
+        std::optional<std::string> const& subDir
+    );
     std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
         std::optional<NuiFileExplorer::OtherSide> const& otherSide
@@ -149,7 +157,6 @@ class LocalSideModel
     {
         return openerCaps_;
     }
-    void setRemoteModel(RemoteSideModel* model);
     void setFileTracking(FileTrackingPanel* fileTracking);
     void setDocumentTabs(DocumentTabs* documentTabs);
 
@@ -177,11 +184,19 @@ class LocalSideModel
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override;
 
     /**
-     * @brief Asks the user to upload @p items into the listed remote directory, or its subdirectory @p subDir, and to
+     * @brief The context menu entries that upload @p selectedItems to @p remote, with the separator after them. None
+     *        unless it is a remote side.
+     */
+    std::vector<NuiFileExplorer::ContextMenuItem>
+    uploadMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems, NuiFileExplorer::OtherSide const& remote);
+
+    /**
+     * @brief Asks the user to upload @p items into the directory @p target lists, or its subdirectory @p subDir, and to
      *        replace what exists there. @p onAccepted gets the uploads the user agreed to.
      * @param sourceOf The local path that is uploaded for an item, the upload carries its name.
      */
     void confirmUploads(
+        RemoteSideModel const& target,
         std::vector<NuiFileExplorer::Item> const& items,
         std::optional<std::string> const& subDir,
         std::function<std::expected<Paths::LocalPath, Paths::PathError>(NuiFileExplorer::Item const&)> const& sourceOf,
@@ -256,7 +271,6 @@ class LocalSideModel
      */
     void probeOpenerCapabilities();
 
-    RemoteSideModel* remoteModel_{nullptr};
     FileTrackingPanel* fileTracking_{nullptr};
     DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;

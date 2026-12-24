@@ -350,7 +350,6 @@ localSideModel:
   deleteSelectedConfirm: "選択した項目を削除してもよろしいですか？"
   deleteLocalItemsQuestion: "このコンピューターから削除しますか？"
   deleteDirectoriesWithContent: "選択したディレクトリの中身もすべて削除されます。この操作は元に戻せません。"
-  remoteSideUnavailable: "リモート側は使用できません"
   transferFailedTitle: "ファイルの転送に失敗"
   uploadAndWatchFailedTitle: "アップロードして監視できません"
   dropConfirmTitle: "移動またはコピー"

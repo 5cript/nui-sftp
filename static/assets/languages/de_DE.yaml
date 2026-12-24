@@ -197,7 +197,6 @@ localSideModel:
   deleteSelectedConfirm: "Sind Sie sicher, dass Sie die ausgewählten Elemente löschen möchten?"
   deleteLocalItemsQuestion: "Von diesem Computer löschen?"
   deleteDirectoriesWithContent: "Dabei wird auch der gesamte Inhalt der ausgewählten Verzeichnisse gelöscht. Das lässt sich nicht rückgängig machen."
-  remoteSideUnavailable: "Die Remote-Seite ist nicht verfügbar"
   transferFailedTitle: "Dateiübertragung fehlgeschlagen"
   uploadAndWatchFailedTitle: "Hochladen und Beobachten nicht möglich"
   dropConfirmTitle: "Verschieben oder kopieren?"

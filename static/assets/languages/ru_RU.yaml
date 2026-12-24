@@ -350,7 +350,6 @@ localSideModel:
   deleteSelectedConfirm: "Действительно удалить выбранные элементы?"
   deleteLocalItemsQuestion: "Удалить с этого компьютера?"
   deleteDirectoriesWithContent: "Будет также удалено всё содержимое выбранных каталогов. Это действие нельзя отменить."
-  remoteSideUnavailable: "Сторона сервера недоступна"
   transferFailedTitle: "Не удалось передать файл"
   uploadAndWatchFailedTitle: "Не удалось загрузить и отслеживать"
   dropConfirmTitle: "Переместить или копировать?"

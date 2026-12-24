@@ -350,7 +350,6 @@ localSideModel:
   deleteSelectedConfirm: "Eliminare davvero gli elementi selezionati?"
   deleteLocalItemsQuestion: "Eliminare da questo computer?"
   deleteDirectoriesWithContent: "Viene eliminato anche tutto il contenuto delle cartelle selezionate. L'operazione non può essere annullata."
-  remoteSideUnavailable: "Il lato remoto non è disponibile"
   transferFailedTitle: "Trasferimento file non riuscito"
   uploadAndWatchFailedTitle: "Impossibile caricare e monitorare"
   dropConfirmTitle: "Spostare o copiare?"

@@ -350,7 +350,6 @@ localSideModel:
   deleteSelectedConfirm: "Czy na pewno usunąć zaznaczone elementy?"
   deleteLocalItemsQuestion: "Usunąć z tego komputera?"
   deleteDirectoriesWithContent: "Spowoduje to też usunięcie całej zawartości zaznaczonych katalogów. Tej operacji nie można cofnąć."
-  remoteSideUnavailable: "Strona zdalna jest niedostępna"
   transferFailedTitle: "Transfer plików nie powiódł się"
   uploadAndWatchFailedTitle: "Nie można wysłać i obserwować"
   dropConfirmTitle: "Przenieść czy skopiować?"

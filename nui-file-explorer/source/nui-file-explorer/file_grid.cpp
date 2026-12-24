@@ -77,6 +77,11 @@ namespace NuiFileExplorer
             return columns.shownNextTo(side);
         }
 
+        Side* partnerOf(Side const& side) override
+        {
+            return columns.partnerOf(side);
+        }
+
         Side* findSide(SideId const& id) override
         {
             return columns.find(id);

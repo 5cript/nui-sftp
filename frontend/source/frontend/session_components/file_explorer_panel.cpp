@@ -672,12 +672,6 @@ void FileExplorerPanel::setup()
                 side.originHost(impl->localOrigin);
         }
     );
-    configureLocalSides(
-        [this](LocalSideModel& side)
-        {
-            side.setRemoteModel(remoteSideModel());
-        }
-    );
     configureRemoteSides(
         [this](RemoteSideModel& side)
         {

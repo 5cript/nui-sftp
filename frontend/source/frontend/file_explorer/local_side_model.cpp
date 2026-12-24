@@ -508,6 +508,7 @@ void LocalSideModel::showDeleteFailed(std::string const& reason)
 }
 
 void LocalSideModel::onTransfer(
+    NuiFileExplorer::ISideModel& target,
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir
 )
@@ -516,8 +517,12 @@ void LocalSideModel::onTransfer(
 
     if (items.empty())
         return;
+    auto const* const remote = dynamic_cast<RemoteSideModel*>(&target);
+    if (!remote)
+        return Log::error("Only a remote side takes uploads.");
     Log::info("Upload items requested: {}", items.size());
     confirmUploads(
+        *remote,
         items,
         subDir,
         [this](NuiFileExplorer::Item const& item)
@@ -533,20 +538,24 @@ void LocalSideModel::onTransfer(
     );
 }
 
-void LocalSideModel::onUploadAndWatch(NuiFileExplorer::Item const& item, std::optional<std::string> const& subDir)
+void LocalSideModel::onUploadAndWatch(
+    RemoteSideModel& target,
+    NuiFileExplorer::Item const& item,
+    std::optional<std::string> const& subDir
+)
 {
     CHECK_COMPLETE();
 
-    if (fileTracking_ == nullptr || !remoteModel_)
+    if (fileTracking_ == nullptr)
     {
-        Log::error("File tracking or the remote side is not available, cannot upload and watch.");
+        Log::error("File tracking is not available, cannot upload and watch.");
         return;
     }
     const auto refusedTitle = language->get("localSideModel", "uploadAndWatchFailedTitle");
     const auto path = localPathOf(item);
     if (!path)
         return showPathRefused(refusedTitle, path.error());
-    const auto targetDirectory = remoteModel_->currentRemotePath() >>= gimo::and_then(
+    const auto targetDirectory = target.currentRemotePath() >>= gimo::and_then(
         [&subDir](Paths::RemotePath const& directory)
         {
             return FileExplorer::targetDirectoryOf(directory, subDir);
@@ -572,9 +581,10 @@ void LocalSideModel::onUploadAndWatch(NuiFileExplorer::Item const& item, std::op
         *path,
         *targetDirectory,
         lifetime_.guarded(
-            [this, item, subDir, showRefused](Paths::LocalPath const& canonicalItem)
+            [this, &target, item, subDir, showRefused](Paths::LocalPath const& canonicalItem)
             {
                 confirmUploads(
+                    target,
                     {item},
                     subDir,
                     [canonicalItem](NuiFileExplorer::Item const&) -> std::expected<Paths::LocalPath, Paths::PathError>
@@ -599,29 +609,18 @@ void LocalSideModel::onUploadAndWatch(NuiFileExplorer::Item const& item, std::op
 }
 
 void LocalSideModel::confirmUploads(
+    RemoteSideModel const& target,
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir,
     std::function<std::expected<Paths::LocalPath, Paths::PathError>(NuiFileExplorer::Item const&)> const& sourceOf,
     std::function<void(std::vector<SharedData::BulkUploadEntry>)> onAccepted
 )
 {
-    if (!remoteModel_)
-    {
-        Log::error("Cannot transfer items: remote model is not set");
-        confirmDialog_->open({
-            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-            .headerText = language->get("localSideModel", "transferFailedTitle"),
-            .text = language->get("localSideModel", "remoteSideUnavailable"),
-            .buttons = ConfirmDialog::Button::Ok,
-        });
-        return;
-    }
-
     const auto refuse = [this](Paths::PathError const& error)
     {
         showPathRefused(language->get("localSideModel", "transferFailedTitle"), error);
     };
-    const auto destinationDirectory = remoteModel_->currentRemotePath() >>= gimo::and_then(
+    const auto destinationDirectory = target.currentRemotePath() >>= gimo::and_then(
         [&subDir](Paths::RemotePath const& directory)
         {
             return FileExplorer::targetDirectoryOf(directory, subDir);
@@ -1097,83 +1096,94 @@ void LocalSideModel::enqueueSingleUpload(
     );
 }
 
+std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
+    std::vector<NuiFileExplorer::Item> const& selectedItems,
+    NuiFileExplorer::OtherSide const& remote
+)
+{
+    namespace Snc = ScriptNuiComponents;
+
+    auto* const target = dynamic_cast<RemoteSideModel*>(remote.model);
+    if (!target)
+        return {};
+    const bool hasItems = !selectedItems.empty();
+    const bool singleItem = selectedItems.size() == 1;
+    // A single directory selected on the remote side receives a watched upload, any other selection is ignored.
+    auto const* const remoteDirectory = onlyDirectoryOf(remote.selectedItems);
+    const auto watchTarget = remoteDirectory ? std::optional{remoteDirectory->name} : std::nullopt;
+    std::vector<NuiFileExplorer::ContextMenuItem> items;
+    items.push_back(
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "upload"),
+            Ui5Icons::upload(),
+            [this, selectedItems, target]()
+            {
+                onTransfer(*target, selectedItems, std::nullopt);
+            },
+            !hasItems
+        )
+    );
+    items.push_back(
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "uploadAsArchive"),
+            Ui5Icons::upload(),
+            [this, selectedItems, target]()
+            {
+                onTransferAsArchive(*target, selectedItems);
+            },
+            !hasItems || archiveTransferDialog_ == nullptr
+        )
+    );
+    items.push_back(
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "uploadAndWatch"),
+            Ui5Icons::show(),
+            [this, selectedItems, target, watchTarget]()
+            {
+                onUploadAndWatch(*target, selectedItems.front(), watchTarget);
+            },
+            !singleItem || fileTracking_ == nullptr,
+            /*shortcut=*/{},
+            fmt::format(
+                fmt::runtime(language->get(
+                    "fileExplorer",
+                    "contextMenu",
+                    watchTarget ? "uploadAndWatchIntoSelectionHint" : "uploadAndWatchHint"
+                )),
+                target->currentRemotePath()
+                    .and_then(
+                        [&watchTarget](Paths::RemotePath const& directory)
+                        {
+                            return FileExplorer::targetDirectoryOf(directory, watchTarget);
+                        }
+                    )
+                    .transform(
+                        [](Paths::RemotePath const& directory)
+                        {
+                            return directory.value();
+                        }
+                    )
+                    .value_or(std::string{})
+            )
+        )
+    );
+    items.push_back(Snc::PopupMenu::separator());
+    return items;
+}
+
 std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::contextMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
     std::optional<NuiFileExplorer::OtherSide> const& otherSide
 )
 {
     namespace Snc = ScriptNuiComponents;
-    const bool hasItems = !selectedItems.empty();
     const bool singleItem = selectedItems.size() == 1;
-    // A single directory selected on the remote side receives a watched upload, any other selection is ignored.
-    auto const* const remoteDirectory = otherSide && otherSide->kind == sideKindOf(SideOrigin::Remote)
-        ? onlyDirectoryOf(otherSide->selectedItems)
-        : nullptr;
-    const auto watchTarget = remoteDirectory ? std::optional{remoteDirectory->name} : std::nullopt;
 
     auto items = renameAndDeleteMenuItems(selectedItems);
     if (otherSide)
         std::ranges::copy(otherSide->transferMenuItems, std::back_inserter(items));
-
-    if (remoteModel_)
-    {
-        items.push_back(
-            Snc::PopupMenu::item(
-                language->get("fileExplorer", "contextMenu", "upload"),
-                Ui5Icons::upload(),
-                [this, selectedItems]()
-                {
-                    onTransfer(selectedItems, std::nullopt);
-                },
-                !hasItems
-            )
-        );
-        items.push_back(
-            Snc::PopupMenu::item(
-                language->get("fileExplorer", "contextMenu", "uploadAsArchive"),
-                Ui5Icons::upload(),
-                [this, selectedItems]()
-                {
-                    onTransferAsArchive(selectedItems);
-                },
-                !hasItems || archiveTransferDialog_ == nullptr
-            )
-        );
-        items.push_back(
-            Snc::PopupMenu::item(
-                language->get("fileExplorer", "contextMenu", "uploadAndWatch"),
-                Ui5Icons::show(),
-                [this, selectedItems, watchTarget]()
-                {
-                    onUploadAndWatch(selectedItems.front(), watchTarget);
-                },
-                !singleItem || fileTracking_ == nullptr,
-                /*shortcut=*/{},
-                fmt::format(
-                    fmt::runtime(language->get(
-                        "fileExplorer",
-                        "contextMenu",
-                        watchTarget ? "uploadAndWatchIntoSelectionHint" : "uploadAndWatchHint"
-                    )),
-                    remoteModel_->currentRemotePath() >>=
-                    gimo::and_then(
-                        [&watchTarget](Paths::RemotePath const& directory)
-                        {
-                            return FileExplorer::targetDirectoryOf(directory, watchTarget);
-                        }
-                    ) |
-                        gimo::and_map(
-                            [](Paths::RemotePath const& directory)
-                            {
-                                return directory.value();
-                            }
-                        ) |
-                        gimo::value_or(std::string{})
-                )
-            )
-        );
-        items.push_back(Snc::PopupMenu::separator());
-    }
+    if (otherSide)
+        std::ranges::move(uploadMenuItems(selectedItems, *otherSide), std::back_inserter(items));
 
     const auto singleFile =
         singleItem && !selectedItems.front().isParentLink && !selectedItems.front().isDirectoryLike();
@@ -1315,11 +1325,6 @@ void LocalSideModel::onOpenInFileManager(NuiFileExplorer::Item const& item)
     );
 }
 
-void LocalSideModel::setRemoteModel(RemoteSideModel* model)
-{
-    remoteModel_ = model;
-}
-
 void LocalSideModel::setFileTracking(FileTrackingPanel* fileTracking)
 {
     fileTracking_ = fileTracking;
@@ -1370,7 +1375,7 @@ bool LocalSideModel::isComplete() const
     return SideModel::isComplete();
 }
 
-void LocalSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> const& items)
+void LocalSideModel::onTransferAsArchive(RemoteSideModel& target, std::vector<NuiFileExplorer::Item> const& items)
 {
     CHECK_COMPLETE();
 
@@ -1384,12 +1389,6 @@ void LocalSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> cons
         Log::error("ArchiveTransferDialog is not wired; cannot open archive upload dialog");
         return;
     }
-    if (!remoteModel_)
-    {
-        Log::error("Cannot upload as archive: remote model is not set");
-        return;
-    }
-
     std::vector<Paths::LocalPath> localPaths;
     localPaths.reserve(items.size());
     for (auto const& item : items)
@@ -1408,18 +1407,16 @@ void LocalSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> cons
         .initialFileStem = defaultStem,
         .initialCodec = ArchiveCodec::Gzip,
         .onConfirm = lifetime_.guarded(
-            [this, paths = std::move(localPaths)](std::optional<ArchiveTransferResult> const& result) mutable
+            [this, &target, paths = std::move(localPaths)](std::optional<ArchiveTransferResult> const& result) mutable
             {
                 if (!result)
                 {
                     Log::info("Upload as Archive: user cancelled");
                     return;
                 }
-                if (!remoteModel_)
-                    return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
-                auto archivePath = remoteModel_->currentRemotePath() >>= gimo::and_then(
+                auto archivePath = target.currentRemotePath() >>= gimo::and_then(
                     [&filename](Paths::RemotePath const& directory)
                     {
                         return Paths::PathSegment::make(filename) >>=
