@@ -1,5 +1,6 @@
 // The panels of a session. A session has those its layout contains, the accessors of Session resolve null for the
 // others. So far they say little more than that the panel is there, they are the places for what tests need next.
+import path from "node:path";
 import {byAttribute} from "../page.ts";
 import type {PageElement, WaitOptions} from "../page.ts";
 import {documentEditor} from "./editor.ts";
@@ -24,9 +25,15 @@ const tableHeaderCellSelector = ".nui-file-grid-table-header-cell";
 const sideHandleSelector = ".nui-file-grid-grabber";
 const dropdownMenuSelector = ".script-nui-dropdown-menu";
 const viewMenuLabel = "View";
+const originMenuLabelSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-menu-item-label";
+/** The file explorer component puts the id of a side behind this in the id of the side's New menu. */
+const sideIdPrefix = "nfe-new-";
 /** The popup menu component renders the entries of a context menu with this class. */
 const menuItemSelector = ".script-nui-popup-menu__item";
+const disabledMenuItemSelector = ".script-nui-popup-menu__item--disabled";
 const openInEditorLabel = "Open in Editor";
+/** SharedData::FileType::Regular. */
+const regularFileType = 1;
 /** Lumino renders the label of a dock tab with this class; documents open in front of the file explorer's tab. */
 const dockTabLabelSelector = ".lm-TabBar-tabLabel";
 const fileExplorerTabLabel = "File Explorer";
@@ -136,6 +143,31 @@ export class FileGrid extends SessionComponent {
         return this.session.owner.page.element(menuItemSelector).texts();
     }
 
+    /** What the disabled entry of the open context menu says as its hint. */
+    async disabledMenuEntryHint(label: string, options: WaitOptions = {}): Promise<string | null> {
+        return this.session.owner.page.element(disabledMenuItemSelector, label).attribute("title", options);
+    }
+
+    /**
+     * Tells the application that a file was dropped from the desktop on a side, as the backend does on Windows, macOS
+     * and with CEF. The drop is a copy into the directory the side shows.
+     */
+    async dropFromDesktop(side: Origin, file: string): Promise<void> {
+        const menuId = await this.element
+            .element(sideSelector)
+            .at(side === "local" ? 0 : 1)
+            .element(`[id^="${sideIdPrefix}"]`)
+            .attribute("id");
+        const message = {
+            sideId: menuId!.slice(sideIdPrefix.length),
+            copy: true,
+            entries: [{path: file, entry: {name: path.basename(file), type: regularFileType}}],
+        };
+        await this.session.owner.page.evaluate(
+            `void globalThis.nui_rpc.frontend["SessionArea::onFilesDropped"](${JSON.stringify(message)})`,
+        );
+    }
+
     /** Clicks the entry of the context menu that is open. */
     chooseMenuEntry(label: string, options: WaitOptions = {}): Promise<void> {
         return this.session.owner.page.element(menuItemSelector, label).click(options);
@@ -212,6 +244,15 @@ export class FileGrid extends SessionComponent {
         const x = handle.x + handle.width / 2;
         const y = handle.y + handle.height / 2;
         await this.session.owner.page.drag(x, y, x + distance, y, Math.abs(distance));
+    }
+
+    /** Opens the origin menu in the path bar of the side in that column and reads its entries from top to bottom. */
+    async originMenuLabels(column: number, options: WaitOptions = {}): Promise<string[]> {
+        const side = this.element.element(sideSelector).at((await this.columns())[column].index);
+        await side.element(originChipSelector).click(options);
+        const labels = await side.element(originMenuLabelSelector).texts();
+        await this.session.owner.page.press("Escape");
+        return labels;
     }
 
     /** The sides from the left column to the right one, with their place among the sides in the page. */

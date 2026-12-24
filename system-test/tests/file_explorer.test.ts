@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import {Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
+import {confirmDialog, Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
 import type {Application, FileGrid, Session, SshServer} from "../framework/index.ts";
 
 const sessionName = "test server";
 const languageSetting = "setting-general-general-localization-language";
-const originName = ".nui-file-grid-path-bar .nui-file-grid-origin-chip .nui-file-grid-origin-kind";
+/** Where a side is named: in the path bar and on the card on top of Places. */
+const originNames = [
+    ".nui-file-grid-path-bar .nui-file-grid-origin-chip .nui-file-grid-origin-kind",
+    ".nui-file-grid-origin-card .nui-file-grid-origin-kind",
+];
 const remoteOnLeftSetting = "setting-general-general-userInterface-fileGridRemoteOnLeft";
 
 /** One application whose settings have a session on an SSH server of the test. */
@@ -53,6 +57,13 @@ new Suite("File explorer").define((suite) => {
         assert.deepEqual(await fileGrid.originsByColumn(), ["local", "remote"]);
     });
 
+    suite.test(ApplicationWithServer, "the origin menu lists the local side first in both columns", async (fixture) => {
+        const fileGrid = await fileGridOf(await fixture.application.connect());
+
+        assert.deepEqual(await fileGrid.originMenuLabels(0), ["Local", "Remote"]);
+        assert.deepEqual(await fileGrid.originMenuLabels(1), ["Local", "Remote"]);
+    });
+
     suite.test(ApplicationWithServer, "the next session shows the columns as the last one left them", async (fixture) => {
         const first = await fixture.application.connect();
         await (await fileGridOf(first)).showOtherOrigin(1);
@@ -77,7 +88,10 @@ new Suite("File explorer").define((suite) => {
     suite.test(ApplicationWithServer, "an open session names its sides in a newly chosen language", async (fixture) => {
         const {application} = fixture;
         const fileGrid = await fileGridOf(await application.connect());
-        const waitForSide = (name: string) => fileGrid.element.element(originName, name).waitForCount(1);
+        const waitForSide = async (name: string) => {
+            for (const originName of originNames)
+                await fileGrid.element.element(originName, name).waitForCount(1);
+        };
         await waitForSide("Local");
         await waitForSide("Remote");
 
@@ -86,6 +100,10 @@ new Suite("File explorer").define((suite) => {
         await waitForSide("Lokal");
         await application.settings.choose(languageSetting, "Français (AI translated)");
         await waitForSide("Distant");
+        await application.settings.close();
+        // A changed language asks for a restart.
+        await confirmDialog(application).press("ok");
+        assert.deepEqual(await fileGrid.originMenuLabels(0), ["Local", "Distant"]);
     });
 
     suite.test(ApplicationWithServer, "the setting moves the remote side of an open session to the left", async (fixture) => {
