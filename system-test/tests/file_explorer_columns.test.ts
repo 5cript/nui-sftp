@@ -11,6 +11,9 @@ const directoryName = "photos";
 const pictureName = "picture.txt";
 const copyToOtherSide = "Copy to Other Side";
 const moveToOtherSide = "Move to Other Side";
+const listFiles = "RpcFilesystem::listFiles";
+/** What the backend answers when the directory to list does not exist. */
+const goneAnswer = {success: false, error: "No such file or directory", isGone: true};
 const first = 0;
 const second = 1;
 
@@ -153,7 +156,6 @@ new Suite("One or two columns in the file explorer").define((suite) => {
         await fileGrid.localItem(fileName).click();
         await application.page.press("Control+c");
         await fileGrid.otherColumnButton(second).click();
-        await fileGrid.secondLocalItem(pictureName).click();
         await application.page.press("Control+v");
         await fixture.waitForCopiedFile();
     });
@@ -235,5 +237,93 @@ new Suite("One or two columns in the file explorer").define((suite) => {
 
         await fileGrid.localItem(hiddenFileName).waitForCount(1);
         await fileGrid.secondLocalItem(hiddenFileName).waitForCount(1);
+
+        await application.page.press("Control+h");
+
+        await fileGrid.localItem(hiddenFileName).waitForCount(0);
+        await fileGrid.secondLocalItem(hiddenFileName).waitForCount(0);
+    });
+
+    suite.test(OpenLocalShell, "both columns change to the view picked in one of them", async ({fileGrid}) => {
+        await fileGrid.otherColumnButton(first).click();
+        await fileGrid.secondLocalItem(fileName).waitForCount(1);
+
+        await fileGrid.chooseView(second, "Tiles");
+
+        await fileGrid.tilesView(first).waitForCount(1);
+        await fileGrid.tilesView(second).waitForCount(1);
+    });
+
+    suite.test(TwoDirectories, "a file dropped from the desktop is copied to the second column it hits", async (fixture) => {
+        await fixture.fileGrid.dropFromDesktop(second, fixture.inHome(fileName));
+        // The question whether to move or copy, "no" copies.
+        await confirmDialog(fixture.application).press("no");
+        await fixture.waitForCopiedFile();
+    });
+
+    suite.test(TwoDirectories, "a column that is shown again keeps its scroll position", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        for (let index = 0; index < 300; ++index)
+            fs.writeFileSync(fixture.inHome(directoryName, `many ${index}.txt`), "");
+        await fileGrid.otherColumnButton(first).click();
+        await fileGrid.otherColumnButton(first).click();
+        await fileGrid.secondLocalItem("many 299.txt").waitForCount(1);
+        await fileGrid.scrollTo(second, 600);
+        await fileGrid.otherColumnButton(first).click();
+        fs.writeFileSync(fixture.inHome(directoryName, "later.txt"), "later\n");
+
+        await fileGrid.otherColumnButton(first).click();
+
+        await fileGrid.secondLocalItem("later.txt").waitForCount(1);
+        await application.page.nextFrames();
+        assert.equal(await fileGrid.scrollPosition(second), 600);
+    });
+
+    suite.test(TwoDirectories, "a column whose directory can no longer be listed stays there and shows the error", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        fs.chmodSync(fixture.inHome(directoryName), 0o000);
+        try {
+            await fixture.rename(fileName, "renamed.txt");
+
+            await confirmDialog(application).button("ok").waitForCount(1);
+            assert.ok((await confirmDialog(application).text()).includes(fixture.inHome(directoryName)));
+            await confirmDialog(application).press("ok");
+            assert.equal(await fileGrid.secondLocalItem(pictureName).count(), 1);
+        } finally {
+            fs.chmodSync(fixture.inHome(directoryName), 0o755);
+        }
+    });
+
+    suite.test(TwoDirectories, "a column leaves a directory deleted between two refreshes", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const listings = await application.page.holdBackendCalls(listFiles);
+        for (let shown = 0; shown < 2; ++shown) {
+            await fileGrid.otherColumnButton(first).click();
+            await fileGrid.otherColumnButton(first).click();
+        }
+        await listings.waitForHeld(2);
+
+        await listings.answer(0, {success: true, files: []});
+        await listings.answer(1, goneAnswer);
+
+        await listings.waitForHeld(3);
+        assert.equal(((await listings.heldArguments())[2][1] as {path: string}).path, fixture.home);
+        assert.equal(await confirmDialog(application).question(), null);
+    });
+
+    suite.test(OpenLocalShell, "a refresh does not hide the error of a directory the user is opening", async ({application, fileGrid}) => {
+        await fileGrid.otherColumnButton(first).click();
+        await fileGrid.secondLocalItem(directoryName).waitForCount(1);
+        const listings = await application.page.holdBackendCalls(listFiles);
+        await fileGrid.secondLocalItem(directoryName).doubleClick();
+        await fileGrid.otherColumnButton(first).click();
+        await fileGrid.otherColumnButton(first).click();
+        await listings.waitForHeld(2);
+
+        await listings.answer(1, goneAnswer);
+
+        await confirmDialog(application).button("ok").waitForCount(1);
+        assert.equal((await listings.heldArguments()).length, 2);
+        await fileGrid.secondLocalItem(fileName).waitForCount(1);
     });
 });
