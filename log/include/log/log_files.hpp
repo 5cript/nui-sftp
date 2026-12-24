@@ -91,7 +91,23 @@ namespace Log
     );
 
     /**
-     * @brief Wipes the log files that may hold content of terminals and logs the outcome. Does nothing when
+     * @brief Removes the log files in @p directory that earlier releases than @p running wrote, except those of the
+     *        latest of them, so what happened before an update can still be read. Rotation only counts the files of
+     *        its own version and leaves all others.
+     *
+     *        Logs from before @ref firstReleaseWithCleanLogs are left to @ref wipeLogsBefore.
+     *
+     * @param stems As for @ref wipeLogsBefore, each is looked at on its own.
+     */
+    LogRemovalResult removeOutdatedLogs(
+        std::filesystem::path const& directory,
+        std::span<std::string_view const> stems,
+        ReleaseVersion const& running
+    );
+
+    /**
+     * @brief Wipes the log files that may hold content of terminals, removes outdated ones and logs the outcome. Does
+     * nothing when
      *        @p running is itself a release that writes such logs. Never throws, the application starts without it.
      *
      * @param configuredDirectory The log directory setting, only the application itself logs there.

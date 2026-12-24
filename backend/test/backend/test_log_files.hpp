@@ -306,4 +306,55 @@ namespace Test::LogFileCases
         Log::tidyLogs(directory_.path(), directory_.path(), {.major = 1, .minor = 15, .patch = 0});
         EXPECT_EQ(names().size(), 2u);
     }
+
+    TEST_F(LogFilesTest, KeepsTheLogsOfTheReleaseBeforeAndRemovesOlderOnes)
+    {
+        const std::set<std::string> kept{
+            "nui-sftp-1.17.2.log",
+            "nui-sftp-1.17.2.3.log",
+            "nui-sftp-1.18.0.log",
+            "nui-sftp-1.18.0.1.log",
+            "nui-sftp-1.20.0.log",
+            // The worker has not logged with 1.17.2.
+            "worker-1.16.0.log",
+            "worker-1.18.0.log",
+        };
+        for (auto const& name : kept)
+            write(name);
+        for (auto const* name : {"nui-sftp-1.16.0.log", "nui-sftp-1.16.0.2.log", "nui-sftp-1.17.1.log"})
+            write(name);
+
+        const auto result =
+            Log::removeOutdatedLogs(directory_.path(), bothStems, {.major = 1, .minor = 18, .patch = 0});
+
+        EXPECT_EQ(result.removed.size(), 3u);
+        EXPECT_TRUE(result.failures.empty());
+        EXPECT_EQ(names(), kept);
+    }
+
+    TEST_F(LogFilesTest, LogsThatHaveToBeOverwrittenAreNotJustRemoved)
+    {
+        const std::set<std::string> kept{"nui-sftp.log", "nui-sftp-1.14.0.log", "nui-sftp-1.15.0.log"};
+        for (auto const& name : kept)
+            write(name);
+
+        const auto result =
+            Log::removeOutdatedLogs(directory_.path(), bothStems, {.major = 1, .minor = 18, .patch = 0});
+
+        EXPECT_TRUE(result.removed.empty());
+        EXPECT_EQ(names(), kept);
+    }
+
+    TEST_F(LogFilesTest, TidyingWipesUncleanLogsAndRemovesOutdatedOnes)
+    {
+        for (
+            auto const* name :
+            {"nui-sftp.log", "nui-sftp-1.15.0.log", "nui-sftp-1.16.0.log", "nui-sftp-1.17.0.log", "nui-sftp-1.18.0.log"}
+        )
+            write(name);
+
+        Log::tidyLogs(directory_.path(), directory_.path(), {.major = 1, .minor = 18, .patch = 0});
+
+        EXPECT_EQ(names(), (std::set<std::string>{"nui-sftp-1.17.0.log", "nui-sftp-1.18.0.log"}));
+    }
 }
