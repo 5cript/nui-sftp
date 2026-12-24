@@ -15,6 +15,8 @@ const enabledAttribute = "data-test-enabled";
 const remoteListedAttribute = "data-test-remote-listed";
 /** The file explorer component renders the local side first, its items carry their index. */
 const sideSelector = ".nui-file-grid-side";
+const favoriteSelector = ".nui-file-grid-places-item-label";
+const otherColumnButtonSelector = ".nui-file-grid-head-end button";
 const itemSelector = "[data-index]";
 const remoteOriginSelector = ".nui-file-grid-origin-remote";
 const originChipSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-chip";
@@ -102,6 +104,27 @@ export class FileGrid extends SessionComponent {
         return this.element.element(sideSelector).at(0).element(itemSelector, name);
     }
 
+    /** The second local side, which a local session makes when it first shows two columns. */
+    secondLocalItem(name: string): PageElement {
+        return this.element.element(sideSelector).at(1).element(itemSelector, name);
+    }
+
+    /** The button of a side that hides the other column or shows it again, sides in the order they were made. */
+    otherColumnButton(side: number): PageElement {
+        return this.element.element(sideSelector).at(side).element(otherColumnButtonSelector);
+    }
+
+    /** A favorite in the Places of a side, sides in the order they were made. */
+    favorite(side: number, name: string): PageElement {
+        return this.element.element(sideSelector).at(side).element(favoriteSelector, name);
+    }
+
+    /** Which sides the columns show, in the order the sides were made: a hidden one is false. */
+    async shownSides(): Promise<boolean[]> {
+        const styles = await this.element.element(sideSelector).attributes("style");
+        return styles.map((style) => !/display:\s*none/.test(style ?? ""));
+    }
+
     /** Opens the context menu of a local item, after bringing the file explorer's tab to the front. */
     async openLocalMenu(name: string, options: WaitOptions = {}): Promise<void> {
         await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
@@ -141,6 +164,11 @@ export class FileGrid extends SessionComponent {
     /** The labels of the context menu that is open. */
     menuLabels(): Promise<string[]> {
         return this.session.owner.page.element(menuItemSelector).texts();
+    }
+
+    /** An entry of the open context menu, if it is disabled. */
+    disabledMenuEntry(label: string): PageElement {
+        return this.session.owner.page.element(disabledMenuItemSelector, label);
     }
 
     /** What the disabled entry of the open context menu says as its hint. */

@@ -54,12 +54,16 @@ fileExplorer:
     cut: "Ausschneiden"
     copy: "Kopieren"
     paste: "Einfügen"
+    copyToOtherSide: "Auf die andere Seite kopieren"
+    moveToOtherSide: "Auf die andere Seite verschieben"
   archiveDefaultName: "archiv"
   toolbar:
     newMenu: "Neu"
     sortMenu: "Sortieren"
     viewMenu: "Ansicht"
     searchPlaceholder: "Suchen"
+    onlyThisSide: "Nur diese Seite"
+    twoSides: "Zwei Seiten"
   newMenu:
     file: "Datei"
     folder: "Ordner"
