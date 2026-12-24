@@ -7,13 +7,27 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace NuiFileExplorer
 {
     TableFlavor::TableFlavor(Side& side, Side* otherSide)
         : FlavorImplementation{side, otherSide}
         , columnPixelWidths_{std::vector<std::optional<int>>(columnCount, std::nullopt)}
-        , lastContainerWidth_{0.0}
-        , resizeObserver_{Nui::val::undefined()}
+        , resizeObserver_{Nui::val::global("ResizeObserver")
+                  .new_(
+                      Nui::bind(
+                          [this, aliveWeak = std::weak_ptr<bool>(alive_)](Nui::val entries, Nui::val)
+                          {
+                              if (aliveWeak.expired())
+                                  return;
+                              onTableWidthChanged(entries[0]["contentRect"]["width"].as<double>());
+                          },
+                          std::placeholders::_1,
+                          std::placeholders::_2
+                      )
+                  )}
         , mouseMoveAbort_{}
         , window_{Nui::val::global("window")}
     {}
@@ -21,8 +35,7 @@ namespace NuiFileExplorer
     TableFlavor::~TableFlavor()
     {
         mouseMoveAbort_.abort();
-        if (!resizeObserver_.isNull() && !resizeObserver_.isUndefined())
-            resizeObserver_.call<void>("disconnect");
+        resizeObserver_.call<void>("disconnect");
     }
 
     void TableFlavor::initPixelWidths()
@@ -46,53 +59,46 @@ namespace NuiFileExplorer
         }
         *columnPixelWidths_ = std::move(widths);
         columnPixelWidths_.modify();
-        setupResizeObserver();
+        rememberChosenWidths();
         Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
-    void TableFlavor::setupResizeObserver()
+    void TableFlavor::observeTableSize()
     {
-        if (!resizeObserver_.isNull() && !resizeObserver_.isUndefined())
-            resizeObserver_.call<void>("disconnect");
+        resizeObserver_.call<void>("disconnect");
+        if (const auto elem = tableRef_.lock(); elem)
+            resizeObserver_.call<void>("observe", elem->val());
+    }
 
-        const auto elem = tableRef_.lock();
-        if (!elem)
+    void TableFlavor::rememberChosenWidths()
+    {
+        chosenWidths_ = {.columns = columnPixelWidths_.value(), .tableWidth = tableWidth_};
+    }
+
+    void TableFlavor::onTableWidthChanged(double tableWidth)
+    {
+        // An element that is hidden or was removed has no width.
+        if (tableWidth <= 0.0)
+            return;
+        tableWidth_ = tableWidth;
+
+        if (chosenWidths_.tableWidth <= 0.0)
             return;
 
-        resizeObserver_ = Nui::val::global("ResizeObserver")
-                              .new_(
-                                  Nui::bind(
-                                      [this](Nui::val entries)
-                                      {
-                                          if (entries["length"].as<int>() == 0)
-                                              return;
-                                          const double newWidth = entries[0]["contentRect"]["width"].as<double>();
-                                          if (newWidth <= 0.0)
-                                              return;
-                                          if (lastContainerWidth_ <= 0.0)
-                                          {
-                                              lastContainerWidth_ = newWidth;
-                                              return;
-                                          }
-                                          const double delta = newWidth - lastContainerWidth_;
-                                          if (delta > 2.0 || delta < -2.0)
-                                          {
-                                              const double scale = newWidth / lastContainerWidth_;
-                                              for (int i = 0; i < columnCount; ++i)
-                                              {
-                                                  auto& w = columnPixelWidths_.value()[i];
-                                                  if (w.has_value())
-                                                      w = std::max(40, static_cast<int>(std::round(*w * scale)));
-                                              }
-                                              lastContainerWidth_ = newWidth;
-                                              columnPixelWidths_.modify();
-                                              Nui::globalEventContext.executeActiveEventsImmediately();
-                                          }
-                                      },
-                                      std::placeholders::_1
-                                  )
-                              );
-        resizeObserver_.call<void>("observe", elem->val());
+        auto widths = chosenWidths_.columns;
+        for (auto& width : widths)
+        {
+            // Rounded down, columns that fit the table must not overflow it by a pixel.
+            if (width)
+                width = std::max(
+                    minimumColumnWidth, static_cast<int>(std::floor(*width * tableWidth / chosenWidths_.tableWidth))
+                );
+        }
+        if (widths == columnPixelWidths_.value())
+            return;
+
+        columnPixelWidths_ = std::move(widths);
+        Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
     Nui::ElementRenderer TableFlavor::operator()()
@@ -172,8 +178,9 @@ namespace NuiFileExplorer
                                 if (resizable && (dx > resizeDragThreshold || dx < -resizeDragThreshold))
                                 {
                                     *dragStarted = true;
-                                    columnPixelWidths_.value()[colIdx] = std::max(40, startWidth + dx);
+                                    columnPixelWidths_.value()[colIdx] = std::max(minimumColumnWidth, startWidth + dx);
                                     columnPixelWidths_.modify();
+                                    rememberChosenWidths();
                                     Nui::globalEventContext.executeActiveEventsImmediately();
                                 }
                             },
@@ -232,6 +239,7 @@ namespace NuiFileExplorer
                         {
                             columnPixelWidths_.value()[colIdx] = widths[colIdx].value_or(100) + remaining;
                             columnPixelWidths_.modify();
+                            rememberChosenWidths();
                             Nui::globalEventContext.executeActiveEventsImmediately();
                         }
                     },
@@ -252,13 +260,8 @@ namespace NuiFileExplorer
         return Nui::Elements::div{
             class_ = "nui-file-grid-table",
             reference = [this](std::weak_ptr<Nui::Dom::BasicElement> ref) {
-                const bool wasExpired = tableRef_.expired();
                 tableRef_ = ref;
-                if (!ref.expired() && wasExpired)
-                {
-                    lastContainerWidth_ = 0.0;
-                    setupResizeObserver();
-                }
+                observeTableSize();
             },
             style = observe(columnPixelWidths_).generate([this]()
             {

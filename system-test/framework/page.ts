@@ -75,6 +75,14 @@ export interface HeldBackendCalls {
     answer(index: number, value: unknown): Promise<void>;
 }
 
+/** A rectangle of the viewport in pixels. */
+export interface Box {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+
 /** How the toolkit in the page finds elements. */
 interface ElementSpec {
     css: string;
@@ -448,6 +456,16 @@ export class PageElement {
     /** The texts of all matches right now. */
     texts(): Promise<string[]> {
         return this.page.evaluate<string[]>(`__systemTest.resolveAll(${this.specText()}).map(__systemTest.textOf)`);
+    }
+
+    /** Where all matches are in the viewport right now, and their sizes. */
+    boxes(): Promise<Box[]> {
+        return this.page.evaluate<Box[]>(
+            `__systemTest.resolveAll(${this.specText()}).map((element) => {
+                const {x, y, width, height} = element.getBoundingClientRect();
+                return {x, y, width, height};
+            })`,
+        );
     }
 
     /** One attribute of all matches right now, null where an element has none of that name. */

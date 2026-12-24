@@ -17,6 +17,12 @@ const itemSelector = "[data-index]";
 const remoteOriginSelector = ".nui-file-grid-origin-remote";
 const originChipSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-chip";
 const otherOriginSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-menu-item[aria-checked=false]";
+const tableSelector = ".nui-file-grid-table";
+const tableHeaderCellSelector = ".nui-file-grid-table-header-cell";
+/** The handle between the sides, dragging it makes one wider and the other narrower. */
+const sideHandleSelector = ".nui-file-grid-grabber";
+const dropdownMenuSelector = ".script-nui-dropdown-menu";
+const viewMenuLabel = "View";
 /** The popup menu component renders the entries of a context menu with this class. */
 const menuItemSelector = ".script-nui-popup-menu__item";
 const openInEditorLabel = "Open in Editor";
@@ -49,6 +55,15 @@ export class Terminal extends SessionComponent {
 
 /** Where a side of the file explorer shows its files from. */
 export type Origin = "local" | "remote";
+
+/** How a side of the file explorer shows its items, by the entries of its View menu. */
+export type View = "Icons" | "Tiles" | "Table";
+
+/** The widths of the table view of a side, in pixels. */
+export interface TableWidths {
+    table: number;
+    columns: number[];
+}
 
 /** The file explorer with its local and, for a server, its remote side. */
 export class FileGrid extends SessionComponent {
@@ -146,6 +161,39 @@ export class FileGrid extends SessionComponent {
         const side = this.element.element(sideSelector).at((await this.columns())[column].index);
         await side.element(originChipSelector).click(options);
         await side.element(otherOriginSelector).click(options);
+    }
+
+    /** Picks a view in the View menu of the local side. */
+    async showLocalView(view: View, options: WaitOptions = {}): Promise<void> {
+        await this.element.element(sideSelector).at(0).element(dropdownMenuSelector, viewMenuLabel).click(options);
+        await this.chooseMenuEntry(view, options);
+    }
+
+    /** The widths of the local side's table view and its columns, once the page has drawn the latest changes. */
+    async localTableWidths(): Promise<TableWidths> {
+        const {page} = this.session.owner;
+        const table = this.element.element(sideSelector).at(0).element(tableSelector);
+        await page.nextFrames();
+        const [tableBox] = await table.boxes();
+        const cells = await table.element(tableHeaderCellSelector).boxes();
+        return {table: tableBox.width, columns: cells.map((cell) => cell.width)};
+    }
+
+    /** Drags the right edge of a column of the local side's table view, columns counted from 0. */
+    async dragLocalTableColumn(column: number, distance: number): Promise<void> {
+        const table = this.element.element(sideSelector).at(0).element(tableSelector);
+        const cell = (await table.element(tableHeaderCellSelector).boxes())[column];
+        const x = cell.x + cell.width - 2;
+        const y = cell.y + cell.height / 2;
+        await this.session.owner.page.drag(x, y, x + distance, y);
+    }
+
+    /** Drags the handle between the sides one pixel at a time, to the right with a positive distance. */
+    async dragSideHandle(distance: number): Promise<void> {
+        const [handle] = await this.element.element(sideHandleSelector).boxes();
+        const x = handle.x + handle.width / 2;
+        const y = handle.y + handle.height / 2;
+        await this.session.owner.page.drag(x, y, x + distance, y, Math.abs(distance));
     }
 
     /** The sides from the left column to the right one, with their place among the sides in the page. */
