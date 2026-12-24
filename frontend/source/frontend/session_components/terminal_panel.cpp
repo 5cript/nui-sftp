@@ -591,7 +591,7 @@ void TerminalPanel::copyChannelToClipboardPlain(Ids::ChannelId const& channelId)
 
 void TerminalPanel::onLockedModeUserInput(Ids::ChannelId channelId, std::string const& input)
 {
-    Log::info("Received user input by channel '{}' in locked mode: {}", channelId.id(), input);
+    Log::info("Received user input by channel '{}' in locked mode", channelId.id());
     if (input == "\r" || input == "\n")
     {
         if (impl_->onCloseSelfRequested)

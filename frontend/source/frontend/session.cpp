@@ -907,7 +907,7 @@ void Session::createExecutingEngine()
             .onProcessChange =
                 [this](Ids::ChannelId const& channelId, std::string const& cmdline)
             {
-                Log::info("Tab title changed: {}", cmdline);
+                Log::info("Tab title changed for channel '{}'", channelId.value());
                 *impl_->tabTitle = impl_->disambiguateTitle(this, cmdline);
                 Nui::val::global("contentPanelManager")
                     .call<void>("renameTerminalById", impl_->sessionLayoutId, channelId.value(), cmdline);
