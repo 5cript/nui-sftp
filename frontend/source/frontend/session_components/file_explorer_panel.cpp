@@ -606,9 +606,11 @@ void FileExplorerPanel::setUploadsNeedUnsafeFastMode(bool value)
 
 void FileExplorerPanel::setOnSynchronize(std::function<void(std::filesystem::path, std::filesystem::path)> onSync)
 {
+    auto* const remote = remoteSideModel();
+    if (!remote)
+        return;
     localSideModel().setOnSynchronize(onSync);
-    if (auto* remote = remoteSideModel(); remote)
-        remote->setOnSynchronize(std::move(onSync));
+    remote->setOnSynchronize(std::move(onSync));
 }
 
 Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()

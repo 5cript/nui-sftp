@@ -144,12 +144,13 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
 {
     namespace Snc = ScriptNuiComponents;
 
-    if (!onSynchronize_ || !otherSide)
+    if (!onSynchronize_)
         return {};
 
     const auto label = language->get("fileExplorer", "contextMenu", "synchronize");
     auto const* const own = onlyDirectoryOf(selectedItems);
-    auto const* const other = onlyDirectoryOf(otherSide->selectedItems);
+    auto const* const other =
+        otherSide && otherSide->kind != kind() ? onlyDirectoryOf(otherSide->selectedItems) : nullptr;
     if (!own || !other)
         return {
             Snc::PopupMenu::separator(),
