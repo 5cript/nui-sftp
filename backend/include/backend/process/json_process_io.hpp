@@ -46,7 +46,6 @@ class JsonFraming
         buf[3] = static_cast<char>((val >> 24u) & 0xFFu);
     }
 
-  protected:
     /** @brief Serialise json into a length-framed wire buffer. */
     static std::string buildFrame(nlohmann::json const& json)
     {
@@ -58,6 +57,7 @@ class JsonFraming
         return frame;
     }
 
+  protected:
     /**
      * @brief Parse all complete frames out of accum, calling onResult for each.
      * @param accum  Accumulation buffer; consumed bytes are erased on success.
@@ -73,7 +73,7 @@ class JsonFraming
         {
             if (!view.starts_with(MAGIC))
             {
-                spdlog::error("Invalid frame header: '{}'", view.substr(0, MAGIC.size()));
+                spdlog::error("Invalid frame header, {} byte(s) buffered", view.size());
                 onResult(std::unexpected(std::string{"Invalid frame header"}));
                 return false;
             }
@@ -88,6 +88,12 @@ class JsonFraming
             try
             {
                 onResult(nlohmann::json::parse(payload));
+            }
+            catch (nlohmann::json::parse_error const& exc)
+            {
+                // Its message quotes the text it stopped at.
+                onResult(std::unexpected(fmt::format("JSON parse error at byte {} of {}", exc.byte, bodyLen)));
+                return false;
             }
             catch (std::exception const& exc)
             {
@@ -126,14 +132,14 @@ class JsonProcessIo : public JsonFraming
      *
      * Call only from within the output stream's executor, which has to be a strand when other threads run it.
      *
-     * @param json The message.
+     * @param frame The frame from buildFrame.
      * @param onSent Called with the outcome. After a failed write every queued frame fails as well.
      */
-    void write(nlohmann::json const& json, std::function<void(bool)> onSent)
+    void write(std::string frame, std::function<void(bool)> onSent)
     {
-        auto frame = std::make_shared<std::string>(buildFrame(json));
-        spdlog::info("Sending message of size {}: {}", frame->size() - frameHeaderSize, frame->substr(frameHeaderSize));
-        pendingWrites_.push_back(PendingWrite{.frame = std::move(frame), .onSent = std::move(onSent)});
+        pendingWrites_.push_back(
+            PendingWrite{.frame = std::make_shared<std::string>(std::move(frame)), .onSent = std::move(onSent)}
+        );
         // A second async_write on the same stream could interleave with a partially written frame.
         if (pendingWrites_.size() == 1u)
             writeNext();
@@ -167,11 +173,11 @@ class JsonProcessIo : public JsonFraming
         boost::asio::async_write(
             output_,
             boost::asio::buffer(*frame),
-            [this, frame](boost::system::error_code err, std::size_t bytes)
+            [this, frame](boost::system::error_code err, std::size_t)
             {
-                spdlog::debug("Sent {} byte(s), error: {}", bytes, err ? Utility::errorMessage(err) : "none");
                 if (err)
                 {
+                    spdlog::debug("Writing a message failed: {}", Utility::errorMessage(err));
                     // The callbacks may own this object, so nothing here is touched after they ran.
                     auto failed = std::exchange(pendingWrites_, {});
                     for (auto& pending : failed)
@@ -240,7 +246,6 @@ class FdJsonIo : public JsonFraming
     bool writeJson(nlohmann::json const& json)
     {
         std::string frame = buildFrame(json);
-        spdlog::info("[worker] sending {} byte(s): {}", frame.size() - frameHeaderSize, frame.substr(frameHeaderSize));
 
         const char* ptr = frame.data();
         std::size_t remaining = frame.size();
