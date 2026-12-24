@@ -19,6 +19,7 @@
 #    include <unistd.h>
 #endif
 
+#include <cerrno>
 #include <chrono>
 #include <filesystem>
 #include <map>
@@ -236,6 +237,9 @@ namespace SecureShell::Test
         OwnedSocket low{::socket(AF_INET, SOCK_STREAM, 0)};
         ASSERT_TRUE(low.valid());
         OwnedSocket high{fcntl(low.get(), F_DUPFD, largestLibsshSocket + 1)};
+        // macOS raises the limit, but has a lower one of its own for each process.
+        if (!high.valid() && (errno == EMFILE || errno == EINVAL))
+            GTEST_SKIP() << "The system gives this process no descriptor above " << largestLibsshSocket;
         ASSERT_TRUE(high.valid());
         low.close();
         const auto highNumber = high.get();
