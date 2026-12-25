@@ -304,7 +304,8 @@ starts every variant of every server once, a test binary run directly starts its
 own. Without docker they skip. A server is a directory below
 `ftp/test/ftp/servers/` with a `Dockerfile`, its configs and a `profile.json`, which
 holds what it does where servers disagree. Add its name to the CMake cache list
-`NUI_SFTP_FTP_TEST_SERVERS` to run the suites against it.
+`NUI_SFTP_FTP_TEST_SERVERS` to run the suites against it. An environment variable of that
+name overrides the list for a test binary run directly, `vsftpd,proftpd` for example.
 
 `ftp/test/ftp/compliance/requirements.md` lists what the RFCs ask of the client and
 the tests that cover each requirement. Update it when a test covers a requirement

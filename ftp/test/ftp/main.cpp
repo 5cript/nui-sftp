@@ -50,13 +50,69 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
+#include <iostream>
+#include <map>
+#include <string>
 #include <string_view>
 #include <vector>
 
 std::filesystem::path programDirectory;
 /** @brief The temporary directory of this process alone, so tests running in parallel share no files. */
 std::filesystem::path temporaryRoot;
+
+/**
+ * @brief Says at the end why tests were skipped and whether the run tested anything. GoogleTest lists the skipped names
+ *        alone, and a run that tested nothing ends like one that passed.
+ */
+class RunSummary : public ::testing::EmptyTestEventListener
+{
+  public:
+    /**
+     * @param nothingMatched Set when the run had no test, a run that only lists the tests does not count.
+     */
+    explicit RunSummary(bool& nothingMatched)
+        : nothingMatched_{nothingMatched}
+    {}
+
+    void OnTestPartResult(::testing::TestPartResult const& result) override
+    {
+        if (result.skipped())
+            ++reasons_[result.message()];
+    }
+
+    void OnTestEnd(::testing::TestInfo const& test) override
+    {
+        if (!std::string_view{test.test_suite_name()}.starts_with("Conformance/"))
+            return;
+        ++againstServers_;
+        if (test.result()->Skipped())
+            ++skippedAgainstServers_;
+    }
+
+    void OnTestProgramEnd(::testing::UnitTest const& unitTest) override
+    {
+        // The first test that matches is always one of the first shard, the others may have none.
+        char const* const shard = std::getenv("GTEST_SHARD_INDEX");
+        const auto isFirstShard = shard == nullptr || std::string_view{shard} == "0";
+        nothingMatched_ = isFirstShard && unitTest.test_to_run_count() == 0;
+        if (nothingMatched_)
+            std::cout << "\nNOTHING WAS TESTED, no test matches the filter. The names of the conformance tests depend "
+                         "on NUI_SFTP_FTP_TEST_SERVERS\n";
+        if (againstServers_ > 0 && skippedAgainstServers_ == againstServers_)
+            std::cout << "\nNO SERVER WAS TESTED, every test against one was skipped\n";
+        for (auto const& [reason, count] : reasons_)
+            std::cout << "Skipped " << count << ": " << reason << '\n';
+        std::cout.flush();
+    }
+
+  private:
+    bool& nothingMatched_;
+    int againstServers_{0};
+    int skippedAgainstServers_{0};
+    std::map<std::string, int> reasons_{};
+};
 
 int main(int argc, char** argv)
 {
@@ -73,7 +129,11 @@ int main(int argc, char** argv)
     // llvm-symbolizer behind the end of the original ones, which stay untouched for it.
     std::vector<char*> arguments{argv, argv + argc + 1};
     ::testing::InitGoogleTest(&argc, arguments.data());
+    bool nothingMatched{false};
+    // GoogleTest owns it.
+    ::testing::UnitTest::GetInstance()->listeners().Append(new RunSummary{nothingMatched});
     Utility::disableCoreDumpsInDeathTestChild();
     ::testing::FLAGS_gtest_death_test_style = "threadsafe";
-    return RUN_ALL_TESTS();
+    const auto result = RUN_ALL_TESTS();
+    return result == 0 && nothingMatched ? 1 : result;
 }

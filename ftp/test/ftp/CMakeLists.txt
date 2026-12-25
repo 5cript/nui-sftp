@@ -117,6 +117,18 @@ endfunction()
 add_ftp_test(nui-sftp-ftp-test file-transfer-protocol remote-io "${CMAKE_BINARY_DIR}/test")
 discover_ftp_tests(nui-sftp-ftp-test "" "")
 
+# The suites against IIS, in a VM that lives as long as the run. Not part of ctest, see servers/iis/vm/README.md.
+if (NOT WIN32)
+    add_custom_target(
+        ftp-iis-test
+        COMMAND
+            "${CMAKE_COMMAND}" -E env NUI_SFTP_FTP_TEST_SERVERS=iis
+            $<TARGET_FILE:nui-sftp-ftp-test> --gtest_filter=Conformance/*:ServerProfileTests.*
+        USES_TERMINAL
+        VERBATIM
+    )
+endif()
+
 if (NOT WIN32)
     add_executable(nui-sftp-ftp-fleet support/fleet_tool.cpp)
     target_link_libraries(nui-sftp-ftp-fleet PRIVATE nui-sftp-ftp-test-support)
