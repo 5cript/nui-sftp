@@ -13,6 +13,11 @@ import {
 } from "../framework/index.ts";
 import type {Application, FileGrid, FtpServer, Home, Relay, Session, SshServer} from "../framework/index.ts";
 
+/** The places of the sides in the page, in the order they were made. */
+const local = 0;
+const remote = 1;
+const secondLocal = 2;
+
 const testServer = "test server";
 const localFile = "local.txt";
 const localDirectory = "local folder";
@@ -25,14 +30,16 @@ const desktopFileName = "desktop.txt";
 const relayedServer = "test server through a relay";
 const remoteOnlyOnce = "Only one side can show the server.";
 const uploadEntries = ["Upload", "Upload as Archive", "Upload and Watch"];
+const synchronize = "Synchronize...";
+const uploadAndWatch = "Upload and Watch";
+const intoSelection = "Select one directory on the remote side to upload into it instead.";
+const viewSettings = [
+    ["fileGridLeftSideViewMode", "FileGrid local side view", local, remote],
+    ["fileGridRightSideViewMode", "FileGrid remote side view", remote, local],
+] as const;
 const showHiddenFilesSetting = "setting-general-general-userInterface-showHiddenFilesLocally";
 
 const openDialogButtonSelector = "dialog[open] button";
-
-/** The places of the sides in the page, in the order they were made. */
-const local = 0;
-const remote = 1;
-const secondLocal = 2;
 
 /** An application with a session on an SSH server. Each side lists a file with a name of its own. */
 class ConnectedToServer extends Fixture {
@@ -345,6 +352,7 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
 
         await fileGrid.showOrigin(0, "remote");
         await fileGrid.openRemoteMenu(remoteFile);
+        assert.equal(await fileGrid.transferTarget(), `Download to ${fixture.inHome()}`);
         await fileGrid.chooseMenuEntry("Download");
         await confirmDialog(application).press("yes");
         await fileGrid.otherColumnButton(remote).click();
@@ -382,6 +390,86 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
 
         await fileGrid.item(remote, localFile).waitForCount(1);
     });
+
+    suite.test(ConnectedToServer, "the menu of a single local column names the directory of the server", async ({fileGrid, server}) => {
+        await fileGrid.item(remote, remoteDirectory).doubleClick();
+        await fileGrid.item(remote, remoteFile).waitForCount(0);
+        await fileGrid.openLocalMenu(localFile);
+        assert.equal(await fileGrid.transferTarget(), null);
+        await fileGrid.session.owner.page.press("Escape");
+
+        await fileGrid.otherColumnButton(local).click();
+        await fileGrid.openLocalMenu(localFile);
+
+        assert.equal(await fileGrid.transferTarget(), `Upload to ${server.homeDirectory}/${remoteDirectory}`);
+    });
+
+    suite.test(ConnectedToServer, "the menu of a single remote column names the directory of the hidden local side", async (fixture) => {
+        const {fileGrid} = fixture;
+        await fixture.showServerNextToSecondLocalSide();
+        await fileGrid.openRemoteMenu(remoteFile);
+        assert.equal(await fileGrid.transferTarget(), null);
+        await fileGrid.session.owner.page.press("Escape");
+
+        await fileGrid.otherColumnButton(remote).click();
+        await fileGrid.openRemoteMenu(remoteFile);
+
+        assert.equal(await fileGrid.transferTarget(), `Download to ${fixture.inHome(localDirectory)}`);
+    });
+
+    suite.test(ConnectedToServer, "Upload and Watch offers a selection on the server only while the server is shown", async ({fileGrid, server}) => {
+        await fileGrid.openLocalMenu(localFile);
+        const shownHint = await fileGrid.menuEntryHint(uploadAndWatch);
+        assert.ok(shownHint?.includes(intoSelection), `the hint offers the selection: ${shownHint}`);
+        await fileGrid.session.owner.page.press("Escape");
+        await fileGrid.item(remote, remoteDirectory).click();
+
+        await fileGrid.otherColumnButton(local).click();
+        await fileGrid.openLocalMenu(localFile);
+
+        const hiddenHint = (await fileGrid.menuEntryHint(uploadAndWatch)) ?? "";
+        assert.ok(hiddenHint.startsWith(`Uploads it to ${server.homeDirectory} and`), `the hint names the home: ${hiddenHint}`);
+        assert.ok(!hiddenHint.includes("remote side"), `the hint leaves out the selection: ${hiddenHint}`);
+    });
+
+    suite.test(ConnectedToServer, "Synchronize asks for both sides while there is one column", async ({fileGrid}) => {
+        await fileGrid.item(remote, remoteDirectory).click();
+        await fileGrid.item(local, localDirectory).click();
+
+        await fileGrid.otherColumnButton(local).click();
+        await fileGrid.openLocalMenu(localDirectory);
+        assert.equal(await fileGrid.disabledMenuEntryHint(synchronize), "Show both sides to synchronize.");
+        await fileGrid.session.owner.page.press("Escape");
+
+        await fileGrid.showOrigin(0, "remote");
+        await fileGrid.openRemoteMenu(remoteDirectory);
+        assert.equal(await fileGrid.disabledMenuEntryHint(synchronize), "Show both sides to synchronize.");
+    });
+
+    suite.test(ConnectedToServer, "Synchronize says that two local sides cannot be synchronized", async ({fileGrid}) => {
+        await fileGrid.showOrigin(1, "local");
+        await fileGrid.item(secondLocal, localDirectory).click();
+
+        await fileGrid.openLocalMenu(localDirectory);
+
+        assert.equal(await fileGrid.disabledMenuEntryHint(synchronize), "Only a local and a remote side can be synchronized.");
+    });
+
+    for (const [setting, name, changed, other] of viewSettings) {
+        suite.test(ConnectedToServer, `the setting "${name}" stays with its side after a swap`, async ({application, fileGrid}) => {
+            const settingId = `setting-general-general-userInterface-${setting}`;
+            await fileGrid.swapSides(0);
+
+            await application.settings.open();
+            const text = await application.settings.textOf(settingId);
+            assert.ok(text.includes(name), `the setting has its name: ${text}`);
+            await application.settings.choose(settingId, "Tiles");
+            await application.settings.close();
+
+            await fileGrid.tilesView(changed).waitForCount(1);
+            assert.equal(await fileGrid.tilesView(other).count(), 0);
+        });
+    }
 
     suite.test(ConnectedToServer, "a file dropped from the desktop on a single remote column is uploaded", async (fixture) => {
         const {application, fileGrid} = fixture;

@@ -77,6 +77,12 @@ export class Settings {
         await this.owner.page.element(`${setting} ${switchSelector}`).click(options);
     }
 
+    /** The text of a setting: its name and its help. Expands the group around the setting like toggle(). */
+    async textOf(settingId: string, options: WaitOptions = {}): Promise<string> {
+        const setting = await this.expandGroupOf(settingId, options);
+        return (await this.owner.page.element(setting).texts())[0] ?? "";
+    }
+
     /**
      * Types a value into the field of a setting over what it holds and leaves the field with Tab, which saves it.
      * Expands the group around the setting like toggle().
