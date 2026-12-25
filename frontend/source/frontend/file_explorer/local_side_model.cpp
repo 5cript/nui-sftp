@@ -1178,9 +1178,10 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::contextMenuItems(
 
     auto items = renameAndDeleteMenuItems(selectedItems);
     if (otherSide)
+    {
         std::ranges::copy(otherSide->transferMenuItems, std::back_inserter(items));
-    if (otherSide)
         std::ranges::move(uploadMenuItems(selectedItems, *otherSide), std::back_inserter(items));
+    }
 
     const auto singleFile =
         singleItem && !selectedItems.front().isParentLink && !selectedItems.front().isDirectoryLike();
