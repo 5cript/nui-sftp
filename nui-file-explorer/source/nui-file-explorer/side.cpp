@@ -1306,10 +1306,11 @@ namespace NuiFileExplorer
                 type = "button",
                 class_ = "nui-file-grid-origin-menu-item",
                 role = "menuitem",
-                onClick = [impl = impl_.get(), menu](Nui::WebApi::Event event) {
+                onClick = [this, menu](Nui::WebApi::Event event) {
                     event.stopPropagation();
                     (*menu)->close();
-                    impl->host->swapColumns();
+                    impl_->host->swapColumns();
+                    focus();
                 },
             }(
                 Ui5Icons::resize_horizontal(),
