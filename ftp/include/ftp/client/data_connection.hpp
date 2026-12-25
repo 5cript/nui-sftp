@@ -61,11 +61,21 @@ namespace FileTransferProtocol
         std::chrono::milliseconds connectTimeout{15'000};
         /** @brief Longest wait for one read or write of data, and for the end of an upload. */
         std::chrono::milliseconds inactivityTimeout{30'000};
+        /**
+         * @brief Longest wait for the end of an upload through a proxy, which takes data faster than it passes it on.
+         *        The inactivity timeout where that is longer.
+         */
+        std::chrono::milliseconds proxiedUploadEndTimeout{std::chrono::minutes{5}};
         /** @brief How long a download waits to answer the server's close_notify. */
         std::chrono::milliseconds closeNotifyTimeout{2'000};
         /** @brief Bytes the TLS stream takes from the socket at once, larger than one record speeds up FTPS. */
         std::size_t tlsInputBufferSize{256u * 1024u};
     };
+
+    /**
+     * @brief How long an upload waits for the server to end the data connection behind its last byte.
+     */
+    std::chrono::milliseconds uploadEndTimeout(DataConnectionOptions const& options, bool throughProxy);
 
     /**
      * @brief The data connection of one transfer, on the strand of its control connection (RFC 959 3.2: passive,
@@ -255,6 +265,7 @@ namespace FileTransferProtocol
         /** @brief Takes what the server sends after an upload, until its end. */
         std::array<char, 512> drainBuffer_{};
         bool endedWithoutCloseNotify_{false};
+        bool throughProxy_{false};
         bool secured_{false};
         bool resumed_{false};
         bool closed_{false};

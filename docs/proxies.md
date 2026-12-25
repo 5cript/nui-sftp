@@ -134,5 +134,10 @@ login. Switch Resolve Server Names Through the Proxy off if transfers fail for t
 | "The proxy closed the connection during the handshake" | With HTTP CONNECT, the port may belong to a SOCKS5 proxy. |
 | "The proxy does not speak SOCKS5" | The port belongs to another kind of server. |
 
+A proxy often takes an upload faster than it can pass it on. After the last byte, an FTP session waits up to 5 minutes
+for the server to receive the rest, or for the Transfer Stall Timeout of the FTP options if that is longer. Then the
+upload fails with "The server did not end the upload's data connection in time", over TLS with "The server did not end
+the upload's TLS in time". A longer Transfer Stall Timeout helps if the rest needs more time.
+
 A file whose upload is cut off can look complete to an FTP server behind a proxy, as proxies end the connection
 normally.

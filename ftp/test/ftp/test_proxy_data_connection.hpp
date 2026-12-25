@@ -16,6 +16,7 @@
 #include <boost/asio/use_future.hpp>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <future>
 #include <memory>
 #include <optional>
@@ -119,6 +120,75 @@ namespace FileTransferProtocol::Test
             EXPECT_TRUE(data.error().message.contains(Proxy::describe(proxy.route()))) << data.error().toString();
             EXPECT_FALSE(choice->extendedPassiveFailed());
             expectReply(execute(connection, command(Verb::Noop)), 200);
+        }
+
+        /**
+         * @brief Runs an upload whose server ends the data only long after the inactivity timeout.
+         */
+        void expectALateEndCompletesTheUpload(bool tls)
+        {
+            constexpr std::string_view content = "a file the proxy passes on slowly";
+            const auto secured = tls ? std::optional{settings()} : std::nullopt;
+            auto plan = DataPlan{}.expectUpload(1024u).hold();
+            if (tls)
+                plan.tls();
+            auto script = tls ? securedPrefix() : Script{}.reply("220 Ready");
+            storeWith(script, std::move(plan), "150 Ok to send data.")
+                .beginData()
+                .delay(1500ms)
+                .stopData()
+                .reply("226 Transfer complete.")
+                .expectDisconnect();
+            server_->addConnection(std::move(script));
+            const Proxy::Test::FakeProxy proxy{forwardingAsFtpTest(Proxy::ProxyKind::Socks5)};
+            const auto connection = tls ? securedThrough(proxy, *secured) : connectedThrough(proxy, server_->address());
+            auto options = quickTransferOptions();
+            options.data.inactivityTimeout = 500ms;
+            options.data.proxiedUploadEndTimeout = 30s;
+
+            const auto result = upload(connection, {.path = "file"}, std::string{content}, secured, options);
+
+            ASSERT_TRUE(result) << result.error().toString();
+            EXPECT_EQ(uploadedAfterDisconnect(connection), content);
+        }
+
+        /**
+         * @brief Runs @p content into a data connection through the proxy that the server never ends, which has to
+         *        time out, and returns how long that took.
+         */
+        std::chrono::steady_clock::duration timeToGiveUpOn(std::string content, DataConnectionOptions const& options)
+        {
+            server_->addConnection(
+                Script{}
+                    .reply("220 Ready")
+                    .expect("EPSV")
+                    .passive(DataPlan{}.expectUpload(1024u).hold())
+                    .beginData()
+                    .expectDisconnect()
+            );
+            const Proxy::Test::FakeProxy proxy{forwardingAsFtpTest(Proxy::ProxyKind::Socks5)};
+            const auto connection = connectedThrough(proxy, server_->address());
+            const auto data = openData(connection, options);
+            if (!data)
+            {
+                ADD_FAILURE() << data.error().toString();
+                return {};
+            }
+            const auto start = std::chrono::steady_clock::now();
+            const auto finished =
+                run(connection,
+                    [data = *data,
+                        content = std::move(content)]() -> asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
+                    {
+                        if (auto written = co_await data->writeAll(asio::buffer(content)); !written)
+                            co_return written;
+                        co_return co_await data->finishUpload();
+                    });
+            const auto took = std::chrono::steady_clock::now() - start;
+            EXPECT_FALSE(finished) << "the upload ended without the server's end";
+            if (!finished)
+                EXPECT_EQ(finished.error().kind, RemoteIo::RemoteErrorKind::TimedOut) << finished.error().toString();
+            return took;
         }
 
         /**
@@ -476,6 +546,41 @@ namespace FileTransferProtocol::Test
         ASSERT_TRUE(result) << result.error().toString();
         EXPECT_EQ(result->bytes, content.size());
         EXPECT_EQ(uploadedAfterDisconnect(connection), content);
+    }
+
+    TEST_F(ProxyDataConnectionTests, AnUploadTheProxyPassesOnSlowlyEndsAfterTheInactivityTimeout)
+    {
+        expectALateEndCompletesTheUpload(false);
+    }
+
+    TEST_F(ProxyDataConnectionTests, ATlsUploadTheProxyPassesOnSlowlyEndsAfterTheInactivityTimeout)
+    {
+        expectALateEndCompletesTheUpload(true);
+    }
+
+    TEST_F(ProxyDataConnectionTests, AnUploadThroughTheProxyThatTheServerNeverEndsTimesOut)
+    {
+        auto options = quickDataOptions();
+        options.inactivityTimeout = 300ms;
+        options.proxiedUploadEndTimeout = 900ms;
+        EXPECT_GT(timeToGiveUpOn("small", options), 2 * options.inactivityTimeout);
+    }
+
+    TEST_F(ProxyDataConnectionTests, AnEmptyUploadThroughTheProxyWaitsForItsEndNoLongerThanADirectOne)
+    {
+        auto options = quickDataOptions();
+        options.inactivityTimeout = 300ms;
+        options.proxiedUploadEndTimeout = 1min;
+        EXPECT_LT(timeToGiveUpOn("", options), 30s);
+    }
+
+    TEST(UploadEndTimeoutTests, OnlyAProxyMakesTheEndOfAnUploadWaitLongerThanTheInactivityTimeout)
+    {
+        DataConnectionOptions options{};
+        EXPECT_EQ(uploadEndTimeout(options, false), options.inactivityTimeout);
+        EXPECT_EQ(uploadEndTimeout(options, true), 5min);
+        options.inactivityTimeout = 10min;
+        EXPECT_EQ(uploadEndTimeout(options, true), 10min);
     }
 
     TEST_F(ProxyDataConnectionTests, ACutUploadThroughTheProxyIsNotComplete)

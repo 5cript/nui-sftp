@@ -133,6 +133,15 @@ namespace FileTransferProtocol
         };
     }
 
+    FtpFileSystemOptions fileSystemOptionsFor(FtpConnectionOptions const& options)
+    {
+        auto fileSystem = options.fileSystem;
+        auto const& data = fileSystem.transfer.data;
+        fileSystem.transferCallLimits.backstop +=
+            uploadEndTimeout(data, options.pool.proxy.has_value()) - uploadEndTimeout(data, false);
+        return fileSystem;
+    }
+
     std::future<Reachability> reachServer(
         asio::any_io_executor executor,
         std::shared_ptr<Resolver> resolver,
@@ -413,7 +422,7 @@ namespace FileTransferProtocol
                 .rateLimiter = rateLimiter_,
             },
             strandKeeping(thread_),
-            options_.fileSystem
+            fileSystemOptionsFor(options_)
         );
         std::weak_ptr<RemoteIo::IRemoteFileSystem> handle = fileSystem;
         {

@@ -16,6 +16,7 @@
 #include <fmt/format.h>
 #include <openssl/ssl.h>
 
+#include <algorithm>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -130,6 +131,13 @@ namespace FileTransferProtocol
         extendedPassiveFailed_.store(true, std::memory_order_relaxed);
     }
 
+    std::chrono::milliseconds uploadEndTimeout(DataConnectionOptions const& options, bool throughProxy)
+    {
+        if (!throughProxy)
+            return options.inactivityTimeout;
+        return std::max(options.inactivityTimeout, options.proxiedUploadEndTimeout);
+    }
+
     DataConnection::DataConnection(Private, asio::strand<asio::any_io_executor> strand, DataConnectionOptions options)
         : options_{std::move(options)}
         , strand_{std::move(strand)}
@@ -216,6 +224,7 @@ namespace FileTransferProtocol
     )
     {
         const auto tunnel = control.tunnel();
+        throughProxy_ = tunnel.has_value();
         const auto deadline = Proxy::Clock::now() + options_.connectTimeout;
         // Through a proxy the socket goes where the control connection's did, the tunnel leads to the server.
         const auto endpoint = tunnel
@@ -373,9 +382,11 @@ namespace FileTransferProtocol
     {
         if (closed_)
             co_return std::unexpected(cancelled());
+        // The proxy holds nothing back of an upload that wrote nothing.
+        const auto deadline =
+            std::chrono::steady_clock::now() + uploadEndTimeout(options_, throughProxy_ && writeStarted_);
         if (tls_)
         {
-            const auto deadline = std::chrono::steady_clock::now() + options_.inactivityTimeout;
             // The server's close_notify counts as received, so this only sends ours.
             SSL_set_shutdown(tls_->native_handle(), SSL_RECEIVED_SHUTDOWN);
             auto error = co_await shutDownTls(deadline);
@@ -405,7 +416,6 @@ namespace FileTransferProtocol
         boost::system::error_code ignored{};
         socket_.shutdown(asio::ip::tcp::socket::shutdown_send, ignored);
         boost::system::error_code error{};
-        const auto deadline = std::chrono::steady_clock::now() + options_.inactivityTimeout;
         while (!error && std::chrono::steady_clock::now() < deadline)
         {
             const auto left =

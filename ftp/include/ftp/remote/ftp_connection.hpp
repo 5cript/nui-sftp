@@ -50,6 +50,12 @@ namespace FileTransferProtocol
     SyncLimits loginLimitsFor(PoolOptions const& pool);
 
     /**
+     * @brief The file system options of @p options. Through a proxy the backstop of the transfer calls lies further
+     *        back, by what the end of an upload may take longer there.
+     */
+    FtpFileSystemOptions fileSystemOptionsFor(FtpConnectionOptions const& options);
+
+    /**
      * @brief Why the login of a session failed.
      */
     struct LoginFailure
