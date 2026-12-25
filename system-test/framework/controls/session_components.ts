@@ -1,7 +1,7 @@
 // The panels of a session. A session has those its layout contains, the accessors of Session resolve null for the
 // others. So far they say little more than that the panel is there, they are the places for what tests need next.
 import path from "node:path";
-import {byAttribute} from "../page.ts";
+import {byAttribute, byTestId} from "../page.ts";
 import type {PageElement, WaitOptions} from "../page.ts";
 import {documentEditor} from "./editor.ts";
 import type {DocumentEditor} from "./editor.ts";
@@ -246,6 +246,17 @@ export class FileGrid extends SessionComponent {
     /** The line of the open context menu that names the directory transfers go to, null when it has none. */
     async transferTarget(): Promise<string | null> {
         return (await this.session.owner.page.byTestId(transferTargetId).texts())[0] ?? null;
+    }
+
+    /** Whether nothing of the line that transferTarget() reads is cut off. */
+    async showsWholeTransferTarget(): Promise<boolean> {
+        return this.session.owner.page.evaluate<boolean>(`(() => {
+            const line = document.querySelector(${JSON.stringify(byTestId(transferTargetId))});
+            const text = document.createRange();
+            text.selectNodeContents(line);
+            const [shown, whole] = [line.parentElement.getBoundingClientRect(), text.getBoundingClientRect()];
+            return line.scrollWidth <= line.clientWidth && whole.right <= shown.right && whole.bottom <= shown.bottom;
+        })()`);
     }
 
     /** Clicks the entry of the context menu that is open. */

@@ -11,7 +11,7 @@ import {
     Suite,
     trustHostKeys,
 } from "../framework/index.ts";
-import type {Application, FileGrid, FtpServer, Home, Relay, Session, SshServer} from "../framework/index.ts";
+import type {Application, Configuration, FileGrid, FtpServer, Home, Relay, Session, SshServer} from "../framework/index.ts";
 
 /** The places of the sides in the page, in the order they were made. */
 const local = 0;
@@ -26,6 +26,9 @@ const nestedFile = "nested.txt";
 const remoteFile = "remote.txt";
 const remoteDirectory = "remote folder";
 const remoteArchive = "remote.txt.tar.gz";
+const localArchive = "local.txt.tar.gz";
+/** Longer than the context menu is wide. */
+const longRemoteDirectory = "a directory with a name that is too long for a single line of the context menu";
 const desktopFileName = "desktop.txt";
 const relayedServer = "test server through a relay";
 const remoteOnlyOnce = "Only one side can show the server.";
@@ -65,6 +68,7 @@ class ConnectedToServer extends Fixture {
         await server.run(["mkdir", `${server.homeDirectory}/${remoteDirectory}`]);
         this.home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
+            this.configure(configuration);
             configuration.sessions[testServer] = {...sessionOf(home), queueOptions: {startInPausedState: false}};
             for (const [name, otherSessionOf] of Object.entries(otherSessions))
                 configuration.sessions[name] = otherSessionOf(home);
@@ -75,6 +79,9 @@ class ConnectedToServer extends Fixture {
         await trust(this.home);
         this.application = await this.startApplication({home: this.home});
     }
+
+    /** Changes the configuration the application starts with. */
+    protected configure(_configuration: Configuration): void {}
 
     protected async openSession(): Promise<Session> {
         await this.application.sessionConfigurations.select(testServer);
@@ -123,6 +130,13 @@ class ConnectedToServer extends Fixture {
 
     inHome(...names: string[]): string {
         return path.join(this.home.directory, ...names);
+    }
+}
+
+/** The same, with an application that starts with Remote saved on the left. */
+class ConnectedWithRemoteOnLeft extends ConnectedToServer {
+    protected override configure(configuration: Configuration): void {
+        configuration.uiOptions.fileGridRemoteOnLeft = true;
     }
 }
 
@@ -244,9 +258,8 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         assert.deepEqual(await fileGrid.originsByColumn(), ["remote", "local"]);
     });
 
-    suite.test(ConnectedToServer, "a picked origin stays where the saved order has Remote on the left", async (fixture) => {
-        await fixture.fileGrid.swapSides(0);
-        const fileGrid = await fixture.connect();
+    suite.test(ConnectedWithRemoteOnLeft, "a picked origin stays where the saved order has Remote on the left", async (fixture) => {
+        const {fileGrid} = fixture;
         assert.deepEqual(await fileGrid.originsByColumn(), ["remote", "local"]);
 
         await fileGrid.showOrigin(0, "local");
@@ -404,6 +417,19 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         assert.equal(await fileGrid.transferTarget(), `Upload to ${server.homeDirectory}/${remoteDirectory}`);
     });
 
+    suite.test(ConnectedToServer, "the menu of a single column shows the whole path of a long directory", async ({fileGrid, server}) => {
+        await server.run(["mkdir", `${server.homeDirectory}/${remoteDirectory}/${longRemoteDirectory}`]);
+        await fileGrid.item(remote, remoteDirectory).doubleClick();
+        await fileGrid.item(remote, longRemoteDirectory).doubleClick();
+        await fileGrid.item(remote, longRemoteDirectory).waitForCount(0);
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.openLocalMenu(localFile);
+
+        assert.equal(await fileGrid.transferTarget(), `Upload to ${server.homeDirectory}/${remoteDirectory}/${longRemoteDirectory}`);
+        assert.ok(await fileGrid.showsWholeTransferTarget());
+    });
+
     suite.test(ConnectedToServer, "the menu of a single remote column names the directory of the hidden local side", async (fixture) => {
         const {fileGrid} = fixture;
         await fixture.showServerNextToSecondLocalSide();
@@ -504,6 +530,36 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
 
         await fileGrid.item(secondLocal, remoteArchive).waitForCount(1);
         assert.ok(!fs.existsSync(fixture.inHome(remoteArchive)));
+    });
+
+    suite.test(ConnectedToServer, "a single remote column downloads an archive into the directory its menu names", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fixture.showServerNextToSecondLocalSide();
+        await fileGrid.otherColumnButton(remote).click();
+
+        await fileGrid.openRemoteMenu(remoteFile);
+        assert.equal(await fileGrid.transferTarget(), `Download to ${fixture.inHome(localDirectory)}`);
+        await fileGrid.chooseMenuEntry("Download as Archive");
+        await application.page.element(openDialogButtonSelector, "Ok").click();
+        await fileGrid.otherColumnButton(remote).click();
+
+        await fileGrid.item(secondLocal, remoteArchive).waitForCount(1);
+        assert.ok(!fs.existsSync(fixture.inHome(remoteArchive)));
+    });
+
+    suite.test(ConnectedToServer, "a single local column uploads an archive into the directory its menu names", async (fixture) => {
+        const {application, fileGrid, server} = fixture;
+        await fileGrid.item(remote, remoteDirectory).doubleClick();
+        await fileGrid.item(remote, remoteFile).waitForCount(0);
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.openLocalMenu(localFile);
+        assert.equal(await fileGrid.transferTarget(), `Upload to ${server.homeDirectory}/${remoteDirectory}`);
+        await fileGrid.chooseMenuEntry("Upload as Archive");
+        await application.page.element(openDialogButtonSelector, "Ok").click();
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.item(remote, localArchive).waitForCount(1);
     });
 
     suite.test(ConnectedToServer, "a file of the server is pasted into the local side with the focus", async (fixture) => {
