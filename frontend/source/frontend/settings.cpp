@@ -174,7 +174,7 @@ struct Settings::Implementation
     Nui::Observed<bool> wasInitiallyLoaded{false};
     Nui::Observed<bool> initialLoadDone{false};
     /** @brief The session whose values the page shows, empty while they load. */
-    TEST_ONLY(Nui::Observed<std::string> loadedSession{};)
+    TEST_ONLY(Nui::Observed<std::string> shownSession{};)
 
     // Tracks whether the user has modified any setting that only takes effect
     // after an app restart. The baseline is captured each time the settings
@@ -598,7 +598,7 @@ void Settings::applySettingsToState(Persistence::State& state, std::optional<std
     // Proxy Options:
     if (impl_->proxyOptions.groupKey.value())
     {
-        Persistence::ProxyOptions proxyOptionsEntry{};
+        auto proxyOptionsEntry = savedGroup(state.proxyOptions, *impl_->proxyOptions.groupKey.value());
         impl_->proxyOptions.applyToState(proxyOptionsEntry);
         synchronizeGroupKeys(state.proxyOptions, impl_->proxyOptions.groupKeys.value());
         state.proxyOptions[*impl_->proxyOptions.groupKey.value()] = std::move(proxyOptionsEntry);
@@ -1035,7 +1035,7 @@ Nui::ElementRenderer Settings::operator()()
             TEST_ID("settings")
             TEST_ATTRIBUTE("open", impl_->events->settingsOpen)
             TEST_ATTRIBUTE("loaded", impl_->initialLoadDone)
-            TEST_ATTRIBUTE("loaded-session", impl_->loadedSession)
+            TEST_ATTRIBUTE("loaded-session", impl_->shownSession)
             class_ = "settings-page-background-blocker",
             style = observe(impl_->events->settingsOpen)
                 .generate(
@@ -1294,7 +1294,7 @@ void Settings::activateSession(std::string const& sessionId)
     saveLoadedSession();
     impl_->activeSection = Section::Session;
     impl_->activeSession = sessionId;
-    TEST_ONLY(impl_->loadedSession = std::string{};)
+    TEST_ONLY(impl_->shownSession = std::string{};)
     loadSessionFromState(sessionId);
 }
 
@@ -1317,7 +1317,7 @@ void Settings::loadSessionFromState(std::string const& sessionId)
             impl_->currentSessionOptions.loadFromState(sessionIter->second, true);
             impl_->loadedSession = sessionId;
             reloadInheritance();
-            TEST_ONLY(impl_->loadedSession = sessionId;)
+            TEST_ONLY(impl_->shownSession = sessionId;)
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
     );

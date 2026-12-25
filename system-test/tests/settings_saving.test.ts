@@ -13,6 +13,7 @@ const quitCharacterSetting = "setting-inheritable-termios-cc-VQUIT";
 const hostSetting = "setting-session-sessionOptions-host";
 const sessionConcurrencySetting = "setting-session-sftpOptions-concurrency";
 const portSetting = "setting-session-sessionOptions-port";
+const proxyPortSetting = "setting-inheritable-proxyOptions-port";
 const sessionFilePermissionsSetting = "setting-session-sftpOptions-downloadOptions-customFilePermissions";
 const tooLarge = "99999";
 /** The switch in front of a setting that can be off, not the one that is its value. */
@@ -42,6 +43,12 @@ const optionKinds: OptionKind[] = [
         settingId: "setting-inheritable-ftpOptions-connectTimeoutSeconds",
         entry: (connectTimeoutSeconds) => ({connectTimeoutSeconds}),
         values: [10, 11, 12],
+    },
+    {
+        name: "proxyOptions",
+        settingId: proxyPortSetting,
+        entry: (port) => ({mode: "Socks5", host: "proxy.test", port}),
+        values: [1090, 1091, 1092],
     },
     {
         name: "sftpOptions",
@@ -277,6 +284,17 @@ new Suite("Saving the settings").define((suite) => {
 
         assert.equal(saved.queueOptions.default.liveQueuePageSize, 111);
         assert.equal(await fixture.isMarkedInvalid(pageSizeSetting), true);
+    });
+
+    suite.test(OpenSettings, "an invalid proxy port leaves the saved one of its group", async (fixture) => {
+        const before = fixture.home.readConfiguration();
+        await fixture.showInheritable();
+        await fixture.groupsOf(proxyPortSetting).select("work");
+
+        const saved = await fixture.configurationAfter(() => fixture.typeNumber(proxyPortSetting, tooLarge));
+
+        assert.deepEqual(saved.proxyOptions, before.proxyOptions);
+        assert.equal(await fixture.isMarkedInvalid(proxyPortSetting), true);
     });
 
     suite.test(OpenSettings, "invalid file permissions leave the saved ones", async (fixture) => {

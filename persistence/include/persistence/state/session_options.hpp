@@ -219,11 +219,8 @@ namespace Persistence
         /** @brief The default group without one, also for the sessions of configs from before proxies. */
         Referenceable<ProxyOptions> proxyOptions{Reference{"default"}};
 
-        /** @brief Missing in the configs of versions before proxies, see DefaultMissingMember. */
-        static constexpr std::array<std::string_view, 1u> silentlyDefaulted{"proxyOptions"};
-
-        /** @brief Missing in the configs of versions before it, see DefaultMissingMember. */
-        static constexpr std::array<std::string_view, 1u> silentlyDefaulted{"fileNameCharacterSet"};
+        /** @brief Missing in the configs of versions before them, see DefaultMissingMember. */
+        static constexpr std::array<std::string_view, 2u> silentlyDefaulted{"fileNameCharacterSet", "proxyOptions"};
 
         /**
          * @brief The port connections use: the configured one, else defaultFtpPort() of the TLS mode.
