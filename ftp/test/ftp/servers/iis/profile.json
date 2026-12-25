@@ -4,13 +4,24 @@
     "users": [{"name": "ftptest", "password": "Ftp-test-1"}],
     "variants": {
         "default": {},
-        "limits": {}
+        "limits": {},
+        "keep": {
+            "expectations": {"renameReplaces": true, "abortedUploads": {"plain": "kept", "tls": "keptMaybeDamaged"}}
+        }
     },
     "expectations": {
         "features": {"mlsd": false, "mlst": false, "mfmt": false, "utf8": true, "epsv": true},
         "advertised": ["AUTH TLS", "HOST", "MDTM", "PBSZ", "PROT", "REST STREAM", "SIZE", "UTF8"],
         "modificationTime": "mdtm",
         "repliesTell550Causes": true,
-        "resumesDataSessions": true
+        "resumesDataSessions": true,
+        "listsLinks": false,
+        "resolvesLinksInPwd": false,
+        "deniesDeleOfDirectories": true,
+        "tellsSizesOfUnreadableFiles": false,
+        "keepsBytesOfNames": false,
+        "renameReplaces": false,
+        "abortedUploads": {"plain": "removed", "tls": "unpredictable"},
+        "impossibleNames": ["a -> b.txt"]
     }
 }

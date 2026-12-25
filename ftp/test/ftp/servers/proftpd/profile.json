@@ -17,6 +17,14 @@
         "advertised": ["AUTH TLS", "EPRT", "EPSV", "MDTM", "MFMT", "PBSZ", "PROT", "REST STREAM", "SIZE", "TVFS", "UTF8"],
         "modificationTime": "mfmt",
         "repliesTell550Causes": true,
-        "resumesDataSessions": true
+        "resumesDataSessions": true,
+        "listsLinks": true,
+        "resolvesLinksInPwd": true,
+        "deniesDeleOfDirectories": false,
+        "tellsSizesOfUnreadableFiles": true,
+        "keepsBytesOfNames": true,
+        "renameReplaces": true,
+        "abortedUploads": {"plain": "kept", "tls": "kept"},
+        "impossibleNames": []
     }
 }

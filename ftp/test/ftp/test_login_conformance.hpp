@@ -20,11 +20,25 @@
 #    include <memory>
 #    include <stdexcept>
 #    include <string>
+#    include <string_view>
 #    include <tuple>
 #    include <vector>
 
 namespace FileTransferProtocol::Test
 {
+    namespace
+    {
+        std::string nameOfConformanceCase(::testing::TestParamInfo<std::tuple<std::string, TlsMode>> const& info)
+        {
+            const auto mode = std::get<1>(info.param);
+            if (mode == TlsMode::Explicit)
+                return std::get<0>(info.param) + "Explicit";
+            if (mode == TlsMode::Implicit)
+                return std::get<0>(info.param) + "Implicit";
+            return std::get<0>(info.param) + "Plain";
+        }
+    }
+
     /**
      * @brief Logs in to every selected server, plain and with both kinds of TLS. The servers present self-signed
      *        certificates, so a TLS login goes the way of a trust prompt: refused first, then pinned.
@@ -34,12 +48,12 @@ namespace FileTransferProtocol::Test
       protected:
         void SetUp() override
         {
-            if (const auto reason = serverUnavailable(server()); reason)
-                GTEST_SKIP() << *reason;
             auto profile = serverProfile(server());
             ASSERT_TRUE(profile.has_value()) << profile.error();
             profile_ = std::move(profile).value();
-            auto endpoint = serverEndpoint(server());
+            if (const auto reason = serverUnavailable(server()); reason)
+                GTEST_SKIP() << *reason;
+            auto endpoint = serverEndpoint(server(), variant());
             ASSERT_TRUE(endpoint.has_value()) << endpoint.error();
             endpoint_ = std::move(endpoint).value();
         }
@@ -59,6 +73,19 @@ namespace FileTransferProtocol::Test
                 return;
             const auto removed = removeWorkspace(endpoint, workspace);
             EXPECT_TRUE(removed.has_value()) << removed.error();
+        }
+
+        /**
+         * @brief The variant of the server that the cases run against.
+         */
+        virtual std::string_view variant() const
+        {
+            return "default";
+        }
+
+        ServerExpectations const& expectations() const
+        {
+            return profile_.variants.at(std::string{variant()}).expectations;
         }
 
         std::string const& server() const
@@ -175,10 +202,10 @@ namespace FileTransferProtocol::Test
 
         EXPECT_EQ(result->greeting.code, 220);
         EXPECT_TRUE(result->homeDirectory.starts_with('/')) << result->homeDirectory;
-        EXPECT_EQ(result->utf8Accepted, profile_.expectations.features.utf8);
-        EXPECT_EQ(result->features.has("MLST"), profile_.expectations.features.mlst);
-        EXPECT_EQ(result->features.has("MFMT"), profile_.expectations.features.mfmt);
-        for (auto const& feature : profile_.expectations.advertised)
+        EXPECT_EQ(result->utf8Accepted, expectations().features.utf8);
+        EXPECT_EQ(result->features.has("MLST"), expectations().features.mlst);
+        EXPECT_EQ(result->features.has("MFMT"), expectations().features.mfmt);
+        for (auto const& feature : expectations().advertised)
         {
             const auto space = feature.find(' ');
             const bool listed = space == std::string::npos
@@ -214,15 +241,7 @@ namespace FileTransferProtocol::Test
             ::testing::ValuesIn(selectedServers()),
             ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
         ),
-        [](::testing::TestParamInfo<std::tuple<std::string, TlsMode>> const& info)
-        {
-            const auto mode = std::get<1>(info.param);
-            if (mode == TlsMode::Explicit)
-                return std::get<0>(info.param) + "Explicit";
-            if (mode == TlsMode::Implicit)
-                return std::get<0>(info.param) + "Implicit";
-            return std::get<0>(info.param) + "Plain";
-        }
+        nameOfConformanceCase
     );
 }
 

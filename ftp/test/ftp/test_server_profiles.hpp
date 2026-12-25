@@ -44,6 +44,9 @@ namespace FileTransferProtocol::Test
                 EXPECT_TRUE(std::filesystem::exists(profile->directory / "Dockerfile"));
                 EXPECT_TRUE(profile->variants.contains("throttled"));
             }
+            // Without it the cases for it would be gone and nothing would fail.
+            if (profile->launcher == Launcher::VirtualMachine)
+                EXPECT_TRUE(profile->variants.contains("keep"));
         }
     }
 

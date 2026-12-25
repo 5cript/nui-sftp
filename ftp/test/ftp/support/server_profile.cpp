@@ -41,6 +41,19 @@ namespace FileTransferProtocol::Test
             return found->second;
         }
 
+        AbortedUpload readAbortedUpload(json const& object, char const* key, std::string& problems)
+        {
+            return readEnum<AbortedUpload>(
+                object,
+                key,
+                {{"kept", AbortedUpload::Kept},
+                    {"removed", AbortedUpload::Removed},
+                    {"keptMaybeDamaged", AbortedUpload::KeptMaybeDamaged},
+                    {"unpredictable", AbortedUpload::Unpredictable}},
+                problems
+            );
+        }
+
         ServerExpectations readExpectations(json const& object, std::string& problems)
         {
             auto const& features = object.at("features");
@@ -64,6 +77,15 @@ namespace FileTransferProtocol::Test
                 ),
                 .repliesTell550Causes = object.at("repliesTell550Causes").get<bool>(),
                 .resumesDataSessions = object.at("resumesDataSessions").get<bool>(),
+                .listsLinks = object.at("listsLinks").get<bool>(),
+                .resolvesLinksInPwd = object.at("resolvesLinksInPwd").get<bool>(),
+                .deniesDeleOfDirectories = object.at("deniesDeleOfDirectories").get<bool>(),
+                .tellsSizesOfUnreadableFiles = object.at("tellsSizesOfUnreadableFiles").get<bool>(),
+                .keepsBytesOfNames = object.at("keepsBytesOfNames").get<bool>(),
+                .renameReplaces = object.at("renameReplaces").get<bool>(),
+                .abortedPlainUpload = readAbortedUpload(object.at("abortedUploads"), "plain", problems),
+                .abortedTlsUpload = readAbortedUpload(object.at("abortedUploads"), "tls", problems),
+                .impossibleNames = object.at("impossibleNames").get<std::vector<std::string>>(),
             };
         }
 
@@ -95,10 +117,13 @@ namespace FileTransferProtocol::Test
             }
             for (auto const& [name, variant] : object.at("variants").items())
             {
+                auto expectations = object.at("expectations");
+                expectations.merge_patch(variant.value("expectations", json::object()));
                 profile.variants[name] = ServerVariant{
                     .command =
                         inDocker ? variant.at("command").get<std::vector<std::string>>() : std::vector<std::string>{},
                     .runArguments = variant.value("runArguments", std::vector<std::string>{}),
+                    .expectations = readExpectations(expectations, problems),
                 };
             }
             return profile;

@@ -4,9 +4,7 @@
 #include <expected>
 #include <filesystem>
 #include <map>
-#include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace FileTransferProtocol::Test
@@ -37,6 +35,19 @@ namespace FileTransferProtocol::Test
     };
 
     /**
+     * @brief What a server does with the file of an upload whose data connection was reset.
+     */
+    enum class AbortedUpload
+    {
+        Kept,
+        Removed,
+        /** @brief Kept, mostly with a damaged end: IIS writes a cut TLS record into it without decrypting it. */
+        KeptMaybeDamaged,
+        /** @brief Removed or kept, whole or with a damaged end. */
+        Unpredictable,
+    };
+
+    /**
      * @brief How a server behaves where servers disagree, the mechanism behind an outcome that must not differ.
      */
     struct ServerExpectations
@@ -49,6 +60,22 @@ namespace FileTransferProtocol::Test
         bool repliesTell550Causes{false};
         /** @brief Whether a data connection that offers the TLS session of the control connection resumes it. */
         bool resumesDataSessions{false};
+        /** @brief Otherwise a link looks like what it leads to, a dangling one like an empty file. */
+        bool listsLinks{false};
+        /** @brief Whether PWD names the directory a link led to, otherwise it names the link. */
+        bool resolvesLinksInPwd{false};
+        /** @brief Whether DELE of a directory is "permission denied", also of a link to one, which only RMD removes. */
+        bool deniesDeleOfDirectories{false};
+        /** @brief Otherwise their SIZE is denied. */
+        bool tellsSizesOfUnreadableFiles{false};
+        /** @brief Otherwise the server reads names in a character set of its own and stores their letters. */
+        bool keepsBytesOfNames{false};
+        /** @brief Whether a rename onto an existing file replaces it, otherwise it is refused. */
+        bool renameReplaces{false};
+        AbortedUpload abortedPlainUpload{};
+        AbortedUpload abortedTlsUpload{};
+        /** @brief Names of the common fixtures that its file system cannot hold. */
+        std::vector<std::string> impossibleNames{};
     };
 
     /**
@@ -64,13 +91,16 @@ namespace FileTransferProtocol::Test
 
     /**
      * @brief One configuration of a server: default, throttled for faults in mid-transfer, limits for connection
-     *        limits.
+     *        limits, keep where settings decide about partial uploads and replacing renames. The suites of a variant
+     *        leave out the servers without it, all have default and limits.
      */
     struct ServerVariant
     {
         /** @brief Given to the entry point of the image. */
         std::vector<std::string> command{};
         std::vector<std::string> runArguments{};
+        /** @brief Those of the server with the changes of this variant. */
+        ServerExpectations expectations{};
     };
 
     /**

@@ -220,6 +220,60 @@ namespace FileTransferProtocol::Test
             EXPECT_EQ(result->result.finalReply->code / 100, 2) << request.path;
         }
 
+        /**
+         * @brief Aborts an upload, then brings the file to its whole content from what the server left of it.
+         */
+        void abortAndContinueAnUpload()
+        {
+            const auto content = uploadContent(10485760u);
+            const auto path = pathOf("aborted.bin");
+            constexpr std::size_t written = 1u << 20u;
+            const auto aborted = onStrand(
+                connection_,
+                [session = session_, path, content]() -> boost::asio::awaitable<UploadOutcome>
+                {
+                    auto started = co_await Upload::start(session, {.path = path}, transferOptions());
+                    if (!started)
+                        co_return std::unexpected(std::move(started).error());
+                    auto const upload = std::move(started).value();
+                    constexpr std::size_t chunkSize = 256u * 1024u;
+                    for (std::size_t offset = 0u; offset < written; offset += chunkSize)
+                    {
+                        if (auto sent = co_await upload->write(asio::buffer(content.data() + offset, chunkSize)); !sent)
+                            co_return std::unexpected(std::move(sent).error());
+                    }
+                    upload->abort();
+                    co_return co_await upload->finish();
+                }
+            );
+            ASSERT_FALSE(aborted);
+            EXPECT_EQ(aborted.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << aborted.error().toString();
+            ASSERT_NO_FATAL_FAILURE(expectUsableLogin());
+            const auto left =
+                mode() == TlsMode::None ? expectations().abortedPlainUpload : expectations().abortedTlsUpload;
+            const auto sizeReply = execute(Command{.verb = Verb::Size, .argument = path});
+            ASSERT_TRUE(sizeReply) << sizeReply.error().toString();
+            const auto kept = parseSizeReply(*sizeReply);
+            if (left != AbortedUpload::Unpredictable)
+                ASSERT_EQ(kept.has_value(), left != AbortedUpload::Removed) << sizeReply->text();
+            auto offset = kept.value_or(0u);
+            EXPECT_LE(offset, written);
+            if (kept)
+            {
+                const auto part = download({.path = path, .expectedSize = offset});
+                ASSERT_TRUE(part) << part.error().toString();
+                const auto belongs = content.starts_with(part->content);
+                if (left == AbortedUpload::Kept)
+                    EXPECT_TRUE(belongs) << "the partial file has bytes that were not sent";
+                // The app compares the end of a partial file before it continues it, and starts over like this.
+                if (!belongs)
+                    offset = 0u;
+            }
+            const auto rest = upload({.path = path, .offset = offset}, content.substr(offset));
+            ASSERT_TRUE(rest) << rest.error().toString();
+            ASSERT_NO_FATAL_FAILURE(expectDownload({.path = path, .expectedSize = content.size()}, content));
+        }
+
       protected:
         std::string workspace_{};
         std::shared_ptr<ControlConnection> connection_{};
@@ -327,7 +381,7 @@ namespace FileTransferProtocol::Test
 
     TEST_P(TransferConformance, EveryDataConnectionOfALoginResumesItsTlsSession)
     {
-        const auto resumes = mode() != TlsMode::None && profile_.expectations.resumesDataSessions;
+        const auto resumes = mode() != TlsMode::None && expectations().resumesDataSessions;
         // Six data connections of one control connection, uploads and downloads in turn.
         for (std::size_t round = 0u; round < 3u; ++round)
         {
@@ -372,39 +426,7 @@ namespace FileTransferProtocol::Test
 
     TEST_P(TransferConformance, AbortedUploadIsNotCompleteAndContinuesWithRest)
     {
-        const auto content = uploadContent(10485760u);
-        const auto path = pathOf("aborted.bin");
-        constexpr std::size_t written = 1u << 20u;
-        const auto aborted = onStrand(
-            connection_,
-            [session = session_, path, content]() -> boost::asio::awaitable<UploadOutcome>
-            {
-                auto started = co_await Upload::start(session, {.path = path}, transferOptions());
-                if (!started)
-                    co_return std::unexpected(std::move(started).error());
-                auto const upload = std::move(started).value();
-                constexpr std::size_t chunkSize = 256u * 1024u;
-                for (std::size_t offset = 0u; offset < written; offset += chunkSize)
-                {
-                    if (auto sent = co_await upload->write(asio::buffer(content.data() + offset, chunkSize)); !sent)
-                        co_return std::unexpected(std::move(sent).error());
-                }
-                upload->abort();
-                co_return co_await upload->finish();
-            }
-        );
-        ASSERT_FALSE(aborted);
-        EXPECT_EQ(aborted.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << aborted.error().toString();
-        ASSERT_NO_FATAL_FAILURE(expectUsableLogin());
-        // Both servers keep the partial file, it holds at most what was written.
-        const auto sizeReply = execute(Command{.verb = Verb::Size, .argument = path});
-        ASSERT_TRUE(sizeReply) << sizeReply.error().toString();
-        const auto kept = parseSizeReply(*sizeReply);
-        ASSERT_TRUE(kept) << kept.error().toString();
-        EXPECT_LE(*kept, written);
-        const auto rest = upload({.path = path, .offset = *kept}, content.substr(*kept));
-        ASSERT_TRUE(rest) << rest.error().toString();
-        ASSERT_NO_FATAL_FAILURE(expectDownload({.path = path, .expectedSize = content.size()}, content));
+        abortAndContinueAnUpload();
     }
 
     TEST_P(TransferConformance, AnUploadAbortedBeforeTheFirstByteOrAfterTheLastIsNotComplete)
@@ -488,7 +510,7 @@ namespace FileTransferProtocol::Test
         ASSERT_FALSE(missing);
         EXPECT_EQ(missing.error().protocolCode, 550) << missing.error().toString();
         // vsftpd sends one fixed text for every 550, only other servers say what is wrong.
-        if (profile_.expectations.repliesTell550Causes)
+        if (expectations().repliesTell550Causes)
             EXPECT_EQ(missing.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << missing.error().toString();
         ASSERT_NO_FATAL_FAILURE(expectDownload({.path = pathOf("one.bin"), .expectedSize = 1u}, fixtureContent(1u)));
     }
@@ -500,15 +522,7 @@ namespace FileTransferProtocol::Test
             ::testing::ValuesIn(selectedServers()),
             ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
         ),
-        [](::testing::TestParamInfo<std::tuple<std::string, TlsMode>> const& info)
-        {
-            const auto mode = std::get<1>(info.param);
-            if (mode == TlsMode::Explicit)
-                return std::get<0>(info.param) + "Explicit";
-            if (mode == TlsMode::Implicit)
-                return std::get<0>(info.param) + "Implicit";
-            return std::get<0>(info.param) + "Plain";
-        }
+        nameOfConformanceCase
     );
 }
 

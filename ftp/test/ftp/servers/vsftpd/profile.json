@@ -17,6 +17,14 @@
         "advertised": ["EPRT", "EPSV", "MDTM", "PASV", "PBSZ", "PROT", "REST STREAM", "SIZE", "TVFS"],
         "modificationTime": "mdtm",
         "repliesTell550Causes": false,
-        "resumesDataSessions": true
+        "resumesDataSessions": true,
+        "listsLinks": true,
+        "resolvesLinksInPwd": true,
+        "deniesDeleOfDirectories": false,
+        "tellsSizesOfUnreadableFiles": true,
+        "keepsBytesOfNames": true,
+        "renameReplaces": true,
+        "abortedUploads": {"plain": "kept", "tls": "kept"},
+        "impossibleNames": []
     }
 }
