@@ -80,12 +80,15 @@ endfunction()
 # test binary starts its own.
 set(FTP_FLEET_ENDPOINTS "${CMAKE_BINARY_DIR}/test/ftp-fleet/endpoints.json")
 function(discover_ftp_tests name testPrefix environment)
+    # What ctest runs was decided by the configure, not by the shell of the build or of ctest.
+    list(APPEND environment "NUI_SFTP_FTP_TEST_SERVERS=${FTP_TEST_SERVER_NAMES}")
     gtest_discover_tests(
         ${name}
         TEST_PREFIX "${testPrefix}"
         TEST_FILTER "-Conformance/*"
         PROPERTIES ENVIRONMENT "${environment}"
         DISCOVERY_TIMEOUT 60
+        DISCOVERY_EXTRA_ARGS --configured-servers
     )
     if (NOT WIN32)
         list(APPEND environment "NUI_SFTP_FTP_FLEET_ENDPOINTS=${FTP_FLEET_ENDPOINTS}")
@@ -95,6 +98,7 @@ function(discover_ftp_tests name testPrefix environment)
             TEST_FILTER "Conformance/*:-Conformance/PoolLimitConformance.*"
             PROPERTIES ENVIRONMENT "${environment}" FIXTURES_REQUIRED FtpServerFleet
             DISCOVERY_TIMEOUT 60
+            DISCOVERY_EXTRA_ARGS --configured-servers
         )
         # The limits variant counts the connections of one address, so its cases run one at a time.
         gtest_discover_tests(
@@ -103,6 +107,7 @@ function(discover_ftp_tests name testPrefix environment)
             TEST_FILTER "Conformance/PoolLimitConformance.*"
             PROPERTIES ENVIRONMENT "${environment}" FIXTURES_REQUIRED FtpServerFleet RESOURCE_LOCK FtpLimitsVariant
             DISCOVERY_TIMEOUT 60
+            DISCOVERY_EXTRA_ARGS --configured-servers
         )
     endif()
 endfunction()
@@ -116,7 +121,13 @@ if (NOT WIN32)
     set_target_properties(nui-sftp-ftp-fleet PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test")
     add_test(NAME FtpServerFleetStart COMMAND nui-sftp-ftp-fleet start "${FTP_FLEET_ENDPOINTS}")
     add_test(NAME FtpServerFleetStop COMMAND nui-sftp-ftp-fleet stop "${FTP_FLEET_ENDPOINTS}")
-    set_tests_properties(FtpServerFleetStart PROPERTIES FIXTURES_SETUP FtpServerFleet TIMEOUT 900)
+    set_tests_properties(
+        FtpServerFleetStart
+        PROPERTIES
+            FIXTURES_SETUP FtpServerFleet
+            TIMEOUT 900
+            ENVIRONMENT "NUI_SFTP_FTP_TEST_SERVERS=${FTP_TEST_SERVER_NAMES}"
+    )
     set_tests_properties(FtpServerFleetStop PROPERTIES FIXTURES_CLEANUP FtpServerFleet)
 endif()
 

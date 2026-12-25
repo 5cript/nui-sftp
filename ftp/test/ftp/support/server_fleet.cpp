@@ -20,6 +20,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <ranges>
 #include <string_view>
 #include <thread>
@@ -35,10 +37,23 @@ namespace FileTransferProtocol::Test
 
     std::vector<std::string> selectedServers()
     {
+        char const* const fromEnvironment = std::getenv("NUI_SFTP_FTP_TEST_SERVERS");
+        const auto overridden = fromEnvironment != nullptr && *fromEnvironment != '\0';
+        const auto list = overridden ? std::string_view{fromEnvironment} : serverList;
         std::vector<std::string> names{};
-        for (auto const name : serverList | std::views::split(','))
+        for (auto const name : list | std::views::split(','))
             names.emplace_back(std::string_view{name});
         return names;
+    }
+
+    void useConfiguredServers()
+    {
+        // An empty variable selects nothing.
+#ifdef _WIN32
+        ::_putenv_s("NUI_SFTP_FTP_TEST_SERVERS", "");
+#else
+        ::setenv("NUI_SFTP_FTP_TEST_SERVERS", "", 1);
+#endif
     }
 
     std::expected<ServerProfile, std::string> serverProfile(std::string_view server)
@@ -65,7 +80,8 @@ namespace FileTransferProtocol::Test
          */
         struct Fleet
         {
-            std::optional<std::string> unavailable{};
+            /** @brief Why a server cannot run on this machine, by its name. */
+            std::map<std::string, std::string, std::less<>> unavailable{};
             std::vector<ServerEndpoint> endpoints{};
             std::vector<Docker::Container> containers{};
         };
@@ -146,34 +162,43 @@ namespace FileTransferProtocol::Test
             return waitUntilReady(*address, profile.plainPort);
         }
 
-        /**
-         * @brief Starts everything. Containers started so far go away with @p fleet when one fails.
-         */
-        std::expected<void, std::string> startContainers(Fleet& fleet)
+        std::expected<void, std::string> startContainers(ServerProfile const& profile, Fleet& fleet)
         {
             if (const auto available = Docker::checkAvailable(); !available)
             {
-                fleet.unavailable = fmt::format("{}. The conformance suites run servers in containers.", available.error());
+                fleet.unavailable[profile.name] =
+                    fmt::format("{}. The conformance suites run {} in containers.", available.error(), profile.name);
                 return {};
             }
 
+            const auto built =
+                Docker::buildImage(profile.image, profile.directory / "Dockerfile", profile.directory.parent_path());
+            if (!built)
+                return std::unexpected(built.error());
+
+            for (auto const& [name, variant] : profile.variants)
+            {
+                if (const auto started = startVariant(profile, name, variant, fleet); !started)
+                    return std::unexpected(started.error());
+            }
+            return {};
+        }
+
+        /**
+         * @brief Starts everything. What was started so far goes away with @p fleet when one fails.
+         */
+        std::expected<void, std::string> startServers(Fleet& fleet)
+        {
             for (auto const& server : selectedServers())
             {
-                const auto profile = serverProfile(server);
-                if (!profile)
-                    return std::unexpected(profile.error());
-
-                const auto built = Docker::buildImage(
-                    profile->image, profile->directory / "Dockerfile", profile->directory.parent_path()
+                const auto started = serverProfile(server).and_then(
+                    [&fleet](ServerProfile const& profile)
+                    {
+                        return startContainers(profile, fleet);
+                    }
                 );
-                if (!built)
-                    return std::unexpected(built.error());
-
-                for (auto const& [name, variant] : profile->variants)
-                {
-                    if (const auto started = startVariant(*profile, name, variant, fleet); !started)
-                        return std::unexpected(started.error());
-                }
+                if (!started)
+                    return started;
             }
             return {};
         }
@@ -187,8 +212,8 @@ namespace FileTransferProtocol::Test
             {
                 const auto document = json::parse(stream);
                 Fleet fleet{};
-                if (document.contains("unavailable"))
-                    fleet.unavailable = document.at("unavailable").get<std::string>();
+                for (auto const& [server, reason] : document.value("unavailable", json::object()).items())
+                    fleet.unavailable[server] = reason.get<std::string>();
                 for (auto const& endpoint : document.at("endpoints"))
                 {
                     fleet.endpoints.push_back({
@@ -218,9 +243,10 @@ namespace FileTransferProtocol::Test
                     {"address", endpoint.address},
                 });
             }
-            json document{{"endpoints", std::move(endpoints)}};
-            if (fleet.unavailable)
-                document["unavailable"] = *fleet.unavailable;
+            json unavailable = json::object();
+            for (auto const& [server, reason] : fleet.unavailable)
+                unavailable[server] = reason;
+            const json document{{"endpoints", std::move(endpoints)}, {"unavailable", std::move(unavailable)}};
 
             std::filesystem::create_directories(file.parent_path());
             std::ofstream stream{file};
@@ -236,7 +262,7 @@ namespace FileTransferProtocol::Test
                 return readEndpoints(file);
 
             Fleet fleet{};
-            if (const auto started = startContainers(fleet); !started)
+            if (const auto started = startServers(fleet); !started)
                 return std::unexpected(started.error());
             return fleet;
         }
@@ -248,10 +274,12 @@ namespace FileTransferProtocol::Test
         }
     }
 
-    std::optional<std::string> const& fleetUnavailable()
+    std::optional<std::string> serverUnavailable(std::string_view server)
     {
-        static const std::optional<std::string> none{};
-        return fleet() ? fleet()->unavailable : none;
+        if (!fleet())
+            return std::nullopt;
+        const auto found = fleet()->unavailable.find(server);
+        return found == fleet()->unavailable.end() ? std::nullopt : std::optional{found->second};
     }
 
     std::expected<ServerEndpoint, std::string> serverEndpoint(std::string_view server, std::string_view variant)
@@ -300,7 +328,7 @@ namespace FileTransferProtocol::Test
         }
 
         Fleet started{};
-        if (const auto result = startContainers(started); !result)
+        if (const auto result = startServers(started); !result)
             return result;
         const auto written = writeEndpoints(file, started);
         if (!written)

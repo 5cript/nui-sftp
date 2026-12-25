@@ -12,11 +12,17 @@
 namespace FileTransferProtocol::Test
 {
     /**
-     * @brief The servers selected by NUI_SFTP_FTP_TEST_SERVERS, from their directories below servers/.
+     * @brief The servers selected by NUI_SFTP_FTP_TEST_SERVERS, from their directories below servers/. The environment
+     *        variable of that name, a list with commas, goes before the list of the configure.
      *
      * @return The names of the servers, what the conformance suites run over.
      */
     std::vector<std::string> selectedServers();
+
+    /**
+     * @brief Selects the list of the configure from now on, whatever the environment says.
+     */
+    void useConfiguredServers();
 
     /**
      * @brief The profile of a selected server.
@@ -36,11 +42,11 @@ namespace FileTransferProtocol::Test
     };
 
     /**
-     * @brief Why the suites against real servers cannot run here, the reason they skip with.
+     * @brief Why the suites against @p server cannot run here, the reason they skip with.
      *
      * @return Nothing when they can. Asking starts the fleet when no ctest fixture did.
      */
-    std::optional<std::string> const& fleetUnavailable();
+    std::optional<std::string> serverUnavailable(std::string_view server);
 
     /**
      * @brief Finds a running server. Under ctest a fixture started the fleet once and left its endpoints in the file

@@ -4,7 +4,9 @@
 #include <expected>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace FileTransferProtocol::Test
@@ -13,16 +15,6 @@ namespace FileTransferProtocol::Test
     {
         std::string name{};
         std::string password{};
-    };
-
-    /**
-     * @brief One container of a server: default, throttled for faults in mid-transfer, limits for connection limits.
-     */
-    struct ServerVariant
-    {
-        /** @brief Given to the entry point of the image. */
-        std::vector<std::string> command{};
-        std::vector<std::string> runArguments{};
     };
 
     /**
@@ -60,6 +52,28 @@ namespace FileTransferProtocol::Test
     };
 
     /**
+     * @brief What starts a server.
+     */
+    enum class Launcher
+    {
+        /** @brief Every variant is a container of the image built from its Dockerfile. */
+        Docker,
+        /** @brief One VM has a site for every variant, vm/run.sh starts it. */
+        VirtualMachine,
+    };
+
+    /**
+     * @brief One configuration of a server: default, throttled for faults in mid-transfer, limits for connection
+     *        limits.
+     */
+    struct ServerVariant
+    {
+        /** @brief Given to the entry point of the image. */
+        std::vector<std::string> command{};
+        std::vector<std::string> runArguments{};
+    };
+
+    /**
      * @brief A server of the conformance suites: everything in its directory below servers/.
      */
     struct ServerProfile
@@ -67,6 +81,8 @@ namespace FileTransferProtocol::Test
         /** @brief The name of its directory. */
         std::string name{};
         std::filesystem::path directory{};
+        Launcher launcher{};
+        /** @brief Only of docker servers, like the arguments. */
         std::string image{};
         std::vector<std::string> runArguments{};
         std::uint16_t plainPort{0u};
