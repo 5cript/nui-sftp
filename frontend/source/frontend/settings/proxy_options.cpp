@@ -141,7 +141,7 @@ ProxyOptions::ProxyOptions(
 )
     : factory_{factory.forGroup(groupKey)}
     , mode{
-          {ProxyMode::Environment, ProxyMode::None, ProxyMode::Socks5, ProxyMode::HttpConnect},
+          {ProxyMode::None, ProxyMode::Environment, ProxyMode::Socks5, ProxyMode::HttpConnect},
           factory_.identity({"proxyOptions", "mode"}),
           onChange,
           nulloptReset(mode, onChange),
@@ -182,7 +182,7 @@ ProxyOptions::ProxyOptions(
       }
     , session_{session}
 {
-    mode.fallback(ProxyMode::Environment);
+    mode.fallback(Persistence::defaultProxyMode);
     port.fallback(defaultProxyPort);
     remoteNameResolution.fallback(true);
 }
@@ -242,7 +242,7 @@ Nui::Attribute ProxyOptions::shownFor(std::initializer_list<ProxyMode> modes)
                    .generate(
                        [modes = std::vector<ProxyMode>{modes}](std::optional<ProxyMode> const& current) -> std::string
                        {
-                           const auto inEffect = current.value_or(ProxyMode::Environment);
+                           const auto inEffect = current.value_or(Persistence::defaultProxyMode);
                            const bool shown = std::ranges::find(modes, inEffect) != modes.end();
                            return shown ? "" : "display: none;";
                        }
@@ -305,7 +305,7 @@ Nui::ElementRenderer ProxyOptions::renderNotices()
 ProxyFacts ProxyOptions::facts() const
 {
     ProxyFacts facts{
-        .mode = mode.effectiveValue()->value_or(ProxyMode::Environment),
+        .mode = mode.effectiveValue()->value_or(Persistence::defaultProxyMode),
         .environment = environment_.value(),
         .hasHost = !host.effectiveValue()->value_or("").empty(),
         .hasUser = !user.effectiveValue()->value_or("").empty(),

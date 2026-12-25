@@ -62,7 +62,7 @@ struct ProxyNotice
  */
 struct ProxyFacts
 {
-    Persistence::ProxyMode mode{Persistence::ProxyMode::Environment};
+    Persistence::ProxyMode mode{Persistence::defaultProxyMode};
     ProxyProtocols protocols{ProxyProtocols::Both};
     /** @brief Nothing until the backend replied. */
     std::optional<SharedData::ProxyEnvironment> environment{};

@@ -31,7 +31,7 @@ import {sleep, TimeoutError} from "../framework/utility.ts";
 const sshSessionName = "ssh behind the proxy";
 const ftpSessionName = "ftp behind the proxy";
 const defaultModeSessionName = "with the default mode";
-const noProxySessionName = "on No proxy";
+const environmentSessionName = "from the environment";
 /** What the prompt for a proxy's password says and the prompt for a server's password does not. */
 const proxyPrompt = "The proxy receives it unencrypted";
 /** The frontend logs this line for each prompt it opens. */
@@ -57,6 +57,11 @@ function byHostName(session: SessionConfiguration, server: SshServer | FtpServer
 
 function withProxy(session: SessionConfiguration, proxyOptions: Record<string, unknown>): SessionConfiguration {
     return {...session, engine: {...session.engine, proxyOptions: {$ref: "default", ...proxyOptions}}};
+}
+
+/** The session with the proxy the environment variables name. */
+function withProxyOfTheEnvironment(session: SessionConfiguration): SessionConfiguration {
+    return withProxy(session, {mode: "Environment"});
 }
 
 /** The proxy options of a session that names the proxy and its user, so the password is asked for. */
@@ -263,7 +268,7 @@ class FtpBehindHttpConnect extends BehindOneProxy {
     }
 }
 
-/** Variables name a SOCKS5 proxy for everything and an HTTP proxy for FTP, the sessions have the default mode. */
+/** Variables name a SOCKS5 proxy for everything and an HTTP proxy for FTP, the sessions take them. */
 class ProxiesOfTheEnvironment extends BehindProxies {
     sshServer!: SshServer;
     ftpServer!: FtpServer;
@@ -280,8 +285,12 @@ class ProxiesOfTheEnvironment extends BehindProxies {
     }
 
     protected override configure(configuration: Configuration, home: Home): void {
-        configuration.sessions[sshSessionName] = byHostName(sshSession(home, this.sshServer), this.sshServer);
-        configuration.sessions[ftpSessionName] = byHostName(ftpSession(this.ftpServer), this.ftpServer);
+        const sessions = {
+            [sshSessionName]: byHostName(sshSession(home, this.sshServer), this.sshServer),
+            [ftpSessionName]: byHostName(ftpSession(this.ftpServer), this.ftpServer),
+        };
+        for (const [name, session] of Object.entries(sessions))
+            configuration.sessions[name] = withProxyOfTheEnvironment(session);
     }
 
     protected override async trustServers(): Promise<void> {
@@ -305,7 +314,7 @@ class ServerPastTheProxy extends BehindProxies {
     protected override configure(configuration: Configuration, home: Home): void {
         const session = sshSession(home, this.server);
         configuration.sessions[defaultModeSessionName] = session;
-        configuration.sessions[noProxySessionName] = withProxy(session, {mode: "None"});
+        configuration.sessions[environmentSessionName] = withProxyOfTheEnvironment(session);
     }
 
     protected override trustServers(): Promise<void> {
@@ -398,12 +407,12 @@ new Suite("Connecting through a proxy").define((suite) => {
         assert.equal(fixture.proxyPromptCount, 0);
     });
 
-    suite.test(ServerPastTheProxy, "a session on No proxy ignores ALL_PROXY, one with the default mode does not", async (fixture) => {
+    suite.test(ServerPastTheProxy, "a session with the default mode ignores ALL_PROXY, one from the environment does not", async (fixture) => {
         const {application, proxy} = fixture;
-        await fixture.connect(noProxySessionName);
+        await fixture.connect(defaultModeSessionName);
         assert.equal(proxy.relay.connectionCount, 0);
 
-        await application.sessionConfigurations.select(defaultModeSessionName);
+        await application.sessionConfigurations.select(environmentSessionName);
         // Held until the session is seen, it could have failed before.
         proxy.relay.hold();
         const failing = await application.sessions.beginConnect();
@@ -414,7 +423,7 @@ new Suite("Connecting through a proxy").define((suite) => {
     });
 
     suite.test(ServerInNoProxy, "a session on a host in NO_PROXY connects past the proxy of ALL_PROXY", async (fixture) => {
-        await fixture.connect(defaultModeSessionName);
+        await fixture.connect(environmentSessionName);
         assert.equal(fixture.proxy.relay.connectionCount, 0);
     });
 });

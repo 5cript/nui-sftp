@@ -229,7 +229,7 @@ namespace SecureShell
     )
     {
         const auto proxyOptions = sessionOptions.proxyOptions.value();
-        const auto mode = proxyOptions.mode.value_or(Persistence::ProxyMode::Environment);
+        const auto mode = proxyOptions.mode.value_or(Persistence::defaultProxyMode);
         if (mode == Persistence::ProxyMode::None)
             return std::nullopt;
 

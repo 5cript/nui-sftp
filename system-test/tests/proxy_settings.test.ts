@@ -119,6 +119,7 @@ class SessionOnARemovedGroup extends OpenSettings {
 
 class ProxyEnvironment extends OpenSettings {
     protected override configure(configuration: Configuration): void {
+        configuration.proxyOptions = {default: {mode: "Environment"}};
         configuration.sessions[sessionName] = serverSession("ssh");
     }
 
@@ -129,6 +130,7 @@ class ProxyEnvironment extends OpenSettings {
 
 class FtpProxyEnvironment extends ProxyEnvironment {
     protected override configure(configuration: Configuration): void {
+        super.configure(configuration);
         configuration.sessions[sessionName] = serverSession("ftp");
     }
 }
@@ -138,7 +140,7 @@ new Suite("Proxy settings").define((suite) => {
         const {settings} = fixture.application;
         await settings.showInheritable();
         assert.equal(await settings.isShown(group.host), false);
-        assert.equal(await settings.choice(group.mode), fromEnvironment);
+        assert.equal(await settings.choice(group.mode), noProxy);
 
         await fixture.change(() => settings.choose(group.mode, socks5));
         await fixture.change(() => settings.toggle(group.host));
@@ -175,6 +177,8 @@ new Suite("Proxy settings").define((suite) => {
         assert.deepEqual(await shown(), ["host", "port", "user", "remoteNameResolution", "bypassHosts"]);
         await fixture.change(() => settings.choose(group.mode, httpConnect));
         assert.deepEqual(await shown(), ["host", "port", "user", "bypassHosts"]);
+        await fixture.change(() => settings.choose(group.mode, fromEnvironment));
+        assert.deepEqual(await shown(), []);
         await fixture.change(() => settings.choose(group.mode, noProxy));
         assert.deepEqual(await shown(), []);
     });
@@ -382,6 +386,8 @@ new Suite("Proxy settings").define((suite) => {
     suite.test(OpenSettings, "an environment without proxy variables is said to have none", async (fixture) => {
         const {settings} = fixture.application;
         await settings.showInheritable();
+        assert.deepEqual(await settings.proxyNotices(group.mode, 0), []);
+        await fixture.change(() => settings.choose(group.mode, fromEnvironment));
         const [notice] = await settings.proxyNotices(group.mode, 1);
         assert.match(notice!.text, /^nui-sftp sees no proxy variables/);
     });

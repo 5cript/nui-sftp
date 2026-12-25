@@ -462,7 +462,7 @@ namespace Persistence
         {
             // Added without a warning: every config of a version before proxies misses it.
             Log::info("Config file misses proxy options, adding defaults.");
-            stateCache_.proxyOptions["default"] = ProxyOptions{.mode = ProxyMode::Environment};
+            stateCache_.proxyOptions["default"] = ProxyOptions{.mode = defaultProxyMode};
             mustSave = true;
         }
 

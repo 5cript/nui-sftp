@@ -37,6 +37,8 @@ namespace Proxy::Test
             return decide(options, protocol, host, lookup());
         }
 
+        const Persistence::ProxyOptions fromEnvironment{.mode = Persistence::ProxyMode::Environment};
+
         static Persistence::ProxyOptions manual(Persistence::ProxyMode mode)
         {
             return Persistence::ProxyOptions{.mode = mode, .host = std::string{"proxy.example.com"}};
@@ -69,10 +71,18 @@ namespace Proxy::Test
         EXPECT_FALSE(*route);
     }
 
-    TEST_F(DecideTests, AnUnsetModeReadsTheEnvironment)
+    TEST_F(DecideTests, AnUnsetModeIgnoresTheEnvironment)
     {
         environment["ALL_PROXY"] = "socks5h://proxy:9050";
         const auto route = decideFor({}, Protocol::Ssh);
+        ASSERT_TRUE(route);
+        EXPECT_FALSE(*route);
+    }
+
+    TEST_F(DecideTests, TheEnvironmentModeTakesTheProxyOfTheVariable)
+    {
+        environment["ALL_PROXY"] = "socks5h://proxy:9050";
+        const auto route = decideFor(fromEnvironment, Protocol::Ssh);
         ASSERT_TRUE(route);
         ASSERT_TRUE(*route);
         EXPECT_EQ((*route)->host, "proxy");
@@ -80,7 +90,7 @@ namespace Proxy::Test
         EXPECT_EQ((*route)->source, "ALL_PROXY");
     }
 
-    TEST_F(DecideTests, AConfigWithoutAModeInTheSessionOrItsGroupReadsTheEnvironment)
+    TEST_F(DecideTests, AConfigWithoutAModeInTheSessionOrItsGroupIgnoresTheEnvironment)
     {
         environment["ALL_PROXY"] = "socks5h://proxy:9050";
         const auto options = resolvedFromConfig(nlohmann::json::object(), {{"$ref", "office"}});
@@ -88,8 +98,7 @@ namespace Proxy::Test
         const auto route = decideFor(options, Protocol::Ssh);
 
         ASSERT_TRUE(route);
-        ASSERT_TRUE(*route);
-        EXPECT_EQ((*route)->source, "ALL_PROXY");
+        EXPECT_FALSE(*route);
     }
 
     TEST_F(DecideTests, AConfigWithNoProxyInTheSessionOverASocks5GroupConnectsDirectly)
@@ -106,7 +115,7 @@ namespace Proxy::Test
 
     TEST_F(DecideTests, WithoutVariablesTheConnectIsDirect)
     {
-        const auto route = decideFor({.mode = Persistence::ProxyMode::Environment}, Protocol::Ftp);
+        const auto route = decideFor(fromEnvironment, Protocol::Ftp);
         ASSERT_TRUE(route);
         EXPECT_FALSE(*route);
     }
@@ -120,7 +129,7 @@ namespace Proxy::Test
         const auto order = {"ftp_proxy", "FTP_PROXY", "all_proxy", "ALL_PROXY"};
         for (auto const* expected : order)
         {
-            const auto route = decideFor({}, Protocol::Ftp);
+            const auto route = decideFor(fromEnvironment, Protocol::Ftp);
             ASSERT_TRUE(route && *route);
             EXPECT_EQ((*route)->source, expected);
             environment.erase(expected);
@@ -132,13 +141,13 @@ namespace Proxy::Test
         environment["ftp_proxy"] = "http://ftp";
         environment["http_proxy"] = "http://web";
         environment["https_proxy"] = "http://web";
-        const auto direct = decideFor({}, Protocol::Ssh);
+        const auto direct = decideFor(fromEnvironment, Protocol::Ssh);
         ASSERT_TRUE(direct);
         EXPECT_FALSE(*direct);
 
         environment["ALL_PROXY"] = "socks5://upper";
         environment["all_proxy"] = "socks5://lower";
-        const auto route = decideFor({}, Protocol::Ssh);
+        const auto route = decideFor(fromEnvironment, Protocol::Ssh);
         ASSERT_TRUE(route && *route);
         EXPECT_EQ((*route)->host, "lower");
     }
@@ -147,7 +156,7 @@ namespace Proxy::Test
     {
         environment["all_proxy"] = "";
         environment["ALL_PROXY"] = "socks5://upper";
-        const auto route = decideFor({}, Protocol::Ssh);
+        const auto route = decideFor(fromEnvironment, Protocol::Ssh);
         ASSERT_TRUE(route && *route);
         EXPECT_EQ((*route)->host, "upper");
     }
@@ -157,12 +166,12 @@ namespace Proxy::Test
         environment["ALL_PROXY"] = "socks5://proxy";
         environment["NO_PROXY"] = "server.example.com";
         environment["no_proxy"] = "other.example.com";
-        const auto lowerWins = decideFor({}, Protocol::Ssh);
+        const auto lowerWins = decideFor(fromEnvironment, Protocol::Ssh);
         ASSERT_TRUE(lowerWins);
         EXPECT_TRUE(*lowerWins);
 
         environment.erase("no_proxy");
-        const auto bypassed = decideFor({}, Protocol::Ssh);
+        const auto bypassed = decideFor(fromEnvironment, Protocol::Ssh);
         ASSERT_TRUE(bypassed);
         EXPECT_FALSE(*bypassed);
     }
@@ -170,7 +179,7 @@ namespace Proxy::Test
     TEST_F(DecideTests, AnUnusableVariableIsAnErrorNotADirectConnect)
     {
         environment["ALL_PROXY"] = "socks4://proxy";
-        const auto route = decideFor({}, Protocol::Ssh);
+        const auto route = decideFor(fromEnvironment, Protocol::Ssh);
         ASSERT_FALSE(route);
         EXPECT_NE(route.error().find("ALL_PROXY"), std::string::npos);
     }
@@ -179,7 +188,7 @@ namespace Proxy::Test
     {
         environment["ALL_PROXY"] = "socks4://proxy";
         environment["NO_PROXY"] = "*";
-        const auto route = decideFor({}, Protocol::Ssh);
+        const auto route = decideFor(fromEnvironment, Protocol::Ssh);
         ASSERT_TRUE(route);
         EXPECT_FALSE(*route);
     }

@@ -1110,7 +1110,7 @@ settings:
     minimumTlsVersionSearchTags: "FTPS, TLS, SSL, Verschlüsselung, Sicherheit"
   proxyOptions:
     mode: "Proxy"
-    modeHelpText: "Wie die Verbindungen von SSH, SFTP und FTP Sitzungen ihren Server erreichen. Aus Umgebungsvariablen nimmt den Proxy aus ftp_proxy (nur FTP) oder all_proxy und verbindet ohne sie, oder zu einem Host in no_proxy, direkt. Ein Proxy Jump oder Proxy Befehl, auch aus der SSH Konfigurationsdatei, wird statt dieses Proxys verwendet. Kein Proxy verwendet keinen, auch nicht den aus Umgebungsvariablen. SOCKS5 und HTTP CONNECT verwenden den hier angegebenen Proxy. Sie lassen sich nicht mit Proxy Jump oder Proxy Befehl aus den SSH Optionen oder der SSH Konfigurationsdatei kombinieren."
+    modeHelpText: "Wie die Verbindungen von SSH, SFTP und FTP Sitzungen ihren Server erreichen. Kein Proxy verwendet keinen, auch nicht den aus Umgebungsvariablen. Aus Umgebungsvariablen nimmt den Proxy aus ftp_proxy (nur FTP) oder all_proxy und verbindet ohne sie, oder zu einem Host in no_proxy, direkt. Ein Proxy Jump oder Proxy Befehl, auch aus der SSH Konfigurationsdatei, wird statt dieses Proxys verwendet. SOCKS5 und HTTP CONNECT verwenden den hier angegebenen Proxy. Sie lassen sich nicht mit Proxy Jump oder Proxy Befehl aus den SSH Optionen oder der SSH Konfigurationsdatei kombinieren."
     modeSearchTags: "SOCKS, SOCKS5, HTTP, CONNECT, Tunnel, all_proxy, ftp_proxy, no_proxy, Umgebung"
     modeEnvironment: "Aus Umgebungsvariablen"
     modeNone: "Kein Proxy"

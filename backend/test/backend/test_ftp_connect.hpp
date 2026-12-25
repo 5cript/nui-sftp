@@ -953,6 +953,15 @@ namespace Test
             return options;
         }
 
+        static Persistence::FtpSessionOptions
+        withProxyMode(Persistence::FtpSessionOptions options, Persistence::ProxyMode mode)
+        {
+            Persistence::ProxyOptions proxyOptions{};
+            proxyOptions.mode = mode;
+            options.proxyOptions = proxyOptions;
+            return options;
+        }
+
         /**
          * @brief The application's environment holds only @p name, set to @p value.
          */
@@ -1206,7 +1215,7 @@ namespace Test
             ++forgotten;
         };
 
-        const auto connected = connect(session(), neverAsked());
+        const auto connected = connect(withProxyMode(session(), Persistence::ProxyMode::Environment), neverAsked());
 
         ASSERT_FALSE(connected);
         EXPECT_NE(connected.error().find("The proxy refused the login"), std::string::npos) << connected.error();
@@ -1259,7 +1268,7 @@ namespace Test
         EXPECT_EQ(proxy.connections(), 0);
     }
 
-    TEST_F(FtpConnectTests, TheProxyOfTheEnvironmentCarriesASessionWithoutProxySettings)
+    TEST_F(FtpConnectTests, TheProxyOfTheEnvironmentCarriesASessionThatTakesIt)
     {
         using namespace FtpConnectTesting;
         startServer();
@@ -1268,14 +1277,14 @@ namespace Test
         const Proxy::Test::FakeProxy proxy{{.kind = Proxy::ProxyKind::HttpConnect, .forwardToRequested = true}};
         environmentWith("ftp_proxy", fmt::format("http://127.0.0.1:{}", proxy.port()));
 
-        auto connected = connect(session(), answering("s3cret"));
+        auto connected = connect(withProxyMode(session(), Persistence::ProxyMode::Environment), answering("s3cret"));
 
         ASSERT_TRUE(connected) << connected.error();
         EXPECT_EQ(proxy.tunnels(), 2);
         connection_ = *std::move(connected);
     }
 
-    TEST_F(FtpConnectTests, ASessionWithoutProxyIgnoresTheProxyOfTheEnvironment)
+    TEST_F(FtpConnectTests, ASessionWithoutProxySettingsIgnoresTheProxyOfTheEnvironment)
     {
         using namespace FtpConnectTesting;
         startServer();
@@ -1283,12 +1292,24 @@ namespace Test
         addConnection(loggingIn(tree_, "alice", "s3cret"));
         const Proxy::Test::FakeProxy proxy{{.forwardToRequested = true}};
         environmentWith("ftp_proxy", fmt::format("socks5://127.0.0.1:{}", proxy.port()));
-        auto options = session();
-        Persistence::ProxyOptions proxyOptions{};
-        proxyOptions.mode = Persistence::ProxyMode::None;
-        options.proxyOptions = proxyOptions;
 
-        auto connected = connect(options, answering("s3cret"));
+        auto connected = connect(session(), answering("s3cret"));
+
+        ASSERT_TRUE(connected) << connected.error();
+        EXPECT_EQ(proxy.connections(), 0);
+        connection_ = *std::move(connected);
+    }
+
+    TEST_F(FtpConnectTests, ASessionOnNoProxyIgnoresTheProxyOfTheEnvironment)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        addConnection(reaching());
+        addConnection(loggingIn(tree_, "alice", "s3cret"));
+        const Proxy::Test::FakeProxy proxy{{.forwardToRequested = true}};
+        environmentWith("ftp_proxy", fmt::format("socks5://127.0.0.1:{}", proxy.port()));
+
+        auto connected = connect(withProxyMode(session(), Persistence::ProxyMode::None), answering("s3cret"));
 
         ASSERT_TRUE(connected) << connected.error();
         EXPECT_EQ(proxy.connections(), 0);
@@ -1301,7 +1322,7 @@ namespace Test
         startServer();
         environmentWith("ftp_proxy", "gopher://127.0.0.1:70");
 
-        const auto connected = connect(session(), neverAsked());
+        const auto connected = connect(withProxyMode(session(), Persistence::ProxyMode::Environment), neverAsked());
 
         ASSERT_FALSE(connected);
         EXPECT_NE(connected.error().find("ftp_proxy"), std::string::npos) << connected.error();

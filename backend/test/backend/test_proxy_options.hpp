@@ -359,12 +359,12 @@ namespace Test
         for (auto const& warning : warnings)
             ADD_FAILURE() << "Warning " << static_cast<int>(warning.kind) << ": " << nlohmann::json(warning.arguments);
         ASSERT_TRUE(holder.stateCache().proxyOptions.contains("default"));
-        EXPECT_EQ(holder.stateCache().proxyOptions.at("default").mode, Persistence::ProxyMode::Environment);
+        EXPECT_EQ(holder.stateCache().proxyOptions.at("default").mode, Persistence::ProxyMode::None);
         auto const& server = sshOf(holder.stateCache().sessions.at("server"));
         ASSERT_TRUE(server.proxyOptions.hasReference());
         EXPECT_EQ(server.proxyOptions.ref(), "default");
         const auto written = read();
-        EXPECT_EQ(written["proxyOptions"]["default"], (nlohmann::json{{"mode", "Environment"}}));
+        EXPECT_EQ(written["proxyOptions"]["default"], (nlohmann::json{{"mode", "None"}}));
         EXPECT_EQ(written["sessions"]["files"]["engine"]["proxyOptions"], (nlohmann::json{{"$ref", "default"}}));
     }
 #endif

@@ -52,6 +52,19 @@ namespace SecureShell::Test
         }
 
         /**
+         * @brief The mock server at @p port through the proxy the environment variables name, the SSH config bypassed.
+         */
+        Persistence::SshSessionOptions optionsFromEnvironment(unsigned short port)
+        {
+            auto options = getSessionOptions(port);
+            options.sshOptions->bypassConfig = true;
+            Persistence::ProxyOptions proxyOptions{};
+            proxyOptions.mode = Persistence::ProxyMode::Environment;
+            options.proxyOptions = proxyOptions;
+            return options;
+        }
+
+        /**
          * @brief An environment of @p variables, and @p password as the answer of every password prompt, which also
          *        notes how many connections @p proxy had accepted by then.
          */
@@ -298,7 +311,20 @@ namespace SecureShell::Test
         EXPECT_EQ(proxy.tunnels(), 1);
     }
 
-    TEST_F(ProxyConnectTests, TheProxyOfTheEnvironmentCarriesASessionWithoutAMode)
+    TEST_F(ProxyConnectTests, TheProxyOfTheEnvironmentCarriesASessionThatTakesIt)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        Proxy::Test::FakeProxy proxy{forwardingTo(serverStartResult->port, Proxy::ProxyKind::Socks5)};
+        auto options = optionsFromEnvironment(serverStartResult->port);
+
+        auto session =
+            connectSession(options, accessWith({{"ALL_PROXY", fmt::format("socks5h://127.0.0.1:{}", proxy.port())}}));
+        ASSERT_TRUE(session.has_value()) << session.error();
+        expectSftpWorks(**session);
+        EXPECT_EQ(proxy.tunnels(), 1);
+    }
+
+    TEST_F(ProxyConnectTests, ASessionWithoutProxySettingsIgnoresAllProxy)
     {
         CREATE_SERVER_AND_JOINER(Sftp);
         Proxy::Test::FakeProxy proxy{forwardingTo(serverStartResult->port, Proxy::ProxyKind::Socks5)};
@@ -309,7 +335,7 @@ namespace SecureShell::Test
             connectSession(options, accessWith({{"ALL_PROXY", fmt::format("socks5h://127.0.0.1:{}", proxy.port())}}));
         ASSERT_TRUE(session.has_value()) << session.error();
         expectSftpWorks(**session);
-        EXPECT_EQ(proxy.tunnels(), 1);
+        EXPECT_EQ(proxy.connections(), 0);
     }
 
     TEST_F(ProxyConnectTests, ASessionOnNoProxyIgnoresAllProxy)
@@ -403,8 +429,7 @@ namespace SecureShell::Test
         auto script = forwardingTo(serverStartResult->port, Proxy::ProxyKind::Socks5);
         script.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "proxysecret"};
         Proxy::Test::FakeProxy proxy{script};
-        auto options = getSessionOptions(serverStartResult->port);
-        options.sshOptions->bypassConfig = true;
+        auto options = optionsFromEnvironment(serverStartResult->port);
         const auto withPassword = [&](std::string const& password)
         {
             return accessWith(
@@ -617,8 +642,7 @@ namespace SecureShell::Test
     {
         CREATE_SERVER_AND_JOINER(Sftp);
         Proxy::Test::FakeProxy proxy{forwardingTo(serverStartResult->port, Proxy::ProxyKind::Socks5)};
-        auto options = getSessionOptions(serverStartResult->port);
-        options.sshOptions->bypassConfig = true;
+        auto options = optionsFromEnvironment(serverStartResult->port);
         options.sshOptions->proxyCommand =
             fmt::format("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{}; cat <&3 & exec cat >&3'", serverStartResult->port);
 
@@ -633,8 +657,7 @@ namespace SecureShell::Test
     {
         CREATE_SERVER_AND_JOINER(Sftp);
         Proxy::Test::FakeProxy proxy{forwardingTo(serverStartResult->port, Proxy::ProxyKind::Socks5)};
-        auto options = getSessionOptions(serverStartResult->port);
-        options.sshOptions->bypassConfig = true;
+        auto options = optionsFromEnvironment(serverStartResult->port);
         // Nothing listens on port 1, the jump fails on its own.
         options.sshOptions->proxyJump = "127.0.0.1:1";
 

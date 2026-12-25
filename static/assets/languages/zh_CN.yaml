@@ -1138,7 +1138,7 @@ settings:
     minimumTlsVersionSearchTags: "ftps, tls, ssl, 加密, 安全"
   proxyOptions:
     mode: "代理"
-    modeHelpText: "SSH、SFTP 和 FTP 会话连接到服务器的方式。“来自环境变量”从 ftp_proxy（仅 FTP）或 all_proxy 获取代理；未设置这些变量或主机列在 no_proxy 中时直接连接。如果设置了“跳板代理 (ProxyJump)”或“代理命令”（包括 SSH 配置文件中的），则使用它而不使用该代理。“不使用代理”不使用任何代理，包括环境变量中的代理。SOCKS5 和 HTTP CONNECT 使用此处指定的代理，不能与 SSH 选项或 SSH 配置文件中的“跳板代理 (ProxyJump)”或“代理命令”同时使用。"
+    modeHelpText: "SSH、SFTP 和 FTP 会话连接到服务器的方式。“不使用代理”不使用任何代理，包括环境变量中的代理。“来自环境变量”从 ftp_proxy（仅 FTP）或 all_proxy 获取代理；未设置这些变量或主机列在 no_proxy 中时直接连接。如果设置了“跳板代理 (ProxyJump)”或“代理命令”（包括 SSH 配置文件中的），则使用它而不使用该代理。SOCKS5 和 HTTP CONNECT 使用此处指定的代理，不能与 SSH 选项或 SSH 配置文件中的“跳板代理 (ProxyJump)”或“代理命令”同时使用。"
     modeSearchTags: "代理服务器, 隧道, 环境变量, 环境"
     modeEnvironment: "来自环境变量"
     modeNone: "不使用代理"

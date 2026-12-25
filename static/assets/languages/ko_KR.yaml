@@ -1138,7 +1138,7 @@ settings:
     minimumTlsVersionSearchTags: "ftps, tls, ssl, 암호화, 보안"
   proxyOptions:
     mode: "프록시"
-    modeHelpText: "SSH, SFTP, FTP 세션이 서버에 연결하는 경로입니다. '환경 변수에서 가져오기'는 ftp_proxy(FTP만 해당) 또는 all_proxy에 지정된 프록시를 사용합니다. 이 변수가 없거나 연결할 호스트가 no_proxy에 있으면 직접 연결합니다. Proxy Jump 또는 프록시 명령이 있으면 SSH 구성 파일에 있는 것이라도 그 프록시 대신 사용합니다. '프록시 사용 안 함'은 환경 변수의 프록시를 포함해 어떤 프록시도 사용하지 않습니다. SOCKS5와 HTTP CONNECT는 여기에 지정한 프록시를 사용합니다. 이 두 방식은 SSH 옵션이나 SSH 구성 파일의 Proxy Jump 또는 프록시 명령과 함께 사용할 수 없습니다."
+    modeHelpText: "SSH, SFTP, FTP 세션이 서버에 연결하는 경로입니다. '프록시 사용 안 함'은 환경 변수의 프록시를 포함해 어떤 프록시도 사용하지 않습니다. '환경 변수에서 가져오기'는 ftp_proxy(FTP만 해당) 또는 all_proxy에 지정된 프록시를 사용합니다. 이 변수가 없거나 연결할 호스트가 no_proxy에 있으면 직접 연결합니다. Proxy Jump 또는 프록시 명령이 있으면 SSH 구성 파일에 있는 것이라도 그 프록시 대신 사용합니다. SOCKS5와 HTTP CONNECT는 여기에 지정한 프록시를 사용합니다. 이 두 방식은 SSH 옵션이나 SSH 구성 파일의 Proxy Jump 또는 프록시 명령과 함께 사용할 수 없습니다."
     modeSearchTags: "프록시, 프록시 서버, 터널, 환경 변수, 우회, 경유"
     modeEnvironment: "환경 변수에서 가져오기"
     modeNone: "프록시 사용 안 함"

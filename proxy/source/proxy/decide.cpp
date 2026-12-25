@@ -91,7 +91,7 @@ namespace Proxy
         EnvironmentLookup const& lookup
     )
     {
-        switch (options.mode.value_or(Persistence::ProxyMode::Environment))
+        switch (options.mode.value_or(Persistence::defaultProxyMode))
         {
             case Persistence::ProxyMode::None:
                 return std::nullopt;

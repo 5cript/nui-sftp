@@ -16,8 +16,8 @@ one, and can override single settings. The setting Proxy decides where the proxy
 
 | Proxy | Effect |
 |---|---|
-| From environment variables | The default. Uses the proxy named by the [environment variables](#environment-variables), connects directly without one. |
-| No proxy | Connects directly, also when environment variables name a proxy. |
+| No proxy | The default. Connects directly, also when environment variables name a proxy. |
+| From environment variables | Uses the proxy named by the [environment variables](#environment-variables), connects directly without one. |
 | SOCKS5 | Uses the SOCKS5 proxy given in the settings. |
 | HTTP CONNECT | Uses the HTTP proxy given in the settings. It has to support the CONNECT method. |
 
@@ -35,6 +35,9 @@ one, and can override single settings. The setting Proxy decides where the proxy
 An FTP session opens a new connection for each listing and each transfer. All of them go through the proxy.
 
 ## Environment variables
+
+They only count where Proxy is set to From environment variables. Set it in the group `default` to use them for every
+server that keeps this group.
 
 | Session | Variables, the first one that is set counts |
 |---|---|
@@ -56,8 +59,8 @@ a `:`.
 
 Any other scheme makes the connect fail with a message that names the variable.
 
-The settings show which proxy the variables give. Variables set in a shell profile only reach applications started
-from that shell, so not one started from the desktop menu or the Finder.
+With From environment variables selected, the settings show which proxy the variables give. Variables set in a shell
+profile only reach applications started from that shell, so not one started from the desktop menu or the Finder.
 
 ## User name and password
 
@@ -74,8 +77,8 @@ Proxy Jump and Proxy Command can be set in the SSH options or in your SSH config
 
 | Proxy | Linux, macOS | Windows |
 |---|---|---|
-| From environment variables | Proxy Jump or Proxy Command is used, the proxy is not | A Proxy Jump is ignored and the proxy is used. A Proxy Command makes the connect fail. |
 | No proxy | Proxy Jump or Proxy Command is used | A Proxy Jump is ignored, the session connects directly. A Proxy Command makes the connect fail. |
+| From environment variables | Proxy Jump or Proxy Command is used, the proxy is not | A Proxy Jump is ignored and the proxy is used. A Proxy Command makes the connect fail. |
 | SOCKS5, HTTP CONNECT | The connect is refused, unless the server is one of the Hosts Without Proxy | A Proxy Jump is ignored and the proxy is used. A Proxy Command makes the connect fail. |
 
 If your SSH configuration file uses `Match exec` or `Match localnetwork`, the app may not be able to tell whether a

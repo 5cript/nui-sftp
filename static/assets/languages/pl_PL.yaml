@@ -1138,7 +1138,7 @@ settings:
     minimumTlsVersionSearchTags: "ftps, tls, ssl, szyfrowanie, bezpieczeństwo"
   proxyOptions:
     mode: "Proxy"
-    modeHelpText: "Sposób, w jaki połączenia sesji SSH, SFTP i FTP docierają do serwera. „Ze zmiennych środowiskowych” pobiera proxy z ftp_proxy (tylko FTP) lub all_proxy, a gdy ich brak albo host jest wymieniony w no_proxy, łączy bezpośrednio. Jeśli ustawiono Proxy Jump lub „Polecenie proxy”, także w pliku konfiguracyjnym SSH, jest ono używane zamiast tego proxy. „Bez proxy” nie używa żadnego, nawet ze zmiennych środowiskowych. SOCKS5 i HTTP CONNECT używają proxy podanego tutaj. Nie można ich łączyć z Proxy Jump ani „Poleceniem proxy” z opcji SSH lub pliku konfiguracyjnego SSH."
+    modeHelpText: "Sposób, w jaki połączenia sesji SSH, SFTP i FTP docierają do serwera. „Bez proxy” nie używa żadnego, nawet ze zmiennych środowiskowych. „Ze zmiennych środowiskowych” pobiera proxy z ftp_proxy (tylko FTP) lub all_proxy, a gdy ich brak albo host jest wymieniony w no_proxy, łączy bezpośrednio. Jeśli ustawiono Proxy Jump lub „Polecenie proxy”, także w pliku konfiguracyjnym SSH, jest ono używane zamiast tego proxy. SOCKS5 i HTTP CONNECT używają proxy podanego tutaj. Nie można ich łączyć z Proxy Jump ani „Poleceniem proxy” z opcji SSH lub pliku konfiguracyjnego SSH."
     modeSearchTags: "serwer proxy, serwer pośredniczący, pośrednik, tunel, zmienne środowiskowe, środowisko"
     modeEnvironment: "Ze zmiennych środowiskowych"
     modeNone: "Bez proxy"

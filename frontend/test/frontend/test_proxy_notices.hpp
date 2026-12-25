@@ -29,17 +29,26 @@ namespace ProxyNoticesTest
 
     TEST(ProxyNoticesTests, NothingIsSaidAboutTheEnvironmentBeforeItIsKnown)
     {
-        EXPECT_TRUE(proxyNotices({}).empty());
+        EXPECT_TRUE(proxyNotices({.mode = ProxyMode::Environment}).empty());
+    }
+
+    TEST(ProxyNoticesTests, TheEnvironmentIsNotMentionedUntilItIsChosen)
+    {
+        EXPECT_TRUE(proxyNotices({.environment = SharedData::ProxyEnvironment{.ssh = variable("ALL_PROXY")}}).empty());
     }
 
     TEST(ProxyNoticesTests, AnEnvironmentWithoutProxiesIsNamedOnce)
     {
-        EXPECT_EQ(kindsOf({.environment = SharedData::ProxyEnvironment{}}), std::vector{Kind::EnvironmentEmpty});
+        EXPECT_EQ(
+            kindsOf({.mode = ProxyMode::Environment, .environment = SharedData::ProxyEnvironment{}}),
+            std::vector{Kind::EnvironmentEmpty}
+        );
     }
 
     TEST(ProxyNoticesTests, OneVariableForBothProtocolsIsOneNotice)
     {
         const auto notices = proxyNotices({
+            .mode = ProxyMode::Environment,
             .environment = SharedData::ProxyEnvironment{.ssh = variable("ALL_PROXY"), .ftp = variable("ALL_PROXY")},
         });
         const std::vector<ProxyNotice> expected{{
@@ -60,9 +69,9 @@ namespace ProxyNoticesTest
                 .arguments = {"socks5://ftp_proxy", "ftp_proxy"}},
             {.kind = Kind::EnvironmentExceptions, .protocols = ProxyProtocols::Both, .arguments = {"localhost"}},
         };
-        EXPECT_EQ(proxyNotices({.environment = environment}), expected);
+        EXPECT_EQ(proxyNotices({.mode = ProxyMode::Environment, .environment = environment}), expected);
         EXPECT_EQ(
-            kindsOf({.protocols = ProxyProtocols::Ssh, .environment = environment}),
+            kindsOf({.mode = ProxyMode::Environment, .protocols = ProxyProtocols::Ssh, .environment = environment}),
             std::vector{Kind::EnvironmentDirect}
         );
     }
@@ -77,7 +86,12 @@ namespace ProxyNoticesTest
             .protocols = ProxyProtocols::Ssh,
             .arguments = {"not supported"},
         }};
-        EXPECT_EQ(proxyNotices({.protocols = ProxyProtocols::Ssh, .environment = environment}), expected);
+        EXPECT_EQ(
+            proxyNotices(
+                {.mode = ProxyMode::Environment, .protocols = ProxyProtocols::Ssh, .environment = environment}
+            ),
+            expected
+        );
     }
 
     TEST(ProxyNoticesTests, AJumpIsRefusedWithAProxyOfTheSettingsAndWinsOverTheEnvironment)
@@ -101,6 +115,7 @@ namespace ProxyNoticesTest
         }
         EXPECT_EQ(
             kindsOf({
+                .mode = ProxyMode::Environment,
                 .protocols = ProxyProtocols::Ssh,
                 .environment = SharedData::ProxyEnvironment{.ssh = variable("ALL_PROXY")},
                 .hasJump = true,

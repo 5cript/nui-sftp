@@ -97,7 +97,7 @@ Open a remote file in its default application or in one you pick. nui-sftp watch
 Connect to FTP servers, unencrypted or over explicit or implicit TLS. Transfers, synchronization, File Tracking and archives work in an FTP session as they do over SFTP, in the same file view. Certificates are checked against the certificate authorities trusted by your system. A certificate they do not vouch for, a self-signed one for example, can be reviewed and trusted manually. An FTP session has no terminals, as the FTP protocol has no shell.
 
 ## Proxies
-Reach SSH, SFTP and FTP servers through a SOCKS5 or HTTP CONNECT proxy. The proxy comes from the environment variables or from the settings, for all servers or for a single one, and servers can be excluded from it. [Proxies](docs/proxies.md) describes the settings, the environment variables and what a proxy has to allow for FTP.
+Reach SSH, SFTP and FTP servers through a SOCKS5 or HTTP CONNECT proxy. The proxy is given in the settings or taken from the environment variables, for all servers or for a single one, and servers can be excluded from it. [Proxies](docs/proxies.md) describes the settings, the environment variables and what a proxy has to allow for FTP.
 
 ## Local Shell
 Run the shells of your own machine next to your remote sessions, with a file view. The shell command is configurable, and a local shell can also be opened as a tab inside a remote session. The flatpak is the exception: it runs in an isolated environment, where a shell does not see the programs of your system. Use the AppImage or the AUR package if you need local shells.

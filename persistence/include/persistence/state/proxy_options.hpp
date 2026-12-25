@@ -22,11 +22,16 @@ namespace Persistence
     BOOST_DESCRIBE_ENUM(ProxyMode, None, Environment, Socks5, HttpConnect)
 
     /**
+     * @brief What an unset mode means: a proxy, also the one of the environment variables, is a choice of the user.
+     */
+    inline constexpr ProxyMode defaultProxyMode = ProxyMode::None;
+
+    /**
      * @brief The proxy options of SSH and FTP sessions, shared by reference. The password is never stored.
      */
     struct ProxyOptions : public DefaultMissingMember
     {
-        /** @brief Unset means Environment, so groups and sessions that never set it follow the variables. */
+        /** @brief Unset means defaultProxyMode. */
         std::optional<ProxyMode> mode{std::nullopt};
         std::optional<std::string> host{std::nullopt};
         /** @brief 1080 without one, as with curl. */
