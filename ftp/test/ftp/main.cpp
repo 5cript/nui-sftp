@@ -48,7 +48,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <string_view>
 #include <vector>
 
 std::filesystem::path programDirectory;
@@ -60,6 +62,11 @@ int main(int argc, char** argv)
     programDirectory = std::filesystem::path{argv[0]}.parent_path();
     const Utility::ProcessTemporaryDirectory processTemporary{programDirectory / "temp"};
     temporaryRoot = processTemporary.path();
+
+    // What ctest runs was decided by the configure, not by the shell of the build that asks for the tests.
+    const std::vector<std::string_view> given{argv + 1, argv + argc};
+    if (std::ranges::find(given, "--configured-servers") != given.end())
+        FileTransferProtocol::Test::useConfiguredServers();
 
     // GoogleTest removes its flags from the arguments it gets. ThreadSanitizer finds the environment it hands
     // llvm-symbolizer behind the end of the original ones, which stay untouched for it.

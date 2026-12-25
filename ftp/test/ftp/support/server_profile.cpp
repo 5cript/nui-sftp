@@ -72,13 +72,20 @@ namespace FileTransferProtocol::Test
             ServerProfile profile{
                 .name = file.parent_path().filename().generic_string(),
                 .directory = file.parent_path(),
-                .image = object.at("image").get<std::string>(),
-                .runArguments = object.at("runArguments").get<std::vector<std::string>>(),
+                .launcher = readEnum<Launcher>(
+                    object, "launcher", {{"docker", Launcher::Docker}, {"vm", Launcher::VirtualMachine}}, problems
+                ),
                 .plainPort = object.at("ports").at("plain").get<std::uint16_t>(),
                 .explicitPort = object.at("ports").at("explicit").get<std::uint16_t>(),
                 .implicitPort = object.at("ports").at("implicit").get<std::uint16_t>(),
                 .expectations = readExpectations(object.at("expectations"), problems),
             };
+            const auto inDocker = profile.launcher == Launcher::Docker;
+            if (inDocker)
+            {
+                profile.image = object.at("image").get<std::string>();
+                profile.runArguments = object.at("runArguments").get<std::vector<std::string>>();
+            }
             for (auto const& user : object.at("users"))
             {
                 profile.users.push_back({
@@ -89,7 +96,8 @@ namespace FileTransferProtocol::Test
             for (auto const& [name, variant] : object.at("variants").items())
             {
                 profile.variants[name] = ServerVariant{
-                    .command = variant.at("command").get<std::vector<std::string>>(),
+                    .command =
+                        inDocker ? variant.at("command").get<std::vector<std::string>>() : std::vector<std::string>{},
                     .runArguments = variant.value("runArguments", std::vector<std::string>{}),
                 };
             }

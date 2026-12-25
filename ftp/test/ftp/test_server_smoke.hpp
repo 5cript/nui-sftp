@@ -21,7 +21,7 @@ namespace FileTransferProtocol::Test
       protected:
         void SetUp() override
         {
-            if (auto const& reason = fleetUnavailable(); reason)
+            if (const auto reason = serverUnavailable(GetParam()); reason)
                 GTEST_SKIP() << *reason;
 
             auto profile = serverProfile(GetParam());

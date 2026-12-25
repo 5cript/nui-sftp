@@ -5,8 +5,11 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <vector>
 
 extern std::filesystem::path temporaryRoot;
 
@@ -33,10 +36,14 @@ namespace FileTransferProtocol::Test
             const auto profile = serverProfile(server);
             ASSERT_TRUE(profile.has_value()) << profile.error();
             EXPECT_EQ(profile->name, server);
-            EXPECT_TRUE(std::filesystem::exists(profile->directory / "Dockerfile"));
             EXPECT_FALSE(profile->users.empty());
-            for (auto const* const variant : {"default", "throttled", "limits"})
+            for (auto const* const variant : {"default", "limits"})
                 EXPECT_TRUE(profile->variants.contains(variant)) << variant;
+            if (profile->launcher == Launcher::Docker)
+            {
+                EXPECT_TRUE(std::filesystem::exists(profile->directory / "Dockerfile"));
+                EXPECT_TRUE(profile->variants.contains("throttled"));
+            }
         }
     }
 
@@ -49,6 +56,27 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(profile->expectations.modificationTime, ModificationTimeCommand::Mdtm);
         EXPECT_FALSE(profile->expectations.repliesTell550Causes);
         EXPECT_TRUE(profile->expectations.resumesDataSessions);
+    }
+
+    TEST(ServerProfileTests, TheEnvironmentOverridesTheConfiguredServers)
+    {
+        char const* const inherited = std::getenv("NUI_SFTP_FTP_TEST_SERVERS");
+        const auto before = inherited == nullptr ? std::string{} : std::string{inherited};
+        const auto setServers = [](std::string const& servers)
+        {
+#ifdef _WIN32
+            ::_putenv_s("NUI_SFTP_FTP_TEST_SERVERS", servers.c_str());
+#else
+            ::setenv("NUI_SFTP_FTP_TEST_SERVERS", servers.c_str(), 1);
+#endif
+        };
+        setServers("proftpd,iis");
+        EXPECT_EQ(selectedServers(), (std::vector<std::string>{"proftpd", "iis"}));
+        useConfiguredServers();
+        const auto configured = selectedServers();
+        EXPECT_FALSE(configured.empty());
+        EXPECT_NE(configured, (std::vector<std::string>{"proftpd", "iis"}));
+        setServers(before);
     }
 
     TEST(ServerProfileTests, AMissingFileIsAnError)
@@ -64,7 +92,7 @@ namespace FileTransferProtocol::Test
 
     TEST(ServerProfileTests, AMissingFieldIsAnError)
     {
-        const auto profile = loadServerProfile(writeProfile(R"({"image": "only-this"})"));
+        const auto profile = loadServerProfile(writeProfile(R"({"launcher": "docker"})"));
         EXPECT_FALSE(profile.has_value());
     }
 

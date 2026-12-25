@@ -1,4 +1,5 @@
 {
+    "launcher": "docker",
     "image": "nui-sftp-ftp-test-proftpd",
     "runArguments": ["--init"],
     "ports": {"plain": 21, "explicit": 21, "implicit": 990},
