@@ -153,7 +153,7 @@ namespace FileTransferProtocol::Test
             ASSERT_EQ(result.error().kind, RemoteIo::RemoteErrorKind::TrustRequired) << result.error().toString();
             const auto untrusted = connection->untrustedCertificate();
             ASSERT_TRUE(untrusted);
-            EXPECT_NE(untrusted->subject.find(fmt::format("CN={}", profile_.image)), std::string::npos)
+            EXPECT_NE(untrusted->subject.find(fmt::format("CN=nui-sftp-ftp-test-{}", server())), std::string::npos)
                 << untrusted->subject;
             EXPECT_FALSE(untrusted->verifyFailures.empty());
 

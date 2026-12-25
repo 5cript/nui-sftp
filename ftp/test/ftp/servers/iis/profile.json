@@ -1,0 +1,16 @@
+{
+    "launcher": "vm",
+    "ports": {"plain": 10021, "explicit": 10021, "implicit": 10990},
+    "users": [{"name": "ftptest", "password": "Ftp-test-1"}],
+    "variants": {
+        "default": {},
+        "limits": {}
+    },
+    "expectations": {
+        "features": {"mlsd": false, "mlst": false, "mfmt": false, "utf8": true, "epsv": true},
+        "advertised": ["AUTH TLS", "HOST", "MDTM", "PBSZ", "PROT", "REST STREAM", "SIZE", "UTF8"],
+        "modificationTime": "mdtm",
+        "repliesTell550Causes": true,
+        "resumesDataSessions": true
+    }
+}

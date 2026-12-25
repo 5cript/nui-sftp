@@ -37,6 +37,7 @@ namespace FileTransferProtocol::Test
     {
         std::string server{};
         std::string variant{};
+        /** @brief Empty for a site of a VM. */
         std::string container{};
         std::string address{};
     };
@@ -58,7 +59,8 @@ namespace FileTransferProtocol::Test
     serverEndpoint(std::string_view server, std::string_view variant = "default");
 
     /**
-     * @brief Copies the fixture tree to a directory for one test alone, so tests run in parallel on one container.
+     * @brief Copies the fixture tree to a directory for one test alone, so tests run in parallel on one container. A
+     *        VM serves the tests of one process, there it removes the directories of all earlier ones first.
      *
      * @return The absolute path of that directory on the server.
      */
@@ -66,12 +68,14 @@ namespace FileTransferProtocol::Test
 
     /**
      * @brief Removes a directory of prepareWorkspace(). The workspaces lie on a tmpfs, which holds them until then.
+     *        That of a VM stays until the next one is prepared.
      */
     std::expected<void, std::string> removeWorkspace(ServerEndpoint const& endpoint, std::string_view workspace);
 
     /**
      * @brief Builds the images, starts every variant of every selected server and writes the endpoints to @p file.
      *        The containers keep running until stopFleet(). Without docker the file says why the suites skip.
+     *        Fails for a server in a VM, which only lives as long as the process of the tests.
      */
     std::expected<void, std::string> startFleet(std::filesystem::path const& file);
 

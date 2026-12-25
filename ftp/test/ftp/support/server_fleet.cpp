@@ -2,6 +2,7 @@
 
 #ifndef _WIN32
 #    include <ftp/support/test_ftp_client.hpp>
+#    include <ftp/support/virtual_machine.hpp>
 
 #    include <docker/container.hpp>
 #    include <docker/docker.hpp>
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <ranges>
 #include <string_view>
 #include <thread>
@@ -73,10 +75,10 @@ namespace FileTransferProtocol::Test
          *        held up every container start and removal of the run for minutes.
          */
         constexpr std::string_view workspaceRoot = "/srv/ftptest/workspaces";
-        constexpr std::string_view workspaceFormat = "/srv/ftptest/workspaces/t-{}-{}";
+        constexpr std::string_view machineWorkspaceRoot = "/workspaces";
 
         /**
-         * @brief What a run has of the fleet. Containers are only set when this process started them.
+         * @brief What a run has of the fleet. Containers and VMs are only set when this process started them.
          */
         struct Fleet
         {
@@ -84,6 +86,8 @@ namespace FileTransferProtocol::Test
             std::map<std::string, std::string, std::less<>> unavailable{};
             std::vector<ServerEndpoint> endpoints{};
             std::vector<Docker::Container> containers{};
+            /** @brief By the name of their server. */
+            std::map<std::string, std::unique_ptr<VirtualMachine>, std::less<>> machines{};
         };
 
         /**
@@ -184,6 +188,33 @@ namespace FileTransferProtocol::Test
             return {};
         }
 
+        std::expected<void, std::string> startMachine(ServerProfile const& profile, Fleet& fleet)
+        {
+            const auto log =
+                std::filesystem::path{NUI_SFTP_FTP_LOG_DIRECTORY} / fmt::format("{}-vm-{}.log", profile.name, getpid());
+            auto machine = VirtualMachine::start(profile.directory / "vm" / "run.sh", log, {});
+            if (!machine && machine.error().unavailable)
+            {
+                fleet.unavailable[profile.name] = machine.error().message;
+                return {};
+            }
+            if (!machine)
+                return std::unexpected(machine.error().message);
+
+            auto const& sites = (*machine)->sites();
+            for (auto const& [name, variant] : profile.variants)
+            {
+                const auto site = sites.find(name);
+                if (site == sites.end())
+                    return std::unexpected(fmt::format("The VM of {} has no site {}", profile.name, name));
+                fleet.endpoints.push_back({.server = profile.name, .variant = name, .address = site->second});
+                if (const auto ready = waitUntilReady(site->second, profile.plainPort); !ready)
+                    return std::unexpected((*machine)->withLog(ready.error()));
+            }
+            fleet.machines[profile.name] = std::move(*machine);
+            return {};
+        }
+
         /**
          * @brief Starts everything. What was started so far goes away with @p fleet when one fails.
          */
@@ -194,7 +225,8 @@ namespace FileTransferProtocol::Test
                 const auto started = serverProfile(server).and_then(
                     [&fleet](ServerProfile const& profile)
                     {
-                        return startContainers(profile, fleet);
+                        return profile.launcher == Launcher::Docker ? startContainers(profile, fleet)
+                                                                    : startMachine(profile, fleet);
                     }
                 );
                 if (!started)
@@ -301,7 +333,21 @@ namespace FileTransferProtocol::Test
     std::expected<std::string, std::string> prepareWorkspace(ServerEndpoint const& endpoint)
     {
         static std::atomic<int> nextWorkspace{0};
-        const auto workspace = fmt::format(fmt::runtime(workspaceFormat), getpid(), ++nextWorkspace);
+        const auto name = fmt::format("t-{}-{}", getpid(), ++nextWorkspace);
+        if (fleet())
+        {
+            const auto machine = fleet()->machines.find(endpoint.server);
+            if (machine != fleet()->machines.end())
+            {
+                return machine->second->makeWorkspace(name).transform(
+                    [&name]()
+                    {
+                        return fmt::format("{}/{}", machineWorkspaceRoot, name);
+                    }
+                );
+            }
+        }
+        const auto workspace = fmt::format("{}/{}", workspaceRoot, name);
         const auto copied = Docker::executeIn(
             endpoint.container, fmt::format("cp -a {} {}", fixturesPath, Docker::quote(workspace))
         );
@@ -312,6 +358,8 @@ namespace FileTransferProtocol::Test
 
     std::expected<void, std::string> removeWorkspace(ServerEndpoint const& endpoint, std::string_view workspace)
     {
+        if (endpoint.container.empty())
+            return {};
         const auto removed = Docker::executeIn(endpoint.container, fmt::format("rm -rf {}", Docker::quote(workspace)));
         if (removed.exitCode != 0)
             return std::unexpected(fmt::format("Removing the workspace on {}: {}", endpoint.server, removed.output));
@@ -325,6 +373,13 @@ namespace FileTransferProtocol::Test
         {
             if (const auto stopped = stopFleet(file); !stopped)
                 return stopped;
+        }
+
+        for (auto const& server : selectedServers())
+        {
+            const auto profile = serverProfile(server);
+            if (profile && profile->launcher == Launcher::VirtualMachine)
+                return std::unexpected(fmt::format("{0} is not part of ctest, build the target ftp-{0}-test", server));
         }
 
         Fleet started{};
