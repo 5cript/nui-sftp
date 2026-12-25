@@ -52,7 +52,10 @@ return div{
   `data-test-name="..."`. The value is anything a Nui attribute takes, an `Observed` keeps the attribute current.
   An `Observed<bool>` renders the attribute while it is true and removes it while it is false.
 - `TEST_ONLY(...)` keeps a declaration or statements that only feed a test attribute.
-- Without the option all three expand to nothing, a normal build has no trace of them. For that the attribute macros
+- The backend reports the platform in `NUI_SFTP_TEST_LOCAL_PLATFORM` ("windows" or "posix") to the frontend instead of
+  its own. That shows the settings of Windows on Linux; local paths follow it too, so it suits tests of the settings
+  only.
+- Without the option the three macros expand to nothing, a normal build has no trace of them. For that the attribute macros
   bring their own comma: none follows them.
 
 Tests address elements by these attributes, not by classes, so a change of the styles does not break them. Where
@@ -118,10 +121,12 @@ The state a test needs is created by its fixture or by the test itself.
 | `startSshServer(options?)` | Starts an OpenSSH server in a docker container of its own. |
 | `startFtpServer({kind})` | Starts an FTP server of the kind in a docker container of its own. |
 | `startRelay(target, options?)` | Starts a relay in front of a server, to hold the server back or take it away. |
-| `applications`, `sshServers`, `ftpServers`, `relays` | Everything the test started. |
-| `stopEverything()` | Stops what still runs: the applications at the same time, then the relays, then the servers. |
+| `createIsolatedNetwork()` | Docker networks for servers that the host reaches only through a proxy. |
+| `startProxyServer({kind, network})` | Starts a SOCKS5 or HTTP proxy in front of the servers of an isolated network. |
+| `applications`, `sshServers`, `ftpServers`, `relays`, `proxyServers` | Everything the test started. |
+| `stopEverything()` | Stops what still runs: the applications at the same time, then the relays, then the servers and proxies. |
 | `refuseBrokenApplications()` | Throws when an application of the test broke, see below. The suite calls it after the test body. |
-| `finish()` | Stops everything for good and refuses every further start, also of what the test started before. The suite calls it after `teardown()`. |
+| `finish()` | Stops everything for good, removes the networks and refuses every further start, also of what the test started before. The suite calls it after `teardown()`. |
 
 ### A broken application fails its test
 
@@ -166,7 +171,7 @@ await opening.waitUntilOpen();
 
 | Part | Members |
 |---|---|
-| `application.settings` | `open()`, `close()`, `isOpen()`, `toggle(settingId)`: flips the switch of a setting, by the id the frontend addresses the setting by. `enter(settingId, value)`: types into its field, `choose(settingId, optionText)`: picks an option of its select. `deleteSession(name)`: deletes a session configuration and confirms it |
+| `application.settings` | `open()`, `close()`, `isOpen()`, `toggle(settingId)`: flips the switch of a setting, by the id the frontend addresses the setting by. `enter(settingId, value)`: types into its field, `choose(settingId, optionText)`: picks an option of its select, `addTag(settingId, tag)`: adds to its tags. `showInheritable()`, `showSession(name)`: shows the section of the option groups or of a session configuration. `fieldText()`, `choice()`, `tags()`, `tagsAreEditable()`, `isShown()`: what a setting shows, inherited values included. `proxyNotices(settingId, count)`: the notices below the proxy mode. `deleteSession(name)`: deletes a session configuration and confirms it |
 | `application.sessionConfigurations` | `list()`, `selected()`, `select(name)`: the servers and local shells of the settings, as the toolbar offers them. `loads()`, `waitForLoads(count)`: how often the toolbar loaded them, once after the start and once more after every change of the settings |
 | `application.layouts` | `list()`, `selected()`, `select(name)`: the saved layouts of the type of the selected session configuration, as the toolbar offers them. `defaultLayout` is the name of the one that is always there |
 | `application.connect()` | Connects to the selected session configuration with the toolbar, resolves the `Session` |
@@ -232,7 +237,7 @@ await trustHostKeys(home, server);
 | `home.readConfiguration()`, `home.editConfiguration(change)`, `home.writeConfiguration(configuration)` | The configuration file as JSON, to change while no application runs on the home. |
 | `skipOnboarding(configuration)` | No tour of the first start. |
 | `shellSession(options?)` | A local shell, the cheapest session: it needs no server. |
-| `ftpSession(server)` | A session on an FTP server of the test over plain FTP, as its user. It asks for the password at each connect: `answerPasswordPrompt(application, server.password)` between `sessions.beginConnect()` and `session.waitUntilOpen()`. |
+| `ftpSession(server)` | A session on an FTP server of the test over plain FTP, as its user. It asks for the password at each connect: `answerPasswordPrompt(application, server.password)` between `sessions.beginConnect()` and `session.waitUntilOpen()`. A connect that asks for several passwords, such as one through a proxy with a user, names the prompt it means: `answerPasswordPrompt(application, password, {about: "The proxy receives it unencrypted"})`. |
 | `sshSession(home, server, address?)` | A session on an SSH server of the test with its key pair. Its SSH directory is `.ssh` of the home, which holds its known hosts. `address` is where it connects to instead of the server itself, a relay for example. |
 | `terminalLayout()` | A saved layout for `configuration.sessionLayouts.ssh`, `.shell` or `.ftp`: the terminal alone. |
 | `trustHostKeys(home, server, address?)` | Writes the host keys of the server into the known hosts of the home. Without it the application asks about the key. Known hosts go by the address, so a session through a relay needs the relay here as well. |
@@ -318,6 +323,54 @@ relay.drop();                                  // ... or it goes away: every con
 
 The relay runs in the test process and needs nothing but Node.
 
+## Isolated network and proxies
+
+A server on an isolated network is reached only through the proxies of that network, so a test that connects to it
+can only pass by going through a proxy:
+
+```ts
+const network = await fixture.createIsolatedNetwork();
+const server = await fixture.startSshServer({network});        // also startFtpServer({kind, network})
+// server.hostName: the name the proxies look up, the host cannot
+// server.host, server.port: its address on the network, which only the proxies reach
+// await server.knownHostsLines()    lines for server.hostName, the keys read in the container
+const proxy = await fixture.startProxyServer({kind: "socks5", network, login: true});
+// proxy.host, proxy.port on 127.0.0.1, proxy.user and proxy.password (what a login needs)
+```
+
+A session that connects by the host name trusts the keys under that name:
+`trustHostKeys(home, server, {host: server.hostName, port: server.port})`. Without the address the lines name the
+server's address on the network. The host name is the server's name as a DNS label; the fixture refuses two names
+that would give the same one.
+
+`createIsolatedNetwork()` makes two docker networks. The servers are on an internal one whose bridge has no address
+of the host (`com.docker.network.bridge.inhibit_ipv4`), so the host has no route of its own to them and sends its
+packets for them to its default gateway: a plain `--internal` network is still reached from the host on Linux. Each
+server checks at its start that a connection from the host to its address does not complete within 250 ms, and fails
+the start when it does. A refusal from somewhere on the way counts as not reached: the server listens at that moment,
+so a real path to it would complete. Whether it greets is asked inside its container.
+A proxy is on both networks and publishes its port on `127.0.0.1` from the second one. The networks carry the label
+`nui-sftp-system-test` and are removed after the test:
+
+```bash
+docker network ls --filter label=nui-sftp-system-test
+```
+
+| Kind | Image | What it does |
+|---|---|---|
+| `socks5` | `containers/dante` | Dante. Name lookups by the proxy and addresses both work. |
+| `http` | `containers/squid` | Squid. Only tunnels (CONNECT), only to the ports 21, 22, 990, 2121 and the passive range 30000 to 30999. |
+
+`login: true` lets only a client through that logs in as `proxyuser` with `proxypass` (SOCKS5 user and password,
+HTTP Basic), without it every client gets through. Both refuse a tunnel to port 9 (`refusedPort`): Dante with reply
+2, Squid with 403. Each proxy leaves a server by the network that routes to it, so the control and data connections
+of one FTP session come from the same address, which vsftpd requires. Squid writes the tunnels it opened to
+`/var/log/squid/access.log` in its container, Dante to its output. The file helpers of a server (`writeFile`, `run`
+and the others) are for the SSH and FTP servers: the proxies' images have no home for their login user.
+
+A relay in front of a proxy (`startRelay(proxy)`) counts the connections that go through it, and `drop()` takes the
+server away from a session behind it. The session or the environment variable names the relay then.
+
 ## Files
 
 | File | Content |
@@ -341,10 +394,13 @@ The relay runs in the test process and needs nothing but Node.
 | `framework/ssh_server.ts` | The OpenSSH server of a test. |
 | `framework/ftp_server.ts` | The FTP servers of a test. |
 | `framework/relay.ts` | The relay in front of a server. |
-| `framework/container.ts` | A docker container with one published port, or reached at its own address. |
+| `framework/network.ts` | The isolated network and the check that the host does not reach its servers. |
+| `framework/proxy_server.ts` | The SOCKS5 and HTTP proxies of a test. |
+| `framework/container.ts` | A docker container with one published port, or reached at its own address, on the default network or on given ones. |
 | `framework/process_exit.ts` | Ends applications and containers when the test process ends. |
 | `containers/openssh/` | Dockerfile, `sshd_config` and start script of the SSH server image. |
 | `containers/vsftpd/`, `proftpd/`, `pyftpdlib/` | Dockerfiles and configurations of the FTP server images. |
+| `containers/dante/`, `squid/` | Dockerfiles and configurations of the proxy images. |
 | `tests/*.test.ts` | The tests. |
 
 ## Not there yet

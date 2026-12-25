@@ -183,6 +183,7 @@ namespace Persistence
                     FtpSessionOptions{
                         .ftpOptions = Reference{"default"},
                         .sftpOptions = Reference{"default"},
+                        .proxyOptions = Reference{"default"},
                     },
                 .terminalOptions = Reference{"default"},
                 .termios = Reference{"default"},
@@ -209,6 +210,7 @@ namespace Persistence
                 SshSessionOptions{
                     .sshOptions = Reference{"default"},
                     .sftpOptions = Reference{"default"},
+                    .proxyOptions = Reference{"default"},
                 },
             .terminalOptions = Reference{"default"},
             .termios = Reference{"default"},

@@ -6,6 +6,7 @@ import path from "node:path";
 import {promisify} from "node:util";
 import type {ContainerOptions} from "./container.ts";
 import {ContainerServer} from "./container_server.ts";
+import type {IsolatedNetwork} from "./network.ts";
 import {containersRoot} from "./paths.ts";
 
 const image = "nui-sftp-system-test-openssh";
@@ -35,6 +36,8 @@ export interface SshServerOptions {
      */
     loginScript?: string;
     startupTimeoutMilliseconds?: number;
+    /** Puts the server on the network alone, where only its proxies reach it. */
+    network?: IsolatedNetwork;
 }
 
 export const defaultSshServerName = "ssh-server";
@@ -51,6 +54,7 @@ export class SshServer extends ContainerServer {
             password,
             greeting: bannerStart,
             startupTimeoutMilliseconds: options.startupTimeoutMilliseconds,
+            network: options.network,
         });
         this.privateKeyFile = path.join(options.directory, keyFileName);
         this.loginScript = options.loginScript;
@@ -65,14 +69,28 @@ export class SshServer extends ContainerServer {
      * The host keys of the server as lines of a known_hosts file. Rejects when the server shows none.
      *
      * @param address Where the keys are asked for and what the lines name, when sessions reach the server by another
-     *        address than its own.
+     *        address than its own. On an isolated network the lines name it, its host name without one, and the
+     *        keys come from the container.
      */
-    async knownHostsLines(address: {host: string; port: number} = this): Promise<string> {
-        const {stdout, stderr} = await execute("ssh-keyscan", ["-p", String(address.port), address.host]);
+    async knownHostsLines(address?: {host: string; port: number}): Promise<string> {
+        if (this.network !== undefined)
+            return this.knownHostsLinesFromContainer(address ?? {host: this.hostName, port: this.port});
+        const {host, port} = address ?? this;
+        const {stdout, stderr} = await execute("ssh-keyscan", ["-p", String(port), host]);
         // ssh-keyscan succeeds also when it got no key.
         if (!stdout.split("\n").some((line) => line !== "" && !line.startsWith("#")))
             throw new Error(`ssh-keyscan got no host key from ${this.name}: ${stderr.trim() || "it said nothing"}`);
         return stdout;
+    }
+
+    private async knownHostsLinesFromContainer({host, port}: {host: string; port: number}): Promise<string> {
+        const keys = (await this.run(["sh", "-c", "cat /etc/ssh/ssh_host_*_key.pub"])).toString("utf8");
+        const name = port === sshPort ? host : `[${host}]:${port}`;
+        const lines = keys.split("\n").filter((line) => line !== "");
+        if (lines.length === 0)
+            throw new Error(`${this.name} has no host key`);
+        // A public key file ends with its comment, a known_hosts line with the key.
+        return lines.map((line) => `${name} ${line.split(" ").slice(0, 2).join(" ")}\n`).join("");
     }
 
     protected override containerOptions(): ContainerOptions {

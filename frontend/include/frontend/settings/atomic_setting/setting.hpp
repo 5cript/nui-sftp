@@ -40,6 +40,8 @@
 
 #include <concepts>
 #include <optional>
+#include <utility>
+#include <vector>
 
 template <bool Disengageable, typename ValueT>
 class Setting
@@ -59,6 +61,7 @@ class Setting
      * @brief Constructs the setting and registers it in the settings search for its whole lifetime.
      *
      * @param identity Where the setting lives and which language keys describe it.
+     * @param externalDisengage While false the setting cannot be edited or switched on, only switched off.
      */
     Setting(
         SettingIdentity identity,
@@ -93,11 +96,13 @@ class Setting
 
     /**
      * @brief Renders the setting row with its label, addressable by its html id, and makes it searchable.
+     *
+     * @param attributes For the element around the row, like a style that hides it.
      */
-    Nui::ElementRenderer operator()()
+    Nui::ElementRenderer operator()(std::vector<Nui::Attribute> attributes = {})
     {
         registration_.markRendered();
-        return addressableSetting(identity_.htmlId(), renderRow(identity_.observedLabel()));
+        return addressableSetting(identity_.htmlId(), renderRow(identity_.observedLabel()), std::move(attributes));
     }
 
     SettingIdentity const& identity() const
@@ -163,13 +168,27 @@ class Setting
     void updateStateWithInheritance()
     {
         discardInvalidInput();
-        stateWithInheritance_ = [this]()
+        effectiveValue_ = [this]() -> std::optional<ValueType>
         {
-            if (!engaged_.value() && inheritedState_.value() &&
-                inheritanceStatus_.value() == InheritanceStatus::AncestorEngaged)
-                return inheritedState_->value();
-            return state_.value();
+            if (engaged_.value())
+                return state_.value();
+            if (inheritanceStatus_.value() == InheritanceStatus::AncestorEngaged)
+                return inheritedState_.value();
+            return std::nullopt;
         }();
+        stateWithInheritance_ = effectiveValue_.value().value_or(fallback_.value_or(state_.value()));
+    }
+
+    /**
+     * @brief The value in effect: the own one while set, else the inherited one, nothing without either.
+     */
+    Nui::Observed<std::optional<ValueType>>& effectiveValue()
+    {
+        return effectiveValue_;
+    }
+    Nui::Observed<std::optional<ValueType>> const& effectiveValue() const
+    {
+        return effectiveValue_;
     }
 
     InheritanceStatus inheritanceStatus() const
@@ -232,6 +251,26 @@ class Setting
                );
     }
 
+    /**
+     * @brief The attributes of the switch, which is disabled while it could only switch on what cannot be set.
+     */
+    std::vector<Nui::Attribute> switchAttributes()
+    {
+        using namespace Nui::Attributes;
+
+        if (!externalDisengage_)
+            return {};
+        return {
+            disabled = observe(engaged_, *externalDisengage_)
+                .generate(
+                    [](bool engaged, bool externalDisengage)
+                    {
+                        return !engaged && !externalDisengage;
+                    }
+                )
+        };
+    }
+
     Nui::ElementRenderer label(auto&& label)
     {
         using namespace Nui::Attributes;
@@ -250,6 +289,7 @@ class Setting
             return Nui::Elements::fragment(
                 ScriptNuiComponents::switch_({
                     .isChecked = engaged_,
+                    .attributes = switchAttributes(),
                     .onChange =
                         [this](bool, Nui::WebApi::MouseEvent const&)
                     {
@@ -368,6 +408,7 @@ class Setting
     Nui::Observed<ValueType> state_;
     Nui::Observed<std::optional<ValueType>> inheritedState_;
     Nui::Observed<ValueType> stateWithInheritance_;
+    Nui::Observed<std::optional<ValueType>> effectiveValue_{};
     Nui::Observed<bool> engaged_{!Disengageable};
     std::optional<ValueType> fallback_{};
     std::function<void()> onChange_;

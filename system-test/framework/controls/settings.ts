@@ -7,10 +7,17 @@ const openButtonId = "open-settings";
 const closeButtonId = "close-settings";
 const openAttribute = "data-test-open";
 const loadedAttribute = "data-test-loaded";
+/** The session configuration whose values the page shows, empty while they load. */
+const loadedSessionAttribute = "data-test-loaded-session";
 const groupHeaderId = "settings-group-header";
 const collapsedAttribute = "data-test-collapsed";
 /** One per section in the side panel of the settings, those of the session configurations carry their name. */
 const sectionId = "settings-section";
+/** What the section with the option groups is called in the side panel. */
+const inheritableSectionText = "Inheritable Settings";
+const generalSectionText = "General Settings";
+/** The notices the proxy settings show, their data-test-style the style of the strip. */
+const proxyNoticeId = "proxy-notice";
 const deleteSessionButtonId = "delete-session";
 /** The notice a setting shows about its value, its data-test-style the style of the strip. */
 const noticeId = "setting-notice";
@@ -27,6 +34,15 @@ const switchSelector = ".script-nui-switch";
 /** The select component renders this button and a popover with an element per option, not the application's own code. */
 const selectSelector = ".script-nui-select";
 const selectOptionSelector = ".script-nui-select-popover div[data-index]";
+/** The tag box component renders these, the application's own code does not. */
+const tagInputSelector = ".script-nui-tag-box-input";
+const tagBoxSelector = ".script-nui-tag-box";
+const tagSelector = ".script-nui-tag-box .script-nui-pill-label";
+
+export interface ProxyNotice {
+    style: string;
+    text: string;
+}
 
 export class Settings {
     private readonly owner: PageOwner;
@@ -139,6 +155,100 @@ export class Settings {
         return text ?? "";
     }
 
+    /** Shows the section with the option groups that sessions inherit from. */
+    async showInheritable(options: WaitOptions = {}): Promise<void> {
+        await this.owner.page.element(byTestId(sectionId), inheritableSectionText).click(options);
+    }
+
+    /** Shows the section with the general settings, in English. */
+    async showGeneral(options: WaitOptions = {}): Promise<void> {
+        await this.owner.page.element(byTestId(sectionId), generalSectionText).click(options);
+    }
+
+    /** Shows the section of a session configuration and resolves once it shows the values of that one. */
+    async showSession(name: string, options: WaitOptions = {}): Promise<void> {
+        await this.owner.page.byTestId(sectionId, {session: name}).click(options);
+        await this.owner.page.byTestId(overlayId).waitForAttribute(loadedSessionAttribute, name, options);
+    }
+
+    /** Adds a tag to a setting that is a list of tags, which saves it. Expands the group around it like toggle(). */
+    async addTag(settingId: string, tag: string, options: WaitOptions = {}): Promise<void> {
+        const setting = await this.expandGroupOf(settingId, options);
+        await this.owner.page.element(`${setting} ${tagInputSelector}`).click(options);
+        await this.owner.page.insertText(tag);
+        await this.owner.page.press("Enter");
+    }
+
+    /** The tags a setting shows, also those it inherits. */
+    tags(settingId: string): Promise<string[]> {
+        return this.owner.page.element(`${byAttribute("id", settingId)} ${tagSelector}`).texts();
+    }
+
+    /** Whether the tags of a setting can be edited, which those it inherits cannot. */
+    async tagsAreEditable(settingId: string): Promise<boolean> {
+        const tags = this.owner.page.element(`${byAttribute("id", settingId)} ${tagBoxSelector}`);
+        return !(await tags.hasAttribute("inert"));
+    }
+
+    /** What the empty field of a setting asks for. */
+    fieldPlaceholder(settingId: string): Promise<string> {
+        const field = JSON.stringify(`${byAttribute("id", settingId)} input:not([type="checkbox"])`);
+        return this.owner.page.evaluate(`document.querySelector(${field}).placeholder`);
+    }
+
+    /** What the field of a setting shows, also when it inherits the value. */
+    fieldText(settingId: string): Promise<string> {
+        const field = JSON.stringify(`${byAttribute("id", settingId)} input`);
+        return this.owner.page.evaluate(`document.querySelector(${field}).value`);
+    }
+
+    /** Whether the switch and the field of a setting can be used. */
+    async usable(settingId: string, options: WaitOptions = {}): Promise<{switch: boolean; field: boolean}> {
+        const setting = await this.expandGroupOf(settingId, options);
+        const row = JSON.stringify(setting);
+        return this.owner.page.evaluate(`(() => {
+            const row = document.querySelector(${row});
+            return {
+                switch: !row.querySelector(${JSON.stringify(switchSelector)}).disabled,
+                field: !row.querySelector("input").disabled,
+            };
+        })()`);
+    }
+
+    /** The notice right below a setting, null without one. */
+    async noticeBelow(settingId: string, options: WaitOptions = {}): Promise<string | null> {
+        const setting = await this.expandGroupOf(settingId, options);
+        const [text] = await this.owner.page.element(`${setting} + * ${byTestId(noticeId)}`).texts();
+        return text ?? null;
+    }
+
+    /** The option the select of a setting shows, also when it inherits the value. */
+    choice(settingId: string): Promise<string> {
+        const select = JSON.stringify(`${byAttribute("id", settingId)} ${selectSelector}`);
+        return this.owner.page.evaluate(`(() => {
+            const select = document.querySelector(${select}).cloneNode(true);
+            for (const options of select.querySelectorAll("[popover]"))
+                options.remove();
+            return select.textContent.trim();
+        })()`);
+    }
+
+    /** Whether the setting has a row in its expanded group, not hidden by another setting. */
+    async isShown(settingId: string, options: WaitOptions = {}): Promise<boolean> {
+        const setting = await this.expandGroupOf(settingId, options);
+        const row = JSON.stringify(`${setting} > *`);
+        return this.owner.page.evaluate(`document.querySelector(${row}).checkVisibility()`);
+    }
+
+    /** Waits until the proxy settings of the shown section have that many notices and resolves them. */
+    async proxyNotices(settingId: string, count: number, options: WaitOptions = {}): Promise<ProxyNotice[]> {
+        const setting = await this.expandGroupOf(settingId, options);
+        const notices = this.owner.page.element(`${setting} + * ${byTestId(proxyNoticeId)}`);
+        await notices.waitForCount(count, options);
+        const [texts, styles] = [await notices.texts(), await notices.attributes("data-test-style")];
+        return texts.map((text, index) => ({text, style: styles[index] ?? ""}));
+    }
+
     /** Expands a collapsed group around the setting and resolves the setting's selector. */
     private async expandGroupOf(settingId: string, options: WaitOptions): Promise<string> {
         const setting = byAttribute("id", settingId);
@@ -149,11 +259,6 @@ export class Settings {
             await collapsedHeader.waitForCount(0, options);
         }
         return setting;
-    }
-
-    /** Shows the section of a session configuration in the open settings. */
-    async showSession(name: string, options: WaitOptions = {}): Promise<void> {
-        await this.owner.page.byTestId(sectionId, {session: name}).click(options);
     }
 
     /**

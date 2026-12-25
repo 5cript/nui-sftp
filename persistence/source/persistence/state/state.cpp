@@ -66,11 +66,13 @@ namespace Persistence
         {
             ssh->sshOptions.ref(Reference{sshOptions});
             ssh->sftpOptions.ref(Reference{sftpOptions});
+            ssh->proxyOptions.ref(Reference{proxyOptions});
         }
         if (auto* ftp = std::get_if<FtpSessionOptions>(&session.engine))
         {
             ftp->ftpOptions.ref(Reference{ftpOptions});
             ftp->sftpOptions.ref(Reference{sftpOptions});
+            ftp->proxyOptions.ref(Reference{proxyOptions});
         }
     }
 
@@ -89,7 +91,10 @@ namespace Persistence
             if (!target.hasReference())
                 return;
 
-            if (auto iter = source.find(target.ref()); iter != source.end())
+            auto iter = source.find(target.ref());
+            if (iter == source.end())
+                iter = source.find("default");
+            if (iter != source.end())
                 useDefaultsFrom(target, iter->second);
         };
 
@@ -102,11 +107,13 @@ namespace Persistence
         {
             fillDefaults(ssh->sshOptions, sshOptions);
             fillDefaults(ssh->sftpOptions, sftpOptions);
+            fillDefaults(ssh->proxyOptions, proxyOptions);
         }
         if (auto* ftp = std::get_if<FtpSessionOptions>(&session.engine))
         {
             fillDefaults(ftp->ftpOptions, ftpOptions);
             fillDefaults(ftp->sftpOptions, sftpOptions);
+            fillDefaults(ftp->proxyOptions, proxyOptions);
         }
     }
 

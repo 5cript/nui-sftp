@@ -3,6 +3,7 @@
 #include <persistence/state_core.hpp>
 #include <persistence/state/ssh_options.hpp>
 #include <persistence/state/ftp_options.hpp>
+#include <persistence/state/proxy_options.hpp>
 #include <persistence/state/termios.hpp>
 #include <persistence/state/sftp_options.hpp>
 #include <persistence/state/queue_options.hpp>
@@ -101,6 +102,11 @@ namespace Persistence
         // Referenceables:
         Referenceable<SshOptions> sshOptions{};
         Referenceable<SftpOptions> sftpOptions{};
+        /** @brief The default group without one, also for the sessions of configs from before proxies. */
+        Referenceable<ProxyOptions> proxyOptions{Reference{"default"}};
+
+        /** @brief Missing in the configs of versions before proxies, see DefaultMissingMember. */
+        static constexpr std::array<std::string_view, 1u> silentlyDefaulted{"proxyOptions"};
 
         /**
          * @brief The first user, written for earlier versions that know no user list. Never read by this version.
@@ -135,6 +141,7 @@ namespace Persistence
         (),
         (sshOptions,
             sftpOptions,
+            proxyOptions,
             host,
             port,
             users,
@@ -209,9 +216,11 @@ namespace Persistence
         Referenceable<FtpOptions> ftpOptions{};
         /** @brief The transfer options, which are the same for every protocol. */
         Referenceable<SftpOptions> sftpOptions{};
+        /** @brief The default group without one, also for the sessions of configs from before proxies. */
+        Referenceable<ProxyOptions> proxyOptions{Reference{"default"}};
 
-        /** @brief Missing in the configs of versions before it, see DefaultMissingMember. */
-        static constexpr std::array<std::string_view, 1u> silentlyDefaulted{"fileNameCharacterSet"};
+        /** @brief Missing in the configs of versions before them, see DefaultMissingMember. */
+        static constexpr std::array<std::string_view, 2u> silentlyDefaulted{"fileNameCharacterSet", "proxyOptions"};
 
         /**
          * @brief The port connections use: the configured one, else defaultFtpPort() of the TLS mode.
@@ -239,6 +248,7 @@ namespace Persistence
         (),
         (ftpOptions,
             sftpOptions,
+            proxyOptions,
             host,
             port,
             users,

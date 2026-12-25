@@ -70,7 +70,7 @@ namespace
      */
     bool isEngineGroup(std::string const& group)
     {
-        return group == "sshOptions" || group == "sftpOptions" || group == "ftpOptions";
+        return group == "sshOptions" || group == "sftpOptions" || group == "ftpOptions" || group == "proxyOptions";
     }
 
     bool isInheritableGroup(std::string const& group)

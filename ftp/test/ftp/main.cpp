@@ -28,6 +28,8 @@
 #include "test_transfer_conformance.hpp"
 #include "test_metadata_conformance.hpp"
 #include "test_printable.hpp"
+#include "test_proxy_connect.hpp"
+#include "test_proxy_data_connection.hpp"
 #include "test_read_after_write_stream.hpp"
 #include "test_reply_code.hpp"
 #include "test_reply_error.hpp"

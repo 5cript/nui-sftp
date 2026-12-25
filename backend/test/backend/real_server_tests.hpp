@@ -130,7 +130,13 @@ class RealServerTests : public ::testing::Test
             {
                 return SecureShell::HostKeyAnswer::Once;
             },
-            []() {}
+            []() {},
+            ::Proxy::ProxyAccess{
+                .environment = [](std::string const&)
+                {
+                    return std::optional<std::string>{};
+                }
+            }
         );
     }
 

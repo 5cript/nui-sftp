@@ -3,6 +3,7 @@
 import path from "node:path";
 import type {ContainerOptions} from "./container.ts";
 import {ContainerServer} from "./container_server.ts";
+import type {IsolatedNetwork} from "./network.ts";
 import {containersRoot} from "./paths.ts";
 
 /** As the images create them: the Dockerfiles of vsftpd and ProFTPD, server.py of pyftpdlib. */
@@ -33,6 +34,8 @@ export interface FtpServerOptions {
     /** Tells the servers of a test apart, in messages and file names. */
     name?: string;
     startupTimeoutMilliseconds?: number;
+    /** Puts the server on the network alone, where only its proxies reach it. */
+    network?: IsolatedNetwork;
 }
 
 export const defaultFtpServerName = "ftp-server";
@@ -47,6 +50,7 @@ export class FtpServer extends ContainerServer {
             password,
             greeting: readyReply,
             startupTimeoutMilliseconds: options.startupTimeoutMilliseconds,
+            network: options.network,
         });
         this.kind = options.kind;
     }

@@ -8,6 +8,7 @@
 #include <frontend/settings/executing_session_options.hpp>
 #include <frontend/settings/ssh_session_options.hpp>
 #include <frontend/settings/ftp_session_options.hpp>
+#include <frontend/settings/proxy_options.hpp>
 #include <frontend/settings/sftp_options.hpp>
 #include <frontend/settings/atomic_setting/bool_setting.hpp>
 #include <frontend/settings/atomic_setting/combo_setting.hpp>
@@ -44,6 +45,11 @@ struct SessionOptions
      * @brief The transfer options of SSH and FTP sessions.
      */
     SftpOptions sftpOptions;
+
+    /**
+     * @brief The proxy options of SSH and FTP sessions.
+     */
+    ProxyOptions proxyOptions;
 
     /**
      * @param factory Creates the identities of all settings of the session; it carries no group titles yet.

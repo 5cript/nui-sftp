@@ -2,6 +2,8 @@
 #include <character_set/converter.hpp>
 #include <ftp/client/data_connection.hpp>
 #include <log/log.hpp>
+#include <proxy/decide.hpp>
+#include <proxy/route.hpp>
 #include <remote_io/remote_error.hpp>
 #include <utility/algorithm/case_convert.hpp>
 
@@ -383,6 +385,59 @@ namespace FtpConnect
         }
 
         /**
+         * @brief The proxy a connect goes through, and who gave its password.
+         */
+        struct ProxyChoice
+        {
+            std::optional<Proxy::ProxyRoute> route{};
+            /** @brief The password came from ProxyAccess::password(), which forgets it after a refusal. */
+            bool passwordAsked{false};
+        };
+
+        /**
+         * @brief The proxy of @p session, its password asked from @p access for a user without one, before anything
+         *        connects.
+         */
+        std::expected<ProxyChoice, std::string>
+        proxyChoiceOf(Persistence::FtpSessionOptions const& session, Proxy::ProxyAccess const& access)
+        {
+            auto decided =
+                Proxy::decide(session.proxyOptions.value(), Proxy::Protocol::Ftp, session.host, access.environment);
+            if (!decided)
+                return std::unexpected(fmt::format("{}.", decided.error()));
+            if (!*decided)
+                return ProxyChoice{};
+            auto route = **std::move(decided);
+            const bool passwordAsked = route.user && !route.password;
+            if (passwordAsked && access.password)
+                route.password = access.password(route);
+            if (passwordAsked && !route.password)
+                return std::unexpected(fmt::format("No password was given for the {}.", Proxy::describe(route)));
+            Log::info(
+                "FTP: Connecting to {}:{} through the {}", session.host, session.effectivePort(), Proxy::describe(route)
+            );
+            return ProxyChoice{.route = std::move(route), .passwordAsked = passwordAsked};
+        }
+
+        /**
+         * @brief Has the proxy password forgotten that the proxy refused, when the user gave it.
+         */
+        struct ProxyRefusal
+        {
+            Proxy::ProxyAccess const& access;
+            /** @brief The route whose password the user gave, nothing for any other. */
+            std::optional<Proxy::ProxyRoute> askedRoute{};
+
+            void note(FileTransferProtocol::LoginFailure const& failure) const
+            {
+                if (failure.error.kind != RemoteErrorKind::ProxyAuthenticationFailed || !askedRoute ||
+                    !access.passwordRefused)
+                    return;
+                access.passwordRefused(*askedRoute);
+            }
+        };
+
+        /**
          * @brief @p sentence, with ": " and @p reason when there is one, else with a full stop.
          */
         std::string withReason(std::string sentence, std::string const& reason)
@@ -461,8 +516,12 @@ namespace FtpConnect
          *
          * @return Why it is not reachable, Cancelled after a stop request.
          */
-        std::expected<void, FileTransferProtocol::LoginFailure>
-        reach(FtpEngineContext& engine, FtpConnectionOptions const& options, std::stop_token const& stop)
+        std::expected<void, FileTransferProtocol::LoginFailure> reach(
+            FtpEngineContext& engine,
+            FtpConnectionOptions const& options,
+            ProxyRefusal const& refusal,
+            std::stop_token const& stop
+        )
         {
             auto reached = FileTransferProtocol::reachServer(engine.executor(), engine.resolver(), options.pool, stop);
             auto outcome = awaitOutcome(reached, stop);
@@ -471,6 +530,8 @@ namespace FtpConnect
                 return std::unexpected(
                     FileTransferProtocol::LoginFailure{.error = {.kind = RemoteErrorKind::Cancelled}}
                 );
+            if (!*outcome)
+                refusal.note(outcome->error());
             return outcome->transform([](auto const&) {});
         }
 
@@ -580,21 +641,22 @@ namespace FtpConnect
             FtpConnectionOptions options,
             Persistence::FtpSessionOptions const& session,
             Deciders const& deciders,
+            ProxyRefusal const& refusal,
             std::stop_token const& stop
         )
         {
             if (isAnonymous(session.loginUser()) && options.pool.login.tlsMode == FileTransferProtocol::TlsMode::None)
                 return options;
-            const auto reached = reach(engine, options, stop);
+            const auto reached = reach(engine, options, refusal, stop);
             if (reached)
                 return options;
             return trustedAfterRefusal(std::move(options), reached.error(), session, deciders, stop)
                 .and_then(
-                    [&engine,
-                        &session,
-                        &stop](FtpConnectionOptions pinned) -> std::expected<FtpConnectionOptions, std::string>
+                    [&engine, &session, &refusal, &stop](
+                        FtpConnectionOptions pinned
+                    ) -> std::expected<FtpConnectionOptions, std::string>
                     {
-                        const auto reachedAgain = reach(engine, pinned, stop);
+                        const auto reachedAgain = reach(engine, pinned, refusal, stop);
                         if (!reachedAgain)
                             return std::unexpected(reachFailureMessage(reachedAgain.error(), session, stop));
                         return pinned;
@@ -606,6 +668,7 @@ namespace FtpConnect
             FtpEngineContext& engine,
             FtpConnectionOptions options,
             Persistence::FtpSessionOptions const& session,
+            ProxyRefusal const& refusal,
             std::function<void()> onConnectionLoss,
             std::stop_token const& stop
         )
@@ -630,7 +693,10 @@ namespace FtpConnect
                 return std::unexpected(stoppedMessage(session));
             auto const& loggedIn = *outcome;
             if (!loggedIn)
+            {
+                refusal.note(loggedIn.error());
                 return std::unexpected(loginFailureMessage(loggedIn.error(), session));
+            }
             Log::info("FTP: Logged in to {}:{}.", session.host, session.effectivePort());
             return SessionConnection{.connection = std::move(connection), .terminalHost = nullptr};
         }
@@ -753,6 +819,18 @@ namespace FtpConnect
                 return withReason(
                     fmt::format("The FTP server {} ended the connection during the login", server), error.message
                 );
+            case RemoteErrorKind::ProxyRefused:
+                return withReason(
+                    fmt::format("The proxy refused the connection to the FTP server {}", server), error.message
+                );
+            case RemoteErrorKind::ProxyTargetUnreachable:
+                return withReason(
+                    fmt::format("The FTP server {} could not be reached through the proxy", server), error.message
+                );
+            case RemoteErrorKind::ProxyAuthenticationFailed:
+                return withReason(
+                    fmt::format("The proxy refused the login for the FTP server {}", server), error.message
+                );
             case RemoteErrorKind::Cancelled:
                 return fmt::format("The login to the FTP server {} was cancelled.", server);
             default:
@@ -764,6 +842,7 @@ namespace FtpConnect
         FtpEngineContext& engine,
         Persistence::FtpSessionOptions const& session,
         PasswordSource const& askPassword,
+        Proxy::ProxyAccess const& proxyAccess,
         CertificateTrustStore& trustStore,
         TrustSource const& askTrust,
         PlatformTrust const& askPlatform,
@@ -772,6 +851,7 @@ namespace FtpConnect
     )
     {
         const Deciders deciders{.trustStore = trustStore, .askPlatform = askPlatform, .askUser = askTrust};
+        ProxyRefusal refusal{.access = proxyAccess};
         if (stop.stop_requested())
             return std::unexpected(stoppedMessage(session));
         return tlsContextOf(session)
@@ -782,10 +862,30 @@ namespace FtpConnect
                 }
             )
             .and_then(
-                [&engine, &session, &trustStore, &deciders, &stop](FtpConnectionOptions options)
+                [&session, &proxyAccess, &refusal](FtpConnectionOptions options)
+                {
+                    return proxyChoiceOf(session, proxyAccess)
+                        .transform(
+                            [&options, &refusal](ProxyChoice choice)
+                            {
+                                if (choice.passwordAsked)
+                                    refusal.askedRoute = choice.route;
+                                options.pool.proxy = std::move(choice.route);
+                                return std::move(options);
+                            }
+                        );
+                }
+            )
+            .and_then(
+                [&engine, &session, &trustStore, &deciders, &refusal, &stop](FtpConnectionOptions options)
                 {
                     return reachedFirst(
-                        engine, withTrustedKey(std::move(options), session, trustStore), session, deciders, stop
+                        engine,
+                        withTrustedKey(std::move(options), session, trustStore),
+                        session,
+                        deciders,
+                        refusal,
+                        stop
                     );
                 }
             )
@@ -796,9 +896,9 @@ namespace FtpConnect
                 }
             )
             .and_then(
-                [&engine, &session, &onConnectionLoss, &stop](FtpConnectionOptions options)
+                [&engine, &session, &refusal, &onConnectionLoss, &stop](FtpConnectionOptions options)
                 {
-                    return logIn(engine, std::move(options), session, std::move(onConnectionLoss), stop);
+                    return logIn(engine, std::move(options), session, refusal, std::move(onConnectionLoss), stop);
                 }
             );
     }

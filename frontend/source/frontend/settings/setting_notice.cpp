@@ -9,6 +9,22 @@
 #include <algorithm>
 #include <utility>
 
+namespace
+{
+    Nui::ElementRenderer noticeStrip(
+        ScriptNuiComponents::StyleVariant styleVariant,
+        Nui::StateTransformer<ScriptNuiComponents::StateTransformers::TextNode> text
+    )
+    {
+        return ScriptNuiComponents::messageStrip({
+            .text = std::move(text),
+            .styleVariant = styleVariant,
+            .attributes = {TEST_ID("setting-notice")
+                    TEST_ATTRIBUTE("style", ScriptNuiComponents::toString(styleVariant))},
+        });
+    }
+}
+
 Nui::ElementRenderer settingNotice(Nui::Observed<int>& value, std::vector<SettingNotice> notices)
 {
     using namespace Nui::Attributes;
@@ -38,15 +54,19 @@ Nui::ElementRenderer settingNotice(Nui::Observed<int>& value, std::vector<Settin
             );
             if (shown == notices.end())
                 return Nui::nil();
-            return ScriptNuiComponents::messageStrip({
-                .text = shown->text(),
-                .styleVariant = shown->styleVariant,
-                .attributes = {
-                    TEST_ID("setting-notice")
-                    TEST_ATTRIBUTE("style", ScriptNuiComponents::toString(shown->styleVariant))
-                },
-            });
+            return noticeStrip(shown->styleVariant, shown->text());
         }
     );
     // clang-format on
+}
+
+Nui::ElementRenderer settingNotice(
+    ScriptNuiComponents::StyleVariant styleVariant,
+    Nui::StateTransformer<ScriptNuiComponents::StateTransformers::TextNode> text
+)
+{
+    using namespace Nui::Attributes;
+    using Nui::Elements::div;
+
+    return div{class_ = "settings-notice"}(noticeStrip(styleVariant, std::move(text)));
 }

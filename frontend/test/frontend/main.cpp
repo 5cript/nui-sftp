@@ -12,6 +12,7 @@
 #include "test_overwrite_decisions.hpp"
 #include "test_pending_selection.hpp"
 #include "test_problem_list.hpp"
+#include "test_proxy_notices.hpp"
 #include "test_save_failure.hpp"
 #include "test_selection_model.hpp"
 #include "test_side_paths.hpp"

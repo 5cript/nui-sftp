@@ -23,11 +23,17 @@ namespace FileTransferProtocol
 {
     enum class ExtendedPassive : std::uint8_t
     {
-        /** @brief EPSV first, PASV after a refusal or a port that cannot be connected, remembered by PassiveChoice. */
+        /**
+         * @brief EPSV first, PASV after a refusal or a port that cannot be connected, remembered by PassiveChoice once
+         *        PASV gave the data connection.
+         */
         Automatic,
         /** @brief EPSV only. */
         Always,
-        /** @brief PASV only, which needs an IPv4 control connection: an IPv6 one fails as Unsupported. */
+        /**
+         * @brief PASV only, which needs an IPv4 server: one known to be IPv6 fails as Unsupported, a server reached by
+         *        name through a proxy may refuse the PASV.
+         */
         Never,
     };
 
@@ -55,11 +61,21 @@ namespace FileTransferProtocol
         std::chrono::milliseconds connectTimeout{15'000};
         /** @brief Longest wait for one read or write of data, and for the end of an upload. */
         std::chrono::milliseconds inactivityTimeout{30'000};
+        /**
+         * @brief Longest wait for the end of an upload through a proxy, which takes data faster than it passes it on.
+         *        The inactivity timeout where that is longer.
+         */
+        std::chrono::milliseconds proxiedUploadEndTimeout{std::chrono::minutes{5}};
         /** @brief How long a download waits to answer the server's close_notify. */
         std::chrono::milliseconds closeNotifyTimeout{2'000};
         /** @brief Bytes the TLS stream takes from the socket at once, larger than one record speeds up FTPS. */
         std::size_t tlsInputBufferSize{256u * 1024u};
     };
+
+    /**
+     * @brief How long an upload waits for the server to end the data connection behind its last byte.
+     */
+    std::chrono::milliseconds uploadEndTimeout(DataConnectionOptions const& options, bool throughProxy);
 
     /**
      * @brief The data connection of one transfer, on the strand of its control connection (RFC 959 3.2: passive,
@@ -73,12 +89,17 @@ namespace FileTransferProtocol
       public:
         /**
          * @brief Asks @p control for a port with EPSV or PASV and connects to it on the control peer. A refused EPSV,
-         *        or one whose port cannot be connected, falls back to PASV with ExtendedPassive::Automatic and is
-         *        remembered in @p choice. An IPv6 control connection uses EPSV only (RFC 2428).
+         *        or one whose port cannot be connected, falls back to PASV with ExtendedPassive::Automatic, remembered
+         *        in @p choice once PASV gave the data connection. An IPv6 server gets EPSV only (RFC 2428).
+         *
+         *        Through the control connection's proxy the data connection is a tunnel of the same route to that
+         *        port on the control connection's target, all within the connect timeout. A target given by name
+         *        leaves the server's address family open, so PASV may follow. A proxy that took no connection or
+         *        refused the tunnel or its login is not EPSV's fault and does not fall back.
          *
          * @return The connection. The replyError() of a refused PASV or EPSV, NoConnection for a port that cannot
-         *         be connected, TimedOut past the connect timeout, Unsupported for ExtendedPassive::Never on IPv6. The
-         *         control connection stays usable.
+         *         be connected, TimedOut past the connect timeout, Unsupported for ExtendedPassive::Never on a server
+         *         known to be IPv6. The errors of the tunnel name the proxy. The control connection stays usable.
          */
         static boost::asio::awaitable<std::expected<std::shared_ptr<DataConnection>, RemoteIo::RemoteError>> open(
             std::shared_ptr<ControlConnection> control,
@@ -184,6 +205,10 @@ namespace FileTransferProtocol
          */
         bool serverMayBeInHandshake() const;
 
+        /**
+         * @brief The peer of the data connection, set once it is connected: the server, or the proxy through a
+         *        tunnel.
+         */
         boost::asio::ip::tcp::endpoint remoteEndpoint() const;
 
         /**
@@ -193,17 +218,22 @@ namespace FileTransferProtocol
 
       private:
         /**
-         * @brief EPSV and a connect to its port on @p address.
+         * @brief EPSV and a connect to its port.
          */
-        boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
-        openExtended(ControlConnection& control, boost::asio::ip::address address);
+        boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>> openExtended(ControlConnection& control);
         /**
-         * @brief PASV and a connect to its port on @p peer, or on the announced address when that is trusted.
+         * @brief PASV and a connect to its port, on the announced address when that is trusted.
          */
-        boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
-        openPassive(ControlConnection& control, boost::asio::ip::address peer);
-        boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
-        connectTo(boost::asio::ip::tcp::endpoint endpoint);
+        boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>> openPassive(ControlConnection& control);
+        /**
+         * @brief Connects to @p port on the control peer or on @p trustedAddress, through the proxy with a tunnel to
+         *        @p port on the control connection's target or on @p trustedAddress.
+         */
+        boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>> connectTo(
+            ControlConnection const& control,
+            std::optional<boost::asio::ip::address> trustedAddress,
+            std::uint16_t port
+        );
         RemoteIo::RemoteError
         transferError(boost::system::error_code error, bool timedOut, std::string_view operation) const;
         /**
@@ -235,9 +265,12 @@ namespace FileTransferProtocol
         /** @brief Takes what the server sends after an upload, until its end. */
         std::array<char, 512> drainBuffer_{};
         bool endedWithoutCloseNotify_{false};
+        bool throughProxy_{false};
         bool secured_{false};
         bool resumed_{false};
         bool closed_{false};
+        /** @brief The TCP connect to the control connection's proxy failed. */
+        bool reachedNoProxy_{false};
         /** @brief Something was read, the data ended or the inactivity timeout passed since the handshake. */
         bool answered_{false};
         /** @brief A write was started, bytes of it may be out even when it failed or was cancelled. */

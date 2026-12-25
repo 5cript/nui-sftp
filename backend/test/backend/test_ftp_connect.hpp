@@ -12,6 +12,8 @@
 #include <persistence/state/ftp_options.hpp>
 #include <persistence/state/session_options.hpp>
 #include <persistence/state_holder.hpp>
+#include <proxy/proxy_access.hpp>
+#include <proxy/support/fake_proxy.hpp>
 #include <remote_io/remote_file_system.hpp>
 #include <utility/temporary_directory.hpp>
 #include "error_log_capture.hpp"
@@ -932,6 +934,49 @@ namespace Test
             return options;
         }
 
+        /**
+         * @brief @p options through @p proxy, from the settings, with @p user as the proxy's user.
+         */
+        static Persistence::FtpSessionOptions throughProxy(
+            Persistence::FtpSessionOptions options,
+            Proxy::Test::FakeProxy const& proxy,
+            std::optional<std::string> user = std::nullopt
+        )
+        {
+            Persistence::ProxyOptions proxyOptions{};
+            proxyOptions.mode = proxy.route().kind == Proxy::ProxyKind::Socks5 ? Persistence::ProxyMode::Socks5
+                                                                               : Persistence::ProxyMode::HttpConnect;
+            proxyOptions.host = "127.0.0.1";
+            proxyOptions.port = proxy.port();
+            proxyOptions.user = std::move(user);
+            options.proxyOptions = proxyOptions;
+            return options;
+        }
+
+        static Persistence::FtpSessionOptions
+        withProxyMode(Persistence::FtpSessionOptions options, Persistence::ProxyMode mode)
+        {
+            Persistence::ProxyOptions proxyOptions{};
+            proxyOptions.mode = mode;
+            options.proxyOptions = proxyOptions;
+            return options;
+        }
+
+        /**
+         * @brief The application's environment holds only @p name, set to @p value.
+         */
+        void environmentWith(std::string name, std::string value)
+        {
+            proxyAccess_.environment = [name = std::move(name), value = std::move(value)](
+                                           std::string const& asked
+                                       ) -> std::optional<std::string>
+            {
+                if (asked != name)
+                    return std::nullopt;
+                return value;
+            };
+        }
+
         std::expected<SessionConnection, std::string> connect(
             Persistence::FtpSessionOptions const& options,
             FtpConnect::PasswordSource const& askPassword,
@@ -941,7 +986,15 @@ namespace Test
         )
         {
             return FtpConnect::connect(
-                engine_, options, askPassword, trustStore_, askTrust, askPlatform_, std::move(onConnectionLoss), stop
+                engine_,
+                options,
+                askPassword,
+                proxyAccess_,
+                trustStore_,
+                askTrust,
+                askPlatform_,
+                std::move(onConnectionLoss),
+                stop
             );
         }
 
@@ -995,6 +1048,13 @@ namespace Test
         FtpConnect::CertificateTrustStore trustStore_{};
         /** @brief The check of the system, which has none of its own unless a test says otherwise. */
         FtpConnect::PlatformTrust askPlatform_ = FtpConnectTesting::noPlatformCheck();
+        /** @brief Sees no proxy variables, whatever the environment of the tests holds. */
+        Proxy::ProxyAccess proxyAccess_{
+            .environment = [](std::string const&) -> std::optional<std::string>
+            {
+                return std::nullopt;
+            },
+        };
         std::shared_ptr<FtpConnectTesting::ServedTree> tree_ =
             std::make_shared<FtpConnectTesting::ServedTree>(std::vector<FileTransferProtocol::Test::ServedEntry>{
                 FtpConnectTesting::servedDirectory(
@@ -1076,6 +1136,196 @@ namespace Test
 
         ASSERT_FALSE(connected);
         EXPECT_NE(connected.error().find("could not be reached"), std::string::npos) << connected.error();
+    }
+
+    TEST_F(FtpConnectTests, TheProxyPasswordIsAskedBeforeAnythingConnectsAndBeforeTheServersPassword)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        addConnection(reaching());
+        addConnection(loggingIn(tree_, "alice", "s3cret"));
+        const Proxy::Test::FakeProxy proxy{
+            {.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "proxysecret"},
+                .forwardToRequested = true}
+        };
+        std::vector<std::string> asked{};
+        proxyAccess_.password = [&asked, &proxy](Proxy::ProxyRoute const& route) -> std::optional<std::string>
+        {
+            asked.push_back(fmt::format("{} after {} connections", route.user.value_or(""), proxy.connections()));
+            return "proxysecret";
+        };
+
+        auto connected = connect(
+            throughProxy(session(), proxy, "proxyuser"),
+            [&asked](std::string const&) -> std::optional<std::string>
+            {
+                asked.push_back("server");
+                return "s3cret";
+            }
+        );
+
+        ASSERT_TRUE(connected) << connected.error();
+        EXPECT_EQ(asked, (std::vector<std::string>{"proxyuser after 0 connections", "server"}));
+        EXPECT_EQ(proxy.tunnels(), 2);
+        connection_ = *std::move(connected);
+    }
+
+    TEST_F(FtpConnectTests, AProxyPasswordTheProxyRefusesIsForgottenAndNoServerPasswordAsked)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        const Proxy::Test::FakeProxy proxy{
+            {.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "right"}, .forwardToRequested = true}
+        };
+        proxyAccess_.password = [](Proxy::ProxyRoute const&) -> std::optional<std::string>
+        {
+            return "wrong";
+        };
+        std::vector<std::string> forgotten{};
+        proxyAccess_.passwordRefused = [&forgotten](Proxy::ProxyRoute const& route)
+        {
+            forgotten.push_back(route.user.value_or(""));
+        };
+
+        const auto connected = connect(throughProxy(session(), proxy, "proxyuser"), neverAsked());
+
+        ASSERT_FALSE(connected);
+        EXPECT_NE(connected.error().find("The proxy refused the login"), std::string::npos) << connected.error();
+        EXPECT_EQ(connected.error().find("wrong"), std::string::npos) << connected.error();
+        EXPECT_EQ(forgotten, std::vector<std::string>{"proxyuser"});
+    }
+
+    TEST_F(FtpConnectTests, APasswordTheRouteHasIsNeitherAskedForNorForgotten)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        const Proxy::Test::FakeProxy proxy{
+            {.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "right"}, .forwardToRequested = true}
+        };
+        environmentWith("ftp_proxy", fmt::format("socks5h://proxyuser:wrong@127.0.0.1:{}", proxy.port()));
+        int asked = 0;
+        proxyAccess_.password = [&asked](Proxy::ProxyRoute const&) -> std::optional<std::string>
+        {
+            ++asked;
+            return "right";
+        };
+        int forgotten = 0;
+        proxyAccess_.passwordRefused = [&forgotten](Proxy::ProxyRoute const&)
+        {
+            ++forgotten;
+        };
+
+        const auto connected = connect(withProxyMode(session(), Persistence::ProxyMode::Environment), neverAsked());
+
+        ASSERT_FALSE(connected);
+        EXPECT_NE(connected.error().find("The proxy refused the login"), std::string::npos) << connected.error();
+        EXPECT_EQ(asked, 0);
+        EXPECT_EQ(forgotten, 0);
+    }
+
+    TEST_F(FtpConnectTests, AProxyPasswordRefusedInTheLoginOfAnAnonymousSessionIsForgotten)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        const Proxy::Test::FakeProxy proxy{
+            {.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "right"}, .forwardToRequested = true}
+        };
+        proxyAccess_.password = [](Proxy::ProxyRoute const&) -> std::optional<std::string>
+        {
+            return "wrong";
+        };
+        std::vector<std::string> forgotten{};
+        proxyAccess_.passwordRefused = [&forgotten](Proxy::ProxyRoute const& route)
+        {
+            forgotten.push_back(route.user.value_or(""));
+        };
+
+        const auto connected = connect(throughProxy(session(std::nullopt), proxy, "proxyuser"), neverAsked());
+
+        ASSERT_FALSE(connected);
+        EXPECT_NE(connected.error().find("The proxy refused the login"), std::string::npos) << connected.error();
+        EXPECT_EQ(forgotten, std::vector<std::string>{"proxyuser"});
+    }
+
+    TEST_F(FtpConnectTests, ADeclinedProxyPasswordConnectsNothing)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        const Proxy::Test::FakeProxy proxy{
+            {.login = Proxy::Test::FakeLogin{.user = "proxyuser", .password = "right"}, .forwardToRequested = true}
+        };
+        proxyAccess_.password = [](Proxy::ProxyRoute const&) -> std::optional<std::string>
+        {
+            return std::nullopt;
+        };
+
+        const auto connected = connect(throughProxy(session(), proxy, "proxyuser"), neverAsked());
+
+        ASSERT_FALSE(connected);
+        auto route = proxy.route();
+        route.source = "settings";
+        EXPECT_EQ(connected.error(), fmt::format("No password was given for the {}.", Proxy::describe(route)));
+        EXPECT_EQ(proxy.connections(), 0);
+    }
+
+    TEST_F(FtpConnectTests, TheProxyOfTheEnvironmentCarriesASessionThatTakesIt)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        addConnection(reaching());
+        addConnection(loggingIn(tree_, "alice", "s3cret"));
+        const Proxy::Test::FakeProxy proxy{{.kind = Proxy::ProxyKind::HttpConnect, .forwardToRequested = true}};
+        environmentWith("ftp_proxy", fmt::format("http://127.0.0.1:{}", proxy.port()));
+
+        auto connected = connect(withProxyMode(session(), Persistence::ProxyMode::Environment), answering("s3cret"));
+
+        ASSERT_TRUE(connected) << connected.error();
+        EXPECT_EQ(proxy.tunnels(), 2);
+        connection_ = *std::move(connected);
+    }
+
+    TEST_F(FtpConnectTests, ASessionWithoutProxySettingsIgnoresTheProxyOfTheEnvironment)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        addConnection(reaching());
+        addConnection(loggingIn(tree_, "alice", "s3cret"));
+        const Proxy::Test::FakeProxy proxy{{.forwardToRequested = true}};
+        environmentWith("ftp_proxy", fmt::format("socks5://127.0.0.1:{}", proxy.port()));
+
+        auto connected = connect(session(), answering("s3cret"));
+
+        ASSERT_TRUE(connected) << connected.error();
+        EXPECT_EQ(proxy.connections(), 0);
+        connection_ = *std::move(connected);
+    }
+
+    TEST_F(FtpConnectTests, ASessionOnNoProxyIgnoresTheProxyOfTheEnvironment)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        addConnection(reaching());
+        addConnection(loggingIn(tree_, "alice", "s3cret"));
+        const Proxy::Test::FakeProxy proxy{{.forwardToRequested = true}};
+        environmentWith("ftp_proxy", fmt::format("socks5://127.0.0.1:{}", proxy.port()));
+
+        auto connected = connect(withProxyMode(session(), Persistence::ProxyMode::None), answering("s3cret"));
+
+        ASSERT_TRUE(connected) << connected.error();
+        EXPECT_EQ(proxy.connections(), 0);
+        connection_ = *std::move(connected);
+    }
+
+    TEST_F(FtpConnectTests, AnUnusableProxyVariableFailsTheConnectNamingTheVariable)
+    {
+        using namespace FtpConnectTesting;
+        startServer();
+        environmentWith("ftp_proxy", "gopher://127.0.0.1:70");
+
+        const auto connected = connect(withProxyMode(session(), Persistence::ProxyMode::Environment), neverAsked());
+
+        ASSERT_FALSE(connected);
+        EXPECT_NE(connected.error().find("ftp_proxy"), std::string::npos) << connected.error();
     }
 
     TEST_F(FtpConnectTests, TheServerIsReachedBeforeThePasswordIsAsked)

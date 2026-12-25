@@ -1,8 +1,10 @@
 #pragma once
 
+#include <nui/frontend/attributes/impl/attribute.hpp>
 #include <nui/frontend/element_renderer.hpp>
 
 #include <string>
+#include <vector>
 
 /**
  * @brief Wraps a setting (or any settings-panel element) in a div with a DOM
@@ -25,5 +27,8 @@
  * The Settings component walks up from this element to the nearest
  * `[data-settings-section]` ancestor to decide which section to activate
  * before scrolling.
+ *
+ * @param attributes More attributes of the div, like a style that hides the setting.
  */
-Nui::ElementRenderer addressableSetting(std::string htmlId, Nui::ElementRenderer inner);
+Nui::ElementRenderer
+addressableSetting(std::string htmlId, Nui::ElementRenderer inner, std::vector<Nui::Attribute> attributes = {});

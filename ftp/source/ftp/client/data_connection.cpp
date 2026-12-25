@@ -2,11 +2,13 @@
 #include <ftp/client/without_throwing.hpp>
 #include <ftp/protocol/reply_parsers.hpp>
 #include <log/log.hpp>
+#include <proxy/tunnel.hpp>
 #include "client_support.hpp"
 
 #include <boost/asio/cancel_after.hpp>
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/error.hpp>
+#include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/asio/ssl/error.hpp>
 #include <boost/asio/this_coro.hpp>
@@ -14,6 +16,8 @@
 #include <fmt/format.h>
 #include <openssl/ssl.h>
 
+#include <algorithm>
+#include <chrono>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -28,6 +32,8 @@ namespace FileTransferProtocol
         using RemoteIo::RemoteErrorKind;
         using Detail::errorOf;
         using Detail::isCancelled;
+        using Detail::proxyErrorOf;
+        using Detail::throughProxy;
         using Detail::useTuple;
 
         RemoteIo::RemoteError cancelled()
@@ -70,11 +76,48 @@ namespace FileTransferProtocol
 
         /**
          * @brief A failed EPSV that PASV may replace: the server refused or garbled it, or its port could not be
-         *        connected, while the control connection is fine.
+         *        connected, while the control connection is fine. A proxy that took no connection
+         *        (@p reachedNoProxy) or refused the tunnel or its login is not EPSV's fault.
          */
-        bool passiveMayFollow(ControlConnection const& control, RemoteIo::RemoteError const& error)
+        bool passiveMayFollow(ControlConnection const& control, RemoteIo::RemoteError const& error, bool reachedNoProxy)
         {
-            return control.state() == ControlState::Open && error.kind != RemoteErrorKind::Cancelled;
+            return control.state() == ControlState::Open && !reachedNoProxy &&
+                error.kind != RemoteErrorKind::Cancelled && error.kind != RemoteErrorKind::ProxyRefused &&
+                error.kind != RemoteErrorKind::ProxyAuthenticationFailed;
+        }
+
+        /**
+         * @brief The server is known to have an IPv6 address: the control peer's, through a proxy the target's when
+         *        it is an address. A target given by name leaves it open.
+         */
+        bool serverIsIpv6(ControlConnection const& control)
+        {
+            auto const& tunnel = control.tunnel();
+            if (!tunnel)
+                return control.remoteEndpoint().address().is_v6();
+            boost::system::error_code error{};
+            const auto address = asio::ip::make_address(tunnel->target.host, error);
+            return !error && address.is_v6();
+        }
+
+        /**
+         * @brief Why the TCP connect of a data connection failed, naming the proxy it went to.
+         */
+        RemoteIo::RemoteError connectFailure(
+            boost::system::error_code error,
+            std::chrono::milliseconds timeout,
+            std::optional<ProxyTunnel> const& tunnel
+        )
+        {
+            auto failure = error == asio::error::operation_aborted
+                ? errorOf(RemoteErrorKind::TimedOut, fmt::format("No data connection within {} ms", timeout.count()))
+                : errorOf(
+                      RemoteErrorKind::NoConnection,
+                      fmt::format("Could not open the data connection: {}", error.message())
+                  );
+            if (!tunnel)
+                return failure;
+            return throughProxy(std::move(failure), tunnel->route);
         }
     }
 
@@ -86,6 +129,13 @@ namespace FileTransferProtocol
     void PassiveChoice::rememberExtendedPassiveFailed()
     {
         extendedPassiveFailed_.store(true, std::memory_order_relaxed);
+    }
+
+    std::chrono::milliseconds uploadEndTimeout(DataConnectionOptions const& options, bool throughProxy)
+    {
+        if (!throughProxy)
+            return options.inactivityTimeout;
+        return std::max(options.inactivityTimeout, options.proxiedUploadEndTimeout);
     }
 
     DataConnection::DataConnection(Private, asio::strand<asio::any_io_executor> strand, DataConnectionOptions options)
@@ -102,35 +152,41 @@ namespace FileTransferProtocol
         std::shared_ptr<PassiveChoice> choice
     )
     {
-        const auto peer = control->remoteEndpoint();
-        const bool ipv6 = peer.address().is_v6();
+        const bool ipv6 = serverIsIpv6(*control);
         const auto mode = options.extendedPassive;
         auto data = std::make_shared<DataConnection>(Private{}, control->strand(), options);
 
         const bool extendedFailedBefore = choice && choice->extendedPassiveFailed();
+        bool extendedFailed = false;
         if (mode == ExtendedPassive::Always || (mode == ExtendedPassive::Automatic && (ipv6 || !extendedFailedBefore)))
         {
-            auto extended = co_await data->openExtended(*control, peer.address());
+            auto extended = co_await data->openExtended(*control);
             if (extended)
                 co_return data;
-            if (mode == ExtendedPassive::Always || ipv6 || !passiveMayFollow(*control, extended.error()))
+            if (mode == ExtendedPassive::Always || ipv6 ||
+                !passiveMayFollow(*control, extended.error(), data->reachedNoProxy_))
                 co_return std::unexpected(std::move(extended).error());
-            if (choice)
-                choice->rememberExtendedPassiveFailed();
-            Log::debug("FTP: EPSV did not give a data connection, PASV from now on");
+            extendedFailed = true;
+            Log::debug("FTP: EPSV did not give a data connection, trying PASV");
         }
         if (ipv6)
             co_return std::unexpected(
                 errorOf(RemoteErrorKind::Unsupported, "PASV cannot name an IPv6 address, EPSV is needed")
             );
-        auto passive = co_await data->openPassive(*control, peer.address());
+        auto passive = co_await data->openPassive(*control);
         if (!passive)
             co_return std::unexpected(std::move(passive).error());
+        // Only a PASV that worked where EPSV did not says that EPSV is at fault.
+        if (extendedFailed && choice)
+        {
+            choice->rememberExtendedPassiveFailed();
+            Log::debug("FTP: PASV gave the data connection EPSV did not, PASV from now on");
+        }
         co_return data;
     }
 
     asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
-    DataConnection::openExtended(ControlConnection& control, asio::ip::address address)
+    DataConnection::openExtended(ControlConnection& control)
     {
         const auto reply = co_await control.execute(Command{.verb = Verb::ExtendedPassive});
         if (isCancelled(co_await asio::this_coro::cancellation_state))
@@ -140,11 +196,11 @@ namespace FileTransferProtocol
         const auto port = parseExtendedPassiveReply(*reply);
         if (!port)
             co_return std::unexpected(port.error());
-        co_return co_await connectTo(asio::ip::tcp::endpoint{std::move(address), *port});
+        co_return co_await connectTo(control, std::nullopt, *port);
     }
 
     asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
-    DataConnection::openPassive(ControlConnection& control, asio::ip::address peer)
+    DataConnection::openPassive(ControlConnection& control)
     {
         const auto reply = co_await control.execute(Command{.verb = Verb::Passive});
         if (isCancelled(co_await asio::this_coro::cancellation_state))
@@ -155,29 +211,50 @@ namespace FileTransferProtocol
         if (!announced)
             co_return std::unexpected(announced.error());
         // RFC 2577 4: the announced address could be another host, the control peer is the one the user chose.
-        auto address = options_.trustPassiveAddress ? asio::ip::address{asio::ip::address_v4{announced->address}}
-                                                    : std::move(peer);
-        co_return co_await connectTo(asio::ip::tcp::endpoint{std::move(address), announced->port});
+        auto trusted = options_.trustPassiveAddress
+            ? std::optional<asio::ip::address>{asio::ip::address_v4{announced->address}}
+            : std::nullopt;
+        co_return co_await connectTo(control, std::move(trusted), announced->port);
     }
 
-    asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
-    DataConnection::connectTo(asio::ip::tcp::endpoint endpoint)
+    asio::awaitable<std::expected<void, RemoteIo::RemoteError>> DataConnection::connectTo(
+        ControlConnection const& control,
+        std::optional<asio::ip::address> trustedAddress,
+        std::uint16_t port
+    )
     {
+        const auto tunnel = control.tunnel();
+        throughProxy_ = tunnel.has_value();
+        const auto deadline = Proxy::Clock::now() + options_.connectTimeout;
+        // Through a proxy the socket goes where the control connection's did, the tunnel leads to the server.
+        const auto endpoint = tunnel
+            ? control.remoteEndpoint()
+            : asio::ip::tcp::endpoint{trustedAddress.value_or(control.remoteEndpoint().address()), port};
         boost::system::error_code ignored{};
         socket_.close(ignored);
         const auto [error] =
             co_await socket_.async_connect(endpoint, asio::cancel_after(options_.connectTimeout, useTuple));
         if (isCancelled(co_await asio::this_coro::cancellation_state) || closed_)
             co_return std::unexpected(cancelled());
-        if (error == asio::error::operation_aborted)
-            co_return std::unexpected(errorOf(
-                RemoteErrorKind::TimedOut,
-                fmt::format("No data connection within {} ms", options_.connectTimeout.count())
-            ));
         if (error)
-            co_return std::unexpected(errorOf(
-                RemoteErrorKind::NoConnection, fmt::format("Could not open the data connection: {}", error.message())
-            ));
+        {
+            reachedNoProxy_ = tunnel.has_value();
+            co_return std::unexpected(connectFailure(error, options_.connectTimeout, tunnel));
+        }
+        if (tunnel)
+        {
+            const Proxy::Target target{
+                .host = trustedAddress ? trustedAddress->to_string() : tunnel->target.host, .port = port
+            };
+            const auto handshaken = co_await Proxy::handshake(socket_, tunnel->route, target, deadline);
+            if (isCancelled(co_await asio::this_coro::cancellation_state) || closed_)
+                co_return std::unexpected(cancelled());
+            if (!handshaken)
+            {
+                socket_.close(ignored);
+                co_return std::unexpected(proxyErrorOf(handshaken.error(), tunnel->route));
+            }
+        }
         remote_ = endpoint;
         boost::system::error_code localError{};
         local_ = socket_.local_endpoint(localError);
@@ -305,9 +382,11 @@ namespace FileTransferProtocol
     {
         if (closed_)
             co_return std::unexpected(cancelled());
+        // The proxy holds nothing back of an upload that wrote nothing.
+        const auto deadline =
+            std::chrono::steady_clock::now() + uploadEndTimeout(options_, throughProxy_ && writeStarted_);
         if (tls_)
         {
-            const auto deadline = std::chrono::steady_clock::now() + options_.inactivityTimeout;
             // The server's close_notify counts as received, so this only sends ours.
             SSL_set_shutdown(tls_->native_handle(), SSL_RECEIVED_SHUTDOWN);
             auto error = co_await shutDownTls(deadline);
@@ -337,7 +416,6 @@ namespace FileTransferProtocol
         boost::system::error_code ignored{};
         socket_.shutdown(asio::ip::tcp::socket::shutdown_send, ignored);
         boost::system::error_code error{};
-        const auto deadline = std::chrono::steady_clock::now() + options_.inactivityTimeout;
         while (!error && std::chrono::steady_clock::now() < deadline)
         {
             const auto left =

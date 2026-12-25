@@ -21,6 +21,7 @@
 
 #include <backend/browser_engine.hpp>
 #include <backend/inspector_environment.hpp>
+#include <backend/proxy_environment.hpp>
 #include <backend/reduced_motion.hpp>
 #include <paths/local_path_segment.hpp>
 #include <paths/native.hpp>
@@ -344,6 +345,7 @@ void Main::registerRpc()
     stateHolder_.registerRpc(hub_);
     processes_.registerRpc(window_, hub_);
     sshSessionManager_->registerRpc();
+    registerProxyEnvironmentRpc(hub_);
     registerInitialWarningGetter();
     registerVersionGetter();
     registerDevToolsGetter();
@@ -495,6 +497,18 @@ void Main::registerInitialWarningGetter()
     );
 }
 
+namespace
+{
+    std::string localPlatformName()
+    {
+#ifdef NUI_SFTP_TEST_INJECTIONS
+        if (char const* const name = std::getenv("NUI_SFTP_TEST_LOCAL_PLATFORM"))
+            return name;
+#endif
+        return Paths::compiledLocalPlatform() == Paths::LocalPlatform::Windows ? "windows" : "posix";
+    }
+}
+
 void Main::registerVersionGetter()
 {
     hub_.registerFunction(
@@ -508,8 +522,7 @@ void Main::registerVersionGetter()
                     {"version", VERSION},
                     {"gitTag", GIT_TAG},
                     {"gitBranch", GIT_BRANCH},
-                    {"localPlatform",
-                     Paths::compiledLocalPlatform() == Paths::LocalPlatform::Windows ? "windows" : "posix"},
+                    {"localPlatform", localPlatformName()},
                     {"browserEngine", browserEngineDescription()},
                 }
             );

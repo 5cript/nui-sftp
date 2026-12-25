@@ -143,6 +143,8 @@ target_sources(
         settings/ssh_session_options.cpp
         settings/ssh_user_settings.cpp
         settings/ftp_options.cpp
+        settings/proxy_notices.cpp
+        settings/proxy_options.cpp
         settings/ftp_session_options.cpp
         settings/ftp_user_settings.cpp
         settings/remote_server_settings.cpp

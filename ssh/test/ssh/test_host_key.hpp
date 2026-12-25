@@ -168,7 +168,8 @@ namespace SecureShell::Test
                     attempt.questions.push_back(question);
                     return answer;
                 },
-                []() {}
+                []() {},
+                withoutProxyVariables()
             );
             return attempt;
         }
@@ -414,7 +415,8 @@ namespace SecureShell::Test
             &passwordAsked,
             nullptr,
             {},
-            []() {}
+            []() {},
+            withoutProxyVariables()
         );
 
         ASSERT_FALSE(session.has_value());
@@ -707,7 +709,8 @@ namespace SecureShell::Test
             &passwordAsked,
             nullptr,
             {},
-            []() {}
+            []() {},
+            withoutProxyVariables()
         );
 
         ASSERT_FALSE(session.has_value());

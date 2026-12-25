@@ -47,7 +47,13 @@ namespace Benchmark
             {
                 return SecureShell::HostKeyAnswer::Once;
             },
-            []() {}
+            []() {},
+            ::Proxy::ProxyAccess{
+                .environment = [](std::string const&)
+                {
+                    return std::optional<std::string>{};
+                }
+            }
         );
         if (!session)
             return std::unexpected{fmt::format("connecting to {} failed: {}", host, session.error())};

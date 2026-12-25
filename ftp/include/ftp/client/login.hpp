@@ -59,6 +59,8 @@ namespace FileTransferProtocol
      *        decision, and never in plaintext when TLS was asked for. PBSZ and PROT follow the login as with curl and
      *        FileZilla. Runs on the strand of @p connection, which the caller keeps.
      *
+     * @param endpoints The server's addresses, the proxy's with @p proxy.
+     * @param proxy The proxy the connection goes through, see ControlConnection::connect().
      * @return The result, or the error of the step that failed: a replyError() of the server's reply,
      *         TrustRequired with ControlConnection::untrustedCertificate() to ask about, NoSecureConnection when TLS
      *         or the protection of the data connections failed, Cancelled also when a reply came with the cancel. The
@@ -67,7 +69,8 @@ namespace FileTransferProtocol
     boost::asio::awaitable<std::expected<LoginResult, RemoteIo::RemoteError>> logIn(
         std::shared_ptr<ControlConnection> connection,
         std::vector<boost::asio::ip::tcp::endpoint> endpoints,
-        LoginOptions options
+        LoginOptions options,
+        std::optional<ProxyPassage> proxy = std::nullopt
     );
 
     /**
@@ -86,6 +89,8 @@ namespace FileTransferProtocol
      *        is trusted, known before a password is asked for. The credentials of @p options are not used. Runs on the
      *        strand of @p connection, which the caller keeps.
      *
+     * @param endpoints The server's addresses, the proxy's with @p proxy.
+     * @param proxy The proxy the connection goes through, see ControlConnection::connect().
      * @return The greeting and the certificate, or the error of the step that failed as logIn() returns it:
      *         NoConnection or TimedOut for a server that does not answer, TrustRequired with
      *         ControlConnection::untrustedCertificate() to ask about, NoSecureConnection, the replyError() of the
@@ -94,6 +99,7 @@ namespace FileTransferProtocol
     boost::asio::awaitable<std::expected<Reached, RemoteIo::RemoteError>> reach(
         std::shared_ptr<ControlConnection> connection,
         std::vector<boost::asio::ip::tcp::endpoint> endpoints,
-        LoginOptions options
+        LoginOptions options,
+        std::optional<ProxyPassage> proxy = std::nullopt
     );
 }

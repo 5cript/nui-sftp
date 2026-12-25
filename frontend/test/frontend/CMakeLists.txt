@@ -8,6 +8,7 @@ add_executable(
     "${CMAKE_SOURCE_DIR}/frontend/source/frontend/documents/save_failure.cpp"
     "${CMAKE_SOURCE_DIR}/frontend/source/frontend/session_components/file_tracking/file_tracking_texts.cpp"
     "${CMAKE_SOURCE_DIR}/frontend/source/frontend/session_components/file_tracking/tracking_model.cpp"
+    "${CMAKE_SOURCE_DIR}/frontend/source/frontend/settings/proxy_notices.cpp"
 )
 
 target_include_directories(
@@ -23,6 +24,7 @@ target_link_libraries(
     PUBLIC
         shared-data
         nui-events
+        persistence
         GTest::gtest
         GTest::gmock_main
         GTest::gtest_main

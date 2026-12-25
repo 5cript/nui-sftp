@@ -588,6 +588,19 @@ namespace FileTransferProtocol::Test
         EXPECT_GT(loginLimitsFor(pool).backstop, beforeTheCommands(pool) + pool.control.commandTimeout);
     }
 
+    TEST(FtpConnectionLimitsTests, TheBackstopOfATransferCallLiesBehindTheEndOfAnUploadThroughAProxy)
+    {
+        FtpConnectionOptions options{};
+        const auto direct = fileSystemOptionsFor(options).transferCallLimits.backstop;
+        EXPECT_EQ(direct, options.fileSystem.transferCallLimits.backstop);
+        options.pool.proxy = Proxy::ProxyRoute{.host = "proxy.test", .port = 1080u};
+        EXPECT_GT(fileSystemOptionsFor(options).transferCallLimits.backstop, 5min);
+        EXPECT_EQ(fileSystemOptionsFor(options).operationLimits.backstop, options.fileSystem.operationLimits.backstop);
+        // The end of an upload takes no longer through a proxy then.
+        options.fileSystem.transfer.data.inactivityTimeout = 10min;
+        EXPECT_EQ(fileSystemOptionsFor(options).transferCallLimits.backstop, direct);
+    }
+
     TEST_P(FtpConnectionTests, ALossAfterTheStartRunsTheHandlerOnceOnTheProcessingThread)
     {
         tree_ = std::make_shared<ServedTree>(servedRoot());
