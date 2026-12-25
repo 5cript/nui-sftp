@@ -208,6 +208,15 @@ namespace SecureShell::Test
         EXPECT_FALSE(holdsProxyCommand(session.get()));
     }
 
+    TEST(SocketNumberTests, ASocketThatCannotGetALowerNumberIsRefusedNamingIt)
+    {
+        // Not open, so there is nothing to give a lower number.
+        constexpr socket_t unopened = 1'000'000'001;
+        const auto refused = numberedForLibssh(OwnedSocket{unopened});
+        ASSERT_FALSE(refused.has_value());
+        EXPECT_NE(refused.error().find("1000000001"), std::string::npos) << refused.error();
+    }
+
 #ifndef _WIN32
     TEST(SocketNumberTests, ASocketLibsshKeepsWholeIsLeftAsItIs)
     {

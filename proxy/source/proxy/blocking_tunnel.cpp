@@ -4,7 +4,6 @@
 #include <boost/asio/io_context.hpp>
 #include <fmt/format.h>
 
-#include <cstdint>
 #include <exception>
 #include <optional>
 
@@ -63,12 +62,6 @@ namespace Proxy
                 outcome ? std::move(*outcome).error()
                         : ProxyError{.kind = ProxyErrorKind::Cancelled, .message = "The connect did not finish"}
             );
-        if (auto refusal = Detail::refusalOfHandle(static_cast<std::uint64_t>(socket.native_handle())))
-        {
-            boost::system::error_code ignored{};
-            socket.close(ignored);
-            return std::unexpected(std::move(*refusal));
-        }
         boost::system::error_code releaseError{};
         const auto handle = socket.release(releaseError);
         if (releaseError)
@@ -80,22 +73,5 @@ namespace Proxy
                 }
             );
         return BlockingTunnel{.socket = handle, .target = std::move(**outcome)};
-    }
-
-    namespace Detail
-    {
-        std::optional<ProxyError> refusalOfHandle(std::uint64_t handle)
-        {
-            constexpr std::uint64_t largestHandedOverHandle = 0xffffu;
-            if (handle <= largestHandedOverHandle)
-                return std::nullopt;
-            return ProxyError{
-                .kind = ProxyErrorKind::NoConnection,
-                .message = fmt::format(
-                    "The system gave the connection to the proxy the socket {}, libssh only takes sockets up to 65535",
-                    handle
-                )
-            };
-        }
     }
 }

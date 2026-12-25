@@ -59,14 +59,4 @@ namespace Proxy::Test
         ASSERT_FALSE(tunnel);
         EXPECT_EQ(tunnel.error().kind, ProxyErrorKind::UserRequired);
     }
-
-    TEST(BlockingTunnelTests, HandlesAboveSixteenBitsAreRefused)
-    {
-        EXPECT_FALSE(Detail::refusalOfHandle(0u));
-        EXPECT_FALSE(Detail::refusalOfHandle(0xffffu));
-        const auto refusal = Detail::refusalOfHandle(0x10000u);
-        ASSERT_TRUE(refusal);
-        EXPECT_EQ(refusal->kind, ProxyErrorKind::NoConnection);
-        EXPECT_NE(refusal->message.find("65536"), std::string::npos);
-    }
 }

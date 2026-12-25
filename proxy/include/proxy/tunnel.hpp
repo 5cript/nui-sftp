@@ -44,7 +44,7 @@ namespace Proxy
 
     struct BlockingTunnel
     {
-        /** @brief The caller's from now on. Below 0x10000, as SSH_OPTIONS_FD keeps only 16 bits. */
+        /** @brief The caller's from now on. */
         boost::asio::ip::tcp::socket::native_handle_type socket;
         Target target;
     };
@@ -53,7 +53,7 @@ namespace Proxy
      * @brief connectThrough() on an io_context of its own, for code that may not wait on the application's executor.
      *        Returns once the tunnel stands or @p timeout passed, also while a name look-up still runs.
      *
-     * @return The released socket, or NoConnection for one whose handle is above 0xffff.
+     * @return The released socket.
      */
     std::expected<BlockingTunnel, ProxyError>
     connectThroughBlocking(ProxyRoute const& route, Target const& target, std::chrono::milliseconds timeout);
@@ -84,8 +84,5 @@ namespace Proxy
             std::chrono::milliseconds timeout,
             NameLookup lookup
         );
-
-        /** @brief NoConnection for a handle libssh would cut to 16 bits, SSH_OPTIONS_FD keeps `fd & 0xffff`. */
-        std::optional<ProxyError> refusalOfHandle(std::uint64_t handle);
     }
 }
