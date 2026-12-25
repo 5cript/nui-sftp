@@ -234,6 +234,11 @@ class SideModel
     static NuiFileExplorer::ContextMenuItem transferTargetMenuItem(char const* textKey, std::string const& directory);
 
     /**
+     * @brief Tells the user that nothing is transferred, because the other side could not open @p directory.
+     */
+    void showTargetNotOpened(std::string const& headerText, std::string const& directory);
+
+    /**
      * @brief The item of @p items when it is a single directory with a path, nullptr otherwise. A directory whose name
      *        is not valid UTF-8 has none.
      */

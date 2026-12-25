@@ -11,7 +11,7 @@ import {
     Suite,
     trustHostKeys,
 } from "../framework/index.ts";
-import type {Application, Configuration, FileGrid, FtpServer, Home, Relay, Session, SshServer} from "../framework/index.ts";
+import type {Application, Configuration, FileGrid, FtpServer, HeldBackendCalls, Home, Relay, Session, SshServer} from "../framework/index.ts";
 
 /** The places of the sides in the page, in the order they were made. */
 const local = 0;
@@ -41,6 +41,9 @@ const viewSettings = [
     ["fileGridRightSideViewMode", "FileGrid remote side view", remote, local],
 ] as const;
 const showHiddenFilesSetting = "setting-general-general-userInterface-showHiddenFilesLocally";
+
+const localListing = "RpcFilesystem::listFiles";
+const noDirectoryYet = "The other side has not opened a directory yet.";
 
 const openDialogButtonSelector = "dialog[open] button";
 
@@ -83,7 +86,7 @@ class ConnectedToServer extends Fixture {
     /** Changes the configuration the application starts with. */
     protected configure(_configuration: Configuration): void {}
 
-    protected async openSession(): Promise<Session> {
+    async openSession(): Promise<Session> {
         await this.application.sessionConfigurations.select(testServer);
         return this.application.connect();
     }
@@ -109,6 +112,31 @@ class ConnectedToServer extends Fixture {
         await this.fileGrid.item(secondLocal, nestedFile).waitForCount(1);
         await this.fileGrid.showOrigin(0, "remote");
         assert.deepEqual(await this.fileGrid.shownSides(), [false, true, true]);
+    }
+
+    /** Holds back the calls of a function for files on the server, in the only session. */
+    async holdRemoteCalls(functionName: string): Promise<HeldBackendCalls> {
+        const {page} = this.application;
+        const names = await page.evaluate<string[]>(
+            `Object.keys(nui_rpc.backend).filter((name) => name.endsWith("::sftp::${functionName}"))`,
+        );
+        assert.equal(names.length, 1);
+        return page.holdBackendCalls(names[0]);
+    }
+
+    /** Opens the directory of the server and hides that side while the listing is still on its way. */
+    async hideServerWhileItOpens(): Promise<HeldBackendCalls> {
+        const listings = await this.holdRemoteCalls("listDirectory");
+        await this.fileGrid.item(remote, remoteDirectory).doubleClick();
+        await listings.waitForHeld(1);
+        await this.fileGrid.otherColumnButton(local).click();
+        await this.fileGrid.openLocalMenu(localFile);
+        assert.equal(await this.fileGrid.transferTarget(), `Upload to ${this.remotePath(remoteDirectory)}`);
+        return listings;
+    }
+
+    remotePath(...names: string[]): string {
+        return [this.server.homeDirectory, ...names].join("/");
     }
 
     /** Changes a setting that has nothing to do with the columns, which saves all of them. */
@@ -147,7 +175,7 @@ class ConnectedToFtpServer extends ConnectedToServer {
         this.fileGrid = await this.connect();
     }
 
-    protected override async openSession(): Promise<Session> {
+    override async openSession(): Promise<Session> {
         const session = await this.application.sessions.beginConnect();
         await answerPasswordPrompt(this.application, this.server.password);
         await session.waitUntilOpen();
@@ -560,6 +588,124 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         await fileGrid.otherColumnButton(local).click();
 
         await fileGrid.item(remote, localArchive).waitForCount(1);
+    });
+
+    suite.test(ConnectedToServer, "an upload goes to the directory the hidden server is still opening", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const listings = await fixture.hideServerWhileItOpens();
+
+        await fileGrid.chooseMenuEntry("Upload");
+        await confirmDialog(application).waitUntilOpen();
+        assert.ok((await confirmDialog(application).text()).includes(fixture.remotePath(remoteDirectory)));
+        await confirmDialog(application).press("yes");
+        await listings.release();
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.item(remote, localFile).waitForCount(1);
+        assert.equal(await fileGrid.item(remote, remoteFile).count(), 0);
+    });
+
+    suite.test(ConnectedToServer, "an archive goes to the directory the hidden server is still opening", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const listings = await fixture.hideServerWhileItOpens();
+
+        await fileGrid.chooseMenuEntry("Upload as Archive");
+        await application.page.element(openDialogButtonSelector, "Ok").click();
+        await listings.release();
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.item(remote, localArchive).waitForCount(1);
+        assert.equal(await fileGrid.item(remote, remoteFile).count(), 0);
+    });
+
+    suite.test(ConnectedToServer, "no archive goes anywhere when the hidden server cannot open the directory", async (fixture) => {
+        const {application, fileGrid, server} = fixture;
+        const listings = await fixture.hideServerWhileItOpens();
+        await fileGrid.chooseMenuEntry("Upload as Archive");
+        await server.run(["rmdir", fixture.remotePath(remoteDirectory)]);
+
+        await listings.release();
+        await confirmDialog(application).press("ok");
+        await application.page.element(openDialogButtonSelector, "Ok").click();
+
+        await confirmDialog(application).waitUntilOpen();
+        const refusal = await confirmDialog(application).text();
+        assert.ok(refusal.includes("Archive Upload Failed"), refusal);
+        assert.ok(refusal.includes(fixture.remotePath(remoteDirectory)), refusal);
+        await confirmDialog(application).press("ok");
+        await fileGrid.openLocalMenu(localFile);
+        assert.equal(await fileGrid.transferTarget(), `Upload to ${server.homeDirectory}`);
+    });
+
+    suite.test(ConnectedToServer, "the question of an upload ends when the hidden server cannot open the directory", async (fixture) => {
+        const {application, fileGrid, server} = fixture;
+        const listings = await fixture.hideServerWhileItOpens();
+        await fileGrid.chooseMenuEntry("Upload");
+        await confirmDialog(application).waitUntilOpen();
+        const question = await confirmDialog(application).question();
+        // The first thing an upload does once the user agreed.
+        const checks = await fixture.holdRemoteCalls("existsBatch");
+        await server.run(["rmdir", fixture.remotePath(remoteDirectory)]);
+
+        await listings.release();
+        await application.page.element(openDialogButtonSelector, "Ok").waitForCount(1);
+
+        assert.notEqual(await confirmDialog(application).question(), question);
+        assert.ok((await confirmDialog(application).text()).includes("Failed to List Directory"));
+        await confirmDialog(application).press("ok");
+        assert.equal(await confirmDialog(application).question(), null);
+        assert.deepEqual(await checks.heldArguments(), []);
+    });
+
+    suite.test(ConnectedToServer, "downloads go to the directory the hidden local side is still opening", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const listings = await application.page.holdBackendCalls(localListing);
+        await fileGrid.item(local, localDirectory).doubleClick();
+        await listings.waitForHeld(1);
+        await fileGrid.otherColumnButton(remote).click();
+
+        await fileGrid.openRemoteMenu(remoteFile);
+        assert.equal(await fileGrid.transferTarget(), `Download to ${fixture.inHome(localDirectory)}`);
+        await fileGrid.chooseMenuEntry("Download as Archive");
+        await application.page.element(openDialogButtonSelector, "Ok").click();
+        await fileGrid.openRemoteMenu(remoteFile);
+        await fileGrid.chooseMenuEntry("Download");
+        await confirmDialog(application).press("yes");
+        await listings.release();
+        await fileGrid.otherColumnButton(remote).click();
+
+        await fileGrid.item(local, remoteArchive).waitForCount(1);
+        await fileGrid.item(local, remoteFile).waitForCount(1);
+        assert.ok(!fs.existsSync(fixture.inHome(remoteArchive)));
+        assert.ok(!fs.existsSync(fixture.inHome(remoteFile)));
+    });
+
+    suite.test(ConnectedToServer, "downloads wait for the first directory of the hidden local side", async (fixture) => {
+        const {application} = fixture;
+        const homes = await application.page.holdBackendCalls("RpcFilesystem::getHome");
+        const listings = await application.page.holdBackendCalls(localListing);
+        const fileGrid = await (await fixture.openSession()).fileGrid();
+        assert.ok(fileGrid !== null);
+        await fileGrid.waitForRemoteListing();
+        await fileGrid.otherColumnButton(remote).click();
+
+        await fileGrid.openRemoteMenu(remoteFile);
+        assert.equal(await fileGrid.transferTarget(), null);
+        for (const entry of ["Download", "Download as Archive"])
+            assert.equal(await fileGrid.disabledMenuEntryHint(entry), noDirectoryYet);
+        await application.page.press("Escape");
+
+        // Its place is known before its files are.
+        await homes.release();
+        await listings.waitForHeld(1);
+        await fileGrid.openRemoteMenu(remoteFile);
+        assert.equal(await fileGrid.transferTarget(), `Download to ${fixture.home.directory}`);
+        await fileGrid.chooseMenuEntry("Download");
+        await confirmDialog(application).press("yes");
+        await listings.release();
+        await fileGrid.otherColumnButton(remote).click();
+
+        await fileGrid.item(local, remoteFile).waitForCount(1);
     });
 
     suite.test(ConnectedToServer, "a file of the server is pasted into the local side with the focus", async (fixture) => {

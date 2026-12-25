@@ -52,6 +52,7 @@ fileExplorer:
     uploadAndWatchHiddenHint: "上传到 {}，并在本地持续监视。保存的每次更改都会再次上传，直到在“文件跟踪”中停止监视。"
     uploadTarget: "上传到 {}"
     downloadTarget: "下载到 {}"
+    noTransferTargetHint: "另一侧尚未打开目录。"
     synchronize: "同步…"
     synchronizeHint: "两端各选中一个目录才能同步。"
     synchronizeOneSideHint: "显示两侧才能同步。"

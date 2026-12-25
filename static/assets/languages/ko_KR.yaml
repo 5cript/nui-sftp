@@ -52,6 +52,7 @@ fileExplorer:
     uploadAndWatchHiddenHint: "{} 위치에 업로드하고 이 컴퓨터의 원본을 계속 감시합니다. 파일 추적에서 감시를 중지할 때까지 저장하는 모든 변경 사항이 다시 업로드됩니다."
     uploadTarget: "{}에 업로드"
     downloadTarget: "{}에 다운로드"
+    noTransferTargetHint: "다른 쪽에서 아직 디렉터리를 열지 않았습니다."
     synchronize: "동기화..."
     synchronizeHint: "동기화하려면 양쪽에서 디렉터리를 정확히 하나씩 선택하세요."
     synchronizeOneSideHint: "동기화하려면 양쪽을 모두 표시하세요."

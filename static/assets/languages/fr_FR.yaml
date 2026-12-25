@@ -52,6 +52,7 @@ fileExplorer:
     uploadAndWatchHiddenHint: "L'envoie vers {} et continue de le surveiller ici. Chaque modification enregistrée est renvoyée, jusqu'à ce que vous arrêtiez la surveillance dans Suivi des fichiers."
     uploadTarget: "Envoyer vers {}"
     downloadTarget: "Télécharger vers {}"
+    noTransferTargetHint: "L'autre côté n'a pas encore ouvert de répertoire."
     synchronize: "Synchroniser..."
     synchronizeHint: "Sélectionnez exactement un répertoire de chaque côté pour synchroniser."
     synchronizeOneSideHint: "Affichez les deux côtés pour synchroniser."

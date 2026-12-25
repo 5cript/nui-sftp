@@ -52,6 +52,7 @@ fileExplorer:
     uploadAndWatchHiddenHint: "Carica l'elemento in {} e continua a monitorarlo qui. Ogni modifica salvata viene caricata di nuovo, finché non interrompi il monitoraggio in Monitoraggio file."
     uploadTarget: "Carica in {}"
     downloadTarget: "Scarica in {}"
+    noTransferTargetHint: "L'altro lato non ha ancora aperto una cartella."
     synchronize: "Sincronizza..."
     synchronizeHint: "Seleziona esattamente una cartella su ciascun lato per sincronizzare."
     synchronizeOneSideHint: "Mostra entrambi i lati per sincronizzare."
