@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <csignal>
 #include <filesystem>
 #include <vector>
 
@@ -26,6 +27,10 @@ std::filesystem::path temporaryRoot;
 
 int main(int argc, char** argv)
 {
+#ifndef _WIN32
+    // A mock server may have quit when it is told to, NodeProcessResult::command() handles the failed write.
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
     programDirectory = std::filesystem::path{argv[0]}.parent_path();
 
     const Utility::ProcessTemporaryDirectory processTemporary{programDirectory / "temp"};

@@ -105,7 +105,10 @@ namespace Proxy::Test
             co_await asio::async_read(socket, asio::buffer(&byte, 1u), use_awaitable);
         }
 
-        /** @brief Copies what @p from sends to @p to until either side ends. */
+        /**
+         * @brief Copies what @p from sends to @p to and passes its end on, the other direction stays open as with a
+         *        real proxy. A connection that breaks closes both.
+         */
         static asio::awaitable<void> pipe(tcp::socket& from, tcp::socket& to)
         {
             std::array<char, 16384> buffer{};
@@ -120,6 +123,14 @@ namespace Proxy::Test
                         to, asio::buffer(buffer.data(), count), asio::as_tuple(use_awaitable)
                     );
             }
+            boost::system::error_code ignored{};
+            if (error == asio::error::eof)
+            {
+                to.shutdown(tcp::socket::shutdown_send, ignored);
+                co_return;
+            }
+            from.close(ignored);
+            to.close(ignored);
         }
 
         bool forwards() const
@@ -186,7 +197,7 @@ namespace Proxy::Test
             else
                 co_await write(client, std::move(answer));
             using namespace asio::experimental::awaitable_operators;
-            co_await (pipe(client, server) || pipe(server, client));
+            co_await (pipe(client, server) && pipe(server, client));
         }
 
         asio::awaitable<void>
