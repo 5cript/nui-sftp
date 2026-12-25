@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {defaultLayout, Fixture, shellSession, skipOnboarding, sshSession, Suite, terminalLayout} from "../framework/index.ts";
+import {assertSameItems, defaultLayout, Fixture, shellSession, skipOnboarding, sshSession, Suite, terminalLayout} from "../framework/index.ts";
 import type {Application} from "../framework/index.ts";
 
 /**
@@ -32,9 +32,9 @@ new Suite("Layouts").define((suite) => {
     suite.test(ApplicationWithLayouts, "the toolbar lists the layouts of the type of the selected session configuration", async (fixture) => {
         const {layouts, sessionConfigurations} = fixture.application;
         assert.equal(await sessionConfigurations.selected(), "laptop");
-        assert.deepEqual(await layouts.list(), [defaultLayout, "only for shells", "terminal"]);
+        assertSameItems(await layouts.list(), [defaultLayout, "only for shells", "terminal"]);
         await sessionConfigurations.select("test server");
-        assert.deepEqual(await layouts.list(), [defaultLayout, "only for servers", "terminal"]);
+        assertSameItems(await layouts.list(), [defaultLayout, "only for servers", "terminal"]);
     });
 
     suite.test(ApplicationWithLayouts, "the default layout is selected after the start", async (fixture) => {
@@ -79,8 +79,9 @@ new Suite("Layouts").define((suite) => {
         await sessionConfigurations.select("test server");
         await layouts.select("only for servers");
         await settings.open();
+        const loads = await sessionConfigurations.loads();
         await settings.toggle(switchSetting);
-        await sessionConfigurations.waitForLoads(2);
+        await sessionConfigurations.waitForLoads(loads + 1);
         assert.equal(await sessionConfigurations.selected(), "test server");
         assert.equal(await layouts.selected(), "only for servers");
     });

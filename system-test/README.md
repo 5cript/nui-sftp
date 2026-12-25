@@ -143,6 +143,21 @@ Once the renderer crashed, everything that waits for the page fails at once with
 segfaults is only seen once the system has taken its core dump, which can take a minute: until then the page just
 does not answer, and the test runs into its timeout.
 
+## What a test pins down
+
+A test checks what it is about and nothing beside it, so that a change of something else does not break it:
+
+- **Order** only where the order is the behaviour. Entries of a menu, a list or a tab area are there or not:
+  `assertSameItems(actual, expected)` compares in any order, `assertLists(actual, items)` allows more entries.
+- **Facts instead of sentences**: `assertMentions(text, "ftp_proxy", "socks4")`, `element.waitForMention(parts)` and
+  `element.waitForAttributeMention(name, parts)` look for whole words, wherever a text says them.
+- **No widths or colors of the style sheets.** `narrowUntilFolded()` finds the width at which a bar folds an item,
+  `waitForVisible()` does not care how an element is laid out.
+- **Relative counters**: read `loads()` before a change and wait for one more, instead of for a number.
+
+Exact stays what has to be exact: file contents, stored configuration, how often something is asked, and passwords
+that must not show up.
+
 ## Controlling the application
 
 ```ts
@@ -171,7 +186,7 @@ await opening.waitUntilOpen();
 
 | Part | Members |
 |---|---|
-| `application.settings` | `open()`, `close()`, `isOpen()`, `toggle(settingId)`: flips the switch of a setting, by the id the frontend addresses the setting by. `enter(settingId, value)`: types into its field, `choose(settingId, optionText)`: picks an option of its select, `addTag(settingId, tag)`: adds to its tags. `showInheritable()`, `showSession(name)`: shows the section of the option groups or of a session configuration. `fieldText()`, `choice()`, `tags()`, `tagsAreEditable()`, `isShown()`: what a setting shows, inherited values included. `proxyNotices(settingId, count)`: the notices below the proxy mode. `deleteSession(name)`: deletes a session configuration and confirms it |
+| `application.settings` | `open()`, `close()`, `isOpen()`, `toggle(settingId)`: flips the switch of a setting, by the id the frontend addresses the setting by. `enter(settingId, value)`: types into its field, `choose(settingId, optionText)`: picks an option of its select, `addTag(settingId, tag)`: adds to its tags. `showInheritable()`, `showSession(name)`: shows the section of the option groups or of a session configuration. `fieldText()`, `choice()`, `tags()`, `tagsAreEditable()`, `isShown()`: what a setting shows, inherited values included. `proxyNotice(settingId, parts)`, `waitForNoProxyNotice(settingId)`: a notice below the proxy mode, by what it mentions. `deleteSession(name)`: deletes a session configuration and confirms it |
 | `application.sessionConfigurations` | `list()`, `selected()`, `select(name)`: the servers and local shells of the settings, as the toolbar offers them. `loads()`, `waitForLoads(count)`: how often the toolbar loaded them, once after the start and once more after every change of the settings |
 | `application.layouts` | `list()`, `selected()`, `select(name)`: the saved layouts of the type of the selected session configuration, as the toolbar offers them. `defaultLayout` is the name of the one that is always there |
 | `application.connect()` | Connects to the selected session configuration with the toolbar, resolves the `Session` |

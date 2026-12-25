@@ -90,11 +90,11 @@ new Suite("App close").define((suite) => {
 
         await fixture.requestCloseAndWaitForQuestion("deploy.sh");
         assert.equal(await fixture.first.isSelected(), true);
-        assert.match((await deploy.tab().attribute("class")) ?? "", /lm-mod-current/);
+        assert.equal(await deploy.isShown(), true);
         await fixture.dialog.press(discardAnswer);
         await fixture.waitForQuestion("notes.txt");
         assert.equal(await fixture.second.isSelected(), true);
-        assert.match((await notes.tab().attribute("class")) ?? "", /lm-mod-current/);
+        assert.equal(await notes.isShown(), true);
 
         assert.equal(await fixture.application.exitThrough(() => fixture.dialog.pressWithoutWaiting(discardAnswer)), 0);
         assert.equal(fixture.read("deploy.sh"), script);

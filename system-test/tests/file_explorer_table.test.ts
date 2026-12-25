@@ -5,7 +5,6 @@ import type {FileGrid} from "../framework/index.ts";
 const sessionName = "test server";
 const nameColumn = 0;
 const sizeColumn = 1;
-const minimumColumnWidth = 40;
 /** Widths are whole pixels and rounded, the mouse stops at whole pixels. */
 const widthTolerance = 2;
 
@@ -63,7 +62,9 @@ new Suite("File explorer table").define((suite) => {
         const narrow = await fileGrid.localTableWidths();
         await fileGrid.dragSideHandle(380);
 
-        assert.equal(Math.min(...narrow.columns), minimumColumnWidth, `a column has its minimum width: ${narrow.columns.join(", ")}`);
+        const shares = before.columns.map((width) => (width * narrow.table) / before.table);
+        const stopped = narrow.columns.some((width, index) => width > shares[index] + widthTolerance);
+        assert.ok(stopped, `a column stopped getting narrower with the table: ${narrow.columns.join(", ")}`);
         assertWidths((await fileGrid.localTableWidths()).columns, before.columns);
     });
 

@@ -28,6 +28,8 @@ const answeredSavesAttribute = "data-test-answered-saves";
 const tabSelector = ".lm-TabBar-tab";
 const tabDirtyAttribute = "data-dirty";
 const tabSavingAttribute = "data-saving";
+/** Lumino gives this class to the tab shown in its tab area. */
+const shownTabClass = "lm-mod-current";
 const tabCloseSelector = ".lm-TabBar-tabCloseIcon";
 const tabBarSelector = ".lm-TabBar";
 const tabLabelSelector = ".lm-TabBar-tabLabel";
@@ -90,7 +92,12 @@ export class DocumentEditor {
 
     /** Waits until the tab of the document is the one shown in its tab area. */
     waitUntilShown(options: WaitOptions = {}): Promise<void> {
-        return this.tab().waitForClass("lm-mod-current", options);
+        return this.tab().waitForClass(shownTabClass, options);
+    }
+
+    /** Whether the tab of the document is the one shown in its tab area right now. */
+    async isShown(): Promise<boolean> {
+        return ((await this.tab().attribute("class")) ?? "").split(" ").includes(shownTabClass);
     }
 
     /** Brings the document to the front with a click on its tab. */
@@ -251,9 +258,9 @@ export class DocumentEditor {
         return this.element.element(`${byTestId(`document-switch-to-${to}`)}:popover-open`).waitForCount(open ? 1 : 0, options);
     }
 
-    /** Waits until the confirm before Raw text goes to Text says this about the line endings. */
-    waitForSwitchToTextEffect(text: string, options: WaitOptions = {}): Promise<void> {
-        return this.element.element(byTestId("document-switch-to-text-effect"), text).waitForCount(1, options);
+    /** Waits until the confirm before Raw text goes to Text tells how many lines take the ending. */
+    async waitForSwitchToTextEffect(lines: number, ending: "LF" | "CRLF", options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId("document-switch-to-text-effect").waitForMention([String(lines), ending], options);
     }
 
     /** Whether the confirm before Raw text goes to Text says nothing about the line endings. */
@@ -554,9 +561,9 @@ export class DocumentEditor {
         return this.element.byTestId(hexGoToId).waitForAttribute("hidden", !open, options);
     }
 
-    /** Waits until the Go to offset field tells why it did not go. */
-    waitForGoToRefusal(text: string, options: WaitOptions = {}): Promise<void> {
-        return this.element.element(byTestId("hex-go-to-refusal"), text).waitForCount(1, options);
+    /** Waits until the Go to offset field tells why it did not go, with a mention of every part. */
+    async waitForGoToRefusal(parts: string[], options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId("hex-go-to-refusal").waitForMention(parts, options);
     }
 
     /** Waits until the Hex view selects the bytes from begin up to end, without end; null for no selection. */
@@ -651,9 +658,9 @@ export class DocumentEditor {
             }; })()`);
     }
 
-    /** Waits until the Hex view's description tells where the cursor is, read when the view takes the focus. */
-    waitForHexPosition(text: string, options: WaitOptions = {}): Promise<void> {
-        return this.element.element(byTestId("hex-position"), text).waitForCount(1, options);
+    /** Waits until the Hex view's description, read when the view takes the focus, mentions every part. */
+    async waitForHexPosition(parts: string[], options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId("hex-position").waitForMention(parts, options);
     }
 
     /** Whether the find widget's count speaks to screen readers: "polite", or "off" while the focus is elsewhere. */
@@ -661,9 +668,9 @@ export class DocumentEditor {
         return this.element.byTestId("hex-find-count").attribute("aria-live");
     }
 
-    /** Waits until the live region of the Hex view tells screen readers this text. */
-    waitForHexAnnouncement(text: string, options: WaitOptions = {}): Promise<void> {
-        return this.element.element(byTestId("hex-announcement"), text).waitForCount(1, options);
+    /** Waits until what the live region of the Hex view tells screen readers mentions every part. */
+    async waitForHexAnnouncement(parts: string[], options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId("hex-announcement").waitForMention(parts, options);
     }
 
     /** Starts noting every text the live region of the Hex view takes, for hexAnnouncements. */
@@ -735,18 +742,18 @@ export class DocumentEditor {
         );
     }
 
-    /** Hovers the ending marker of the line and waits until Monaco's hover shows the text. */
-    async waitForEndingHover(line: number, text: string, options: WaitOptions = {}): Promise<void> {
+    /** Hovers the ending marker of the line and waits until Monaco's hover mentions every part. */
+    async waitForEndingHover(line: number, parts: string[], options: WaitOptions = {}): Promise<void> {
         await this.markerOfLine(".raw-text-ending", line, options);
         await this.element.element(`.view-line[data-test-line="${line}"] .raw-text-ending`).hover(options);
-        await this.waitForHover(text, options);
+        await this.waitForHover(parts, options);
     }
 
-    /** Hovers the escape box of the line and waits until Monaco's hover shows the text. */
-    async waitForEscapeHover(line: number, text: string, options: WaitOptions = {}): Promise<void> {
+    /** Hovers the escape box of the line and waits until Monaco's hover mentions every part. */
+    async waitForEscapeHover(line: number, parts: string[], options: WaitOptions = {}): Promise<void> {
         await this.markerOfLine(".raw-text-escape-label", line, options);
         await this.element.element(`.view-line[data-test-line="${line}"] .raw-text-escape-label`).hover(options);
-        await this.waitForHover(text, options);
+        await this.waitForHover(parts, options);
     }
 
     /** Waits until a marker of the class is on the line, which also marks each view line with its number. */
@@ -760,14 +767,9 @@ export class DocumentEditor {
         );
     }
 
-    /** Waits until Monaco's hover in the editor shows the text. */
-    private async waitForHover(text: string, options: WaitOptions): Promise<void> {
-        const hover = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} .monaco-hover:not(.hidden) .hover-contents`;
-        await this.owner.page.waitFor<boolean>(
-            `document.querySelector(${JSON.stringify(hover)})?.textContent.trim() === ${JSON.stringify(text)} ? true : null`,
-            `the hover "${text}"`,
-            options,
-        );
+    /** Waits until Monaco's hover in the editor mentions every part. */
+    private async waitForHover(parts: string[], options: WaitOptions): Promise<void> {
+        await this.element.element(".monaco-hover:not(.hidden) .hover-contents").waitForMention(parts, options);
     }
 
     /**
@@ -809,6 +811,41 @@ export class DocumentEditor {
                     ending.textContent + (ending.classList.contains("raw-text-ending-ambiguous") ? "~" : "")),
                 escapes: markers(".raw-text-escape-label", (escape) => escape.textContent),
             }; })()`;
+    }
+
+    /**
+     * Narrows the document's view in steps until its bar folds the item away, without one until it folds any. At
+     * every width on the way the bar has to fit. Resolves the last width before that, when it was not folded yet.
+     */
+    async narrowUntilFolded(item?: FoldableItem): Promise<number> {
+        const folded = async () =>
+            item === undefined ? this.barItem("bar-overflow").isVisible() : !(await this.barItem(item).isVisible());
+        const [view] = await this.element.boxes();
+        let width = Math.floor(view!.width);
+        while (!(await folded())) {
+            width -= foldStep;
+            if (width < narrowestFold)
+                throw new Error(`the bar does not fold ${item ?? "anything"} down to ${narrowestFold} px`);
+            await this.setViewWidth(width);
+            await this.owner.page.nextFrames();
+            if (!(await this.barFits()))
+                throw new Error(`the bar does not fit at ${width} px`);
+        }
+        return width + foldStep;
+    }
+
+    /** Opens the overflow menu and resolves the items it lists, closes it again. */
+    async foldedItems(options: WaitOptions = {}): Promise<FoldableItem[]> {
+        await this.barItem("bar-overflow").click(options);
+        await this.waitForBarMenu(overflowMenuId, true, options);
+        const listed: FoldableItem[] = [];
+        for (const item of foldableItems) {
+            if (await this.element.byTestId(`document-${item}-folded`).isVisible())
+                listed.push(item);
+        }
+        await this.press("Escape");
+        await this.waitForBarMenu(overflowMenuId, false, options);
+        return listed;
     }
 
     /**
@@ -874,16 +911,9 @@ export class DocumentEditor {
         return this.element.byTestId("document-lone-cr").waitForCount(shown ? 1 : 0, options);
     }
 
-    /** The text of the banner about a lone CR before an empty line. */
-    async loneCrBannerText(): Promise<string> {
-        return (await this.element.byTestId("document-lone-cr").texts())[0] ?? "";
-    }
-
-    /** Waits until the banner about a lone CR before an empty line says exactly this. */
-    waitForLoneCrBannerText(text: string, options: WaitOptions = {}): Promise<void> {
-        return this.element
-            .element(`${byTestId("document-lone-cr")} > span:not(.script-nui-message-strip-actions)`, text)
-            .waitForCount(1, options);
+    /** Waits until the banner about a lone CR before an empty line mentions every part. */
+    async waitForLoneCrBannerText(parts: string[], options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId("document-lone-cr").waitForMention(parts, options);
     }
 
     /** Clicks Go to line in the banner about a lone CR before an empty line. */
@@ -1113,7 +1143,7 @@ export class DocumentEditor {
     }
 
     /** Opens the menu of an item a narrow bar folded away through the bar's overflow menu. */
-    async openFolded(item: "encoding" | "language", options: WaitOptions = {}): Promise<void> {
+    async openFolded(item: FoldableItem, options: WaitOptions = {}): Promise<void> {
         await this.barItem("bar-overflow").click(options);
         await this.element.byTestId(`document-${item}-folded`).click(options);
     }
@@ -1175,17 +1205,16 @@ export class DocumentEditor {
         return this.element.element(`${byTestId("document-language-menu")}:popover-open`).waitForCount(open ? 1 : 0, options);
     }
 
-    /** Waits until the language menu marks the language Enter takes and its hint names it: "Enter: Python". */
-    async waitForEnterTarget(id: string, hint: string, options: WaitOptions = {}): Promise<void> {
+    /** Waits until the language menu marks the language Enter takes and its hint names it. */
+    async waitForEnterTarget(id: string, name: string, options: WaitOptions = {}): Promise<void> {
         await this.element.byTestId(`document-language-${id}`).waitForAttribute("data-enter-target", "true", options);
-        await this.element.element(byTestId("document-language-hint"), hint).waitForCount(1, options);
+        await this.element.byTestId("document-language-hint").waitForMention([name], options);
     }
 
-    /** The ids of the languages the open language menu lists, top to bottom. */
+    /** The ids of the languages the open language menu lists. */
     listedLanguages(): Promise<string[]> {
         const choices = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} .document-editor-language-choices > button:not([hidden])`;
         return this.owner.page.evaluate<string[]>(`[...document.querySelectorAll(${JSON.stringify(choices)})]
-            .sort((upper, lower) => upper.getBoundingClientRect().top - lower.getBoundingClientRect().top)
             .map((choice) => choice.getAttribute("data-test-id").slice("document-language-".length))`);
     }
 
@@ -1202,6 +1231,11 @@ export class DocumentEditor {
     /** The tooltip of the header's path. */
     async pathTooltip(): Promise<string | null> {
         return this.element.byTestId("document-path").attribute("title");
+    }
+
+    /** Waits until the tooltip of the header's path mentions every part. */
+    async waitForPathTooltip(parts: string[], options: WaitOptions = {}): Promise<void> {
+        await this.element.byTestId("document-path").waitForAttributeMention("title", parts, options);
     }
 
     /** Starts noting whether the document's tab ever shows that it saves, for tabWasSaving. */
@@ -1244,6 +1278,15 @@ export class DocumentEditor {
 
 /** The keys of the mode strip's tabs. */
 const modes = ["text", "raw", "hex"];
+
+/** The bar items a narrow bar folds into its overflow menu. */
+export const foldableItems = ["encoding", "language"] as const;
+export type FoldableItem = (typeof foldableItems)[number];
+
+const overflowMenuId = "document-bar-overflow-menu";
+/** How much narrowUntilFolded narrows the view at a time and where it gives up, in pixels. */
+const foldStep = 20;
+const narrowestFold = 200;
 
 /** The items of the bottom bar that tests read or use. */
 export type BarItem =

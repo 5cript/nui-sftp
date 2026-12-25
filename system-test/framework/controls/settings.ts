@@ -1,6 +1,6 @@
 // The settings overlay of an application.
 import {byAttribute, byTestId} from "../page.ts";
-import type {PageOwner, WaitOptions} from "../page.ts";
+import type {PageElement, PageOwner, WaitOptions} from "../page.ts";
 
 const overlayId = "settings";
 const openButtonId = "open-settings";
@@ -39,9 +39,9 @@ const tagInputSelector = ".script-nui-tag-box-input";
 const tagBoxSelector = ".script-nui-tag-box";
 const tagSelector = ".script-nui-tag-box .script-nui-pill-label";
 
-export interface ProxyNotice {
-    style: string;
-    text: string;
+export interface ProxyNoticeOptions extends WaitOptions {
+    /** Only notices in this style. */
+    style?: "danger";
 }
 
 export class Settings {
@@ -117,7 +117,7 @@ export class Settings {
         await this.owner.page.element(`${setting} ${byAttribute("alt", resetAlternativeText)}`).click(options);
     }
 
-    /** The anchors the tab areas of the picture of the dock aim at, in the order of the areas. */
+    /** The anchors the tab areas of the picture of the dock aim at. */
     placementAnchors(): Promise<Array<string | null>> {
         return this.owner.page.byTestId(placementId).element("[data-test-anchor]").attributes("data-test-anchor");
     }
@@ -240,13 +240,20 @@ export class Settings {
         return this.owner.page.evaluate(`document.querySelector(${row}).checkVisibility()`);
     }
 
-    /** Waits until the proxy settings of the shown section have that many notices and resolves them. */
-    async proxyNotices(settingId: string, count: number, options: WaitOptions = {}): Promise<ProxyNotice[]> {
+    /** Waits until the proxy settings of the shown section have a notice that mentions every part and resolves its text. */
+    async proxyNotice(settingId: string, parts: string[], options: ProxyNoticeOptions = {}): Promise<string> {
+        return (await this.proxyNotices(settingId, options)).waitForMention(parts, options);
+    }
+
+    /** Waits until the proxy settings of the shown section have no notice, or none in the style. */
+    async waitForNoProxyNotice(settingId: string, options: ProxyNoticeOptions = {}): Promise<void> {
+        await (await this.proxyNotices(settingId, options)).waitForCount(0, options);
+    }
+
+    private async proxyNotices(settingId: string, options: ProxyNoticeOptions): Promise<PageElement> {
         const setting = await this.expandGroupOf(settingId, options);
-        const notices = this.owner.page.element(`${setting} + * ${byTestId(proxyNoticeId)}`);
-        await notices.waitForCount(count, options);
-        const [texts, styles] = [await notices.texts(), await notices.attributes("data-test-style")];
-        return texts.map((text, index) => ({text, style: styles[index] ?? ""}));
+        const attributes: Record<string, string> = options.style === undefined ? {} : {style: options.style};
+        return this.owner.page.element(`${setting} + * ${byTestId(proxyNoticeId, attributes)}`);
     }
 
     /** Expands a collapsed group around the setting and resolves the setting's selector. */

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {byTestId, Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
+import {assertSameItems, byTestId, Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
 import type {Application} from "../framework/index.ts";
 
 /** One application with two local shells in its settings. They need no server. */
@@ -51,8 +51,7 @@ new Suite("Sessions").define((suite) => {
         const workstation = await application.connect();
 
         const sessions = await application.sessions.list();
-        assert.deepEqual(sessions.map((session) => session.id), [laptop.id, workstation.id]);
-        assert.deepEqual(sessions.map((session) => session.name), ["laptop", "workstation"]);
+        assertSameItems(sessions.map(({id, name}) => [id, name]), [[laptop.id, "laptop"], [workstation.id, "workstation"]]);
         assert.equal(await laptop.isSelected(), false);
         assert.equal(await workstation.isSelected(), true);
     });
@@ -131,7 +130,7 @@ new Suite("Sessions").define((suite) => {
         const {application} = fixture;
         const session = await application.connect();
         assert.equal(session.name, "laptop");
-        assert.deepEqual((await application.sessions.list()).map((open) => open.name), ["workstation", "laptop"]);
+        assertSameItems((await application.sessions.list()).map((open) => open.name), ["workstation", "laptop"]);
     });
 
     suite.test(ApplicationWithShells, "a local shell has a terminal, files, history and snippets", async (fixture) => {

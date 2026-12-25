@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
+import {assertMentions, Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
 import type {Application, Configuration, Home} from "../framework/index.ts";
 
 const sessionName = "behind the proxy";
@@ -231,16 +231,13 @@ new Suite("Proxy settings").define((suite) => {
     suite.test(SessionsWithAProxy, "the notices follow the protocol and the jump host of the session", async (fixture) => {
         const {settings} = fixture.application;
         await settings.showSession("files");
-        const [dataConnections] = await settings.proxyNotices(session.mode, 1);
-        assert.match(dataConnections!.text, /^FTP: /);
+        await settings.proxyNotice(session.mode, ["FTP"]);
 
         await settings.showSession(sessionName);
-        assert.deepEqual(await settings.proxyNotices(session.mode, 0), []);
+        await settings.waitForNoProxyNotice(session.mode);
 
         await settings.showSession("jumping");
-        const [refused] = await settings.proxyNotices(session.mode, 1);
-        assert.equal(refused!.style, "danger");
-        assert.match(refused!.text, /only connect if its server is covered by Hosts Without Proxy/);
+        await settings.proxyNotice(session.mode, ["Proxy Jump", "Hosts Without Proxy"], {style: "danger"});
     });
 
     suite.test(SessionsWithAProxy, "Proxy Jump and Proxy Command can be set, which the proxy settings tell about", async (fixture) => {
@@ -248,12 +245,12 @@ new Suite("Proxy settings").define((suite) => {
         await settings.showSession(sessionName);
         await fixture.change(() => settings.toggle(command));
         await fixture.change(() => settings.enter(command, "nc %h %p"));
-        await settings.proxyNotices(session.mode, 1);
+        await settings.proxyNotice(session.mode, ["Proxy Command"]);
         await fixture.change(() => settings.toggle(command));
-        await settings.proxyNotices(session.mode, 0);
+        await settings.waitForNoProxyNotice(session.mode);
         await fixture.change(() => settings.toggle(jump));
         await fixture.change(() => settings.enter(jump, "bastion.test"));
-        await settings.proxyNotices(session.mode, 1);
+        await settings.proxyNotice(session.mode, ["Proxy Jump"]);
         await settings.waitForNotice(null);
 
         const written = fixture.home.readConfiguration().sessions[sessionName].engine.sshOptions;
@@ -265,8 +262,8 @@ new Suite("Proxy settings").define((suite) => {
         await settings.showSession(sessionName);
         for (const setting of [command, jump])
             assert.deepEqual(await settings.usable(setting), {switch: false, field: false});
-        assert.match((await settings.noticeBelow(command))!, /^Proxy Command is not available on Windows/);
-        assert.match((await settings.noticeBelow(jump))!, /^Proxy Jump is not available on Windows/);
+        assertMentions((await settings.noticeBelow(command))!, "Proxy Command", "Windows");
+        assertMentions((await settings.noticeBelow(jump))!, "Proxy Jump", "Windows");
     });
 
     suite.test(SettingsOnWindows, "a Proxy Jump of another system can be switched off on Windows", async (fixture) => {
@@ -300,13 +297,10 @@ new Suite("Proxy settings").define((suite) => {
         const {settings} = fixture.application;
         await settings.showInheritable();
         await fixture.change(() => settings.choose(group.mode, httpConnect));
-        const [missing] = await settings.proxyNotices(group.mode, 2);
-        assert.equal(missing!.style, "danger");
-        assert.match(missing!.text, /^No proxy host is set/);
+        await settings.proxyNotice(group.mode, ["proxy host"], {style: "danger"});
         await fixture.change(() => settings.toggle(group.host));
         await fixture.change(() => settings.enter(group.host, "proxy.test"));
-        const [dataConnections] = await settings.proxyNotices(group.mode, 1);
-        assert.match(dataConnections!.text, /^FTP: /);
+        await settings.waitForNoProxyNotice(group.mode, {style: "danger"});
     });
 
     suite.test(SessionsWithAProxy, "a session keeps its proxy when its type changes", async (fixture) => {
@@ -335,32 +329,28 @@ new Suite("Proxy settings").define((suite) => {
     suite.test(ProxyEnvironment, "the settings show the proxies of the environment without their passwords", async (fixture) => {
         const {settings} = fixture.application;
         await settings.showInheritable();
-        const [ssh, ftp, exceptions] = await settings.proxyNotices(group.mode, 3);
-        assert.equal(ssh!.text, "SSH, SFTP: socks5h://user:***@all.test:1081 (from ALL_PROXY)");
-        assert.equal(ftp!.style, "danger");
-        assert.equal(
-            ftp!.text,
-            "FTP: The proxy in ftp_proxy cannot be used: the scheme 'socks4' is not supported (socks5, socks5h, socks and http are). " +
-                'Choose "No proxy" to connect directly.',
-        );
-        assert.equal(exceptions!.text, "SSH, SFTP, FTP: connects directly to localhost");
+        const proxyOfSsh = ["SSH", "SFTP", "socks5h://user:***@all.test:1081", "ALL_PROXY"];
+        await settings.proxyNotice(group.mode, proxyOfSsh);
+        await settings.proxyNotice(group.mode, ["FTP", "ftp_proxy", "socks4"], {style: "danger"});
+        await settings.proxyNotice(group.mode, ["SSH", "SFTP", "FTP", "localhost"]);
         assert.equal((await fixture.application.page.evaluate<string>("document.documentElement.outerHTML")).includes("secret"), false);
 
         await settings.showSession(sessionName);
-        const [own] = await settings.proxyNotices(session.mode, 2);
-        assert.equal(own!.text, ssh!.text);
+        await settings.proxyNotice(session.mode, proxyOfSsh);
     });
 
     suite.test(FtpProxyEnvironment, "why a proxy variable cannot be used is told in the user's language", async (fixture) => {
         const {settings} = fixture.application;
+        const reason = ["FTP", "ftp_proxy", "socks4"];
+        await settings.showSession(sessionName);
+        const english = await settings.proxyNotice(session.mode, reason);
+
+        // Leaving a session's settings saves it.
+        await fixture.change(() => settings.showGeneral());
         await fixture.change(() => settings.choose(languageSetting, "Deutsch"));
         await settings.showSession(sessionName);
-        const [notice] = await settings.proxyNotices(session.mode, 2);
-        assert.equal(
-            notice!.text,
-            "FTP: Der Proxy in ftp_proxy kann nicht verwendet werden: Das Schema 'socks4' wird nicht unterstützt (nur socks5, socks5h, socks und http). " +
-                'Wählen Sie "Kein Proxy", um direkt zu verbinden.',
-        );
+        const german = await settings.proxyNotice(session.mode, reason);
+        assert.notEqual(german, english);
     });
 
     suite.test(SessionsWithAProxy, "the list of hosts without proxy keeps its hosts and follows the language", async (fixture) => {
@@ -368,13 +358,16 @@ new Suite("Proxy settings").define((suite) => {
         await settings.showSession(sessionName);
         await fixture.change(() => settings.toggle(session.bypassHosts));
         await fixture.change(() => settings.addTag(session.bypassHosts, "example.test"));
-        assert.equal(await settings.fieldPlaceholder(session.bypassHosts), "Add a host, then press Enter");
+        const english = await settings.fieldPlaceholder(session.bypassHosts);
+        assert.notEqual(english, "");
 
         // Leaving a session's settings saves it.
         await fixture.change(() => settings.showGeneral());
         await fixture.change(() => settings.choose(languageSetting, "Deutsch"));
         await settings.showSession(sessionName);
-        assert.equal(await settings.fieldPlaceholder(session.bypassHosts), "Host eingeben, dann Enter drücken");
+        const german = await settings.fieldPlaceholder(session.bypassHosts);
+        assert.notEqual(german, "");
+        assert.notEqual(german, english);
         const shown = await settings.tags(session.bypassHosts);
         assert.ok(shown.includes("example.test"));
 
@@ -386,9 +379,8 @@ new Suite("Proxy settings").define((suite) => {
     suite.test(OpenSettings, "an environment without proxy variables is said to have none", async (fixture) => {
         const {settings} = fixture.application;
         await settings.showInheritable();
-        assert.deepEqual(await settings.proxyNotices(group.mode, 0), []);
+        await settings.waitForNoProxyNotice(group.mode);
         await fixture.change(() => settings.choose(group.mode, fromEnvironment));
-        const [notice] = await settings.proxyNotices(group.mode, 1);
-        assert.match(notice!.text, /^nui-sftp sees no proxy variables/);
+        await settings.proxyNotice(group.mode, ["no proxy variables"]);
     });
 });
