@@ -102,7 +102,7 @@ chmod 444 "${new}/iis.qcow2"
 } > "${new}/iis.info" || fail "the guest did not say when its evaluation ends, see ${work}/serial.log"
 
 log "trying the image"
-address="127.$((RANDOM % 254 + 1)).$((RANDOM % 254 + 1)).$((RANDOM % 253 + 1))"
+address="127.$((RANDOM % 63 + 1)).$((RANDOM % 254 + 1)).$((RANDOM % 253 + 1))"
 tried="$(NUI_SFTP_IIS_VM_DIRECTORY="${new}" "${VM_SCRIPTS}/run.sh" "${address}" --background)" \
     || fail "the new image does not work, see ${work}. The old one is still in place"
 qemu="$(sed -n 's/.*stop it with: kill //p' <<< "${tried}")"

@@ -26,15 +26,17 @@ The downloaded ISO is used again.
 ftp/test/ftp/servers/iis/vm/run.sh
 ```
 
-It is ready after 10 to 30 seconds, prints its ports and the login, and runs until Ctrl+C. With `--background` it
+It is ready after 10 to 30 seconds, prints its addresses and the login, and runs until Ctrl+C. With `--background` it
 returns once the server is ready. Several can run at once, each on an address of its own: `run.sh 127.0.0.2`.
 
-| Port | Site |
+Port 10021 is plain FTP and explicit TLS, 10990 implicit TLS. IIS speaks implicit TLS on one port only, so every site has
+an address of its own:
+
+| Address | Site |
 |---|---|
-| 10021 | IIS' own settings, plain and explicit TLS |
-| 10990 | The same with implicit TLS |
-| 12100 | At most 3 connections, short timeouts |
-| 12101 | Keeps partial uploads, a rename replaces an existing file |
+| 127.0.0.1 | IIS' own settings |
+| 127.64.0.1 | At most 3 connections, short timeouts |
+| 127.128.0.1 | Keeps partial uploads, a rename replaces an existing file |
 
 Use EPSV. PASV names an address inside the VM.
 
@@ -52,5 +54,5 @@ Use EPSV. PASV names an address inside the VM.
 ssh -i ~/.cache/nui-sftp-iis-test-vm/id_ed25519 -p 10022 Administrator@127.0.0.1
 ```
 
-The guest has no internet access, and only this machine reaches it. For more sites use the guest's ports 2102 to 2115,
-they are 12102 to 12115 outside. After a restart of the guest, start IIS again with `Start-Service ftpsvc`.
+The guest has no internet access, and only this machine reaches it. For more sites use the guest's ports 2100 to 2115,
+they are 12100 to 12115 outside. After a restart of the guest, start IIS again with `Start-Service ftpsvc`.
