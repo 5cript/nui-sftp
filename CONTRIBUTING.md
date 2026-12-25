@@ -286,7 +286,7 @@ and reproducible across machines.
 The remote_io, ssh and FTP tests are also built with ThreadSanitizer (`Tsan.*`), the
 remote_io and FTP tests with AddressSanitizer too (`Asan.*`). Configure with
 `-DNUI_SFTP_SANITIZED_TESTS=OFF` to leave these copies and the fuzz targets out, as
-CI does: run them locally before a pull request.
+CI does.
 
 The shell suites (`Shells/*`, `Bash/*`, label `shells`) start a docker container per
 test, one at a time for each shell. A new container shell gets an entry in
