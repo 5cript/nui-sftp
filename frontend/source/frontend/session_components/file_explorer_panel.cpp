@@ -561,8 +561,9 @@ void FileExplorerPanel::setup()
 {
     if (remoteFileGridSide())
     {
-        impl_->fileGrid.swapSides(impl_->uiOptions.fileGridRemoteOnLeft);
-        columnOrder.remoteOnLeft = impl_->uiOptions.fileGridRemoteOnLeft;
+        // Not from the options of the session: another one may have swapped the sides while this one connected.
+        columnOrder.remoteOnLeft = impl_->stateHolder->stateCache().uiOptions.fileGridRemoteOnLeft;
+        impl_->fileGrid.swapSides(columnOrder.remoteOnLeft);
         impl_->fileGrid.onSidesSwapped(
             [stateHolder = impl_->stateHolder](bool swapped)
             {
