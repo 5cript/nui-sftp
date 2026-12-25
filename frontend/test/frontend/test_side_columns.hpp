@@ -144,6 +144,64 @@ namespace NuiFileExplorer::Test
         EXPECT_EQ(columns.all().size(), 3u);
     }
 
+    TEST_F(SideColumnsTests, ASingleColumnHidesTheSideItShowedBefore)
+    {
+        for (const auto column : {Column::Left, Column::Right})
+        {
+            made_ = 0;
+            auto columns = redAndBlue();
+            columns.show(red, Column::Right);
+            columns.showOnly(column);
+            auto* const before = columns.shownIn(column);
+
+            columns.show(blue, column);
+
+            EXPECT_EQ(columns.partnerOf(*columns.shownIn(column)), before);
+            columns.showBoth();
+            EXPECT_EQ(shown(columns), column == Column::Left ? "blue2 red1" : "red3 blue2");
+        }
+    }
+
+    TEST_F(SideColumnsTests, ASingleColumnPicksTheHiddenSideBeforeTheFirstOfItsKind)
+    {
+        auto columns = redAndBlue();
+        columns.show(red, Column::Right);
+        columns.show(blue, Column::Left);
+        columns.showOnly(Column::Left);
+
+        columns.show(red, Column::Left);
+
+        EXPECT_EQ(shown(columns), "red3 -");
+        columns.showBoth();
+        EXPECT_EQ(shown(columns), "red3 blue2");
+    }
+
+    TEST_F(SideColumnsTests, PickingBackInASingleColumnShowsTheSideFromBefore)
+    {
+        auto columns = redAndBlue();
+        columns.show(red, Column::Right);
+        columns.showOnly(Column::Right);
+
+        columns.show(blue, Column::Right);
+        columns.show(red, Column::Right);
+
+        EXPECT_EQ(shown(columns), "- red3");
+        columns.showBoth();
+        EXPECT_EQ(shown(columns), "blue2 red3");
+    }
+
+    TEST_F(SideColumnsTests, PickingTheShownKindInASingleColumnChangesNothing)
+    {
+        auto columns = redAndBlue();
+        columns.show(red, Column::Right);
+        columns.showOnly(Column::Left);
+
+        columns.show(red, Column::Left);
+
+        columns.showBoth();
+        EXPECT_EQ(shown(columns), "red1 red3");
+    }
+
     TEST_F(SideColumnsTests, PickingTheShownKindChangesNothing)
     {
         auto columns = redAndBlue();

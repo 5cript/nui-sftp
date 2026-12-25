@@ -146,7 +146,7 @@ namespace NuiFileExplorer
 
         /**
          * @brief Whether the kind of the first side is in the right column, a hidden one included. Nothing while both
-         *        columns have the same kind or there is only one.
+         *        columns have the same kind or no second side was made yet.
          */
         std::optional<bool> isFirstKindOnRight() const
         {
@@ -199,13 +199,25 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief Shows a side of the kind @p kind in @p column, the first one that the other column does not show.
+         * @brief Shows a side of the kind @p kind in @p column, the first one that the other column does not show. A
+         *        single column takes the side in the hidden column first, and hides the side it showed before there.
          *        Does nothing when the column is not shown or shows that kind already.
          */
         void show(SideKind const& kind, Column column)
         {
-            if (shownIn(column))
+            auto* const before = shownIn(column);
+            if (!before || before->identity().kind == kind)
+                return;
+            if (hasTwoColumns())
+            {
                 put(kind, column);
+                return;
+            }
+            auto*& hidden = sideIn(otherColumnOf(column));
+            if (hidden && hidden->identity().kind == kind)
+                std::swap(left_, right_);
+            else if (put(kind, column))
+                hidden = before;
         }
 
         /**
@@ -242,8 +254,8 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief Puts a side of the kind @p kind into @p column, unless it has one. Never the side the other column
-         *        shows.
+         * @brief Puts a side of the kind @p kind into @p column, unless it has one. Never the side of the other
+         *        column.
          *
          * @return Whether the column has a side of that kind now.
          */
@@ -252,21 +264,17 @@ namespace NuiFileExplorer
             auto*& current = sideIn(column);
             if (current && current->identity().kind == kind)
                 return true;
-            auto*& other = sideIn(otherColumnOf(column));
-            auto const* const shownInOther = shownIn(otherColumnOf(column));
+            auto const* const other = sideIn(otherColumnOf(column));
             auto* side = findIf(
                 [&](SideT const& candidate)
                 {
-                    return candidate.identity().kind == kind && &candidate != shownInOther;
+                    return candidate.identity().kind == kind && &candidate != other;
                 }
             );
             if (!side)
                 side = make(kind);
             if (!side)
                 return false;
-            // The side kept in the hidden column trades places, a side is never in both.
-            if (side == other)
-                other = current;
             current = side;
             return true;
         }
