@@ -50,10 +50,12 @@ function(add_ftp_test name ftpLibrary remoteIoLibrary outputDirectory)
         PRIVATE
             NUI_SFTP_FTP_SERVERS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/servers"
             NUI_SFTP_FTP_TEST_SERVERS="${FTP_TEST_SERVER_NAMES}"
+            NUI_SFTP_FTP_LOG_DIRECTORY="${CMAKE_BINARY_DIR}/test/logs"
     )
     if (WIN32)
         target_link_libraries(${name}-support PUBLIC ws2_32 mswsock)
     else()
+        target_sources(${name}-support PRIVATE support/virtual_machine.cpp)
         target_link_libraries(${name}-support PUBLIC docker-control)
     endif()
 

@@ -65,9 +65,10 @@ if [[ "${mode}" == tests ]]; then
         echo "site ${SITES[site]} $(site_address "${address}" "${site}")"
     done
     echo ready
+    # The cat is for a caller whose socket is both input and output: ssh would make it non-blocking for read as well.
     while read -r name; do
         printf 'call C:\\nui-sftp-iis\\workspace.cmd %s < nul\r\necho.& echo workspace %s %%errorlevel%%\r\n' "${name}" "${name}"
-    done | guest 'cmd /q'
+    done | guest 'cmd /q' 2>&1 | cat
     exit
 fi
 
