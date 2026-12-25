@@ -52,6 +52,7 @@ fileExplorer:
     uploadAndWatchHiddenHint: "Uploads it to {} and keeps watching it here. Every change you save is uploaded again, until you stop the watch in File Tracking."
     uploadTarget: "Upload to {}"
     downloadTarget: "Download to {}"
+    noTransferTargetHint: "The other side has not opened a directory yet."
     synchronize: "Synchronize..."
     synchronizeHint: "Select exactly one directory on each side to synchronize."
     synchronizeOneSideHint: "Show both sides to synchronize."

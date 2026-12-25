@@ -52,6 +52,7 @@ fileExplorer:
     uploadAndWatchHiddenHint: "{}にアップロードし、こちら側で監視を続けます。保存した変更は、ファイル追跡で監視を停止するまで、すべて再アップロードされます。"
     uploadTarget: "{} にアップロード"
     downloadTarget: "{} にダウンロード"
+    noTransferTargetHint: "反対側ではまだディレクトリが開かれていません。"
     synchronize: "同期..."
     synchronizeHint: "同期するには、各側でディレクトリを1つだけ選択してください。"
     synchronizeOneSideHint: "同期するには、両側を表示してください。"

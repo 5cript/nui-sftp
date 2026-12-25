@@ -178,6 +178,17 @@ NuiFileExplorer::ContextMenuItem SideModel::transferTargetMenuItem(char const* t
     );
 }
 
+void SideModel::showTargetNotOpened(std::string const& headerText, std::string const& directory)
+{
+    Log::error("{}: '{}' could not be opened", headerText, directory);
+    confirmDialog_->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+        .headerText = headerText,
+        .text = fmt::format(fmt::runtime(language->get("sideModel", "failedToListDirectoryText")), directory),
+        .buttons = ConfirmDialog::Button::Ok,
+    });
+}
+
 std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
     std::optional<NuiFileExplorer::OtherSide> const& otherSide

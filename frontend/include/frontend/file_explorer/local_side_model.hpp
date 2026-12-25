@@ -76,20 +76,19 @@ class LocalSideModel
 
     /**
      * @brief Asks for the name, codec and level of an archive and queues an upload of @p items packed into one
-     *        tar archive in the directory @p target lists.
+     *        tar archive in @p directory, which the user entered on @p target.
      */
-    void onTransferAsArchive(RemoteSideModel& target, std::vector<NuiFileExplorer::Item> const& items);
+    void onTransferAsArchive(
+        RemoteSideModel& target,
+        Paths::RemotePath const& directory,
+        std::vector<NuiFileExplorer::Item> const& items
+    );
 
     /**
-     * @brief Uploads @p item into the directory @p target lists, or its subdirectory @p subDir, and watches it, so its
-     *        changes go to the server too. A watch never overlaps another one, locally or on the server, such an item
-     *        is refused before anything is uploaded.
+     * @brief Uploads @p item into @p directory and watches it, so its changes go to the server too. A watch never
+     *        overlaps another one, locally or on the server, such an item is refused before anything is uploaded.
      */
-    void onUploadAndWatch(
-        RemoteSideModel& target,
-        NuiFileExplorer::Item const& item,
-        std::optional<std::string> const& subDir
-    );
+    void onUploadAndWatch(NuiFileExplorer::Item const& item, Paths::RemotePath const& directory);
     std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
         std::optional<NuiFileExplorer::OtherSide> const& otherSide
@@ -164,6 +163,12 @@ class LocalSideModel
      * @brief The directory the shown items were listed from, an error before the first listing.
      */
     std::expected<Paths::LocalPath, Paths::PathError> currentLocalPath() const;
+
+    /**
+     * @brief The directory the user went to last, also while its listing still loads. The context menu transfers into
+     *        it. An error before the first one, and the listed directory again once it could not be opened.
+     */
+    std::expected<Paths::LocalPath, Paths::PathError> enteredLocalPath() const;
     bool isComplete() const override;
     void navigateTo(std::filesystem::path const& path) override;
     std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const override;
@@ -191,17 +196,21 @@ class LocalSideModel
     uploadMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems, NuiFileExplorer::OtherSide const& remote);
 
     /**
-     * @brief Asks the user to upload @p items into the directory @p target lists, or its subdirectory @p subDir, and to
-     *        replace what exists there. @p onAccepted gets the uploads the user agreed to.
+     * @brief Asks the user to upload @p items into @p directory and to replace what exists there. @p onAccepted gets
+     *        the uploads the user agreed to.
      * @param sourceOf The local path that is uploaded for an item, the upload carries its name.
      */
     void confirmUploads(
-        RemoteSideModel const& target,
         std::vector<NuiFileExplorer::Item> const& items,
-        std::optional<std::string> const& subDir,
+        Paths::RemotePath const& directory,
         std::function<std::expected<Paths::LocalPath, Paths::PathError>(NuiFileExplorer::Item const&)> const& sourceOf,
         std::function<void(std::vector<SharedData::BulkUploadEntry>)> onAccepted
     );
+
+    /**
+     * @brief Asks the user to upload @p items into @p directory and queues what they accept.
+     */
+    void uploadInto(std::vector<NuiFileExplorer::Item> const& items, Paths::RemotePath const& directory);
 
     /**
      * @brief Queues the uploads the user accepted, a single file as a transfer of its own.

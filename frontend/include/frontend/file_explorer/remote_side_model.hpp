@@ -68,9 +68,13 @@ class RemoteSideModel
 
     /**
      * @brief Asks for the name, codec and level of an archive and queues a download of @p items packed into one
-     *        tar archive in the directory @p target lists.
+     *        tar archive in @p directory, which the user entered on @p target.
      */
-    void onTransferAsArchive(LocalSideModel& target, std::vector<NuiFileExplorer::Item> const& items);
+    void onTransferAsArchive(
+        LocalSideModel& target,
+        Paths::LocalPath const& directory,
+        std::vector<NuiFileExplorer::Item> const& items
+    );
     std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
         std::optional<NuiFileExplorer::OtherSide> const& otherSide
@@ -101,6 +105,12 @@ class RemoteSideModel
      * @brief The directory the shown items were listed from, an error before the first listing.
      */
     std::expected<Paths::RemotePath, Paths::PathError> currentRemotePath() const;
+
+    /**
+     * @brief The directory the user went to last, also while its listing still loads. The context menu transfers into
+     *        it. An error before the first one, and the listed directory again once it could not be opened.
+     */
+    std::expected<Paths::RemotePath, Paths::PathError> enteredRemotePath() const;
     void setFileTracking(FileTrackingPanel* fileTracking);
     void setDocumentTabs(DocumentTabs* documentTabs);
     bool isComplete() const override;
@@ -126,6 +136,11 @@ class RemoteSideModel
      */
     std::vector<NuiFileExplorer::ContextMenuItem>
     downloadMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems, NuiFileExplorer::OtherSide const& local);
+
+    /**
+     * @brief Asks the user to download @p items into @p directory and to replace what exists there, then queues them.
+     */
+    void confirmDownloads(std::vector<NuiFileExplorer::Item> const& items, Paths::LocalPath const& directory);
 
     /**
      * @brief Queues the downloads the user accepted, a single file as a transfer of its own.

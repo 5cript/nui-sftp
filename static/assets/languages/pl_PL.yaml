@@ -52,6 +52,7 @@ fileExplorer:
     uploadAndWatchHiddenHint: "Wysyła element do {} i nadal obserwuje go tutaj. Każda zapisana zmiana jest wysyłana ponownie, dopóki obserwowanie nie zostanie zatrzymane w panelu Śledzenie plików."
     uploadTarget: "Wyślij do {}"
     downloadTarget: "Pobierz do {}"
+    noTransferTargetHint: "Druga strona nie otworzyła jeszcze żadnego katalogu."
     synchronize: "Synchronizuj..."
     synchronizeHint: "Aby zsynchronizować, zaznacz dokładnie jeden katalog po każdej stronie."
     synchronizeOneSideHint: "Aby zsynchronizować, pokaż obie strony."
