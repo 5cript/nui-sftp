@@ -113,10 +113,6 @@ namespace NuiFileExplorer
         ScriptNuiComponents::PopupMenu contextMenuPopup{};
 
         /**
-         * @brief Asks the file grid to swap the columns of both sides. Unset while the sides cannot be swapped.
-         */
-
-        /**
          * @brief The column that shows this side, nothing while it is hidden. The left one has the border between the
          * sides on its right.
          */
@@ -128,16 +124,13 @@ namespace NuiFileExplorer
         std::filesystem::path listedDirectory{};
 
         /**
-         * @brief There is no other column next to this side.
-         */
-        /**
          * @brief The kind of the side in the other column, nothing while there is no other column.
          */
         Nui::Observed<std::optional<SideKind>> kindNextTo{};
 
         /**
-         * @brief The menus of the origin card and the origin chip that choose what this side shows. Made once both
-         * sides have an origin and a swap callback, then kept for as long as the side lives.
+         * @brief The menus of the origin card and the origin chip that choose what this side shows. Made in
+         * Side::initialize when there is more than one kind to choose from, then kept for as long as the side lives.
          */
         std::optional<ScriptNuiComponents::Popover> originCardMenu{};
         std::optional<ScriptNuiComponents::Popover> originChipMenu{};
