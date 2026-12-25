@@ -1,4 +1,5 @@
 #include <frontend/file_explorer/side_model.hpp>
+#include <frontend/test_injections.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
 #include <script-nui-components/popup_menu.hpp>
@@ -146,7 +147,13 @@ NuiFileExplorer::ContextMenuItem SideModel::transferTargetMenuItem(char const* t
             -> Nui::ElementRenderer
         {
             using namespace Nui::Attributes;
-            return Nui::Elements::div{class_ = "file-explorer-menu-target", title = text}(text);
+            // clang-format off
+            return Nui::Elements::div{
+                TEST_ID("transfer-target")
+                class_ = "file-explorer-menu-target",
+                title = text,
+            }(text);
+            // clang-format on
         }
     );
 }

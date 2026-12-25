@@ -7,6 +7,7 @@ import {documentEditor} from "./editor.ts";
 import type {DocumentEditor} from "./editor.ts";
 import type {Session} from "./sessions.ts";
 
+const transferTargetId = "transfer-target";
 const transferLimitId = "transfer-limit";
 const transferLimitButtonId = "transfer-limit-button";
 const transferLimitSwitchId = "transfer-limit-switch";
@@ -235,6 +236,16 @@ export class FileGrid extends SessionComponent {
         await this.session.owner.page.evaluate(
             `void globalThis.nui_rpc.frontend["SessionArea::onFilesDropped"](${JSON.stringify(message)})`,
         );
+    }
+
+    /** The hint of an entry of the open context menu, disabled or not. */
+    async menuEntryHint(label: string, options: WaitOptions = {}): Promise<string | null> {
+        return this.session.owner.page.element(menuItemSelector, label).attribute("title", options);
+    }
+
+    /** The line of the open context menu that names the directory transfers go to, null when it has none. */
+    async transferTarget(): Promise<string | null> {
+        return (await this.session.owner.page.byTestId(transferTargetId).texts())[0] ?? null;
     }
 
     /** Clicks the entry of the context menu that is open. */
