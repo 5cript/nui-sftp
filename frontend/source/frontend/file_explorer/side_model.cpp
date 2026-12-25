@@ -151,7 +151,6 @@ NuiFileExplorer::ContextMenuItem SideModel::transferTargetMenuItem(char const* t
             return Nui::Elements::div{
                 TEST_ID("transfer-target")
                 class_ = "file-explorer-menu-target",
-                title = text,
             }(text);
             // clang-format on
         }
