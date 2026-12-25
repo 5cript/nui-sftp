@@ -20,6 +20,21 @@ about 12 GB while it builds. `NUI_SFTP_IIS_VM_DIRECTORY` names another directory
 180 days. After that, and after a change of `provision.ps1` or `autounattend.xml.in`, the scripts ask for a new build.
 The downloaded ISO is used again.
 
+## Test the FTP client against it
+
+```bash
+cmake --build build/clang_debug --target ftp-iis-test
+```
+
+Or with a filter or a debugger, the VM starts and ends with the test binary:
+
+```bash
+NUI_SFTP_FTP_TEST_SERVERS=iis build/clang_debug/test/nui-sftp-ftp-test --gtest_filter='Conformance/Metadata*'
+```
+
+The tests skip when this machine lacks something and say how to get it. A VM that does not come up fails them and leaves
+its log in `test/logs` of the build directory.
+
 ## Start a server
 
 ```bash
