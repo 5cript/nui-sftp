@@ -11,17 +11,23 @@ import {
     Suite,
     trustHostKeys,
 } from "../framework/index.ts";
-import type {Application, FileGrid, FtpServer, Home, Session, SshServer} from "../framework/index.ts";
+import type {Application, FileGrid, FtpServer, Home, Relay, Session, SshServer} from "../framework/index.ts";
 
+const testServer = "test server";
 const localFile = "local.txt";
 const localDirectory = "local folder";
 /** Only in the local directory, tells its listing from the one of the home. */
 const nestedFile = "nested.txt";
 const remoteFile = "remote.txt";
+const remoteDirectory = "remote folder";
+const remoteArchive = "remote.txt.tar.gz";
 const desktopFileName = "desktop.txt";
+const relayedServer = "test server through a relay";
 const remoteOnlyOnce = "Only one side can show the server.";
 const uploadEntries = ["Upload", "Upload as Archive", "Upload and Watch"];
 const showHiddenFilesSetting = "setting-general-general-userInterface-showHiddenFilesLocally";
+
+const openDialogButtonSelector = "dialog[open] button";
 
 /** The places of the sides in the page, in the order they were made. */
 const local = 0;
@@ -45,12 +51,16 @@ class ConnectedToServer extends Fixture {
         server: SshServer | FtpServer,
         sessionOf: (home: Home) => ReturnType<typeof sshSession> | ReturnType<typeof ftpSession>,
         trust: (home: Home) => Promise<void>,
+        otherSessions: Record<string, (home: Home) => ReturnType<typeof sshSession>> = {},
     ): Promise<void> {
         this.server = server;
         await server.writeFile(`${server.homeDirectory}/${remoteFile}`, "remote\n");
+        await server.run(["mkdir", `${server.homeDirectory}/${remoteDirectory}`]);
         this.home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
-            configuration.sessions["test server"] = {...sessionOf(home), queueOptions: {startInPausedState: false}};
+            configuration.sessions[testServer] = {...sessionOf(home), queueOptions: {startInPausedState: false}};
+            for (const [name, otherSessionOf] of Object.entries(otherSessions))
+                configuration.sessions[name] = otherSessionOf(home);
         });
         fs.writeFileSync(this.inHome(localFile), "local\n");
         fs.mkdirSync(this.inHome(localDirectory));
@@ -59,13 +69,19 @@ class ConnectedToServer extends Fixture {
         this.application = await this.startApplication({home: this.home});
     }
 
-    protected openSession(): Promise<Session> {
+    protected async openSession(): Promise<Session> {
+        await this.application.sessionConfigurations.select(testServer);
         return this.application.connect();
     }
 
     /** Opens the session in one more tab, resolves with its file explorer once both sides list their files. */
     async connect(): Promise<FileGrid> {
-        const fileGrid = await (await this.openSession()).fileGrid();
+        return this.listedFileGrid(await this.openSession());
+    }
+
+    /** The file explorer of a session once both sides list their files. */
+    protected async listedFileGrid(session: Session): Promise<FileGrid> {
+        const fileGrid = await session.fileGrid();
         assert.ok(fileGrid !== null);
         await fileGrid.waitForRemoteListing();
         await fileGrid.item(local, localFile).waitForCount(1);
@@ -79,6 +95,16 @@ class ConnectedToServer extends Fixture {
         await this.fileGrid.item(secondLocal, nestedFile).waitForCount(1);
         await this.fileGrid.showOrigin(0, "remote");
         assert.deepEqual(await this.fileGrid.shownSides(), [false, true, true]);
+    }
+
+    /** Changes a setting that has nothing to do with the columns, which saves all of them. */
+    async saveAnotherSetting(): Promise<void> {
+        const {application} = this;
+        await application.settings.open();
+        const loads = await application.sessionConfigurations.loads();
+        await application.settings.toggle(showHiddenFilesSetting);
+        await application.sessionConfigurations.waitForLoads(loads + 1);
+        await application.settings.close();
     }
 
     /** Checks that the second local side got the file of the server, and the home did not. */
@@ -105,6 +131,47 @@ class ConnectedToFtpServer extends ConnectedToServer {
         await answerPasswordPrompt(this.application, this.server.password);
         await session.waitUntilOpen();
         return session;
+    }
+}
+
+/** The same, with a second session on the server through a relay, so it can lose the server on its own. */
+class ConnectedThroughRelay extends ConnectedToServer {
+    relay!: Relay;
+
+    override async setup(): Promise<void> {
+        const server = await this.startSshServer();
+        this.relay = await this.startRelay(server);
+        await this.open(server, (home) => sshSession(home, server), async (home) => {
+            await trustHostKeys(home, server);
+            await trustHostKeys(home, server, this.relay);
+        }, {[relayedServer]: (home) => sshSession(home, server, this.relay)});
+        this.fileGrid = await this.connect();
+    }
+
+    async connectThroughRelay(): Promise<FileGrid> {
+        await this.application.sessionConfigurations.select(relayedServer);
+        return this.listedFileGrid(await this.application.connect());
+    }
+
+    /** Takes the server away from the session and begins its reconnect, which waits at the relay. */
+    async beginReconnect(session: Session): Promise<void> {
+        this.relay.hold();
+        this.relay.drop();
+        await session.waitForConnectionLoss();
+        const connections = this.relay.connectionCount;
+        await session.reconnect();
+        await this.relay.waitForConnections(connections + 1);
+    }
+
+    /** Lets the reconnect through, resolves with the file explorer of the session that replaces the lost one. */
+    async finishReconnect(lost: Session): Promise<FileGrid> {
+        this.relay.release();
+        await lost.waitUntilGone();
+        const sessions = await this.application.sessions.list();
+        const reconnected = sessions.find((session) => session.id !== this.fileGrid.session.id);
+        assert.ok(reconnected !== undefined, "a session replaces the lost one");
+        await reconnected.waitUntilOpen();
+        return this.listedFileGrid(reconnected);
     }
 }
 
@@ -155,7 +222,7 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
     });
 
     suite.test(ConnectedToServer, "a picked origin stays in its session", async (fixture) => {
-        const {application, fileGrid} = fixture;
+        const {fileGrid} = fixture;
         const other = await fixture.connect();
         await fileGrid.session.select();
 
@@ -166,12 +233,37 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         assert.deepEqual(await other.originsByColumn(), ["local", "remote"]);
         assert.deepEqual(await (await fixture.connect()).originsByColumn(), ["local", "remote"]);
 
-        await application.settings.open();
-        const loads = await application.sessionConfigurations.loads();
-        await application.settings.toggle(showHiddenFilesSetting);
-        await application.sessionConfigurations.waitForLoads(loads + 1);
-        await application.settings.close();
+        await fixture.saveAnotherSetting();
         assert.deepEqual(await fileGrid.originsByColumn(), ["remote", "local"]);
+    });
+
+    suite.test(ConnectedToServer, "a picked origin stays where the saved order has Remote on the left", async (fixture) => {
+        await fixture.fileGrid.swapSides(0);
+        const fileGrid = await fixture.connect();
+        assert.deepEqual(await fileGrid.originsByColumn(), ["remote", "local"]);
+
+        await fileGrid.showOrigin(0, "local");
+        await fileGrid.showOrigin(1, "remote");
+        await fixture.saveAnotherSetting();
+
+        assert.deepEqual(await fileGrid.originsByColumn(), ["local", "remote"]);
+    });
+
+    suite.test(ConnectedThroughRelay, "a session that reconnects during a swap has the new order and keeps picked origins", async (fixture) => {
+        const {fileGrid} = fixture;
+        const lost = await fixture.connectThroughRelay();
+        await fixture.beginReconnect(lost.session);
+        await fileGrid.session.select();
+        await fileGrid.swapSides(0);
+
+        const reconnected = await fixture.finishReconnect(lost.session);
+
+        assert.deepEqual(await reconnected.originsByColumn(), ["remote", "local"]);
+        await fileGrid.session.select();
+        await fileGrid.showOrigin(0, "local");
+        await fileGrid.showOrigin(1, "remote");
+        await fixture.saveAnotherSetting();
+        assert.deepEqual(await fileGrid.originsByColumn(), ["local", "remote"]);
     });
 
     suite.test(ConnectedToServer, "a swap in another session leaves two local sides and a single one alone", async (fixture) => {
@@ -188,6 +280,35 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         assert.deepEqual(await swapped.originsByColumn(), ["remote", "local"]);
         assert.deepEqual(await fileGrid.sidesByColumn(), [local, secondLocal]);
         assert.deepEqual(await single.sidesByColumn(), [remote]);
+
+        await single.session.select();
+        await single.otherColumnButton(remote).click();
+        assert.deepEqual(await single.sidesByColumn(), [remote, local]);
+    });
+
+    suite.test(ConnectedToServer, "keys go on in the side whose menu swapped the columns", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fileGrid.item(remote, remoteFile).click();
+        await application.page.press("Control+c");
+
+        await fileGrid.swapSides(0);
+        await application.page.press("Control+v");
+        await confirmDialog(application).press("yes");
+
+        await fileGrid.item(local, remoteFile).waitForCount(1);
+    });
+
+    suite.test(ConnectedToServer, "keys go on in the side of a picked origin", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fileGrid.otherColumnButton(remote).click();
+        await fileGrid.item(remote, remoteFile).click();
+        await application.page.press("Control+c");
+
+        await fileGrid.showOrigin(0, "local");
+        await application.page.press("Control+v");
+        await confirmDialog(application).press("yes");
+
+        await fileGrid.item(local, remoteFile).waitForCount(1);
     });
 
     suite.test(ConnectedToServer, "a single local column uploads into the directory of the server", async ({application, fileGrid}) => {
@@ -197,6 +318,66 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         await fileGrid.chooseMenuEntry("Upload");
         await confirmDialog(application).press("yes");
         // A hidden side renders no items.
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.item(remote, localFile).waitForCount(1);
+    });
+
+    suite.test(ConnectedToServer, "a single remote column downloads into the directory of the hidden local side", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fixture.showServerNextToSecondLocalSide();
+        await fileGrid.otherColumnButton(remote).click();
+
+        await fileGrid.openRemoteMenu(remoteFile);
+        await fileGrid.chooseMenuEntry("Download");
+        await confirmDialog(application).press("yes");
+        await fileGrid.otherColumnButton(remote).click();
+
+        await fixture.waitForDownloadToSecondLocalSide();
+    });
+
+    suite.test(ConnectedToServer, "a single column downloads into the local side it showed before", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fixture.showServerNextToSecondLocalSide();
+        await fileGrid.showOrigin(0, "local");
+        assert.deepEqual(await fileGrid.sidesByColumn(), [local, secondLocal]);
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.showOrigin(0, "remote");
+        await fileGrid.openRemoteMenu(remoteFile);
+        await fileGrid.chooseMenuEntry("Download");
+        await confirmDialog(application).press("yes");
+        await fileGrid.otherColumnButton(remote).click();
+
+        assert.deepEqual(await fileGrid.sidesByColumn(), [remote, local]);
+        await fileGrid.item(local, remoteFile).waitForCount(1);
+        assert.ok(!fs.existsSync(fixture.inHome(localDirectory, remoteFile)));
+    });
+
+    suite.test(ConnectedToServer, "a single column goes back to the local side that got the download", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fixture.showServerNextToSecondLocalSide();
+        await fileGrid.otherColumnButton(remote).click();
+        await fileGrid.openRemoteMenu(remoteFile);
+        await fileGrid.chooseMenuEntry("Download");
+        await confirmDialog(application).press("yes");
+
+        await fileGrid.showOrigin(0, "local");
+
+        assert.deepEqual(await fileGrid.sidesByColumn(), [secondLocal]);
+        await fixture.waitForDownloadToSecondLocalSide();
+        await fileGrid.otherColumnButton(secondLocal).click();
+        assert.deepEqual(await fileGrid.sidesByColumn(), [secondLocal, remote]);
+    });
+
+    suite.test(ConnectedToServer, "a directory selected on the hidden server takes no upload", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fileGrid.item(remote, remoteDirectory).click();
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.openLocalMenu(localFile);
+        await fileGrid.chooseMenuEntry("Upload and Watch");
+        await confirmDialog(application).press("yes");
         await fileGrid.otherColumnButton(local).click();
 
         await fileGrid.item(remote, localFile).waitForCount(1);
@@ -223,6 +404,43 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         await confirmDialog(application).press("yes");
 
         await fixture.waitForDownloadToSecondLocalSide();
+    });
+
+    suite.test(ConnectedToServer, "a download as an archive goes to the local side that is shown", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fixture.showServerNextToSecondLocalSide();
+
+        await fileGrid.openRemoteMenu(remoteFile);
+        await fileGrid.chooseMenuEntry("Download as Archive");
+        await application.page.element(openDialogButtonSelector, "Ok").click();
+
+        await fileGrid.item(secondLocal, remoteArchive).waitForCount(1);
+        assert.ok(!fs.existsSync(fixture.inHome(remoteArchive)));
+    });
+
+    suite.test(ConnectedToServer, "a file of the server is pasted into the local side with the focus", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fixture.showServerNextToSecondLocalSide();
+        await fileGrid.item(remote, remoteFile).click();
+        await application.page.press("Control+c");
+
+        await fileGrid.item(secondLocal, nestedFile).click();
+        await application.page.press("Control+v");
+        await confirmDialog(application).press("yes");
+
+        await fixture.waitForDownloadToSecondLocalSide();
+    });
+
+    suite.test(ConnectedToServer, "a second local side uploads its own files", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fixture.showServerNextToSecondLocalSide();
+
+        await fileGrid.item(secondLocal, nestedFile).click();
+        await fileGrid.item(secondLocal, nestedFile).rightClick();
+        await fileGrid.chooseMenuEntry("Upload");
+        await confirmDialog(application).press("yes");
+
+        await fileGrid.item(remote, nestedFile).waitForCount(1);
     });
 
     suite.test(ConnectedToServer, "a file of the server is downloaded to the local side it is dropped on", async (fixture) => {
