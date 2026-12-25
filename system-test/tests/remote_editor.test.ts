@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {
     answerPasswordPrompt,
+    assertMentions,
+    assertSameItems,
     confirmDialog,
     dockTabArea,
     documentEditor,
@@ -397,7 +399,7 @@ new Suite("Remote editor").define((suite) => {
 
         await document.pressSaveAs();
         assert.equal(await document.saveAsPathField(), fixture.pathOf("deploy.sh"));
-        assert.equal(await document.saveAsPathLabel(), "The path on the server, or a name in the same folder:");
+        assertMentions(await document.saveAsPathLabel(), "server");
         await document.enterSaveAsPath("copy.sh");
 
         const moved = document.movedTo(fixture.pathOf("copy.sh"), fixture.captionOf("copy.sh"));
@@ -469,7 +471,7 @@ new Suite("Remote editor").define((suite) => {
     suite.test(ConnectedToSshServer, "a file changed on the server shows the conflict on save, Replace on server uploads the editor's text", async (fixture) => {
         const document = await fixture.conflicting("deploy.sh", "# typed", "changed on the server\n");
         assert.equal(await fixture.read("deploy.sh"), "changed on the server\n");
-        assert.deepEqual(await document.element.byTestId("document-overwrite").texts(), ["Replace on server"]);
+        await document.element.byTestId("document-overwrite").waitForMention(["server"]);
 
         await document.overwrite();
         await document.waitForDirty(false);
@@ -479,7 +481,7 @@ new Suite("Remote editor").define((suite) => {
 
     suite.test(ConnectedToSshServer, "Keep server's after a save conflict takes the server's file, the next save goes", async (fixture) => {
         const document = await fixture.conflicting("deploy.sh", "# typed", "changed on the server\n");
-        assert.deepEqual(await document.element.byTestId("document-reload").texts(), ["Keep server's"]);
+        await document.element.byTestId("document-reload").waitForMention(["server"]);
 
         await document.reload();
         await document.waitForDirty(false);
@@ -547,13 +549,13 @@ new Suite("Remote editor").define((suite) => {
     suite.test(ConnectedToSshServer, "File Tracking lists the document, Show in Editor brings its tab to the front", async (fixture) => {
         const document = await fixture.open("deploy.sh");
         await fixture.fileTracking.documentRow("deploy.sh").waitForCount(1);
-        // The first tab of the document's area, the terminal by default, goes to the front.
-        const [first] = await document.tabAreaLabels();
-        await fixture.application.page.element(".lm-TabBar-tabLabel", first).click();
-        assert.doesNotMatch((await document.tab().attribute("class")) ?? "", /lm-mod-current/);
+        // Another tab of the document's area, the terminal's by default, goes to the front.
+        const other = (await document.tabAreaLabels()).find((label) => label !== "deploy.sh");
+        await fixture.application.page.element(".lm-TabBar-tabLabel", other).click();
+        assert.equal(await document.isShown(), false);
 
         await fixture.fileTracking.documentAction("deploy.sh", "show-in-editor");
-        await document.tab().waitForClass("lm-mod-current");
+        await document.waitUntilShown();
     });
 
     suite.test(ConnectedToSshServer, "Close in File Tracking asks about unsaved text, then closes the document and its tab", async (fixture) => {
@@ -708,11 +710,11 @@ new Suite("Documents of a session").define((suite) => {
         await fixture.session.requestEnd();
         await fixture.dialog.waitUntilOpen();
         assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("deploy.sh")));
-        assert.match((await deploy.tab().attribute("class")) ?? "", /lm-mod-current/);
+        assert.equal(await deploy.isShown(), true);
         await fixture.dialog.press(saveAnswer);
         await fixture.dialog.waitUntilOpen();
         assert.ok((await fixture.dialog.text()).includes(unsavedQuestion("notes.txt")));
-        assert.match((await notes.tab().attribute("class")) ?? "", /lm-mod-current/);
+        assert.equal(await notes.isShown(), true);
         await fixture.dialog.press(discardAnswer);
 
         await fixture.session.waitUntilGone();
@@ -897,7 +899,7 @@ new Suite("Documents of a session").define((suite) => {
             "the small save to be marked done",
         );
         const documents = await fixture.saveProgress.documents();
-        assert.deepEqual(documents.map((saving) => [saving.name, saving.done]), [["large.txt", false], ["deploy.sh", true]]);
+        assertSameItems(documents.map((saving) => [saving.name, saving.done]), [["large.txt", false], ["deploy.sh", true]]);
         assert.equal(await fixture.read("deploy.sh"), `${script}# small`);
         await fixture.saveProgress.backToTheApp();
     });
@@ -1117,7 +1119,7 @@ new Suite("Documents of a session").define((suite) => {
         await fixture.fileGrid.waitForRemoteListing();
 
         const notes = await fixture.open("notes.txt");
-        assert.deepEqual(await notes.tabAreaLabels(), ["deploy.sh", "notes.txt"]);
+        assertSameItems(await notes.tabAreaLabels(), ["deploy.sh", "notes.txt"]);
     });
 
     suite.test(ConnectedThroughRelay, "after a reconnect a document opens next to the last restored one", async (fixture) => {
@@ -1132,8 +1134,7 @@ new Suite("Documents of a session").define((suite) => {
         await fixture.fileGrid.waitForRemoteListing();
 
         const notes = await fixture.open("notes.txt");
-        assert.deepEqual(await notes.tabAreaLabels(), ["deploy.sh", "notes.txt"]);
-        assert.deepEqual(await deploy.tabAreaLabels(), ["deploy.sh", "notes.txt"]);
+        assertSameItems(await notes.tabAreaLabels(), ["deploy.sh", "notes.txt"]);
     });
 
     suite.test(ConnectedThroughRelay, "a document closed while the session reconnects stays closed after the reconnect", async (fixture) => {

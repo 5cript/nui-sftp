@@ -48,6 +48,15 @@
 
     const textOf = (element) => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
 
+    /** The text with a space between neighbouring elements, whose words textContent runs together. */
+    const wordsOf = (element) => {
+        const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        const texts = [];
+        while (nodes.nextNode())
+            texts.push(nodes.currentNode.data);
+        return texts.join(" ").replace(/\s+/g, " ").trim();
+    };
+
     const visible = (element) => {
         if (!element?.isConnected)
             return false;
@@ -163,6 +172,8 @@
         version,
         waitFor,
         textOf,
+        wordsOf,
+        visible,
         resolveAll,
         first,
         waitForAction,

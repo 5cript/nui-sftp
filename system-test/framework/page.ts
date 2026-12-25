@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {DevToolsConnection} from "./devtools_connection.ts";
 import type {ConnectOptions} from "./devtools_connection.ts";
+import {mentionPattern} from "./expectations.ts";
 import {TimeoutError} from "./utility.ts";
 
 /** How long waits and clicks wait unless told otherwise. */
@@ -515,6 +516,48 @@ export class PageElement {
                 return element && getComputedStyle(element).getPropertyValue(${JSON.stringify(property)}) === ${JSON.stringify(expected)}
                     ? true : null; })()`,
             `${property}: ${expected} on ${this}`,
+            options,
+        );
+    }
+
+    /** The value the computed style of the element has for the property right now. */
+    style(property: string): Promise<string> {
+        return this.page.evaluate<string>(`getComputedStyle(${this.lookup()}).getPropertyValue(${JSON.stringify(property)})`);
+    }
+
+    /** Whether the element is shown right now, false also when nothing matches. */
+    isVisible(): Promise<boolean> {
+        return this.page.evaluate<boolean>(`__systemTest.visible(${this.lookup()})`);
+    }
+
+    /** Waits until the element is shown, or not. */
+    async waitForVisible(expected: boolean, options: WaitOptions = {}): Promise<void> {
+        await this.page.waitFor<boolean>(
+            `__systemTest.visible(${this.lookup()}) === ${expected}`,
+            `${this} to be ${expected ? "shown" : "hidden"}`,
+            options,
+        );
+    }
+
+    /**
+     * Waits until the text of a match mentions every part as a whole word, wherever it says so, and resolves the text.
+     * Without parts any text will do.
+     */
+    waitForMention(parts: string[], options: WaitOptions = {}): Promise<string> {
+        return this.waitForMentionIn("__systemTest.wordsOf(element)", "the text", parts, options);
+    }
+
+    /** waitForMention for an attribute of the element, such as its tooltip. */
+    waitForAttributeMention(name: string, parts: string[], options: WaitOptions = {}): Promise<string> {
+        return this.waitForMentionIn(`element.getAttribute(${JSON.stringify(name)}) ?? ""`, name, parts, options);
+    }
+
+    private waitForMentionIn(text: string, where: string, parts: string[], options: WaitOptions): Promise<string> {
+        const patterns = JSON.stringify(parts.map((part) => mentionPattern(part).source));
+        return this.page.waitFor<string>(
+            `__systemTest.resolveAll(${this.specText()}).map((element) => ${text})
+                .find((text) => text !== "" && ${patterns}.every((pattern) => new RegExp(pattern).test(text)))`,
+            `${where} of ${this} to mention ${JSON.stringify(parts)}`,
             options,
         );
     }

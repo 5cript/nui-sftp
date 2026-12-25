@@ -20,7 +20,7 @@ export {
 export type {Origin, TableWidths, View} from "./controls/session_components.ts";
 export {ConfirmDialog, confirmDialog} from "./controls/confirm_dialog.ts";
 export type {ConfirmButton} from "./controls/confirm_dialog.ts";
-export {DocumentEditor, documentEditor, documentEditors} from "./controls/editor.ts";
+export {DocumentEditor, documentEditor, documentEditors, foldableItems} from "./controls/editor.ts";
 export {OptionGroups} from "./controls/option_groups.ts";
 export {answerPasswordPrompt} from "./controls/password_prompt.ts";
 export type {PasswordPromptOptions} from "./controls/password_prompt.ts";
@@ -30,6 +30,7 @@ export type {SavingDocument} from "./controls/save_progress_dialog.ts";
 export {defaultConnectTimeoutMilliseconds, defaultEndTimeoutMilliseconds, Session, Sessions} from "./controls/sessions.ts";
 export type {SessionState} from "./controls/sessions.ts";
 export {Settings} from "./controls/settings.ts";
+export {assertLists, assertMentions, assertSameItems} from "./expectations.ts";
 export {Fixture} from "./fixture.ts";
 export type {FixtureContext} from "./fixture.ts";
 export {Home} from "./home.ts";

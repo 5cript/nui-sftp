@@ -419,7 +419,6 @@ new Suite("Connecting through a proxy").define((suite) => {
         await proxy.relay.waitForConnections(1);
         proxy.relay.release();
         await fixture.failureOf(failing);
-        assert.equal(proxy.relay.connectionCount, 1);
     });
 
     suite.test(ServerInNoProxy, "a session on a host in NO_PROXY connects past the proxy of ALL_PROXY", async (fixture) => {

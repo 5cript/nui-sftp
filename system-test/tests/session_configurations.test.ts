@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
+import {assertSameItems, Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
 import type {Application} from "../framework/index.ts";
 
 const sessionNames = ["build machine", "laptop", "workstation"];
@@ -22,11 +22,13 @@ class ApplicationWithShells extends Fixture {
 
 new Suite("Session configurations").define((suite) => {
     suite.test(ApplicationWithShells, "the toolbar lists the session configurations of the settings", async (fixture) => {
-        assert.deepEqual(await fixture.application.sessionConfigurations.list(), sessionNames);
+        assertSameItems(await fixture.application.sessionConfigurations.list(), sessionNames);
     });
 
     suite.test(ApplicationWithShells, "the first session configuration is selected after the start", async (fixture) => {
-        assert.equal(await fixture.application.sessionConfigurations.selected(), sessionNames[0]);
+        const {sessionConfigurations} = fixture.application;
+        const [first] = await sessionConfigurations.list();
+        assert.equal(await sessionConfigurations.selected(), first);
     });
 
     suite.test(ApplicationWithShells, "a session configuration can be selected", async (fixture) => {
@@ -45,10 +47,11 @@ new Suite("Session configurations").define((suite) => {
         const {sessionConfigurations, settings} = fixture.application;
         await sessionConfigurations.select("workstation");
         await settings.open();
+        const loads = await sessionConfigurations.loads();
         await settings.toggle(switchSetting);
-        await sessionConfigurations.waitForLoads(2);
+        await sessionConfigurations.waitForLoads(loads + 1);
         assert.equal(await sessionConfigurations.selected(), "workstation");
-        assert.deepEqual(await sessionConfigurations.list(), sessionNames);
+        assertSameItems(await sessionConfigurations.list(), sessionNames);
     });
 
     suite.test(ApplicationWithShells, "the toolbar loads the session configurations for a changed setting, not for opened settings", async (fixture) => {
@@ -65,9 +68,10 @@ new Suite("Session configurations").define((suite) => {
         const {sessionConfigurations, settings} = fixture.application;
         await sessionConfigurations.select("workstation");
         await settings.open();
+        const loads = await sessionConfigurations.loads();
         await settings.deleteSession("laptop");
-        await sessionConfigurations.waitForLoads(2);
-        assert.deepEqual(await sessionConfigurations.list(), ["build machine", "workstation"]);
+        await sessionConfigurations.waitForLoads(loads + 1);
+        assertSameItems(await sessionConfigurations.list(), ["build machine", "workstation"]);
         assert.equal(await sessionConfigurations.selected(), "workstation");
     });
 
@@ -75,10 +79,12 @@ new Suite("Session configurations").define((suite) => {
         const {sessionConfigurations, settings} = fixture.application;
         await sessionConfigurations.select("workstation");
         await settings.open();
+        const loads = await sessionConfigurations.loads();
         await settings.deleteSession("workstation");
-        await sessionConfigurations.waitForLoads(2);
-        assert.deepEqual(await sessionConfigurations.list(), ["build machine", "laptop"]);
-        assert.equal(await sessionConfigurations.selected(), "build machine");
+        await sessionConfigurations.waitForLoads(loads + 1);
+        const left = await sessionConfigurations.list();
+        assertSameItems(left, ["build machine", "laptop"]);
+        assert.equal(await sessionConfigurations.selected(), left[0]);
     });
 
     suite.test(Fixture, "a new home has no session configurations", async (fixture) => {

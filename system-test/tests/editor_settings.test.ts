@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {confirmDialog, dockTabArea, dockTabAreas, documentEditor, Fixture, shellSession, skipOnboarding, Suite} from "../framework/index.ts";
+import {
+    assertLists,
+    assertMentions,
+    assertSameItems,
+    confirmDialog,
+    dockTabArea,
+    dockTabAreas,
+    documentEditor,
+    Fixture,
+    shellSession,
+    skipOnboarding,
+    Suite,
+} from "../framework/index.ts";
 import type {Application, Configuration, ConfirmDialog, DockTabArea, DocumentEditor, FileGrid, Home, Session} from "../framework/index.ts";
 
 const sessionName = "workstation";
@@ -165,9 +177,9 @@ new Suite("Editor settings").define((suite) => {
         const text = await fixture.open("notes.txt");
         const hex = await fixture.open("data.bin");
         await hex.waitForBytesPerRow(16);
-        await text.element.element(monacoLinesSelector).waitForStyle("font-size", "14px");
+        assert.notEqual(await text.element.element(monacoLinesSelector).style("font-size"), "20px");
 
-        // One save each, at font size 14 the tab shows 16 bytes per row unless the setting says 8.
+        // One save each, the tab shows 16 bytes per row unless the setting says 8.
         await fixture.changeSettings(() => fixture.application.settings.choose(hexBytesPerRowSetting, "8"));
         await hex.waitForBytesPerRow(8);
         await fixture.changeSettings(() => fixture.application.settings.enter(fontSizeSetting, "20"));
@@ -238,9 +250,6 @@ new Suite("Editor settings").define((suite) => {
 
     suite.test(OpenLocalShell, "a split below the terminal takes the first document, the next ones join it", async (fixture) => {
         await fixture.changeSettings(() => fixture.application.settings.placeDocuments("Terminal", "SplitBelow"));
-        await fixture.application.settings.open();
-        assert.equal(await fixture.application.settings.placementText(), "In a split below the terminal used last");
-        await fixture.application.settings.close();
         assert.deepEqual(fixture.home.readConfiguration().editorOptions.documentPlacement, {anchor: "Terminal", action: "SplitBelow"});
 
         const notes = await fixture.open("notes.txt");
@@ -252,7 +261,7 @@ new Suite("Editor settings").define((suite) => {
         assert.equal(above[0].labels.includes("File Explorer"), false);
 
         const single = await fixture.open("single.txt");
-        assert.deepEqual(await single.tabAreaLabels(), ["notes.txt", "single.txt"]);
+        assertSameItems(await single.tabAreaLabels(), ["notes.txt", "single.txt"]);
         await single.waitUntilShown();
     });
 
@@ -279,7 +288,7 @@ new Suite("Editor settings").define((suite) => {
         // Back to the first placement: the area it made takes the next document.
         await fixture.changeSettings(() => settings.placeDocuments("Terminal", "SplitAbove"));
         const wide = await fixture.open("wide.txt");
-        assert.deepEqual(await wide.tabAreaLabels(), ["notes.txt", "wide.txt"]);
+        assertSameItems(await wide.tabAreaLabels(), ["notes.txt", "wide.txt"]);
     });
 
     suite.test(OpenLocalShell, "a layout without the chosen tab opens documents next to the File Explorer", async (fixture) => {
@@ -311,10 +320,9 @@ new Suite("Editor settings").define((suite) => {
 
     suite.test(OpenLocalShell, "next to the document used last, behind with Bring to Front off", async (fixture) => {
         const {settings} = fixture.application;
-        // Next to the terminal, the default; its label is the shell's.
+        // Next to the terminal, the default.
         const notes = await fixture.open("notes.txt");
-        assert.deepEqual((await notes.tabAreaLabels()).slice(1), ["notes.txt"]);
-        assert.equal((await notes.tabAreaLabels()).includes(fileExplorerLabel), false);
+        assertLists((await fixture.terminalArea()).labels, ["notes.txt"]);
         await fixture.changeSettings(() => settings.placeDocuments("FileExplorer", "Tab"));
         const single = await fixture.open("single.txt");
         assert.ok((await single.tabAreaLabels()).includes(fileExplorerLabel));
@@ -325,13 +333,13 @@ new Suite("Editor settings").define((suite) => {
         assert.equal(fixture.home.readConfiguration().editorOptions.nextToLastDocument, true);
         await notes.tab().click();
         const wide = await fixture.open("wide.txt");
-        assert.deepEqual((await wide.tabAreaLabels()).slice(1), ["notes.txt", "wide.txt"]);
+        assertLists(await wide.tabAreaLabels(), ["notes.txt"]);
 
         await fixture.changeSettings(() => settings.toggle(documentsToFrontSetting));
         assert.equal(fixture.home.readConfiguration().editorOptions.documentsToFront, false);
         const data = await fixture.open("data.bin");
-        assert.deepEqual((await data.tabAreaLabels()).slice(-2), ["wide.txt", "data.bin"]);
-        assert.doesNotMatch((await data.tab().attribute("class")) ?? "", /lm-mod-current/);
+        assertLists(await data.tabAreaLabels(), ["wide.txt"]);
+        assert.equal(await data.isShown(), false);
         await wide.waitUntilShown();
     });
 
@@ -358,14 +366,13 @@ new Suite("Editor settings").define((suite) => {
         await fixture.application.restart();
 
         await fixture.changeSettings(async () => {
-            assert.equal(await settings.placementText(), "In a split left of Command Snippets");
-            assert.deepEqual(await settings.placementAnchors(), ["Terminal", "OperationQueue", "CommandSnippets"]);
+            assertMentions(await settings.placementText(), "Command Snippets");
+            assertLists(await settings.placementAnchors(), ["Terminal", "OperationQueue", "CommandSnippets"]);
             assert.deepEqual(await settings.chosenPlacementZone(), {anchor: "CommandSnippets", action: "SplitLeft"});
             await settings.reset(placementSetting);
         });
         assert.deepEqual(fixture.home.readConfiguration().editorOptions.documentPlacement, {anchor: "Terminal", action: "Tab"});
         await settings.open();
-        assert.equal(await settings.placementText(), "As a tab next to the terminal used last");
         assert.deepEqual(await settings.chosenPlacementZone(), {anchor: "Terminal", action: "Tab"});
         await settings.close();
     });

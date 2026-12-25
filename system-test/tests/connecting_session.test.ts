@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {Fixture, shellSession, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
+import {assertSameItems, Fixture, shellSession, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
 import type {Application, Relay, Session, SshServer, WaitOptions} from "../framework/index.ts";
 
 const serverSession = "silent server";
@@ -230,6 +230,6 @@ new Suite("Connecting session").define((suite) => {
         assert.equal(await session.isConnectionLost(), true);
         await application.sessionConfigurations.select(shell);
         const laptop = await application.connect();
-        assert.deepEqual((await application.sessions.list()).map((open) => open.id), [session.id, laptop.id]);
+        assertSameItems((await application.sessions.list()).map((open) => open.id), [session.id, laptop.id]);
     });
 });

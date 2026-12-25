@@ -77,9 +77,10 @@ new Suite("File explorer").define((suite) => {
         const fileGrid = await fileGridOf(await fixture.application.connect());
 
         await settings.open();
+        const loads = await sessionConfigurations.loads();
         await settings.toggle(remoteOnLeftSetting);
         // The toolbar loads the session configurations after the save, the file explorers follow the same change.
-        await sessionConfigurations.waitForLoads(2);
+        await sessionConfigurations.waitForLoads(loads + 1);
         await settings.close();
 
         assert.deepEqual(await fileGrid.originsByColumn(), ["remote", "local"]);
