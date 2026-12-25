@@ -700,47 +700,6 @@ namespace FileTransferProtocol::Test
                 EXPECT_EQ(requested.host, endpoint_.address);
         }
 
-        /**
-         * @brief An upload cut through the proxy is reported as cut, although the server may take it as complete,
-         *        and continues with REST.
-         */
-        void expectACutUploadIsNotComplete()
-        {
-            const auto content = uploadContent(4u << 20u);
-            const auto path = pathOf("cut.bin");
-            constexpr std::size_t written = 1u << 20u;
-            const auto cut = onStrand(
-                connection_,
-                [session = session_, path, content]() -> asio::awaitable<UploadOutcome>
-                {
-                    auto started = co_await Upload::start(session, {.path = path}, transferOptions());
-                    if (!started)
-                        co_return std::unexpected(std::move(started).error());
-                    auto const upload = std::move(started).value();
-                    constexpr std::size_t chunkSize = 256u * 1024u;
-                    for (std::size_t offset = 0u; offset < written; offset += chunkSize)
-                    {
-                        if (auto sent = co_await upload->write(asio::buffer(content.data() + offset, chunkSize));
-                            !sent)
-                            co_return std::unexpected(std::move(sent).error());
-                    }
-                    upload->abort();
-                    co_return co_await upload->finish();
-                }
-            );
-            ASSERT_FALSE(cut);
-            EXPECT_EQ(cut.error().kind, RemoteIo::RemoteErrorKind::Cancelled) << cut.error().toString();
-            ASSERT_NO_FATAL_FAILURE(expectUsableLogin());
-            const auto sizeReply = execute(Command{.verb = Verb::Size, .argument = path});
-            ASSERT_TRUE(sizeReply) << sizeReply.error().toString();
-            const auto kept = parseSizeReply(*sizeReply);
-            ASSERT_TRUE(kept) << kept.error().toString();
-            EXPECT_LE(*kept, written);
-            const auto rest = upload({.path = path, .offset = *kept}, content.substr(*kept));
-            ASSERT_TRUE(rest) << rest.error().toString();
-            ASSERT_NO_FATAL_FAILURE(expectDownload({.path = path, .expectedSize = content.size()}, content));
-        }
-
       private:
         static Proxy::Test::FakeProxyScript script()
         {
@@ -767,7 +726,8 @@ namespace FileTransferProtocol::Test
 
     TEST_P(Socks5TransferConformance, ACutUploadThroughTheProxyIsNotComplete)
     {
-        expectACutUploadIsNotComplete();
+        // The server may take the file as complete, the client must not.
+        abortAndContinueAnUpload();
     }
 
     TEST_P(HttpTransferConformance, TransfersThroughTheProxy)
@@ -777,7 +737,8 @@ namespace FileTransferProtocol::Test
 
     TEST_P(HttpTransferConformance, ACutUploadThroughTheProxyIsNotComplete)
     {
-        expectACutUploadIsNotComplete();
+        // The server may take the file as complete, the client must not.
+        abortAndContinueAnUpload();
     }
 
     namespace
