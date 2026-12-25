@@ -143,15 +143,36 @@ void SideModel::setOnSynchronize(std::function<void(std::filesystem::path, std::
 NuiFileExplorer::ContextMenuItem SideModel::transferTargetMenuItem(char const* textKey, std::string const& directory)
 {
     return ScriptNuiComponents::PopupMenu::custom(
-        [text = fmt::format(fmt::runtime(language->get("fileExplorer", "contextMenu", textKey)), directory)]()
-            -> Nui::ElementRenderer
+        [text = language->get("fileExplorer", "contextMenu", textKey), directory]() -> Nui::ElementRenderer
         {
             using namespace Nui::Attributes;
+            using Nui::Elements::div;
+            using Nui::Elements::span;
+
+            constexpr std::string_view placeholder{"{}"};
+            const auto place = std::min(text.find(placeholder), text.size());
+            const auto after = std::min(place + placeholder.size(), text.size());
+            const auto words = [](std::string value) -> Nui::ElementRenderer
+            {
+                if (value.empty())
+                    return Nui::nil();
+                return span{class_ = "file-explorer-menu-target-words"}(std::move(value));
+            };
             // clang-format off
-            return Nui::Elements::div{
+            return div{
                 TEST_ID("transfer-target")
                 class_ = "file-explorer-menu-target",
-            }(text);
+            }(
+                words(text.substr(0, place)),
+                span{class_ = "file-explorer-menu-target-path"}(
+                    Nui::range(FileExplorer::pathPieces(directory)),
+                    [](auto, std::string const& piece) -> Nui::ElementRenderer
+                    {
+                        return span{}(piece);
+                    }
+                ),
+                words(text.substr(after))
+            );
             // clang-format on
         }
     );

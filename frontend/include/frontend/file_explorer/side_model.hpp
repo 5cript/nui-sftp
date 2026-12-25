@@ -226,9 +226,10 @@ class SideModel
     );
 
     /**
-     * @brief The context menu line that names the @p directory transferred items go to, for one the user does not see.
+     * @brief The band in the context menu that names the @p directory transferred items go to, for one the user does
+     *        not see.
      *
-     * @param textKey The text of the context menu it is formatted into.
+     * @param textKey The text of the context menu around the directory, "{}" stands for it.
      */
     static NuiFileExplorer::ContextMenuItem transferTargetMenuItem(char const* textKey, std::string const& directory);
 
