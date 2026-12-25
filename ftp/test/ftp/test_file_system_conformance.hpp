@@ -260,12 +260,12 @@ namespace FileTransferProtocol::Test
         std::set<std::string> names{};
         for (auto const& entry : *listed)
             names.insert(entry.name);
-        EXPECT_EQ(names, workspaceNames());
+        EXPECT_EQ(names, workspaceNames(expectations()));
         for (auto const& entry : *listed)
         {
             if (entry.name == "link-to-directory")
                 EXPECT_TRUE(entry.isDirectoryLike()) << entry.name;
-            if (entry.name == "link-to-plain.txt")
+            if (entry.name == "link-to-plain.txt" && expectations().listsLinks)
             {
                 ASSERT_TRUE(entry.resolvedTarget) << entry.name;
                 EXPECT_TRUE(entry.resolvedTarget->isRegularFile()) << entry.name;
@@ -364,10 +364,12 @@ namespace FileTransferProtocol::Test
 
         const auto canonical = later(RemoteIo::CanonicalPath{.path = remotePathOf("link-to-plain.txt")});
         ASSERT_TRUE(canonical) << canonical.error().toString();
-        EXPECT_EQ(canonical->filename()->value(), "plain.txt");
+        if (expectations().listsLinks)
+            EXPECT_EQ(canonical->filename()->value(), "plain.txt");
         const auto deep = later(RemoteIo::ReadLinkDeep{.path = remotePathOf("link-to-plain.txt")});
         ASSERT_TRUE(deep) << deep.error().toString();
-        EXPECT_EQ(deep->linkContent, "plain.txt");
+        if (expectations().listsLinks)
+            EXPECT_EQ(deep->linkContent, "plain.txt");
         ASSERT_TRUE(deep->targetInfo);
         EXPECT_TRUE(deep->targetInfo->isRegularFile());
     }
@@ -379,15 +381,7 @@ namespace FileTransferProtocol::Test
             ::testing::ValuesIn(selectedServers()),
             ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
         ),
-        [](::testing::TestParamInfo<std::tuple<std::string, TlsMode>> const& info)
-        {
-            const auto mode = std::get<1>(info.param);
-            if (mode == TlsMode::Explicit)
-                return std::get<0>(info.param) + "Explicit";
-            if (mode == TlsMode::Implicit)
-                return std::get<0>(info.param) + "Implicit";
-            return std::get<0>(info.param) + "Plain";
-        }
+        nameOfConformanceCase
     );
 }
 

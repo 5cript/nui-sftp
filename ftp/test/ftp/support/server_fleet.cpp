@@ -58,6 +58,20 @@ namespace FileTransferProtocol::Test
 #endif
     }
 
+    std::vector<std::string> selectedServersWith(std::string_view variant)
+    {
+        auto names = selectedServers();
+        std::erase_if(
+            names,
+            [variant](std::string const& name)
+            {
+                const auto profile = serverProfile(name);
+                return profile && !profile->variants.contains(std::string{variant});
+            }
+        );
+        return names;
+    }
+
     std::expected<ServerProfile, std::string> serverProfile(std::string_view server)
     {
         return loadServerProfile(std::filesystem::path{serversDirectory} / server / "profile.json");

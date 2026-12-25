@@ -9,6 +9,7 @@
 #    include <gtest/gtest.h>
 
 #    include <algorithm>
+#    include <array>
 #    include <memory>
 #    include <set>
 #    include <string>
@@ -20,11 +21,11 @@ namespace FileTransferProtocol::Test
     namespace
     {
         /**
-         * @brief The names servers/common/fixtures.sh puts into every workspace.
+         * @brief The names servers/common/fixtures.sh puts into every workspace, as far as the server can hold them.
          */
-        std::set<std::string> workspaceNames()
+        std::set<std::string> workspaceNames(ServerExpectations const& expectations)
         {
-            return {
+            std::set<std::string> names{
                 ".hidden",
                 " leading space.txt",
                 "a -> b.txt",
@@ -46,7 +47,24 @@ namespace FileTransferProtocol::Test
                 "c\xc3\xb6"
                 "d\xc3\xa9-\xe5\x90\x8d\xe5\x89\x8d.txt",
             };
+            for (auto const& name : expectations.impossibleNames)
+                names.erase(name);
+            return names;
         }
+
+        struct LinkFixture
+        {
+            std::string_view name{};
+            std::string_view target{};
+            /** @brief How it looks on a server that does not list links as such. */
+            SharedData::FileType disguise{};
+        };
+
+        constexpr std::array<LinkFixture, 3> linkFixtures{{
+            {"link-to-plain.txt", "plain.txt", SharedData::FileType::Regular},
+            {"link-to-directory", "directory", SharedData::FileType::Directory},
+            {"dangling-link", "does-not-exist", SharedData::FileType::Regular},
+        }};
 
         std::set<std::string> nameSetOf(Listing const& listing)
         {
@@ -135,10 +153,34 @@ namespace FileTransferProtocol::Test
                 EXPECT_EQ(result->size, size) << name;
         }
 
+        bool canHold(std::string const& name) const
+        {
+            return std::ranges::find(expectations().impossibleNames, name) == expectations().impossibleNames.end();
+        }
+
+        void expectLink(FileTransferProtocol::ListingEntry const& entry, LinkFixture const& link) const
+        {
+            if (!expectations().listsLinks)
+            {
+                EXPECT_EQ(entry.type, link.disguise) << link.name;
+                return;
+            }
+            EXPECT_EQ(entry.type, SharedData::FileType::Symlink) << link.name;
+            EXPECT_EQ(entry.linkTarget, std::optional<std::string>{std::string{link.target}}) << link.name;
+        }
+
         static void expectMissing(EntryResult const& result, std::string_view path)
         {
             ASSERT_FALSE(result) << path << " was found";
             EXPECT_EQ(result.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile)
+                << path << ": " << result.error().toString();
+        }
+
+        template <typename ValueT>
+        static void expectDenied(std::expected<ValueT, RemoteIo::RemoteError> const& result, std::string_view path)
+        {
+            ASSERT_FALSE(result) << path << " was not denied";
+            EXPECT_EQ(result.error().kind, RemoteIo::RemoteErrorKind::PermissionDenied)
                 << path << ": " << result.error().toString();
         }
 
@@ -221,7 +263,7 @@ namespace FileTransferProtocol::Test
             EXPECT_NE(result.error().kind, RemoteErrorKind::NoSuchFile) << what << ": " << result.error().toString();
             EXPECT_NE(result.error().kind, RemoteErrorKind::AlreadyExists)
                 << what << ": " << result.error().toString();
-            if (profile_.expectations.repliesTell550Causes)
+            if (expectations().repliesTell550Causes)
                 EXPECT_EQ(result.error().kind, RemoteErrorKind::PermissionDenied)
                     << what << ": " << result.error().toString();
         }
@@ -232,6 +274,39 @@ namespace FileTransferProtocol::Test
             EXPECT_EQ(result.error().kind, kind) << what << ": " << result.error().toString();
         }
 
+        void renameFiles()
+        {
+            using RemoteIo::RemoteErrorKind;
+            const auto renamed = rename(pathOf("one.bin"), pathOf("renamed.bin"));
+            ASSERT_TRUE(renamed) << renamed.error().toString();
+            ASSERT_NO_FATAL_FAILURE(expectMissing(lstatOf(pathOf("one.bin")), "one.bin"));
+            ASSERT_NO_FATAL_FAILURE(
+                expectEntry(lstatOf(pathOf("renamed.bin")), "renamed.bin", SharedData::FileType::Regular, 1u)
+            );
+            const auto replaces = expectations().renameReplaces;
+            const auto replaced = rename(pathOf("empty.bin"), pathOf("plain.txt"));
+            if (replaces)
+                ASSERT_TRUE(replaced) << replaced.error().toString();
+            else
+                ASSERT_NO_FATAL_FAILURE(expectFailure(replaced, RemoteErrorKind::AlreadyExists, "plain.txt"));
+            ASSERT_NO_FATAL_FAILURE(expectEntry(
+                lstatOf(pathOf("plain.txt")), "plain.txt", SharedData::FileType::Regular, replaces ? 0u : 11u
+            ));
+            ASSERT_NO_FATAL_FAILURE(expectFailure(
+                rename(pathOf("does-not-exist"), pathOf("anything")), RemoteErrorKind::NoSuchFile, "does-not-exist"
+            ));
+            ASSERT_NO_FATAL_FAILURE(expectFailure(
+                rename(pathOf("chunk.bin"), pathOf("missing/chunk.bin")),
+                RemoteErrorKind::NoSuchFile,
+                "missing/chunk.bin"
+            ));
+            ASSERT_NO_FATAL_FAILURE(expectRefusedInItsDirectory(
+                rename(pathOf("chunk.bin"), pathOf("unwritable/chunk.bin")), "unwritable/chunk.bin"
+            ));
+            EXPECT_FALSE(rename(pathOf("chunk.bin"), pathOf("directory"))) << "a file replaced a directory";
+            ASSERT_NO_FATAL_FAILURE(expectUsableLogin());
+        }
+
         const std::shared_ptr<ServerDialect> dialect_ = std::make_shared<ServerDialect>();
     };
 
@@ -239,7 +314,7 @@ namespace FileTransferProtocol::Test
     {
         const auto listed = listIn(workspace_);
         ASSERT_TRUE(listed) << listed.error().toString();
-        EXPECT_EQ(nameSetOf(*listed), workspaceNames());
+        EXPECT_EQ(nameSetOf(*listed), workspaceNames(expectations()));
         EXPECT_EQ(listed->unreadableLines, 0u);
         EXPECT_EQ(listed->refusedNames, 0u);
 
@@ -264,21 +339,18 @@ namespace FileTransferProtocol::Test
             ASSERT_NE(entry, nullptr) << name;
             EXPECT_EQ(entry->type, SharedData::FileType::Directory) << name;
         }
-        for (
-            auto const& [name, target] :
-            {std::pair<std::string_view, std::string_view>{"link-to-plain.txt", "plain.txt"},
-                {"link-to-directory", "directory"},
-                {"dangling-link", "does-not-exist"}}
-        )
+        for (auto const& link : linkFixtures)
         {
-            auto const* const entry = findEntry(*listed, name);
-            ASSERT_NE(entry, nullptr) << name;
-            EXPECT_EQ(entry->type, SharedData::FileType::Symlink) << name;
-            EXPECT_EQ(entry->linkTarget, std::optional<std::string>{std::string{target}}) << name;
+            auto const* const entry = findEntry(*listed, link.name);
+            ASSERT_NE(entry, nullptr) << link.name;
+            expectLink(*entry, link);
         }
-        auto const* const arrowName = findEntry(*listed, "a -> b.txt");
-        ASSERT_NE(arrowName, nullptr);
-        EXPECT_EQ(arrowName->type, SharedData::FileType::Regular);
+        if (canHold("a -> b.txt"))
+        {
+            auto const* const arrowName = findEntry(*listed, "a -> b.txt");
+            ASSERT_NE(arrowName, nullptr);
+            EXPECT_EQ(arrowName->type, SharedData::FileType::Regular);
+        }
     }
 
     TEST_P(MetadataConformance, LearnsTheListingCommandOnce)
@@ -298,7 +370,7 @@ namespace FileTransferProtocol::Test
         const auto missing = listIn(workspace_ + "/does-not-exist");
         ASSERT_FALSE(missing) << "listed " << missing->entries.size() << " entries";
         EXPECT_EQ(missing.error().protocolCode, 550) << missing.error().toString();
-        if (profile_.expectations.repliesTell550Causes)
+        if (expectations().repliesTell550Causes)
             EXPECT_EQ(missing.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << missing.error().toString();
         ASSERT_NO_FATAL_FAILURE(expectUsableLogin());
     }
@@ -337,23 +409,20 @@ namespace FileTransferProtocol::Test
         ASSERT_NO_FATAL_FAILURE(
             expectEntry(lstatOf(pathOf(" leading space.txt")), " leading space.txt", FileType::Regular, 8u)
         );
-        ASSERT_NO_FATAL_FAILURE(expectEntry(lstatOf(pathOf("a -> b.txt")), "a -> b.txt", FileType::Regular, 6u));
+        if (canHold("a -> b.txt"))
+            ASSERT_NO_FATAL_FAILURE(expectEntry(lstatOf(pathOf("a -> b.txt")), "a -> b.txt", FileType::Regular, 6u));
         ASSERT_NO_FATAL_FAILURE(
             expectEntry(lstatOf(pathOf("unreadable.txt")), "unreadable.txt", FileType::Regular, 7u)
         );
         ASSERT_NO_FATAL_FAILURE(expectEntry(lstatOf(pathOf("directory")), "directory", FileType::Directory));
         ASSERT_NO_FATAL_FAILURE(expectEntry(lstatOf(pathOf("unwritable")), "unwritable", FileType::Directory));
         ASSERT_NO_FATAL_FAILURE(expectEntry(lstatOf(pathOf("unwritable/file.txt")), "file.txt", FileType::Regular, 7u));
-        for (
-            auto const& [name, target] :
-            {std::pair<std::string_view, std::string_view>{"link-to-plain.txt", "plain.txt"},
-                {"link-to-directory", "directory"},
-                {"dangling-link", "does-not-exist"}}
-        )
+        for (auto const& link : linkFixtures)
         {
-            const auto link = lstatOf(pathOf(name));
-            ASSERT_NO_FATAL_FAILURE(expectEntry(link, name, FileType::Symlink));
-            EXPECT_EQ(link->linkTarget, std::optional<std::string>{std::string{target}}) << name;
+            const auto entry = lstatOf(pathOf(link.name));
+            ASSERT_TRUE(entry) << link.name << ": " << entry.error().toString();
+            EXPECT_EQ(entry->name, link.name);
+            expectLink(*entry, link);
         }
         ASSERT_NO_FATAL_FAILURE(expectEntry(lstatOf("/"), "/", FileType::Directory));
         EXPECT_NE(dialect_->statusListsDots(), Support::Refused) << "STAT answers no lstat of a file";
@@ -373,7 +442,8 @@ namespace FileTransferProtocol::Test
         );
         ASSERT_NO_FATAL_FAILURE(expectEntry(statOf(pathOf("directory")), "directory", FileType::Directory));
         ASSERT_NO_FATAL_FAILURE(expectEntry(statOf(pathOf("unreadable.txt")), "unreadable.txt", FileType::Regular, 7u));
-        ASSERT_NO_FATAL_FAILURE(expectMissing(statOf(pathOf("dangling-link")), "dangling-link"));
+        if (expectations().listsLinks)
+            ASSERT_NO_FATAL_FAILURE(expectMissing(statOf(pathOf("dangling-link")), "dangling-link"));
     }
 
     TEST_P(MetadataConformance, AProbeFindsFilesAndDirectoriesAndFollowsLinks)
@@ -384,9 +454,11 @@ namespace FileTransferProtocol::Test
         const auto plain = probeOf(pathOf("plain.txt"));
         ASSERT_NO_FATAL_FAILURE(expectEntry(plain, "plain.txt", FileType::Regular, 11u));
         EXPECT_TRUE(plain->modified) << "MLST and MDTM tell the exact time";
-        ASSERT_NO_FATAL_FAILURE(
-            expectEntry(probeOf(pathOf("unreadable.txt")), "unreadable.txt", FileType::Regular, 7u)
-        );
+        const auto unreadable = probeOf(pathOf("unreadable.txt"));
+        if (expectations().tellsSizesOfUnreadableFiles)
+            ASSERT_NO_FATAL_FAILURE(expectEntry(unreadable, "unreadable.txt", FileType::Regular, 7u));
+        else
+            ASSERT_NO_FATAL_FAILURE(expectDenied(unreadable, "unreadable.txt"));
         ASSERT_NO_FATAL_FAILURE(expectEntry(probeOf(pathOf("unwritable/file.txt")), "file.txt", FileType::Regular, 7u));
         ASSERT_NO_FATAL_FAILURE(expectEntry(probeOf(pathOf("directory")), "directory", FileType::Directory));
         // MLST of proftpd and SIZE and CWD of vsftpd follow links, a dangling one reads as missing.
@@ -436,22 +508,23 @@ namespace FileTransferProtocol::Test
     TEST_P(MetadataConformance, RemovesFilesAndLinksAndTellsWhyNot)
     {
         using RemoteIo::RemoteErrorKind;
-        for (auto const name : {"plain.txt", "dangling-link", "link-to-directory"})
+        for (std::string_view const name : {"plain.txt", "dangling-link", "link-to-directory"})
         {
-            const auto removed = removeFileAt(pathOf(name));
+            const auto asFile = name != "link-to-directory" || !expectations().deniesDeleOfDirectories;
+            const auto removed = asFile ? removeFileAt(pathOf(name)) : removeDirectoryAt(pathOf(name));
             ASSERT_TRUE(removed) << name << ": " << removed.error().toString();
             ASSERT_NO_FATAL_FAILURE(expectMissing(lstatOf(pathOf(name)), name));
         }
         // The link went, not what it pointed to.
         ASSERT_NO_FATAL_FAILURE(
-            expectEntry(lstatOf(pathOf("directory")), "directory", SharedData::FileType::Directory)
+            expectEntry(lstatOf(pathOf("directory/nested/inside.txt")), "inside.txt", SharedData::FileType::Regular, 7u)
         );
         ASSERT_NO_FATAL_FAILURE(
             expectFailure(removeFileAt(pathOf("does-not-exist")), RemoteErrorKind::NoSuchFile, "does-not-exist")
         );
-        ASSERT_NO_FATAL_FAILURE(
-            expectFailure(removeFileAt(pathOf("directory")), RemoteErrorKind::Failure, "directory")
-        );
+        const auto refusal =
+            expectations().deniesDeleOfDirectories ? RemoteErrorKind::PermissionDenied : RemoteErrorKind::Failure;
+        ASSERT_NO_FATAL_FAILURE(expectFailure(removeFileAt(pathOf("directory")), refusal, "directory"));
         ASSERT_NO_FATAL_FAILURE(expectFailure(
             removeFileAt(pathOf("unwritable/file.txt")), RemoteErrorKind::PermissionDenied, "unwritable/file.txt"
         ));
@@ -480,30 +553,7 @@ namespace FileTransferProtocol::Test
 
     TEST_P(MetadataConformance, RenamesReplacingAFileAndTellsWhyNot)
     {
-        using RemoteIo::RemoteErrorKind;
-        const auto renamed = rename(pathOf("one.bin"), pathOf("renamed.bin"));
-        ASSERT_TRUE(renamed) << renamed.error().toString();
-        ASSERT_NO_FATAL_FAILURE(expectMissing(lstatOf(pathOf("one.bin")), "one.bin"));
-        ASSERT_NO_FATAL_FAILURE(
-            expectEntry(lstatOf(pathOf("renamed.bin")), "renamed.bin", SharedData::FileType::Regular, 1u)
-        );
-        // Both servers replace a file, so their renameSemantics stays Unknown for the others.
-        const auto replaced = rename(pathOf("empty.bin"), pathOf("plain.txt"));
-        ASSERT_TRUE(replaced) << replaced.error().toString();
-        ASSERT_NO_FATAL_FAILURE(
-            expectEntry(lstatOf(pathOf("plain.txt")), "plain.txt", SharedData::FileType::Regular, 0u)
-        );
-        ASSERT_NO_FATAL_FAILURE(expectFailure(
-            rename(pathOf("does-not-exist"), pathOf("anything")), RemoteErrorKind::NoSuchFile, "does-not-exist"
-        ));
-        ASSERT_NO_FATAL_FAILURE(expectFailure(
-            rename(pathOf("chunk.bin"), pathOf("missing/chunk.bin")), RemoteErrorKind::NoSuchFile, "missing/chunk.bin"
-        ));
-        ASSERT_NO_FATAL_FAILURE(expectRefusedInItsDirectory(
-            rename(pathOf("chunk.bin"), pathOf("unwritable/chunk.bin")), "unwritable/chunk.bin"
-        ));
-        EXPECT_FALSE(rename(pathOf("chunk.bin"), pathOf("directory"))) << "a file replaced a directory";
-        ASSERT_NO_FATAL_FAILURE(expectUsableLogin());
+        renameFiles();
     }
 
     TEST_P(MetadataConformance, ReadsSizesThroughLinks)
@@ -523,7 +573,11 @@ namespace FileTransferProtocol::Test
         ASSERT_NO_FATAL_FAILURE(
             expectValue(sizeAt(pathOf("link-to-plain.txt")), std::uint64_t{11u}, "link-to-plain.txt")
         );
-        ASSERT_NO_FATAL_FAILURE(expectValue(sizeAt(pathOf("unreadable.txt")), std::uint64_t{7u}, "unreadable.txt"));
+        const auto unreadable = sizeAt(pathOf("unreadable.txt"));
+        if (expectations().tellsSizesOfUnreadableFiles)
+            ASSERT_NO_FATAL_FAILURE(expectValue(unreadable, std::uint64_t{7u}, "unreadable.txt"));
+        else
+            ASSERT_NO_FATAL_FAILURE(expectDenied(unreadable, "unreadable.txt"));
         const auto missing = sizeAt(pathOf("does-not-exist"));
         ASSERT_FALSE(missing);
         EXPECT_EQ(missing.error().kind, RemoteErrorKind::NoSuchFile) << missing.error().toString();
@@ -553,7 +607,7 @@ namespace FileTransferProtocol::Test
 
         const auto expected = [this]()
         {
-            switch (profile_.expectations.modificationTime)
+            switch (expectations().modificationTime)
             {
                 case ModificationTimeCommand::Mfmt:
                     return ModificationTimeSetter::ModifyFact;
@@ -587,9 +641,8 @@ namespace FileTransferProtocol::Test
                 }
             );
         };
-        ASSERT_NO_FATAL_FAILURE(
-            expectValue(canonical(pathOf("link-to-directory")), pathOf("directory"), "link-to-directory")
-        );
+        const auto linkLeadsTo = pathOf(expectations().resolvesLinksInPwd ? "directory" : "link-to-directory");
+        ASSERT_NO_FATAL_FAILURE(expectValue(canonical(pathOf("link-to-directory")), linkLeadsTo, "link-to-directory"));
         ASSERT_NO_FATAL_FAILURE(
             expectValue(canonical(pathOf("directory/../directory")), pathOf("directory"), "directory/../directory")
         );
@@ -645,6 +698,9 @@ namespace FileTransferProtocol::Test
         for (auto const& [characterSet, name, bytes] : cases)
         {
             SCOPED_TRACE(name);
+            // Such a server is the one that takes the backslash for a separator of directories.
+            if (!expectations().keepsBytesOfNames && bytes.contains('\\'))
+                continue;
             const auto names = CharacterSets::Converter::create(characterSet);
             ASSERT_TRUE(names) << names.error();
             names_ = *names;
@@ -667,7 +723,7 @@ namespace FileTransferProtocol::Test
             std::tie(connection_, session_) = asItIs;
             const auto raw = listIn(workspace_);
             ASSERT_TRUE(raw) << raw.error().toString();
-            EXPECT_TRUE(findEntry(*raw, bytes));
+            EXPECT_TRUE(findEntry(*raw, bytes) || !expectations().keepsBytesOfNames);
             std::tie(connection_, session_) = converting;
 
             const auto fileRemoved = removeFileAt(pathOf(name + "/" + name));
@@ -710,6 +766,40 @@ namespace FileTransferProtocol::Test
         }
     }
 
+    /**
+     * @brief The keep variant: partial uploads stay and a rename replaces, where the server has settings for both.
+     */
+    class KeepConformance : public MetadataConformance
+    {
+      protected:
+        std::string_view variant() const override
+        {
+            return "keep";
+        }
+    };
+
+    TEST_P(KeepConformance, AbortedUploadIsNotCompleteAndContinuesWithRest)
+    {
+        abortAndContinueAnUpload();
+    }
+
+    TEST_P(KeepConformance, RenamesReplacingAFileAndTellsWhyNot)
+    {
+        renameFiles();
+    }
+
+    // Not every selection of servers has one with this variant.
+    GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(KeepConformance);
+    INSTANTIATE_TEST_SUITE_P(
+        Conformance,
+        KeepConformance,
+        ::testing::Combine(
+            ::testing::ValuesIn(selectedServersWith("keep")),
+            ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
+        ),
+        nameOfConformanceCase
+    );
+
     INSTANTIATE_TEST_SUITE_P(
         Conformance,
         MetadataConformance,
@@ -717,15 +807,7 @@ namespace FileTransferProtocol::Test
             ::testing::ValuesIn(selectedServers()),
             ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
         ),
-        [](::testing::TestParamInfo<std::tuple<std::string, TlsMode>> const& info)
-        {
-            const auto mode = std::get<1>(info.param);
-            if (mode == TlsMode::Explicit)
-                return std::get<0>(info.param) + "Explicit";
-            if (mode == TlsMode::Implicit)
-                return std::get<0>(info.param) + "Implicit";
-            return std::get<0>(info.param) + "Plain";
-        }
+        nameOfConformanceCase
     );
 }
 

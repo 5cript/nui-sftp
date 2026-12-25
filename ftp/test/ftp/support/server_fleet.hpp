@@ -25,6 +25,11 @@ namespace FileTransferProtocol::Test
     void useConfiguredServers();
 
     /**
+     * @brief Those of the selected servers whose profile has @p variant.
+     */
+    std::vector<std::string> selectedServersWith(std::string_view variant);
+
+    /**
      * @brief The profile of a selected server.
      */
     std::expected<ServerProfile, std::string> serverProfile(std::string_view server);

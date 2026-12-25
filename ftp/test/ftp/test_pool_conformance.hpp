@@ -48,9 +48,6 @@ namespace FileTransferProtocol::Test
             LoginConformance::SetUp();
             if (IsSkipped() || HasFatalFailure())
                 return;
-            auto endpoint = serverEndpoint(server(), variant());
-            ASSERT_TRUE(endpoint.has_value()) << endpoint.error();
-            endpoint_ = std::move(endpoint).value();
             auto workspace = prepareWorkspace(endpoint_);
             ASSERT_TRUE(workspace.has_value()) << workspace.error();
             workspace_ = std::move(workspace).value();
@@ -62,11 +59,6 @@ namespace FileTransferProtocol::Test
                 run(pool, pool->close());
             LoginConformance::TearDown();
             expectWorkspaceRemoved(endpoint_, workspace_);
-        }
-
-        virtual std::string_view variant() const
-        {
-            return "default";
         }
 
         virtual PoolOptions poolOptions(std::size_t transferConnections, std::optional<Sha256Digest> pin) const
@@ -199,7 +191,7 @@ namespace FileTransferProtocol::Test
          */
         static bool waitForEnd(std::shared_ptr<ControlConnection> const& control)
         {
-            const auto deadline = std::chrono::steady_clock::now() + 30s;
+            const auto deadline = std::chrono::steady_clock::now() + 60s;
             auto open = true;
             while (open && std::chrono::steady_clock::now() < deadline)
             {
@@ -225,8 +217,8 @@ namespace FileTransferProtocol::Test
     };
 
     /**
-     * @brief The limits variant: three connections from one address, idle sessions end after 5 s. Its cases run one
-     *        at a time, they share the count of the address.
+     * @brief The limits variant: three connections from one address, idle sessions end after 5 s, on IIS after 10 to
+     *        15 s. Its cases run one at a time, they share the count of the address.
      */
     class PoolLimitConformance : public PoolConformance
     {
@@ -302,19 +294,6 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(pool->health(), PoolHealth::Healthy);
     }
 
-    namespace
-    {
-        std::string nameOfPoolCase(::testing::TestParamInfo<std::tuple<std::string, TlsMode>> const& info)
-        {
-            const auto mode = std::get<1>(info.param);
-            if (mode == TlsMode::Explicit)
-                return std::get<0>(info.param) + "Explicit";
-            if (mode == TlsMode::Implicit)
-                return std::get<0>(info.param) + "Implicit";
-            return std::get<0>(info.param) + "Plain";
-        }
-    }
-
     INSTANTIATE_TEST_SUITE_P(
         Conformance,
         PoolConformance,
@@ -322,7 +301,7 @@ namespace FileTransferProtocol::Test
             ::testing::ValuesIn(selectedServers()),
             ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
         ),
-        nameOfPoolCase
+        nameOfConformanceCase
     );
 
     INSTANTIATE_TEST_SUITE_P(
@@ -332,7 +311,7 @@ namespace FileTransferProtocol::Test
             ::testing::ValuesIn(selectedServers()),
             ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
         ),
-        nameOfPoolCase
+        nameOfConformanceCase
     );
 }
 

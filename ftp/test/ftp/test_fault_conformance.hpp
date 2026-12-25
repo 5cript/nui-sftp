@@ -536,14 +536,16 @@ namespace FileTransferProtocol::Test
         expectThreadNeverHeld();
     }
 
+    // Not every selection of servers has one with this variant.
+    GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(FaultConformance);
     INSTANTIATE_TEST_SUITE_P(
         Conformance,
         FaultConformance,
         ::testing::Combine(
-            ::testing::ValuesIn(selectedServers()),
+            ::testing::ValuesIn(selectedServersWith("throttled")),
             ::testing::Values(TlsMode::None, TlsMode::Explicit, TlsMode::Implicit)
         ),
-        nameOfPoolCase
+        nameOfConformanceCase
     );
 }
 
