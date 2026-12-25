@@ -482,6 +482,46 @@ namespace FileTransferProtocol::Test
         }
     }
 
+    TEST_P(TransferConformance, TheServerEndsTheDataOfAnUpload)
+    {
+        // An upload whose data connection only the inactivity timeout ended succeeds as well, by its final reply.
+        const auto path = pathOf("ended.bin");
+        const auto content = uploadContent(100'000u);
+        const auto ended = onStrand(
+            connection_,
+            [session = session_, path, content]() -> boost::asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
+            {
+                auto const& control = session.control;
+                const auto opened =
+                    co_await DataConnection::open(control, transferOptions().data, session.passiveChoice);
+                if (!opened)
+                    co_return std::unexpected(opened.error());
+                auto const& data = *opened;
+                const auto store = control->send(Command{.verb = Verb::Store, .argument = path});
+                if (!store)
+                    co_return std::unexpected(store.error());
+                if (session.tls)
+                {
+                    const auto certificate = control->trustedCertificate()->certificate.certificateSha256;
+                    if (auto secured = co_await data->secure(*session.tls, control->sessionForData(), certificate);
+                        !secured)
+                        co_return secured;
+                }
+                if (auto written = co_await data->writeAll(asio::buffer(content)); !written)
+                    co_return written;
+                auto finished = co_await data->finishUpload();
+                const auto reply = co_await (*store)->finalReply();
+                if (!reply)
+                    co_return std::unexpected(reply.error());
+                EXPECT_EQ(reply->code / 100, 2) << reply->text();
+                co_return finished;
+            }
+        );
+        const auto timedOut = !ended && ended.error().kind == RemoteIo::RemoteErrorKind::TimedOut;
+        EXPECT_FALSE(timedOut) << ended.error().toString();
+        ASSERT_NO_FATAL_FAILURE(expectDownload({.path = path, .expectedSize = content.size()}, content));
+    }
+
     TEST_P(TransferConformance, ContinuesAnUploadWithRest)
     {
         const auto content = uploadContent(100'000u);
