@@ -12,6 +12,7 @@
 
 #    include <gtest/gtest.h>
 
+#    include <algorithm>
 #    include <atomic>
 #    include <chrono>
 #    include <future>
@@ -372,6 +373,31 @@ namespace FileTransferProtocol::Test
             EXPECT_EQ(deep->linkContent, "plain.txt");
         ASSERT_TRUE(deep->targetInfo);
         EXPECT_TRUE(deep->targetInfo->isRegularFile());
+    }
+
+    TEST_P(FileSystemConformance, ARecursiveDeleteDoesNotReachTheTargetOfALink)
+    {
+        const auto linkGoes = !expectations().listsLinks;
+        const auto link = later(RemoteIo::RemoveBeforeDescent{.path = remotePathOf("link-to-directory")});
+        ASSERT_TRUE(link) << link.error().toString();
+        EXPECT_EQ(*link, linkGoes ? RemoteIo::BeforeDescent::Removed : RemoteIo::BeforeDescent::MayDescend);
+        const auto directory = later(RemoteIo::RemoveBeforeDescent{.path = remotePathOf("directory")});
+        ASSERT_TRUE(directory) << directory.error().toString();
+        EXPECT_EQ(*directory, RemoteIo::BeforeDescent::MayDescend);
+
+        const auto listed = later(RemoteIo::ListDirectory{.path = remotePathOf("")});
+        ASSERT_TRUE(listed) << listed.error().toString();
+        const auto linkIsThere = std::ranges::any_of(
+            *listed,
+            [](auto const& entry)
+            {
+                return entry.name == "link-to-directory";
+            }
+        );
+        EXPECT_EQ(linkIsThere, !linkGoes);
+        const auto inside = later(RemoteIo::ReadFile{.path = remotePathOf("directory/nested/inside.txt")});
+        ASSERT_TRUE(inside) << inside.error().toString();
+        EXPECT_EQ(*inside, "nested\n");
     }
 
     INSTANTIATE_TEST_SUITE_P(
