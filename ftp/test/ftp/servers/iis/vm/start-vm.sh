@@ -30,6 +30,11 @@ for site in "${!SITES[@]}"; do
     for ((port = 20000; port <= 20099; ++port)); do forward "${hostAddress}" "${guestAddress}" "${port}" "${port}"; done
 done
 
+# For what the guest writes. QEMU deletes its file there right after opening it, one killed in between leaves it.
+export TMPDIR="${VM_DIRECTORY}/writes"
+mkdir -p "${TMPDIR}"
+find "${TMPDIR}" -name 'vl.*' -mmin +1 -delete || true
+
 # restrict: the guest reaches neither the internet nor the host's network, only the forwarded ports work.
 machine_arguments "${MEMORY_MB:-2048}" "${CPUS:-4}"
 exec qemu-system-x86_64 "${MACHINE_ARGUMENTS[@]}" \
