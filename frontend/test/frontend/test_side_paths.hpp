@@ -112,6 +112,17 @@ namespace FileExplorer::Test
         EXPECT_FALSE(targetDirectoryOf(directory, std::string{"."}));
     }
 
+    TEST(SidePathsTests, PiecesOfAPathEndAfterTheirSeparator)
+    {
+        using Pieces = std::vector<std::string>;
+        EXPECT_EQ(pathPieces("/home/test"), (Pieces{"/home/", "test"}));
+        EXPECT_EQ(pathPieces("C:/data/a b"), (Pieces{"C:/", "data/", "a b"}));
+        EXPECT_EQ(pathPieces("//server/share"), (Pieces{"//server/", "share"}));
+        EXPECT_EQ(pathPieces("/"), Pieces{"/"});
+        EXPECT_EQ(pathPieces("C:/"), Pieces{"C:/"});
+        EXPECT_EQ(pathPieces(""), Pieces{});
+    }
+
     TEST(SidePathsTests, LocalChildFollowsThePlatformOfTheDirectory)
     {
         const auto windowsDirectory = *Paths::LocalPath::fromUtf8("C:/data", Paths::LocalPlatform::Windows);
