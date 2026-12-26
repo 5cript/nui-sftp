@@ -2,6 +2,7 @@
 
 #include <nui-file-explorer/flavor.hpp>
 #include <nui-file-explorer/side.hpp>
+#include <nui-file-explorer/side_columns.hpp>
 #include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/side_kind_settings.hpp>
 #include <nui/utility/move_detector.hpp>
@@ -11,11 +12,24 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace NuiFileExplorer
 {
+    /**
+     * @brief What the columns of a file grid show and how wide they are.
+     */
+    struct FileGridLayout
+    {
+        ColumnLayout columns{};
+        /**
+         * @brief Width of the left column in percent, nothing until the user dragged the divider.
+         */
+        std::optional<double> leftColumnPercent{};
+    };
+
     class FileGrid
     {
       public:
@@ -79,6 +93,16 @@ namespace NuiFileExplorer
          * @return The side, nullptr when there is none of that kind.
          */
         Side* reveal(SideKind const& kind);
+
+        FileGridLayout layout() const;
+
+        /**
+         * @brief Shows the columns as @p layout says, for a file grid that takes the place of another one. Makes the
+         *        sides that are missing, they start without a directory unless the first side of their kind has one.
+         *
+         * @return False without a change when the sides here are of other kinds.
+         */
+        bool restore(FileGridLayout const& layout);
 
         /**
          * @brief Sets a callback called when the user swaps the sides through the origin menu of a side, with whether

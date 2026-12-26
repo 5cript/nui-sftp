@@ -351,4 +351,89 @@ namespace NuiFileExplorer::Test
         EXPECT_EQ(columns.reveal(blue), nullptr);
         EXPECT_EQ(shown(columns), "red1 -");
     }
+
+    TEST_F(SideColumnsTests, ALayoutRestoresTheShownSidesAndMakesTheMissingOnes)
+    {
+        auto columns = redAndBlue();
+        columns.show(red, Column::Right);
+        columns.show(blue, Column::Left);
+        EXPECT_EQ(shown(columns), "blue2 red3");
+
+        made_ = 0;
+        auto restored = redAndBlue();
+        EXPECT_TRUE(restored.restore(columns.layout()));
+
+        EXPECT_EQ(shown(restored), "blue2 red3");
+        EXPECT_EQ(restored.all().size(), 3u);
+    }
+
+    TEST_F(SideColumnsTests, ALayoutRestoresASingleColumnAndTheHiddenOne)
+    {
+        auto columns = redAndBlue();
+        columns.show(red, Column::Right);
+        columns.showOnly(Column::Right);
+        EXPECT_EQ(shown(columns), "- red3");
+
+        made_ = 0;
+        auto restored = redAndBlue();
+        EXPECT_TRUE(restored.restore(columns.layout()));
+
+        EXPECT_EQ(shown(restored), "- red3");
+        restored.showBoth();
+        EXPECT_EQ(shown(restored), "red1 red3");
+        restored.show(blue, Column::Left);
+        EXPECT_EQ(shown(restored), "blue2 red3");
+    }
+
+    TEST_F(SideColumnsTests, ALayoutRestoresASideThatNoColumnHolds)
+    {
+        auto columns = redAndBlue();
+        columns.show(red, Column::Right);
+        columns.show(blue, Column::Right);
+        EXPECT_EQ(shown(columns), "red1 blue2");
+
+        auto restored = redAndBlue();
+        EXPECT_TRUE(restored.restore(columns.layout()));
+
+        EXPECT_EQ(restored.all().size(), 3u);
+    }
+
+    TEST_F(SideColumnsTests, ALayoutRestoresASideThatNeverHadASecondColumn)
+    {
+        const auto columns = redOnly();
+
+        made_ = 0;
+        auto restored = redOnly();
+        EXPECT_TRUE(restored.restore(columns.layout()));
+
+        EXPECT_EQ(shown(restored), "red1 -");
+        restored.showBoth();
+        EXPECT_EQ(shown(restored), "red1 red2");
+    }
+
+    TEST_F(SideColumnsTests, ALayoutThatDoesNotFitChangesNothing)
+    {
+        auto columns = redAndBlue();
+        const auto before = shown(columns);
+
+        EXPECT_FALSE(columns.restore(redOnly().layout()));
+        EXPECT_FALSE(columns.restore({.sides = {blue, red}, .left = 0, .right = 1}));
+        EXPECT_FALSE(columns.restore({.sides = {red, blue}, .left = 2, .right = 1}));
+        EXPECT_FALSE(columns.restore({.sides = {red, blue}, .left = 0, .right = 2}));
+        EXPECT_FALSE(columns.restore({.sides = {red, blue}, .left = 1, .right = 1}));
+        EXPECT_FALSE(columns.restore({.sides = {red, blue}, .left = 0}));
+        EXPECT_FALSE(columns.restore({.sides = {red, blue}, .left = 0, .only = Column::Right}));
+
+        EXPECT_EQ(shown(columns), before);
+        EXPECT_EQ(columns.all().size(), 2u);
+    }
+
+    TEST_F(SideColumnsTests, ALayoutWithASideThatCannotBeMadeChangesNoColumn)
+    {
+        auto columns = Columns{make(red), nullptr, {}};
+
+        EXPECT_FALSE(columns.restore({.sides = {red, red}, .left = 0, .right = 1}));
+
+        EXPECT_EQ(shown(columns), "red1 -");
+    }
 }
