@@ -115,6 +115,14 @@ class SideModel
         reapplySelectionOnce_ = true;
         navigateTo(currentPath_.value());
     }
+
+    /**
+     * @brief Shows @p directory again on a side that replaces another one.
+     */
+    virtual void restoreDirectory(std::filesystem::path const& directory)
+    {
+        navigateTo(directory);
+    }
     Nui::Observed<std::filesystem::path> const& currentPath() const override
     {
         return currentPath_;

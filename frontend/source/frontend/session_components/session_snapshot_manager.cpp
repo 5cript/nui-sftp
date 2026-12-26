@@ -7,8 +7,6 @@
 #include <frontend/terminal/frontend_session_manager.hpp>
 #include <log/log.hpp>
 
-#include <nui-file-explorer/side.hpp>
-
 #include <nui/frontend/rpc_client.hpp>
 #include <nui/frontend/val.hpp>
 
@@ -113,20 +111,7 @@ SessionSnapshot SessionSnapshotManager::capture(bool withEjection)
         );
     }
 
-    // File-explorer side state
-    auto captureSide = [](NuiFileExplorer::Side& side) {
-        FileExplorerSideSnapshot snap;
-        snap.currentPath = side.path();
-        snap.flavor = side.flavor();
-        snap.showHiddenFiles = side.showHiddenFiles();
-        snap.sort = side.sort();
-        snap.placesOpen = side.placesOpen();
-        snap.placesWide = side.placesWide();
-        return snap;
-    };
-    out.local = captureSide(impl_->fileExplorerPanel->localFileGridSide());
-    if (auto* remote = impl_->fileExplorerPanel->remoteFileGridSide(); remote)
-        out.remote = captureSide(*remote);
+    out.fileExplorer = impl_->fileExplorerPanel->captureSnapshot();
 
     out.remoteUsername = impl_->remoteUsername;
     out.sftpWasOpen = impl_->sftpIsOpen;
@@ -221,18 +206,7 @@ std::vector<LocalShellAdoption> SessionSnapshotManager::ejectLocalShellsForHando
 
 void SessionSnapshotManager::apply(SessionSnapshot const& snapshot)
 {
-    // File-explorer side prefs apply before navigation so the first listing
-    // renders with the correct flavor / hidden-file visibility.
-    auto applySide = [](NuiFileExplorer::Side& side, FileExplorerSideSnapshot const& snap) {
-        side.flavor(snap.flavor);
-        side.showHiddenFiles(snap.showHiddenFiles);
-        side.sort(snap.sort);
-        side.placesOpen(snap.placesOpen);
-        side.path(snap.currentPath);
-    };
-    applySide(impl_->fileExplorerPanel->localFileGridSide(), snapshot.local);
-    if (auto* remote = impl_->fileExplorerPanel->remoteFileGridSide(); remote)
-        applySide(*remote, snapshot.remote);
+    impl_->fileExplorerPanel->restore(snapshot.fileExplorer);
 
     // Queue scrollback for replay as primary channels open; channels don't
     // exist yet at apply time.  replayScrollbackFor drains the front entry

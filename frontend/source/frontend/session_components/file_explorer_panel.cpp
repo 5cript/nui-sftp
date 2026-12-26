@@ -9,6 +9,7 @@
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/remote_side_model.hpp>
+#include <frontend/session_snapshot.hpp>
 #include <persistence/state_holder.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
@@ -265,6 +266,10 @@ struct FileExplorerPanel::Implementation
     Nui::ListenRemover<decltype(FrontendEvents::onSettingsChanged)> settingsListener{};
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     bool uploadsNeedUnsafeFastMode{false};
+    /**
+     * @brief What a restored side shows is no choice of the user and is not saved.
+     */
+    bool isRestoring{false};
     TEST_ONLY(Nui::Observed<bool> noRemoteListing{false};)
 
     explicit Implementation(Params&& params)
@@ -472,6 +477,8 @@ struct FileExplorerPanel::Implementation
 
     void saveHiddenFiles(SideSlot slot, bool value)
     {
+        if (isRestoring)
+            return;
         stateHolder->loadModifySave(
             [slot, value](Persistence::State& state)
             {
@@ -518,6 +525,31 @@ struct FileExplorerPanel::Implementation
                     Log::error("Saving the view mode failed: {}", *error);
             }
         );
+    }
+
+    static FileExplorerSideSnapshot snapshotOf(NuiFileExplorer::Side& side)
+    {
+        return {
+            .currentPath = side.path(),
+            .flavor = side.flavor(),
+            .showHiddenFiles = side.showHiddenFiles(),
+            .sort = side.sort(),
+            .placesOpen = side.placesOpen(),
+            .placesWide = side.placesWide(),
+        };
+    }
+
+    /**
+     * @brief The settings go first, so the listing shows with them.
+     */
+    static void restoreSide(NuiFileExplorer::Side& side, FileExplorerSideSnapshot const& snapshot)
+    {
+        side.flavor(snapshot.flavor);
+        side.showHiddenFiles(snapshot.showHiddenFiles);
+        side.sort(snapshot.sort);
+        side.placesOpen(snapshot.placesOpen);
+        if (!snapshot.currentPath.empty())
+            modelOf(side).restoreDirectory(snapshot.currentPath);
     }
 
 #ifdef NUI_SFTP_TEST_INJECTIONS
@@ -811,13 +843,33 @@ void FileExplorerPanel::refreshSidesShowing(SideOrigin origin, std::filesystem::
         Implementation::modelOf(*side).refreshIfShowing(directory);
 }
 
-void FileExplorerPanel::showLocalDirectory(std::filesystem::path const& directory)
+void FileExplorerPanel::showFirstLocalDirectory(std::filesystem::path const& directory)
 {
     for (auto* const side : impl_->sidesOf(SideOrigin::Local))
     {
-        if (side == &localFileGridSide() || side->path().empty())
+        if (side->path().empty())
             side->path(directory);
     }
+}
+
+FileExplorerSnapshot FileExplorerPanel::captureSnapshot()
+{
+    FileExplorerSnapshot snapshot{.layout = impl_->fileGrid.layout()};
+    for (auto* const side : impl_->fileGrid.sides())
+        snapshot.sides.push_back(Implementation::snapshotOf(*side));
+    return snapshot;
+}
+
+void FileExplorerPanel::restore(FileExplorerSnapshot const& snapshot)
+{
+    if (!impl_->fileGrid.restore(snapshot.layout))
+        return Log::warn("The file explorer has other sides than before, it starts anew.");
+
+    impl_->isRestoring = true;
+    const auto sides = impl_->fileGrid.sides();
+    for (std::size_t index = 0; index < std::min(sides.size(), snapshot.sides.size()); ++index)
+        Implementation::restoreSide(*sides[index], snapshot.sides[index]);
+    impl_->isRestoring = false;
 }
 
 NuiFileExplorer::FileGrid& FileExplorerPanel::fileGrid()

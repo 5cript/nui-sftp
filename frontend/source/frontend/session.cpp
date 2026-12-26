@@ -976,7 +976,7 @@ void Session::openLocalFilesystem()
             }
 
             const auto homePath = response["path"].as<std::string>();
-            impl_->fileExplorerPanel.showLocalDirectory(homePath);
+            impl_->fileExplorerPanel.showFirstLocalDirectory(homePath);
         }
     );
 }
@@ -1328,6 +1328,11 @@ bool Session::isInLostConnectionState() const
 SessionSnapshot Session::captureSnapshot(bool withEjection)
 {
     return impl_->snapshotManager->capture(withEjection);
+}
+
+FileExplorerSnapshot Session::captureFileExplorer()
+{
+    return impl_->fileExplorerPanel.captureSnapshot();
 }
 
 std::vector<LocalShellAdoption> Session::ejectLocalShellsForHandoff()
