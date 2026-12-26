@@ -53,6 +53,8 @@ class ConfirmDialog
         };
         std::vector<ListElement> listItems = {};
         std::optional<std::string> neverShowAgainId = std::nullopt;
+        /** @brief Who asks, see closeQuestionOf(). */
+        void const* askedBy = nullptr;
         std::function<void(std::optional<Button> buttonPressed)> onClose = [](auto) {};
     };
 
@@ -71,6 +73,12 @@ class ConfirmDialog
      * @brief Takes the question on screen away, its onClose runs without a button.
      */
     void close();
+
+    /**
+     * @brief Takes the question @p asker asked off the screen like a cancel, for an asker that goes away. Leaves the
+     *        question of anyone else alone.
+     */
+    void closeQuestionOf(void const* asker);
 
     /**
      * @brief Draws the user's eye to the question on screen with a pulse.

@@ -1612,6 +1612,8 @@ void SessionArea::onProtoReady(int tabId)
     // cycle leaves local shells untouched.
     reconnectState.snapshot.ejectedLocalShells =
         impl_->sessions.value()[*sessionIdx]->ejectLocalShellsForHandoff();
+    // Their answers would go to the session that is replaced.
+    impl_->sessions.value()[*sessionIdx]->closeFileExplorerQuestions();
     // The local sides stayed usable while the session was lost.
     reconnectState.snapshot.fileExplorer = impl_->sessions.value()[*sessionIdx]->captureFileExplorer();
 

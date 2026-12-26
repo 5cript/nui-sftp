@@ -213,6 +213,11 @@ class Session
     FileExplorerSnapshot captureFileExplorer();
 
     /**
+     * @brief Takes the open questions of the file explorer off the screen, before another session replaces this one.
+     */
+    void closeFileExplorerQuestions();
+
+    /**
      * @brief Ejects local-shell channels from the aux engine.  Used by
      *        SessionArea at the ProtoSession handoff moment so processes
      *        survive the transition.

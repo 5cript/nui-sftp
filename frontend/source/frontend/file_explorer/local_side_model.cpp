@@ -401,6 +401,7 @@ void LocalSideModel::onDelete(std::vector<NuiFileExplorer::Item> const& items)
         .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
         .focusButton = ConfirmDialog::Button::No,
         .listItems = pathList(items),
+        .askedBy = this,
         .onClose = lifetime_.guarded(
             [this, items, anyDirectory](std::optional<ConfirmDialog::Button> button)
             {
@@ -731,6 +732,7 @@ void LocalSideModel::onDropOnSide(
         .focusButton = suggested == DropAction::Copy ? ConfirmDialog::Button::No : ConfirmDialog::Button::Yes,
         .buttonLabels = std::move(buttonLabels),
         .listItems = pathList(items),
+        .askedBy = this,
         .onClose = lifetime_.guarded(
             [this, candidates = *std::move(candidates)](std::optional<ConfirmDialog::Button> button) mutable
             {
@@ -1446,6 +1448,7 @@ void LocalSideModel::onTransferAsArchive(
         .headerText = language->get("fileExplorer", "contextMenu", "uploadAsArchive"),
         .initialFileStem = defaultStem,
         .initialCodec = ArchiveCodec::Gzip,
+        .askedBy = this,
         .onConfirm = lifetime_.guarded(
             [this, directory, mayTransfer = std::move(mayTransfer), paths = std::move(localPaths)](
                 std::optional<ArchiveTransferResult> const& result

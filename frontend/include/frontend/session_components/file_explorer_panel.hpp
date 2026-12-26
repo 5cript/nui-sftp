@@ -171,6 +171,11 @@ class FileExplorerPanel
     FileExplorerSnapshot captureSnapshot();
 
     /**
+     * @brief Takes the open questions of all sides off the screen, before another file explorer replaces this one.
+     */
+    void closeQuestions();
+
+    /**
      * @brief Shows the columns and sides of @p snapshot, for a session that replaces the one it was taken from.
      */
     void restore(FileExplorerSnapshot const& snapshot);

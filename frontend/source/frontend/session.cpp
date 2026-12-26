@@ -1336,6 +1336,11 @@ FileExplorerSnapshot Session::captureFileExplorer()
     return impl_->fileExplorerPanel.captureSnapshot();
 }
 
+void Session::closeFileExplorerQuestions()
+{
+    impl_->fileExplorerPanel.closeQuestions();
+}
+
 std::vector<LocalShellAdoption> Session::ejectLocalShellsForHandoff()
 {
     return impl_->snapshotManager->ejectLocalShellsForHandoff();
