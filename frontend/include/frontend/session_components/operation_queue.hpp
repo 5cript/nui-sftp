@@ -77,6 +77,12 @@ class OperationQueue
     std::shared_ptr<FileEngine> fileEngine() const;
     void deactivate();
 
+    /**
+     * @brief The backend dropped the session. Local operations go straight to the local queue until the next
+     *        @ref activate.
+     */
+    void loseConnection();
+
     void enqueueDownload(
         Paths::RemotePath const& source,
         Paths::LocalPath const& destination,
@@ -222,6 +228,11 @@ class OperationQueue
      * @brief The queue belongs to a connected session and can take operations.
      */
     bool isActive() const;
+
+    /**
+     * @brief The queue is active and the backend still has its session.
+     */
+    bool isConnected() const;
 
     void addCompletionCallback(Ids::OperationId const& opId, std::function<void(bool success)> callback);
 

@@ -210,8 +210,11 @@ namespace
 
     /**
      * @brief What a column can show, in the order of the origin menu.
+     *
+     * @param isConnectionLost No column can start to show the server then, the user could do nothing there and not go
+     *        back either.
      */
-    std::vector<NuiFileExplorer::SideKindSettings> sideKinds(bool hasRemote)
+    std::vector<NuiFileExplorer::SideKindSettings> sideKinds(bool hasRemote, bool isConnectionLost)
     {
         std::vector<NuiFileExplorer::SideKindSettings> kinds{
             {
@@ -227,6 +230,9 @@ namespace
                 .label = sideOriginLabel(SideOrigin::Remote),
                 .icon = Ui5Icons::it_host,
                 .onlyOnceReason = language->get("fileExplorer", "origin", "remoteOnlyOnce"),
+                .unavailableReason = isConnectionLost
+                    ? language->get("fileExplorer", "origin", "notWhileConnectionLost")
+                    : std::string{},
             });
         }
         return kinds;
@@ -260,6 +266,7 @@ struct FileExplorerPanel::Implementation
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> leftViewModeListener;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> rightViewModeListener;
     Nui::ListenRemover<decltype(FrontendEvents::fileGridSecondLocalSideViewMode)> secondLocalViewModeListener;
+    Nui::ListenRemover<Nui::Observed<bool>> connectionListener;
     TwoSidedGridRegistration gridRegistration{fileGrid};
     Nui::Observed<std::shared_ptr<Nui::Dom::Element>> fileExplorerElement{};
     LanguageChangeListener languageListener{};
@@ -314,6 +321,13 @@ struct FileExplorerPanel::Implementation
                   showViewMode(SideSlot::SecondLocal);
               }
           )}
+        , connectionListener{Nui::smartListen(
+              *isInLostConnectionState,
+              [this](bool)
+              {
+                  showConnection();
+              }
+          )}
     {}
 
     /**
@@ -325,7 +339,7 @@ struct FileExplorerPanel::Implementation
         return {
             makeSide(SideSlot::FirstLocal, uiOptions.showHiddenFilesLocally),
             hasRemote ? makeSide(SideSlot::Remote, uiOptions.showHiddenFilesRemotely) : nullptr,
-            sideKinds(hasRemote),
+            sideKinds(hasRemote, isInLostConnectionState->value()),
             [this](NuiFileExplorer::SideKind const& kind) -> std::shared_ptr<NuiFileExplorer::Side>
             {
                 if (kind != sideKindOf(SideOrigin::Local))
@@ -527,6 +541,20 @@ struct FileExplorerPanel::Implementation
         );
     }
 
+    /**
+     * @brief Blocks the sides of the server while the connection is lost. The local ones stay usable, a menu that is
+     *        open has entries that no longer work.
+     */
+    void showConnection()
+    {
+        const auto isLost = isInLostConnectionState->value();
+        fileGrid.closeMenus();
+        fileGrid.kinds(sideKinds(firstSideOf(SideOrigin::Remote) != nullptr, isLost));
+        for (auto* const side : sidesOf(SideOrigin::Remote))
+            side->blocked(isLost);
+        Nui::globalEventContext.executeActiveEventsImmediately();
+    }
+
     static FileExplorerSideSnapshot snapshotOf(NuiFileExplorer::Side& side)
     {
         return {
@@ -677,7 +705,7 @@ void FileExplorerPanel::setup()
         [this](std::string const&)
         {
             impl_->fileGrid.texts(fileExplorerTexts());
-            impl_->fileGrid.kinds(sideKinds(remoteFileGridSide() != nullptr));
+            impl_->fileGrid.kinds(sideKinds(remoteFileGridSide() != nullptr, impl_->isInLostConnectionState->value()));
             for (auto* const side : impl_->fileGrid.sides())
             {
                 // The default place names come from the side models, which translate them when they are requested.
@@ -693,6 +721,7 @@ void FileExplorerPanel::setup()
         [impl = impl_.get()](NuiFileExplorer::Side& side)
         {
             auto& model = Implementation::modelOf(side);
+            model.setConnectionLost(impl->isInLostConnectionState);
             model.setItemUpdateFunction(
                 [&side](bool sorted, bool reapplySelection)
                 {
@@ -770,22 +799,12 @@ Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
     using Nui::Elements::div;
 
     // clang-format off
-    // Per-panel view blocker SFTP-bound widgets dim themselves during a
-    // reconnect cycle so the user can't act on stale remote state.
-    // Terminal panels are deliberately not blocked (local shells keep
-    // working; primary SSH terminals are locked at the engine level).
     return div{
         TEST_ID("file-explorer")
         TEST_ATTRIBUTE("remote-listed", impl_->remoteHasListing())
         style = "width: 100%; height: 100%; position: relative; display: block",
     }(
-        impl_->fileGrid(),
-        div{
-            style = observe(*impl_->isInLostConnectionState).generate([this](){
-                return fmt::format("display: {};", impl_->isInLostConnectionState->value() ? "block" : "none");
-            }),
-            class_ = "session-panel-blocker",
-        }()
+        impl_->fileGrid()
     );
     // clang-format on
 }

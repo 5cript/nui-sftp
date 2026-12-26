@@ -192,6 +192,16 @@ class SideModel
         onFilesChanged_ = std::move(callback);
     }
 
+    /**
+     * @brief Sets the flag that tells whether the session lost its connection. It has to outlive the model.
+     */
+    void setConnectionLost(Nui::Observed<bool> const* connectionLost)
+    {
+        connectionLost_ = connectionLost;
+    }
+
+    std::string transferRefusal() const override;
+
     NuiFileExplorer::IFavoritesProvider* favoritesProvider() override
     {
         return this;
@@ -253,6 +263,16 @@ class SideModel
      * @param headerText Header of the message for a directory that could not be opened.
      */
     TargetCheck checkOfEnteredDirectory(SideModel const& target, std::string headerText);
+
+    bool isConnectionLost() const
+    {
+        return connectionLost_ != nullptr && connectionLost_->value();
+    }
+
+    /**
+     * @brief A check that also refuses every transfer while the connection is lost.
+     */
+    TargetCheck whileConnected(TargetCheck mayTransfer);
 
     /**
      * @brief The item of @p items when it is a single directory with a path, nullptr otherwise. A directory whose name
@@ -375,8 +395,8 @@ class SideModel
 
     /**
      * @brief Asks whether to transfer @p candidates, checks which destinations exist, asks about each existing one
-     *        and hands the accepted entries to @p onAccepted. Nothing is transferred when the check fails, or when
-     *        @p mayTransfer refuses before the first question or after the check.
+     *        and hands the accepted entries to @p onAccepted. Nothing is transferred when the check fails, or when the
+     *        connection is lost or @p mayTransfer refuses before the first question or after any answer.
      */
     template <typename EntryT>
     void confirmTransfer(
@@ -386,7 +406,8 @@ class SideModel
         std::function<void(std::vector<EntryT>)> onAccepted
     )
     {
-        if (candidates.empty() || (mayTransfer && !mayTransfer()))
+        mayTransfer = whileConnected(std::move(mayTransfer));
+        if (candidates.empty() || !mayTransfer())
             return;
         const auto text = candidates.size() > 1
             ? fmt::format(fmt::runtime(prompt.multipleText), candidates.size(), prompt.destinationDirectory)
@@ -425,13 +446,15 @@ class SideModel
                         Log::info("Transfer cancelled");
                         return;
                     }
+                    if (!mayTransfer())
+                        return;
                     checkDestinations<EntryT>(
                         std::move(candidates),
                         std::move(prompt),
-                        std::move(mayTransfer),
-                        [onAccepted = std::move(onAccepted)](std::vector<EntryT> accepted)
+                        mayTransfer,
+                        [mayTransfer, onAccepted = std::move(onAccepted)](std::vector<EntryT> accepted)
                         {
-                            if (!accepted.empty())
+                            if (!accepted.empty() && mayTransfer())
                                 onAccepted(std::move(accepted));
                         }
                     );
@@ -722,6 +745,7 @@ class SideModel
     };
     std::function<void(std::vector<std::string>)> onFavoritesChanged_{};
     std::function<void()> onFilesChanged_{};
+    Nui::Observed<bool> const* connectionLost_{nullptr};
     std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize_{};
     /** @brief Guards callbacks that can arrive after the side model is gone, like RPC replies and dialog closes. */
     Utility::LifetimeToken lifetime_{};

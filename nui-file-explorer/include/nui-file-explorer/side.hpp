@@ -158,6 +158,11 @@ namespace NuiFileExplorer
         void showInColumn(std::optional<Column> column, std::optional<SideKind> kindNextTo);
 
         /**
+         * @brief Dims the side and takes no mouse and keyboard input for it, or ends that. The caller syncs the change.
+         */
+        void blocked(bool value);
+
+        /**
          * @brief Gives the side the keyboard focus. It has to be displayed.
          */
         void focus();
@@ -272,6 +277,11 @@ namespace NuiFileExplorer
          *        side that can move items within itself can cut.
          */
         void copyToClipboard(std::vector<Item> items, bool cut);
+
+        /**
+         * @brief Why this side cannot paste at the moment what comes from a side of another kind, empty otherwise.
+         */
+        std::string pasteRefusal() const;
 
         /**
          * @brief The clipboard if this side can paste what is on it, nullptr otherwise.

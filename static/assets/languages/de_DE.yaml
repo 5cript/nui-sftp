@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "Auf dieser Seite zeigen"
     swapSides: "Seiten tauschen"
     remoteOnlyOnce: "Nur eine Seite kann den Server zeigen."
+    notWhileConnectionLost: "Nicht verfügbar, solange die Verbindung unterbrochen ist."
   errors:
     dropOnSameSide: "Das Verschieben von Elementen per Drag and Drop innerhalb derselben Seite wird nicht unterstützt."
     dropDataUnreadable: "Die Drag-and-Drop-Daten konnten nicht gelesen werden: {}"

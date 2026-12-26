@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "Afficher de ce côté"
     swapSides: "Permuter les côtés"
     remoteOnlyOnce: "Un seul côté peut afficher le serveur."
+    notWhileConnectionLost: "Indisponible tant que la connexion n'est pas rétablie."
   errors:
     dropOnSameSide: "Le déplacement d'éléments par glisser-déposer du même côté n'est pas pris en charge."
     dropDataUnreadable: "Impossible de lire les données du glisser-déposer : {}"

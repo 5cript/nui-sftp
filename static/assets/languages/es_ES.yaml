@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "Mostrar en este lado"
     swapSides: "Intercambiar lados"
     remoteOnlyOnce: "Solo un lado puede mostrar el servidor."
+    notWhileConnectionLost: "No disponible mientras no haya conexión."
   errors:
     dropOnSameSide: "No se admite mover elementos arrastrando y soltando dentro del mismo lado."
     dropDataUnreadable: "No se pudieron leer los datos de arrastrar y soltar: {}"

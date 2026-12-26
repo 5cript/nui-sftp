@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "Pokaż po tej stronie"
     swapSides: "Zamień strony"
     remoteOnlyOnce: "Tylko jedna strona może pokazywać serwer."
+    notWhileConnectionLost: "Niedostępne do czasu przywrócenia połączenia."
   errors:
     dropOnSameSide: "Przenoszenie elementów metodą przeciągnij i upuść w obrębie tej samej strony nie jest obsługiwane."
     dropDataUnreadable: "Nie udało się odczytać danych przeciągania i upuszczania: {}"

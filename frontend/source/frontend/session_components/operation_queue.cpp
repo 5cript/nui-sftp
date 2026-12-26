@@ -76,6 +76,7 @@ struct OperationQueue::Implementation
     FrontendEvents* events;
     std::optional<std::string> persistenceSessionName;
     Ids::SessionId sessionId;
+    bool isConnectionLost{false};
     ConfirmDialog* confirmDialog;
     std::shared_ptr<FileEngine> fileEngine;
     std::function<void(SideOrigin)> refreshSides;
@@ -587,6 +588,16 @@ void OperationQueue::deactivate()
     *impl_->unsafeFast = false;
 }
 
+void OperationQueue::loseConnection()
+{
+    impl_->isConnectionLost = true;
+}
+
+bool OperationQueue::isConnected() const
+{
+    return isActive() && !impl_->isConnectionLost;
+}
+
 std::shared_ptr<FileEngine> OperationQueue::fileEngine() const
 {
     return impl_->fileEngine;
@@ -596,6 +607,7 @@ void OperationQueue::activate(std::shared_ptr<FileEngine> fileEngine, Ids::Sessi
 {
     impl_->fileEngine = std::move(fileEngine);
     impl_->sessionId = std::move(sessionId);
+    impl_->isConnectionLost = false;
 
     impl_->onUpdate.push_back(
         Nui::RpcClient::autoRegisterFunction(
@@ -1620,8 +1632,8 @@ void OperationQueue::enqueueLocalDelete(
     const auto operationId = Ids::generateOperationId();
     LocalOperationRouter::instance().host(operationId, *this);
     // With a connection the delete is held while the queue of the connection is paused.
-    const auto rpcName = isActive() ? fmt::format("Session::{}::addLocalDelete", impl_->sessionId.value())
-                                    : std::string{"LocalOperationQueue::addDelete"};
+    const auto rpcName = isConnected() ? fmt::format("Session::{}::addLocalDelete", impl_->sessionId.value())
+                                       : std::string{"LocalOperationQueue::addDelete"};
     Nui::RpcClient::callWithBackChannel(
         rpcName,
         [onAck = std::move(onAck), operationId](SharedData::ErrorOrSuccess<> const& result)
@@ -1648,8 +1660,8 @@ void OperationQueue::enqueueLocalCopy(
     const auto operationId = Ids::generateOperationId();
     LocalOperationRouter::instance().host(operationId, *this);
     // With a connection the copy is held while the queue of the connection is paused.
-    const auto rpcName = isActive() ? fmt::format("Session::{}::addLocalCopy", impl_->sessionId.value())
-                                    : std::string{"LocalOperationQueue::addCopy"};
+    const auto rpcName = isConnected() ? fmt::format("Session::{}::addLocalCopy", impl_->sessionId.value())
+                                       : std::string{"LocalOperationQueue::addCopy"};
     Nui::RpcClient::callWithBackChannel(
         rpcName,
         [onAck = std::move(onAck), operationId](SharedData::ErrorOrSuccess<> const& result)

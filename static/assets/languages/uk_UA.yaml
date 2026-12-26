@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "Показати з цього боку"
     swapSides: "Поміняти боки місцями"
     remoteOnlyOnce: "Сервер може показувати лише один бік."
+    notWhileConnectionLost: "Недоступно, доки з'єднання не відновлено."
   errors:
     dropOnSameSide: "Переміщення елементів перетягуванням у межах одного боку не підтримується."
     dropDataUnreadable: "Не вдалося прочитати дані перетягування: {}"

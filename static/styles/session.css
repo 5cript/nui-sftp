@@ -39,8 +39,8 @@
     box-shadow: inset 0 0 6px rgba(240, 240, 240, .5);
 } */
 
-/* Per-panel view blocker overlaid on SFTP-bound panels (file explorer,
-   operation queue, file tracking) while the Session is in its lost-
+/* Per-panel view blocker overlaid on SFTP-bound panels (operation queue,
+   file tracking) while the Session is in its lost-
    connection state.  Dims the panel and eats pointer events so the user
    can't act on stale remote state — the draggable reconnect dialog
    floats on top.  Terminal panels deliberately omit this so local-shell
