@@ -177,15 +177,22 @@ NuiFileExplorer::ContextMenuItem SideModel::transferTargetMenuItem(char const* t
     );
 }
 
-void SideModel::showTargetNotOpened(std::string const& headerText, std::string const& directory)
+SideModel::TargetCheck SideModel::checkOfEnteredDirectory(SideModel const& target, std::string headerText)
 {
-    Log::error("{}: '{}' could not be opened", headerText, directory);
-    confirmDialog_->open({
-        .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-        .headerText = headerText,
-        .text = fmt::format(fmt::runtime(language->get("sideModel", "failedToListDirectoryText")), directory),
-        .buttons = ConfirmDialog::Button::Ok,
-    });
+    return [this, &target, directory = target.currentPath_.value(), headerText = std::move(headerText)]()
+    {
+        if (target.unopenedPath_ != directory)
+            return true;
+        const auto path = directory.generic_string();
+        Log::error("{}: '{}' could not be opened", headerText, path);
+        confirmDialog_->open({
+            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+            .headerText = headerText,
+            .text = fmt::format(fmt::runtime(language->get("sideModel", "failedToListDirectoryText")), path),
+            .buttons = ConfirmDialog::Button::Ok,
+        });
+        return false;
+    };
 }
 
 std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
@@ -413,10 +420,18 @@ std::string SideModel::iconOf(SharedData::DirectoryEntry const& entry) const
     return "nui://app.example/icons/file.svg";
 }
 
+void SideModel::enter(std::filesystem::path directory)
+{
+    if (unopenedPath_ == directory)
+        unopenedPath_.reset();
+    currentPath_ = std::move(directory);
+}
+
 void SideModel::revertNavigation()
 {
     if (currentPath_.value() != listedPath_)
     {
+        unopenedPath_ = currentPath_.value();
         currentPath_ = listedPath_;
         currentPath_.modifyNow();
     }

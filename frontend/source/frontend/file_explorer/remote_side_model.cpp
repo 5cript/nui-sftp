@@ -112,11 +112,12 @@ std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::downloadMenuItems
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "download"),
             Ui5Icons::download(),
-            [this, selectedItems, target, directory]()
+            [this,
+                selectedItems,
+                directory,
+                mayTransfer = checkOfEnteredDirectory(*target, language->get("remoteSideModel", "downloadFailed"))]()
             {
-                if (target->enteredLocalPath() != *directory)
-                    return showTargetNotOpened(language->get("remoteSideModel", "downloadFailed"), directory->toUtf8());
-                confirmDownloads(selectedItems, *directory);
+                confirmDownloads(selectedItems, *directory, mayTransfer);
             },
             !canDownload,
             /*shortcut=*/{},
@@ -127,9 +128,13 @@ std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::downloadMenuItems
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
             Ui5Icons::download(),
-            [this, selectedItems, target, directory]()
+            [this,
+                selectedItems,
+                directory,
+                mayTransfer =
+                    checkOfEnteredDirectory(*target, language->get("remoteSideModel", "archiveDownloadFailed"))]()
             {
-                onTransferAsArchive(*target, *directory, selectedItems);
+                onTransferAsArchive(*directory, selectedItems, mayTransfer);
             },
             !canDownload || archiveTransferDialog_ == nullptr,
             /*shortcut=*/{},
@@ -734,12 +739,13 @@ void RemoteSideModel::onTransfer(
     );
     if (!destinationDirectory)
         return showPathRefused(language->get("remoteSideModel", "downloadFailed"), destinationDirectory.error());
-    confirmDownloads(items, *destinationDirectory);
+    confirmDownloads(items, *destinationDirectory, {});
 }
 
 void RemoteSideModel::confirmDownloads(
     std::vector<NuiFileExplorer::Item> const& items,
-    Paths::LocalPath const& directory
+    Paths::LocalPath const& directory,
+    TargetCheck mayTransfer
 )
 {
     CHECK_COMPLETE();
@@ -766,6 +772,7 @@ void RemoteSideModel::confirmDownloads(
             .overwriteHeaderText = language->get("remoteSideModel", "fileAlreadyExistsOverwrite"),
             .overwriteText = language->get("remoteSideModel", "allowOverwritingFile"),
         },
+        std::move(mayTransfer),
         lifetime_.guarded(
             [this](std::vector<SharedData::BulkDownloadEntry> accepted)
             {
@@ -776,9 +783,9 @@ void RemoteSideModel::confirmDownloads(
 }
 
 void RemoteSideModel::onTransferAsArchive(
-    LocalSideModel& target,
     Paths::LocalPath const& directory,
-    std::vector<NuiFileExplorer::Item> const& items
+    std::vector<NuiFileExplorer::Item> const& items,
+    TargetCheck mayTransfer
 )
 {
     CHECK_COMPLETE();
@@ -820,7 +827,7 @@ void RemoteSideModel::onTransferAsArchive(
         .initialFileStem = defaultStem,
         .initialCodec = ArchiveCodec::Gzip,
         .onConfirm = lifetime_.guarded(
-            [this, &target, directory, roots = std::move(roots)](
+            [this, directory, mayTransfer = std::move(mayTransfer), roots = std::move(roots)](
                 std::optional<ArchiveTransferResult> const& result
             ) mutable
             {
@@ -830,10 +837,8 @@ void RemoteSideModel::onTransferAsArchive(
                     return;
                 }
 
-                if (target.enteredLocalPath() != directory)
-                    return showTargetNotOpened(
-                        language->get("remoteSideModel", "archiveDownloadFailed"), directory.toUtf8()
-                    );
+                if (mayTransfer && !mayTransfer())
+                    return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
                 auto archivePath = Paths::LocalPathSegment::make(filename).transform(
@@ -911,7 +916,7 @@ void RemoteSideModel::navigateTo(std::filesystem::path const& path)
     const auto target = FileExplorer::navigationTarget<Paths::RemotePath>(path.generic_string());
     Log::info("Navigating to: {}", target);
     preNavigatePath_ = currentPath_.value();
-    currentPath_ = std::filesystem::path{target};
+    enter(target);
     fileEngine_->listDirectory(
         currentPath_.value(),
         lifetime_.guarded(
