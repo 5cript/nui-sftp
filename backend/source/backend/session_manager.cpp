@@ -966,8 +966,13 @@ void SessionManager::registerRpcAdoptBulkResume()
                     for (auto const& raw : parameters["operationIds"])
                         ids.push_back(Ids::makeOperationId(raw.get<std::string>()));
 
+                    const auto sharedReply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply));
+                    const auto onResumed = [sharedReply](std::vector<Ids::OperationId> const& resumed)
+                    {
+                        (*sharedReply)({{"resumed", resumed}});
+                    };
                     within_strand_do(
-                        [weak = weak_from_this(), sessionId, ids = std::move(ids)]()
+                        [weak = weak_from_this(), sessionId, ids = std::move(ids), onResumed]()
                         {
                             auto self = weak.lock();
                             if (!self)
@@ -976,15 +981,14 @@ void SessionManager::registerRpcAdoptBulkResume()
                             if (iter == self->sessions_.end())
                             {
                                 Log::warn(
-                                    "adoptBulkResume: no session '{}' found — leaving registry untouched",
+                                    "adoptBulkResume: no session '{}' found, leaving registry untouched",
                                     sessionId.value()
                                 );
-                                return;
+                                return onResumed({});
                             }
-                            iter->second->adoptBulkResumes(ids);
+                            iter->second->adoptBulkResumes(ids, onResumed);
                         }
                     );
-                    return reply({{"success", true}});
                 }
                 catch (std::exception const& e)
                 {

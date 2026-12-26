@@ -211,6 +211,7 @@ class Session
      * @brief The file explorer as it is now, for the session that replaces this one.
      */
     FileExplorerSnapshot captureFileExplorer();
+    OperationQueueSnapshot captureOperations();
 
     /**
      * @brief Takes the open questions of the file explorer off the screen, before another session replaces this one.

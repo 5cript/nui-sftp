@@ -90,13 +90,13 @@ class Session
     void cutOff() noexcept override;
 
     /**
-     * @brief Adopts previously-saved bulk operations into this session's
-     *        OperationQueue.  Each id is looked up in the registry; missing
-     *        entries (already evicted or never saved) are silently skipped.
-     *        Used by SessionManager::adoptBulkResume to drive the
-     *        seamless-reconnect resume path.
+     * @brief Adopts previously-saved bulk operations into this session's OperationQueue. Each id is looked up in the
+     *        registry. @p onResumed gets those that are queued again, the others have no usable backup.
      */
-    void adoptBulkResumes(std::vector<Ids::OperationId> const& operationIds);
+    void adoptBulkResumes(
+        std::vector<Ids::OperationId> const& operationIds,
+        std::function<void(std::vector<Ids::OperationId> const& resumed)> onResumed
+    );
 
     /**
      * @brief Ends the watches of this session without telling the frontend, which is gone, and releases the instances
@@ -326,13 +326,6 @@ class Session
      */
     void registerRpcSftpKeptTransfers();
 
-    /**
-     * @brief Handles "Session::{id}::addLocalDelete" (operation id, local paths): queues the recursive delete of the
-     *        local items in the local operation queue, held while the queue of this session is paused, see
-     *        LocalOperationQueue::addExplorerDelete.
-     */
-    void registerRpcAddLocalDeleteOperation();
-    void registerRpcAddLocalCopyOperation();
     void registerRpcSftpExistsBatch();
     void registerRpcSftpOpenSyncSession();
     void registerRpcSftpRecomputeSyncDiff();

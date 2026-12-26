@@ -1616,6 +1616,7 @@ void SessionArea::onProtoReady(int tabId)
     impl_->sessions.value()[*sessionIdx]->closeFileExplorerQuestions();
     // The local sides stayed usable while the session was lost.
     reconnectState.snapshot.fileExplorer = impl_->sessions.value()[*sessionIdx]->captureFileExplorer();
+    reconnectState.snapshot.operationQueue = impl_->sessions.value()[*sessionIdx]->captureOperations();
 
     // Hold a shared_ptr to the dying Session so its async shutdown drain
     // can outlive the local scope.  Remove it from the vector via the

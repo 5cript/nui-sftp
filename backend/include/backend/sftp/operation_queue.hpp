@@ -410,8 +410,8 @@ class OperationQueue
     /**
      * @brief Queues a resolved sync plan under the operation ids of @p request: files and directories without
      *        content of each direction as one bulk transfer below the sync roots, remote deletes as one operation
-     *        and local deletes as one operation of @p localDeleteQueue, held while this queue is paused. Every path
-     *        comes from @p plan, which resolved them below the sync roots.
+     *        and local deletes as one operation of @p localDeleteQueue, which belongs to the tab that asked.
+     *        Every path comes from @p plan, which resolved them below the sync roots.
      */
     SharedData::Sync::SyncExecutionResult executeSyncPlan(
         std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,

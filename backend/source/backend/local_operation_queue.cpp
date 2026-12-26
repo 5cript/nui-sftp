@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <utility>
 
 namespace
@@ -49,13 +50,6 @@ namespace
         }
         return bulk;
     }
-}
-
-void LocalOperationQueue::QueuedOperation::hold(bool doHold)
-{
-    if (held && !doHold && rate)
-        rate->restart();
-    held = doHold;
 }
 
 Operation& LocalOperationQueue::QueuedOperation::base() const
@@ -101,14 +95,16 @@ void LocalOperationQueue::registerRpc()
     on(rpcName("addDelete"))
         .perform(
             [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, std::vector<std::string> const& paths
+                RpcHelper::RpcOnce&& reply,
+                Ids::SessionTabId owner,
+                Ids::OperationId operationId,
+                std::vector<std::string> const& paths
             )
             {
                 auto self = weak.lock();
                 if (!self)
                     return reply.error("The local operation queue no longer exists");
-                const auto added =
-                    self->addExplorerDelete(Ids::makeOperationId(operationIdString), paths, std::nullopt, false);
+                const auto added = self->addExplorerDelete(std::move(owner), std::move(operationId), paths);
                 if (!added)
                     return reply.error(added.error());
                 reply(SharedData::success());
@@ -118,15 +114,19 @@ void LocalOperationQueue::registerRpc()
     on(rpcName("addCopy"))
         .perform(
             [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, SharedData::LocalCopyRequest request
+                RpcHelper::RpcOnce&& reply,
+                Ids::SessionTabId owner,
+                Ids::OperationId operationId,
+                SharedData::LocalCopyRequest request
             )
             {
                 auto self = weak.lock();
                 if (!self)
                     return reply.error("The local operation queue no longer exists");
                 const auto added = self->addCopy({
-                    .operationId = Ids::makeOperationId(operationIdString),
+                    .operationId = std::move(operationId),
                     .request = std::move(request),
+                    .owner = std::move(owner),
                 });
                 if (!added)
                     return reply.error(added.error());
@@ -142,6 +142,30 @@ void LocalOperationQueue::registerRpc()
                 if (!self)
                     return reply.error("The local operation queue no longer exists");
                 self->cancel(operationId);
+                reply(SharedData::success());
+            }
+        );
+
+    on(rpcName("pause"))
+        .perform(
+            [weak = weak_from_this()](RpcHelper::RpcOnce&& reply, Ids::SessionTabId owner, bool doPause)
+            {
+                auto self = weak.lock();
+                if (!self)
+                    return reply.error("The local operation queue no longer exists");
+                self->pause(owner, doPause);
+                reply(SharedData::success());
+            }
+        );
+
+    on(rpcName("cancelAllOf"))
+        .perform(
+            [weak = weak_from_this()](RpcHelper::RpcOnce&& reply, Ids::SessionTabId owner)
+            {
+                auto self = weak.lock();
+                if (!self)
+                    return reply.error("The local operation queue no longer exists");
+                self->cancelAllOf(owner);
                 reply(SharedData::success());
             }
         );
@@ -211,7 +235,6 @@ std::expected<void, Operation::Error> LocalOperationQueue::addDelete(DeleteReque
         .operationId = request.operationId,
         .operation = std::move(operation),
         .owner = std::move(request.owner),
-        .held = request.held && !priority,
         .priority = priority,
     });
 
@@ -309,7 +332,6 @@ std::expected<void, std::string> LocalOperationQueue::addCopy(CopyRequest reques
         .operationId = request.operationId,
         .operation = std::move(operation),
         .owner = std::move(request.owner),
-        .held = request.held,
         .priority = false,
         .rate = std::move(rate),
     });
@@ -345,10 +367,9 @@ void LocalOperationQueue::enqueue(QueuedOperation queued)
 }
 
 std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
+    Ids::SessionTabId owner,
     Ids::OperationId operationId,
-    std::vector<std::string> const& pathsUtf8,
-    std::optional<Ids::SessionId> owner,
-    bool held
+    std::vector<std::string> const& pathsUtf8
 )
 {
     if (!localDeletionPrevented_ || localDeletionPrevented_->load())
@@ -377,7 +398,6 @@ std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
                          .recursive = true,
                          .insertRefresh = true,
                          .owner = std::move(owner),
-                         .held = held,
                      })
         .transform_error(
             [](Operation::Error const& error)
@@ -387,27 +407,27 @@ std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
         );
 }
 
-void LocalOperationQueue::hold(Ids::SessionId const& owner, bool held)
+void LocalOperationQueue::pause(Ids::SessionTabId const& owner, bool doPause)
 {
-    for (auto& queued : operations_)
+    if (doPause)
     {
-        if (queued.owner == owner && !queued.priority)
-            queued.hold(held);
+        pausedOwners_.insert(owner);
+        return;
     }
-    if (!held)
-        schedule();
-}
-
-void LocalOperationQueue::release(Ids::SessionId const& owner)
-{
+    if (pausedOwners_.erase(owner) == 0u)
+        return;
+    // A held copy was not worked on, its rate starts anew.
     for (auto& queued : operations_)
     {
-        if (queued.owner != owner)
-            continue;
-        queued.owner.reset();
-        queued.hold(false);
+        if (queued.owner == owner && queued.rate)
+            queued.rate->restart();
     }
     schedule();
+}
+
+bool LocalOperationQueue::isHeld(QueuedOperation const& queued) const
+{
+    return !queued.priority && pausedOwners_.contains(queued.owner);
 }
 
 void LocalOperationQueue::cancel(Ids::OperationId const& operationId)
@@ -426,8 +446,29 @@ void LocalOperationQueue::cancel(Ids::OperationId const& operationId)
 void LocalOperationQueue::cancelAll()
 {
     // Taken out first: an owner hearing of its cancel may queue anew.
-    auto cancelled = std::exchange(operations_, {});
-    for (auto const& queued : cancelled)
+    cancelTaken(std::exchange(operations_, {}));
+}
+
+void LocalOperationQueue::cancelAllOf(Ids::SessionTabId const& owner)
+{
+    pausedOwners_.erase(owner);
+    const auto others = std::ranges::stable_partition(
+        operations_,
+        [&owner](QueuedOperation const& queued)
+        {
+            return queued.owner != owner;
+        }
+    );
+    std::deque<QueuedOperation> owned{
+        std::make_move_iterator(others.begin()), std::make_move_iterator(others.end())
+    };
+    operations_.erase(others.begin(), others.end());
+    cancelTaken(owned);
+}
+
+void LocalOperationQueue::cancelTaken(std::deque<QueuedOperation> const& operations)
+{
+    for (auto const& queued : operations)
     {
         std::ignore = queued.base().cancel(true);
         complete(queued, SharedData::OperationCompletionReason::Canceled, std::nullopt);
@@ -441,9 +482,9 @@ std::size_t LocalOperationQueue::operationCount() const
 
 bool LocalOperationQueue::work()
 {
-    const auto runnable = [](QueuedOperation const& queued)
+    const auto runnable = [this](QueuedOperation const& queued)
     {
-        return !queued.held;
+        return !isHeld(queued);
     };
     const auto next = std::ranges::find_if(operations_, runnable);
     if (next == operations_.end())

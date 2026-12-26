@@ -31,11 +31,22 @@ namespace SharedData::Sync
         Ids::OperationId downloadId{};
         Ids::OperationId remoteDeleteId{};
         Ids::OperationId localDeleteId{};
+        /** @brief The tab the local delete belongs to, see LocalOperationQueue. */
+        Ids::SessionTabId localDeleteOwner{};
     };
     BOOST_DESCRIBE_STRUCT(
         SyncExecutionRequest,
         (),
-        (syncSessionId, generation, section, relKeys, mode, uploadId, downloadId, remoteDeleteId, localDeleteId)
+        (syncSessionId,
+         generation,
+         section,
+         relKeys,
+         mode,
+         uploadId,
+         downloadId,
+         remoteDeleteId,
+         localDeleteId,
+         localDeleteOwner)
     )
 
     /**

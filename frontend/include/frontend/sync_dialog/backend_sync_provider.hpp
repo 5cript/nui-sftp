@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-class OperationQueue;
+class RemoteOperationQueue;
 
 /**
  * @brief Frontend handle to a backend-resident SyncSession.
@@ -38,7 +38,7 @@ class OperationQueue;
 class BackendSyncProvider
 {
   public:
-    explicit BackendSyncProvider(OperationQueue* queue);
+    explicit BackendSyncProvider(RemoteOperationQueue* queue);
     ~BackendSyncProvider();
     BackendSyncProvider(BackendSyncProvider const&) = delete;
     BackendSyncProvider& operator=(BackendSyncProvider const&) = delete;
@@ -110,7 +110,7 @@ class BackendSyncProvider
     void close();
 
   private:
-    OperationQueue* queue_;
+    RemoteOperationQueue* queue_;
     Ids::SyncSessionId sessionId_;
     std::uint64_t generation_{0};
     bool closed_{false};

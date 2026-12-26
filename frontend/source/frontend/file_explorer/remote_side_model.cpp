@@ -495,7 +495,7 @@ void RemoteSideModel::enqueueDeletes(
         }
     );
 
-    operationQueue_->enqueueBulkDelete(
+    remoteOperations_->enqueueBulkDelete(
         std::move(entries),
         /*insertRefresh*/ true,
         SharedData::OperationMode::Queued,
@@ -628,7 +628,7 @@ void RemoteSideModel::enqueueSingleDownload(
     bool insertRefresh
 )
 {
-    operationQueue_->enqueueDownload(
+    remoteOperations_->enqueueDownload(
         entry.source,
         entry.destination,
         entry.sizeBytes,
@@ -661,7 +661,7 @@ void RemoteSideModel::enqueueDownloads(std::vector<SharedData::BulkDownloadEntry
     // One file shows as a single transfer card with progress and resume, directories need the scan of a bulk.
     if (accepted.size() == 1 && !accepted.front().isDirectory)
         return enqueueSingleDownload(accepted.front(), accepted.front().mayOverwrite, true);
-    operationQueue_->enqueueBulkDownload(
+    remoteOperations_->enqueueBulkDownload(
         std::move(accepted),
         /*allowOverwrite*/ false,
         /*insertRefresh*/ true,
@@ -854,7 +854,7 @@ void RemoteSideModel::onTransferAsArchive(
                     );
                 const auto localPath = *std::move(archivePath);
 
-                operationQueue_->enqueueArchiveDownload(
+                remoteOperations_->enqueueArchiveDownload(
                     std::move(roots),
                     localPath,
                     backendCompressionCode(result->codec),

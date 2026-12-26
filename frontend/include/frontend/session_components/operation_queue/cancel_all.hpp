@@ -43,6 +43,8 @@ namespace CancelAll
         Ids::OperationId operationId{};
         /** @brief Completed, failed or canceled. */
         bool ended{false};
+        /** @brief The connection it ran on was lost, nothing works on it. */
+        bool interrupted{false};
         /** @brief Canceled keeping its partial files. */
         bool keptPartialFiles{false};
         /** @brief A cancel that is asked to keep the partial files keeps them, an archive never does. */
@@ -131,13 +133,18 @@ namespace CancelAll
     /**
      * @brief What the reply to a Cancel All of @p variant does with the cards @p now, given the cards @p before it. A
      *        card counts as it is now: one that ended meanwhile was canceled by this and stays, and a continuation
-     *        that took the place of a kept card is no ended card anymore.
+     *        that took the place of a kept card is no ended card anymore. An interrupted one is taken away.
      */
     inline Outcome outcome(Variant variant, CardsBefore const& before, std::vector<Card> const& now)
     {
         Outcome result{};
         for (auto const& card : now)
         {
+            if (!card.ended && card.interrupted)
+            {
+                result.removed.push_back(card.operationId);
+                continue;
+            }
             if (!card.ended)
             {
                 if (before.active.contains(card.operationId))
@@ -148,18 +155,6 @@ namespace CancelAll
                 continue;
             takeAway(result, variant, card, card.keptPartialFiles && before.kept.contains(card.operationId));
         }
-        return result;
-    }
-
-    /**
-     * @brief What a Cancel All of @p variant does with the cards @p now of a queue without a session: no operation
-     *        of it runs, so every card is taken away and none is canceled.
-     */
-    inline Outcome outcomeWithoutSession(Variant variant, std::vector<Card> const& now)
-    {
-        Outcome result{};
-        for (auto const& card : now)
-            takeAway(result, variant, card, card.keptPartialFiles);
         return result;
     }
 }
