@@ -119,9 +119,19 @@ class SideModel
     /**
      * @brief Shows @p directory again on a side that replaces another one.
      */
-    virtual void restoreDirectory(std::filesystem::path const& directory)
+    void restoreDirectory(std::filesystem::path const& directory)
     {
-        navigateTo(directory);
+        restoredDirectory_ = directory;
+        openRestored(directory);
+    }
+
+    /**
+     * @brief The directory a side that replaces this one shows: the restored one until this side listed any, which
+     *        fails when the connection is lost again at once.
+     */
+    std::filesystem::path directoryToRestore() const
+    {
+        return restoredDirectory_.value_or(currentPath_.value());
     }
     Nui::Observed<std::filesystem::path> const& currentPath() const override
     {
@@ -217,6 +227,14 @@ class SideModel
     void removeFavorite(std::filesystem::path const& path) override;
 
   protected:
+    /**
+     * @brief Opens @p directory for restoreDirectory().
+     */
+    virtual void openRestored(std::filesystem::path const& directory)
+    {
+        navigateTo(directory);
+    }
+
     // Design smell:
     virtual bool isComplete() const;
 
@@ -745,6 +763,8 @@ class SideModel
     std::filesystem::path listedPath_{};
     /** @brief The directory the side could not open last, until it goes there again. */
     std::optional<std::filesystem::path> unopenedPath_{};
+    /** @brief The directory of the side this one replaces, until this side listed one. */
+    std::optional<std::filesystem::path> restoredDirectory_{};
     TEST_ONLY(Nui::Observed<bool> hasListing_{false};)
     std::filesystem::path preNavigatePath_{};
     std::function<void(bool, bool)> refreshCallback_{nullptr};

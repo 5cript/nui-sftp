@@ -513,6 +513,7 @@ void SideModel::onDirectoryListing(
         }
     );
     listedPath_ = directory;
+    restoredDirectory_.reset();
 
     std::vector<NuiFileExplorer::Item> items{};
     items.reserve(directoryEntries->size() + 1);

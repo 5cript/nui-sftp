@@ -558,7 +558,7 @@ struct FileExplorerPanel::Implementation
     static FileExplorerSideSnapshot snapshotOf(NuiFileExplorer::Side& side)
     {
         return {
-            .currentPath = side.path(),
+            .currentPath = modelOf(side).directoryToRestore(),
             .flavor = side.flavor(),
             .showHiddenFiles = side.showHiddenFiles(),
             .sort = side.sort(),

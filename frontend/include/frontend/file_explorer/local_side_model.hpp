@@ -175,7 +175,7 @@ class LocalSideModel
     /**
      * @brief Shows the next parent that still exists when @p directory is gone.
      */
-    void restoreDirectory(std::filesystem::path const& directory) override;
+    void openRestored(std::filesystem::path const& directory) override;
     std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const override;
 
     void generatePathBoxSuggestions(

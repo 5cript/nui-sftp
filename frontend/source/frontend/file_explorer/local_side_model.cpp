@@ -990,7 +990,7 @@ void LocalSideModel::onOutdated()
     listDirectory(currentPath_.value(), whenGone);
 }
 
-void LocalSideModel::restoreDirectory(std::filesystem::path const& directory)
+void LocalSideModel::openRestored(std::filesystem::path const& directory)
 {
     listDirectory(directory, WhenGone::ShowParent);
 }
