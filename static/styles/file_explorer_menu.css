@@ -46,6 +46,7 @@
     display: inline-block;
     max-width: 100%;
     overflow-wrap: anywhere;
+    white-space: pre-wrap;
 }
 
 .file-explorer-menu-target-path > span:last-child {
