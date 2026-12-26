@@ -374,6 +374,7 @@ void SideModel::confirmReplaceOnRename(std::string const& name, std::function<vo
         .text = fmt::format(fmt::runtime(language->get("fileExplorer", "renameTargetExists")), name),
         .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
         .focusButton = ConfirmDialog::Button::No,
+        .askedBy = this,
         .onClose =
             [onReplace = std::move(onReplace)](std::optional<ConfirmDialog::Button> button)
         {
@@ -381,6 +382,13 @@ void SideModel::confirmReplaceOnRename(std::string const& name, std::function<vo
                 onReplace();
         },
     });
+}
+
+void SideModel::closeQuestions()
+{
+    confirmDialog_->closeQuestionOf(this);
+    inputDialog_->closeQuestionOf(this);
+    archiveTransferDialog_->closeQuestionOf(this);
 }
 
 FileExplorer::OverwriteAnswer SideModel::overwriteAnswerOf(std::optional<ConfirmDialog::Button> button)

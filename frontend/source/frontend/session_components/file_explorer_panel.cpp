@@ -871,6 +871,12 @@ void FileExplorerPanel::showFirstLocalDirectory(std::filesystem::path const& dir
     }
 }
 
+void FileExplorerPanel::closeQuestions()
+{
+    for (auto* const side : impl_->fileGrid.sides())
+        Implementation::modelOf(*side).closeQuestions();
+}
+
 FileExplorerSnapshot FileExplorerPanel::captureSnapshot()
 {
     FileExplorerSnapshot snapshot{.layout = impl_->fileGrid.layout()};

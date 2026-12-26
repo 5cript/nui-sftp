@@ -40,6 +40,7 @@ struct ConfirmDialog::Implementation
     std::string currentNeverShowAgainId;
     /** @brief The onClose of the dialog on screen, empty once it ran. */
     std::function<void(std::optional<Button>)> pendingOnClose;
+    void const* askedBy{nullptr};
     /** @brief Alternates between "a" and "b", each change starts the pulse of drawAttention() anew. */
     Nui::Observed<std::string> attentionPulse{};
     /** @brief Counts the questions asked, for tests to tell a question from the next one with the same text. */
@@ -111,6 +112,7 @@ void ConfirmDialog::open(OpenOptions const& options)
     TEST_ONLY(impl_->question = impl_->question.value() + 1u;)
     impl_->dialog->setButtonLabels(options.buttonLabels.value_or(localizedButtonLabels()));
     impl_->pendingOnClose = options.onClose;
+    impl_->askedBy = options.askedBy;
     impl_->dialog->open(
         {.styleVariant = options.styleVariant,
             .headerText = options.headerText,
@@ -148,6 +150,12 @@ void ConfirmDialog::close()
         return;
     impl_->dialog->close();
     onClose(std::nullopt);
+}
+
+void ConfirmDialog::closeQuestionOf(void const* asker)
+{
+    if (impl_->askedBy == asker)
+        close();
 }
 
 Nui::ElementRenderer ConfirmDialog::dialogBody()

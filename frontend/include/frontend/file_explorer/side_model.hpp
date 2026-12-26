@@ -202,6 +202,12 @@ class SideModel
 
     std::string transferRefusal() const override;
 
+    /**
+     * @brief Takes the questions of this side off the screen as if the user cancelled them, for a side that is
+     *        replaced.
+     */
+    void closeQuestions();
+
     NuiFileExplorer::IFavoritesProvider* favoritesProvider() override
     {
         return this;
@@ -434,6 +440,7 @@ class SideModel
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
             .focusButton = ConfirmDialog::Button::Yes,
             .listItems = std::move(listItems),
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this,
                     candidates = std::move(candidates),
@@ -487,6 +494,7 @@ class SideModel
             .headerText = fmt::format(fmt::runtime(language->get(languageGroup(), "renameWithItem")), item.name),
             .initialValue = item.name,
             .isPassword = false,
+            .askedBy = this,
             .onConfirm = lifetime_.guarded(
                 [this, from = *from, currentName = item.name](std::optional<std::string> const& name)
                 {
@@ -527,6 +535,7 @@ class SideModel
             .prompt = language->get(languageGroup(), isDirectory ? "enterNewDirectoryName" : "enterNewFileName"),
             .headerText = language->get(languageGroup(), isDirectory ? "createNewDirectory" : "createNewFile"),
             .isPassword = false,
+            .askedBy = this,
             .onConfirm = lifetime_.guarded(
                 [this, create = std::move(create)](std::optional<std::string> const& name)
                 {
@@ -671,6 +680,7 @@ class SideModel
                 ConfirmDialog::Button::None | ConfirmDialog::Button::Cancel,
             .focusButton = ConfirmDialog::Button::No,
             .listItems = {{.text = destination}},
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this, decisions, prompt, onAccepted](std::optional<ConfirmDialog::Button> button)
                 {

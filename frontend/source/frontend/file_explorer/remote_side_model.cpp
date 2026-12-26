@@ -407,6 +407,7 @@ void RemoteSideModel::askNonEmptyDirectoryDeletions(
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No | ConfirmDialog::Button::None |
                 ConfirmDialog::Button::All | ConfirmDialog::Button::Cancel,
             .focusButton = ConfirmDialog::Button::No,
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this,
                     confirmedToDelete = std::move(confirmedToDelete),
@@ -548,6 +549,7 @@ void RemoteSideModel::onDelete(std::vector<NuiFileExplorer::Item> const& items)
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
             .focusButton = ConfirmDialog::Button::No,
             .listItems = pathList(items),
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this, items](std::optional<ConfirmDialog::Button> button)
                 {
@@ -827,6 +829,7 @@ void RemoteSideModel::onTransferAsArchive(
         .headerText = language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
         .initialFileStem = defaultStem,
         .initialCodec = ArchiveCodec::Gzip,
+        .askedBy = this,
         .onConfirm = lifetime_.guarded(
             [this, directory, mayTransfer = std::move(mayTransfer), roots = std::move(roots)](
                 std::optional<ArchiveTransferResult> const& result

@@ -87,6 +87,9 @@ class ArchiveTransferDialog
         /** @brief Initial codec selection, every codec starts at its own default level. */
         ArchiveCodec initialCodec{ArchiveCodec::Gzip};
 
+        /** @brief Who asks, see closeQuestionOf(). */
+        void const* askedBy{nullptr};
+
         /**
          * @brief Invoked exactly once when the dialog closes. Engaged when the
          * user confirmed; nullopt on cancel.
@@ -99,6 +102,12 @@ class ArchiveTransferDialog
      * onConfirm will have its callback replaced.
      */
     void open(OpenOptions const& options);
+
+    /**
+     * @brief Takes the question @p asker asked off the screen like a cancel, for an asker that goes away. Leaves the
+     *        question of anyone else alone.
+     */
+    void closeQuestionOf(void const* asker);
 
   private:
     Nui::ElementRenderer dialogBody();
