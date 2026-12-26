@@ -30,6 +30,7 @@ namespace NuiFileExplorer
 {
     class FileGrid;
 }
+struct FileExplorerSnapshot;
 struct FrontendEvents;
 class ConfirmDialog;
 class InputDialog;
@@ -162,9 +163,19 @@ class FileExplorerPanel
     void refreshSidesShowing(SideOrigin origin, std::filesystem::path const& directory);
 
     /**
-     * @brief Shows @p directory on the first local side, and on the second one if that shows none yet.
+     * @brief Shows @p directory on the local sides that show none yet.
      */
-    void showLocalDirectory(std::filesystem::path const& directory);
+    void showFirstLocalDirectory(std::filesystem::path const& directory);
+
+    /**
+     * @brief The columns and all sides as the user sees them now.
+     */
+    FileExplorerSnapshot captureSnapshot();
+
+    /**
+     * @brief Shows the columns and sides of @p snapshot, for a session that replaces the one it was taken from.
+     */
+    void restore(FileExplorerSnapshot const& snapshot);
 
     NuiFileExplorer::FileGrid& fileGrid();
     /**

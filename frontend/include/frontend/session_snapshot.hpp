@@ -7,6 +7,7 @@
 #include <persistence/state/terminal_options.hpp>
 #include <persistence/state/termios.hpp>
 
+#include <nui-file-explorer/file_grid.hpp>
 #include <nui-file-explorer/flavor.hpp>
 #include <nui-file-explorer/side/side_implementation.hpp>
 
@@ -29,6 +30,16 @@ struct FileExplorerSideSnapshot
     std::pair<NuiFileExplorer::SortCriterion, bool> sort{NuiFileExplorer::SortCriterion::Name, true};
     std::optional<bool> placesOpen{std::nullopt};
     bool placesWide{false};
+};
+
+/**
+ * @brief The columns of a file explorer and all its sides, also the hidden ones.
+ */
+struct FileExplorerSnapshot
+{
+    NuiFileExplorer::FileGridLayout layout{};
+    /** @brief In the order of the sides in @ref layout. */
+    std::vector<FileExplorerSideSnapshot> sides{};
 };
 
 /**
@@ -74,8 +85,7 @@ struct SessionSnapshot
      */
     std::vector<std::string> primaryChannelScrollback;
 
-    FileExplorerSideSnapshot local;
-    FileExplorerSideSnapshot remote;
+    FileExplorerSnapshot fileExplorer;
 
     std::string remoteUsername;
     bool sftpWasOpen{false};

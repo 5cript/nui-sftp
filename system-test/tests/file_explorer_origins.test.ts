@@ -249,7 +249,21 @@ class ConnectedThroughRelay extends ConnectedToServer {
         const reconnected = sessions.find((session) => session.id !== this.fileGrid.session.id);
         assert.ok(reconnected !== undefined, "a session replaces the lost one");
         await reconnected.waitUntilOpen();
-        return this.listedFileGrid(reconnected);
+        const fileGrid = await reconnected.fileGrid();
+        assert.ok(fileGrid !== null);
+        await fileGrid.waitForRemoteListing();
+        return fileGrid;
+    }
+
+    async reconnect(session: Session): Promise<FileGrid> {
+        await this.beginReconnect(session);
+        return this.finishReconnect(session);
+    }
+
+    /** Opens the local directory in a side of the file explorer. */
+    async openLocalDirectory(fileGrid: FileGrid, side: number): Promise<void> {
+        await fileGrid.item(side, localDirectory).doubleClick();
+        await fileGrid.item(side, nestedFile).waitForCount(1);
     }
 }
 
@@ -918,4 +932,65 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
             assert.deepEqual(await fileGrid.shownSides(), expected);
         });
     }
+});
+
+new Suite("The file explorer of a session that loses its server").define((suite) => {
+    suite.test(ConnectedThroughRelay, "a reconnect brings back a single column and the directory of the hidden side", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        await fixture.openLocalDirectory(lost, local);
+        await lost.otherColumnButton(remote).click();
+
+        const reconnected = await fixture.reconnect(lost.session);
+
+        assert.deepEqual(await reconnected.sidesByColumn(), [remote]);
+        await reconnected.item(remote, remoteFile).waitForCount(1);
+        await reconnected.otherColumnButton(remote).click();
+        assert.deepEqual(await reconnected.sidesByColumn(), [local, remote]);
+        await reconnected.item(local, nestedFile).waitForCount(1);
+    });
+
+    suite.test(ConnectedThroughRelay, "a reconnect brings back two local sides and the directory of each side", async (fixture) => {
+        await fixture.server.writeFile(fixture.remotePath(remoteDirectory, "inside.txt"), "inside\n");
+        const lost = await fixture.connectThroughRelay();
+        await lost.item(remote, remoteDirectory).doubleClick();
+        await lost.item(remote, "inside.txt").waitForCount(1);
+        await lost.showOrigin(1, "local");
+        await fixture.openLocalDirectory(lost, secondLocal);
+
+        const reconnected = await fixture.reconnect(lost.session);
+
+        assert.deepEqual(await reconnected.sidesByColumn(), [local, secondLocal]);
+        await reconnected.item(local, localFile).waitForCount(1);
+        await reconnected.item(secondLocal, nestedFile).waitForCount(1);
+        await reconnected.showOrigin(0, "remote");
+        await reconnected.item(remote, "inside.txt").waitForCount(1);
+    });
+
+    suite.test(ConnectedThroughRelay, "a local directory that is gone after a reconnect gives way to its parent", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        await fixture.openLocalDirectory(lost, local);
+        await fixture.beginReconnect(lost.session);
+        fs.rmSync(fixture.inHome(localDirectory), {recursive: true});
+
+        const reconnected = await fixture.finishReconnect(lost.session);
+
+        await reconnected.item(local, localFile).waitForCount(1);
+        assert.equal(await confirmDialog(fixture.application).question(), null);
+    });
+
+    suite.test(ConnectedThroughRelay, "a reconnect saves no setting for a side it brings back", async (fixture) => {
+        const {application} = fixture;
+        const lost = await fixture.connectThroughRelay();
+        await lost.showOrigin(1, "local");
+        await lost.item(secondLocal, localFile).waitForCount(1);
+        await lost.item(local, localFile).click();
+        await application.page.press("Control+h");
+
+        const reconnected = await fixture.reconnect(lost.session);
+
+        await reconnected.item(secondLocal, localFile).waitForCount(1);
+        // This is saved after anything the reconnect would have saved.
+        await fixture.saveAnotherSetting();
+        assert.equal(fixture.home.readConfiguration().uiOptions.showHiddenFilesOnSecondLocalSide ?? null, null);
+    });
 });

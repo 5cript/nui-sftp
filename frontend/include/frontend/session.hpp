@@ -208,6 +208,11 @@ class Session
     );
 
     /**
+     * @brief The file explorer as it is now, for the session that replaces this one.
+     */
+    FileExplorerSnapshot captureFileExplorer();
+
+    /**
      * @brief Ejects local-shell channels from the aux engine.  Used by
      *        SessionArea at the ProtoSession handoff moment so processes
      *        survive the transition.

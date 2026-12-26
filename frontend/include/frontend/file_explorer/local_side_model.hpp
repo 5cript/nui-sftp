@@ -172,6 +172,10 @@ class LocalSideModel
     std::expected<Paths::LocalPath, Paths::PathError> enteredLocalPath() const;
     bool isComplete() const override;
     void navigateTo(std::filesystem::path const& path) override;
+    /**
+     * @brief Shows the next parent that still exists when @p directory is gone.
+     */
+    void restoreDirectory(std::filesystem::path const& directory) override;
     std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const override;
 
     void generatePathBoxSuggestions(
