@@ -25,13 +25,6 @@ struct SessionSnapshotManager::Implementation
 
     std::optional<SessionSnapshot> pendingResumeSnapshot;
 
-    /**
-     * @brief Bulk OperationIds whose backend resume backups this Session must
-     *        clean up.  Destructor discards any that survive; adoption
-     *        normally removes them server-side first.
-     */
-    std::vector<Ids::OperationId> trackedBulkResumes;
-
     /** @brief Consumed by localShellFactory during layout restore on reconnect. */
     std::vector<LocalShellAdoption> pendingLocalShellAdoptions;
 
@@ -67,29 +60,7 @@ struct SessionSnapshotManager::Implementation
 SessionSnapshotManager::SessionSnapshotManager(Params params)
     : impl_{std::make_unique<Implementation>(std::move(params))}
 {}
-SessionSnapshotManager::~SessionSnapshotManager()
-{
-    // Discard tracked backend resume backups.  No-op in the happy path
-    // (adoption consumes them server-side); matters if the tab closes
-    // without reaching apply or adoptBulkResume failed.
-    if (!impl_ || impl_->trackedBulkResumes.empty())
-        return;
-
-    Nui::val opIds = Nui::val::array();
-    std::size_t idx = 0;
-    for (auto const& opId : impl_->trackedBulkResumes)
-        opIds.set(idx++, opId.value());
-    Nui::val args = Nui::val::object();
-    args.set("operationIds", opIds);
-    Nui::RpcClient::callWithBackChannel(
-        "SessionManager::discardBulkResume",
-        [count = impl_->trackedBulkResumes.size()](Nui::val val) {
-            if (val.hasOwnProperty("error"))
-                Log::warn("discardBulkResume failed for {} id(s): {}", count, val["error"].as<std::string>());
-        },
-        args
-    );
-}
+SessionSnapshotManager::~SessionSnapshotManager() = default;
 SessionSnapshotManager::SessionSnapshotManager(SessionSnapshotManager&&) = default;
 SessionSnapshotManager& SessionSnapshotManager::operator=(SessionSnapshotManager&&) = default;
 
@@ -115,8 +86,7 @@ SessionSnapshot SessionSnapshotManager::capture(bool withEjection)
 
     out.remoteUsername = impl_->remoteUsername;
     out.sftpWasOpen = impl_->sftpIsOpen;
-    out.inFlightOps = impl_->operationQueue->snapshotInFlight();
-    Log::info("capture: captured {} in-flight operation(s)", out.inFlightOps.size());
+    out.operationQueue = impl_->operationQueue->snapshot();
 
     // Skip ejection when called non-destructively (ProtoSession flow);
     // ejectLocalShellsForHandoff runs at the swap moment instead.
@@ -214,57 +184,6 @@ void SessionSnapshotManager::apply(SessionSnapshot const& snapshot)
     impl_->pendingScrollbackReplay.clear();
     for (auto const& dump : snapshot.primaryChannelScrollback)
         impl_->pendingScrollbackReplay.push_back(dump);
-
-    // Single-file ops go through OperationQueue directly; bulk ops are
-    // adopted server-side via SessionManager::adoptBulkResume.
-    // OperationIds are tracked for destructor-time cleanup.
-    Log::info(
-        "apply: replaying {} in-flight operation(s) from snapshot",
-        snapshot.inFlightOps.size()
-    );
-    std::vector<std::string> bulkResumeIds;
-    for (auto const& op : snapshot.inFlightOps)
-    {
-        if (auto const* bulk = std::get_if<Resumable::Bulk>(&op); bulk)
-        {
-            if (bulk->operationId.isValid())
-            {
-                bulkResumeIds.push_back(bulk->operationId.value());
-                impl_->trackedBulkResumes.push_back(bulk->operationId);
-            }
-            continue;
-        }
-        impl_->operationQueue->enqueueResumable(op);
-    }
-    auto* const manager = impl_->frontendSessionManager->value().get();
-    auto* const remoteSession = manager ? manager->engine().remoteSession() : nullptr;
-    if (!bulkResumeIds.empty() && remoteSession)
-    {
-        Nui::val args = Nui::val::object();
-        args.set("sessionId", remoteSession->sessionId().value());
-        Nui::val opIds = Nui::val::array();
-        for (std::size_t idx = 0; idx < bulkResumeIds.size(); ++idx)
-            opIds.set(idx, bulkResumeIds[idx]);
-        args.set("operationIds", opIds);
-        Nui::RpcClient::callWithBackChannel(
-            "SessionManager::adoptBulkResume",
-            [count = bulkResumeIds.size()](Nui::val val) {
-                if (val.hasOwnProperty("error"))
-                {
-                    Log::error(
-                        "adoptBulkResume failed for {} bulk(s): {}",
-                        count,
-                        val["error"].as<std::string>()
-                    );
-                }
-                else
-                {
-                    Log::info("adoptBulkResume queued {} bulk operation(s)", count);
-                }
-            },
-            args
-        );
-    }
 
     // pendingLocalShellAdoptions was seeded in the ctor; layout restore may
     // have already consumed entries, so don't overwrite with the raw list.

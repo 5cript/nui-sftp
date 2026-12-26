@@ -14,7 +14,7 @@ struct DisplayedOperation
         Ids::OperationId operationId,
         SharedData::OperationType type,
         std::unique_ptr<OperationCardInterface> card,
-        std::optional<SharedData::OperationAdded> added = std::nullopt
+        SharedData::OperationAdded added
     )
         : operationId_{std::move(operationId)}
         , type_{type}
@@ -71,10 +71,7 @@ struct DisplayedOperation
 
     void failedEntries(std::vector<std::pair<std::string, SharedData::OperationError>> entries)
     {
-        if (auto* specificCard = getCardSpecifically<OperationCardInterface>())
-        {
-            specificCard->failedEntries(std::move(entries));
-        }
+        card_->failedEntries(std::move(entries));
     }
 
     /**
@@ -82,7 +79,7 @@ struct DisplayedOperation
      */
     bool queuedFirst() const
     {
-        return added_ && added_->queuedFirst;
+        return added_.queuedFirst;
     }
 
     std::optional<ResumableOp> resumableDescriptor() const
@@ -96,14 +93,48 @@ struct DisplayedOperation
     }
 
     /**
-     * @brief The card for the snapshot of a reconnect while it waits to continue or discard its kept partial files.
+     * @brief Remembers the last progress for the snapshot of the queue.
      */
-    std::optional<Resumable::Kept> keptDescriptor() const
+    void progress(OperationProgress progress)
     {
-        if (!added_ || !card_->keptPartialFiles())
-            return std::nullopt;
-        const auto [progress, maximum] = card_->barPosition();
-        return Resumable::Kept{.added = *added_, .progress = progress, .maximum = maximum};
+        progress_ = std::move(progress);
+    }
+
+    void scanProgress(SharedData::ScanProgress progress)
+    {
+        scanProgress_ = std::move(progress);
+    }
+
+    /**
+     * @brief Whether the connection the operation ran on was lost: nothing works on it until a new one resumes it.
+     */
+    bool isInterrupted() const
+    {
+        return isInterrupted_ && !isCompletedState();
+    }
+
+    void isInterrupted(bool interrupted)
+    {
+        isInterrupted_ = interrupted;
+    }
+
+    /**
+     * @brief What it takes to show the card again in another queue.
+     */
+    OperationCardSnapshot snapshot() const
+    {
+        return OperationCardSnapshot{
+            .added = added_,
+            .state = card_->state(),
+            .scanProgress = scanProgress_,
+            .progress = progress_,
+            .barPosition = card_->barPosition(),
+            .completionTime = card_->completionTime(),
+            .error = card_->error(),
+            .failedEntries = card_->failedEntries(),
+            .keptPartialFiles = card_->keptPartialFiles(),
+            .resumable = card_->resumableDescriptor(),
+        };
     }
 
     OperationCardInterface& card()
@@ -115,6 +146,9 @@ struct DisplayedOperation
     Ids::OperationId operationId_;
     SharedData::OperationType type_;
     std::unique_ptr<OperationCardInterface> card_;
-    /** @brief What the card was made from, so a reconnect can make it again. */
-    std::optional<SharedData::OperationAdded> added_;
+    /** @brief What the card was made from. */
+    SharedData::OperationAdded added_;
+    std::optional<SharedData::ScanProgress> scanProgress_{};
+    OperationProgress progress_{};
+    bool isInterrupted_{false};
 };

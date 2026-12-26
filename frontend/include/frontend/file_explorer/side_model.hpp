@@ -11,6 +11,7 @@
 #include <frontend/terminal/file_engine.hpp>
 #include <frontend/test_injections.hpp>
 #include <frontend/session_components/operation_queue.hpp>
+#include <frontend/session_components/remote_operation_queue.hpp>
 #include <persistence/state_holder.hpp>
 #include <shared_data/opener_capabilities.hpp>
 #include <utility/language.hpp>
@@ -93,7 +94,10 @@ class SideModel
         return sideKindOf(origin());
     }
 
-    void engine(std::shared_ptr<FileEngine> fileEngine);
+    /**
+     * @brief The operations on the server and its file system, nullptr without a connection.
+     */
+    void remoteOperations(RemoteOperationQueue* remoteOperations);
     std::shared_ptr<FileEngine> engine();
 
     void operationQueue(OperationQueue* operationQueue);
@@ -758,6 +762,7 @@ class SideModel
     ArchiveTransferDialog* archiveTransferDialog_;
     std::vector<NuiFileExplorer::Item> items_{};
     OperationQueue* operationQueue_{nullptr};
+    RemoteOperationQueue* remoteOperations_{nullptr};
     Nui::Observed<std::filesystem::path> currentPath_{};
     /** @brief The directory the shown items were listed from, currentPath_ runs ahead while a listing loads. */
     std::filesystem::path listedPath_{};

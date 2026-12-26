@@ -85,6 +85,16 @@ namespace Test
             );
         }
 
+        void pause(Ids::SessionTabId const& owner, bool doPause)
+        {
+            runOnStrand(
+                [&]()
+                {
+                    queue_->pause(owner, doPause);
+                }
+            );
+        }
+
         std::expected<void, std::string> addCopy(LocalOperationQueue::CopyRequest request)
         {
             return runOnStrand(
@@ -151,7 +161,8 @@ namespace Test
         };
         std::shared_ptr<std::atomic_bool> deletionPrevented_{std::make_shared<std::atomic_bool>(false)};
         std::shared_ptr<LocalOperationQueue> queue_{};
-        Ids::SessionId owner_{Ids::makeSessionId("local-operation-queue-test")};
+        Ids::SessionTabId owner_{Ids::makeSessionTabId("local-operation-queue-test")};
+        Ids::SessionTabId other_{Ids::makeSessionTabId("another-tab")};
         std::mutex completionsMutex_{};
         std::vector<SharedData::OperationCompleted> completions_{};
         Utility::TemporaryDirectory root_{temporaryRoot, true};
@@ -210,67 +221,96 @@ namespace Test
     }
 #endif
 
-    TEST_F(LocalOperationQueueTests, AHeldDeleteWaitsUntilItsOwnerContinuesOrEnds)
+    TEST_F(LocalOperationQueueTests, APausedTabHoldsItsDeletesAndNoOthers)
     {
         const auto first = makeTree("first");
         const auto second = makeTree("second");
-        const auto unowned = makeTree("unowned");
+        const auto ofOther = makeTree("ofOther");
         const auto firstId = Ids::generateOperationId();
         const auto secondId = Ids::generateOperationId();
-        const auto unownedId = Ids::generateOperationId();
-        ASSERT_TRUE(
-            add({.operationId = firstId, .targets = {local(first)}, .recursive = true, .owner = owner_, .held = true})
-                .has_value()
-        );
-        ASSERT_TRUE(
-            add({.operationId = secondId, .targets = {local(second)}, .recursive = true, .owner = owner_, .held = true})
-                .has_value()
-        );
-        ASSERT_TRUE(add({.operationId = unownedId, .targets = {local(unowned)}, .recursive = true}).has_value());
+        const auto otherId = Ids::generateOperationId();
+        pause(owner_, true);
+        ASSERT_TRUE(add({.operationId = firstId, .targets = {local(first)}, .recursive = true, .owner = owner_}));
+        ASSERT_TRUE(add({.operationId = secondId, .targets = {local(second)}, .recursive = true, .owner = owner_}));
+        ASSERT_TRUE(add({.operationId = otherId, .targets = {local(ofOther)}, .recursive = true, .owner = other_}));
 
         auto finished = waitForCompletions(1);
         ASSERT_EQ(finished.size(), 1u);
-        EXPECT_EQ(finished.front().operationId, unownedId) << "a held delete does not stop the others";
+        EXPECT_EQ(finished.front().operationId, otherId) << "a paused tab does not stop the others";
         EXPECT_TRUE(std::filesystem::exists(first / "b.txt"));
 
         runOnStrand(
             [this]()
             {
-                queue_->hold(owner_, false);
-                queue_->hold(owner_, true);
+                queue_->pause(owner_, false);
+                queue_->pause(owner_, true);
             }
         );
         EXPECT_EQ(completionsAfterSettling().size(), 1u);
 
-        runOnStrand(
-            [this]()
-            {
-                queue_->hold(owner_, false);
-            }
-        );
-        finished = waitForCompletions(2);
-        ASSERT_GE(finished.size(), 2u);
+        pause(owner_, false);
+        finished = waitForCompletions(3);
+        ASSERT_EQ(finished.size(), 3u);
         EXPECT_EQ(finished[1].operationId, firstId);
+        EXPECT_FALSE(std::filesystem::exists(second));
+    }
 
-        // A delete of a session that ended runs on its own and is not held again.
-        ASSERT_TRUE(add({.operationId = Ids::generateOperationId(),
-                            .targets = {local(makeTree("third"))},
-                            .recursive = true,
-                            .owner = owner_,
-                            .held = true})
-                .has_value());
+    TEST_F(LocalOperationQueueTests, AClosingTabCancelsItsOperationsHeldOrNotAndNoOthers)
+    {
+        const auto held = makeTree("held");
+        const auto ofOther = makeTree("ofOther");
+        const auto heldId = Ids::generateOperationId();
+        const auto otherId = Ids::generateOperationId();
+        pause(owner_, true);
+        ASSERT_TRUE(add({.operationId = heldId, .targets = {local(held)}, .recursive = true, .owner = owner_}));
+        pause(other_, true);
+        ASSERT_TRUE(add({.operationId = otherId, .targets = {local(ofOther)}, .recursive = true, .owner = other_}));
+
         runOnStrand(
             [this]()
             {
-                queue_->hold(owner_, true);
-                queue_->release(owner_);
-                queue_->hold(owner_, true);
+                queue_->cancelAllOf(owner_);
             }
         );
-        finished = waitForCompletions(4);
-        EXPECT_EQ(finished.size(), 4u);
-        EXPECT_FALSE(std::filesystem::exists(second));
-        EXPECT_FALSE(std::filesystem::exists(root_.path() / "third"));
+        auto finished = completionsAfterSettling();
+        ASSERT_EQ(finished.size(), 1u);
+        EXPECT_EQ(finished.front().operationId, heldId);
+        EXPECT_EQ(finished.front().reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_TRUE(std::filesystem::exists(held / "b.txt"));
+
+        pause(other_, false);
+        finished = waitForCompletions(2);
+        ASSERT_EQ(finished.size(), 2u);
+        EXPECT_EQ(finished[1].operationId, otherId);
+        EXPECT_EQ(finished[1].reason, SharedData::OperationCompletionReason::Completed);
+    }
+
+    TEST_F(LocalOperationQueueTests, ARunningCopyIsCanceledWithItsTab)
+    {
+        const auto source = makeTree("source");
+        const auto target = root_.path() / "target";
+        std::filesystem::create_directories(target);
+        // More than one work step copies.
+        std::filesystem::resize_file(source / "inner" / "a.txt", 256u * 1024u * 1024u);
+        const auto copyId = Ids::generateOperationId();
+        runOnStrand(
+            [&]()
+            {
+                EXPECT_TRUE(queue_->addCopy({
+                    .operationId = copyId,
+                    .request = {.entries = {{.source = local(source), .destination = local(target / "source")}}},
+                    .owner = owner_,
+                }));
+                EXPECT_TRUE(queue_->work());
+                queue_->cancelAllOf(owner_);
+            }
+        );
+
+        const auto finished = completionsAfterSettling();
+        ASSERT_EQ(finished.size(), 1u);
+        EXPECT_EQ(finished.front().operationId, copyId);
+        EXPECT_EQ(finished.front().reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_TRUE(std::filesystem::exists(source / "inner" / "a.txt"));
     }
 
     TEST_F(LocalOperationQueueTests, APriorityDeleteIsNeverHeldAndRunsFirst)
@@ -279,6 +319,7 @@ namespace Test
         const auto priority = makeTree("priority");
         const auto queuedId = Ids::generateOperationId();
         const auto priorityId = Ids::generateOperationId();
+        pause(owner_, true);
         runOnStrand(
             [&]()
             {
@@ -291,7 +332,6 @@ namespace Test
                             .recursive = true,
                             .mode = SharedData::OperationMode::PriorityQueued,
                             .owner = owner_,
-                            .held = true,
                         })
                         .has_value());
             }
@@ -307,10 +347,8 @@ namespace Test
     {
         const auto tree = makeTree("canceled");
         const auto remove = Ids::generateOperationId();
-        ASSERT_TRUE(
-            add({.operationId = remove, .targets = {local(tree)}, .recursive = true, .owner = owner_, .held = true})
-                .has_value()
-        );
+        pause(owner_, true);
+        ASSERT_TRUE(add({.operationId = remove, .targets = {local(tree)}, .recursive = true, .owner = owner_}));
         runOnStrand(
             [&]()
             {
@@ -337,13 +375,13 @@ namespace Test
             .targets = {local(heldTree)},
             .recursive = true,
             .owner = owner_,
-            .held = true,
         };
         LocalOperationQueue::DeleteRequest freeDelete{
             .operationId = free,
             .targets = {local(freeTree)},
             .recursive = true,
         };
+        pause(owner_, true);
         const auto counted = runOnStrand(
             [&]()
             {
@@ -394,7 +432,7 @@ namespace Test
             return runOnStrand(
                 [this, &paths]()
                 {
-                    return queue_->addExplorerDelete(Ids::generateOperationId(), paths, std::nullopt, false);
+                    return queue_->addExplorerDelete(owner_, Ids::generateOperationId(), paths);
                 }
             );
         };
@@ -426,11 +464,11 @@ namespace Test
         std::filesystem::create_directories(target);
 
         const auto copyId = Ids::generateOperationId();
+        pause(owner_, true);
         ASSERT_TRUE(addCopy({
                                 .operationId = copyId,
                                 .request = {.entries = {{.source = local(copied), .destination = local(target / "copied")}}},
                                 .owner = owner_,
-                                .held = true,
                             })
                         .has_value());
         const auto moveId = Ids::generateOperationId();
@@ -452,7 +490,7 @@ namespace Test
         runOnStrand(
             [this]()
             {
-                queue_->hold(owner_, false);
+                queue_->pause(owner_, false);
             }
         );
         finished = waitForCompletions(2);

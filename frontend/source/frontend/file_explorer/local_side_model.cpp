@@ -1050,7 +1050,7 @@ void LocalSideModel::enqueueUploads(std::vector<SharedData::BulkUploadEntry> acc
     // One file shows as a single transfer card with progress and resume, directories need the scan of a bulk.
     if (accepted.size() == 1 && !accepted.front().isDirectory)
         return enqueueSingleUpload(accepted.front(), accepted.front().mayOverwrite, true);
-    operationQueue_->enqueueBulkUpload(
+    remoteOperations_->enqueueBulkUpload(
         std::move(accepted),
         /*allowOverwrite*/ false,
         /*insertRefresh*/ true,
@@ -1079,7 +1079,7 @@ void LocalSideModel::enqueueSingleUpload(
     bool insertRefresh
 )
 {
-    operationQueue_->enqueueUpload(
+    remoteOperations_->enqueueUpload(
         entry.source,
         entry.destination,
         entry.sizeBytes,
@@ -1478,7 +1478,7 @@ void LocalSideModel::onTransferAsArchive(
                     return showPathRefused(language->get("localSideModel", "archiveUploadFailed"), archivePath.error());
                 const auto remotePath = *std::move(archivePath);
 
-                operationQueue_->enqueueArchiveUpload(
+                remoteOperations_->enqueueArchiveUpload(
                     std::move(paths),
                     remotePath,
                     backendCompressionCode(result->codec),

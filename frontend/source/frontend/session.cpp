@@ -11,6 +11,7 @@
 #include <frontend/terminal/file_engine.hpp>
 #include <frontend/session_components/session_options.hpp>
 #include <frontend/session_components/operation_queue.hpp>
+#include <frontend/session_components/remote_operation_queue.hpp>
 #include <frontend/session_components/file_tracking.hpp>
 #include <frontend/session_components/command_history_panel.hpp>
 #include <frontend/session_components/command_snippets_panel.hpp>
@@ -153,6 +154,7 @@ struct Session::Implementation
     // "opening" until the engine opened and the layout is there, then "open". A session that fails to open is removed.
     TEST_ONLY(Nui::Observed<std::string> openState{"opening"};)
     int tabId;
+    Ids::SessionTabId tab;
     Persistence::UiOptions uiOptions;
 
     // Engine config
@@ -170,6 +172,8 @@ struct Session::Implementation
     DocumentTabs documentTabs;
     FileExplorerPanel fileExplorerPanel;
     OperationQueue operationQueue;
+    /** @brief The operations on the server, from the open file system on until the connection goes. */
+    std::unique_ptr<RemoteOperationQueue> remoteOperations{};
     Nui::Observed<std::unique_ptr<FrontendSessionManager>> frontendSessionManager;
     std::unique_ptr<TerminalPanel> terminalPanel;
     SessionOptions sessionOptions;
@@ -230,6 +234,7 @@ struct Session::Implementation
         , requestClose{std::move(params.requestClose)}
         , isVisible{params.visible}
         , tabId{params.tabId}
+        , tab{params.resumeFromSnapshot ? params.resumeFromSnapshot->tab : Ids::generateSessionTabId()}
         , uiOptions{params.uiOptions}
         , engineOptions{std::move(params.sessionOptions)}
         , layoutName{std::move(params.layoutName)}
@@ -258,7 +263,23 @@ struct Session::Implementation
             .engineOptions = this->engineOptions,
             .isInLostConnectionState = &this->isInLostConnectionState,
           }}
-        , operationQueue{this->stateHolder, this->events, this->persistenceName, this->engineOptions.queueOptions.value(), this->confirmDialog, [this](SideOrigin origin) { fileExplorerPanel.refreshShownSides(origin); }}
+        , operationQueue{
+              OperationQueue::Params{
+                  .stateHolder = this->stateHolder,
+                  .events = this->events,
+                  .tab = this->tab,
+                  .persistenceSessionName = this->persistenceName,
+                  .queueOptions = this->engineOptions.queueOptions.value(),
+                  .startsPaused = transferOptionsOf(this->engineOptions) != nullptr &&
+                      this->engineOptions.queueOptions.value().startInPausedState.value_or(true),
+                  .confirmDialog = this->confirmDialog,
+                  .refreshSides =
+                      [this](SideOrigin origin)
+                  {
+                      fileExplorerPanel.refreshShownSides(origin);
+                  },
+              },
+              params.resumeFromSnapshot ? std::optional{params.resumeFromSnapshot->operationQueue} : std::nullopt}
         , frontendSessionManager{}
         , sessionOptions{params.stateHolder, params.events, this->persistenceName, this->sessionLayoutId, params.confirmDialog}
         , fileTrackingPanel{FileTrackingPanel::Params{
@@ -424,7 +445,7 @@ struct Session::Implementation
 
         // The progress dialog holds the provider while it scans and compares, then hands it to the sync dialog.
         syncProgressDialog.open(
-            std::make_shared<BackendSyncProvider>(&operationQueue),
+            std::make_shared<BackendSyncProvider>(remoteOperations.get()),
             localPath,
             remotePath,
             scan.respectIgnoreFiles,
@@ -609,7 +630,7 @@ Session::Session(Params params)
 {
     // Pull the resume snapshot out of Params before Implementation consumes
     // the rest; it seeds the SessionSnapshotManager built below.
-    auto initialResume = std::move(params.resumeFromSnapshot);
+    auto initialResume = params.resumeFromSnapshot;
     impl_ = std::make_unique<Implementation>(std::move(params));
 
     impl_->connectionLossOverlay = std::make_unique<ConnectionLossOverlay>(ConnectionLossOverlay::Params{
@@ -711,7 +732,7 @@ Session::Session(Params params, std::unique_ptr<ProtoSession> proto)
     if (!params.resumeFromSnapshot.has_value())
         params.resumeFromSnapshot = proto->takeResumeSnapshot();
 
-    auto initialResume = std::move(params.resumeFromSnapshot);
+    auto initialResume = params.resumeFromSnapshot;
     impl_ = std::make_unique<Implementation>(std::move(params));
 
     impl_->connectionLossOverlay = std::make_unique<ConnectionLossOverlay>(ConnectionLossOverlay::Params{
@@ -1032,24 +1053,27 @@ void Session::openSftp(std::string const& username, bool forceOpen)
             }
         ));
     }
+    impl_->remoteOperations = std::make_unique<RemoteOperationQueue>(RemoteOperationQueue::Params{
+        .cards = &impl_->operationQueue,
+        .fileEngine = fileEngine,
+        .sessionId = remoteSession->sessionId(),
+        .tab = impl_->tab,
+    });
     impl_->fileExplorerPanel.configureRemoteSides(
-        [this, fileEngine](RemoteSideModel& side)
+        [this](RemoteSideModel& side)
         {
-            side.engine(fileEngine);
-            side.operationQueue(&impl_->operationQueue);
+            side.remoteOperations(impl_->remoteOperations.get());
             side.setFileTracking(&impl_->fileTrackingPanel);
             side.setDocumentTabs(&impl_->documentTabs);
         }
     );
     impl_->fileExplorerPanel.configureLocalSides(
-        [this, fileEngine](LocalSideModel& side)
+        [this](LocalSideModel& side)
         {
-            side.engine(fileEngine);
+            side.remoteOperations(impl_->remoteOperations.get());
             side.setFileTracking(&impl_->fileTrackingPanel);
         }
     );
-    if (remoteSideModel())
-        impl_->operationQueue.activate(remoteSideModel()->engine(), remoteSession->sessionId());
     impl_->fileTrackingPanel.activate(remoteSession->sessionId());
     if (remoteSideModel())
     {
@@ -1105,6 +1129,8 @@ void Session::resumeRemoteSession(std::string const& address)
     if (snapshot.sftpWasOpen)
         openSftp(user, /*forceOpen=*/true);
     applySnapshot(snapshot);
+    if (impl_->remoteOperations)
+        impl_->remoteOperations->resumeInterrupted();
     if (impl_->onReconnectSucceeded)
         impl_->onReconnectSucceeded(this);
     impl_->snapshotManager->resetPending();
@@ -1236,7 +1262,7 @@ void Session::onConnectionLoss()
         return;
 
     impl_->isInLostConnectionState = true;
-    impl_->operationQueue.loseConnection();
+    impl_->operationQueue.disconnect();
     impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
     Nui::globalEventContext.executeActiveEventsImmediately();
 
@@ -1297,7 +1323,7 @@ void Session::closeSelf()
     if (impl_->frontendSessionManager.value())
     {
         Log::info("Session shutdown started.");
-        impl_->operationQueue.deactivate();
+        impl_->operationQueue.disconnect();
         impl_->fileTrackingPanel.deactivate();
         impl_->frontendSessionManager.value()->dispose(
             [closeSelfCompletion]()
@@ -1328,12 +1354,19 @@ bool Session::isInLostConnectionState() const
 
 SessionSnapshot Session::captureSnapshot(bool withEjection)
 {
-    return impl_->snapshotManager->capture(withEjection);
+    auto snapshot = impl_->snapshotManager->capture(withEjection);
+    snapshot.tab = impl_->tab;
+    return snapshot;
 }
 
 FileExplorerSnapshot Session::captureFileExplorer()
 {
     return impl_->fileExplorerPanel.captureSnapshot();
+}
+
+OperationQueueSnapshot Session::captureOperations()
+{
+    return impl_->operationQueue.snapshot();
 }
 
 void Session::closeFileExplorerQuestions()

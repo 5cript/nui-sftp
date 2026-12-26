@@ -2910,8 +2910,7 @@ SharedData::Sync::SyncExecutionResult OperationQueue::executeSyncPlan(
             .operationId = request.localDeleteId,
             .targets = std::move(localDeletes),
             .mode = request.mode,
-            .owner = sessionId_,
-            .held = paused_,
+            .owner = request.localDeleteOwner,
             .comparedStates = std::move(localDeletesCompared),
         }))
     {

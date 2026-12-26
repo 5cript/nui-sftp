@@ -4,9 +4,10 @@
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/events/frontend_events.hpp>
 #include <frontend/file_explorer/side_origin.hpp>
-#include <frontend/terminal/file_engine.hpp>
 #include <frontend/resumable_op.hpp>
 #include <frontend/session_components/operation_queue/cancel_all.hpp>
+#include <frontend/session_components/operation_queue/operation_queue_snapshot.hpp>
+#include <frontend/session_components/operation_queue/server_operations.hpp>
 #include <frontend/session_components/operation_queue/transfer_limit.hpp>
 
 #include <shared_data/file_operations/partial_files_on_cancel.hpp>
@@ -45,168 +46,84 @@
 #include <functional>
 #include <unordered_set>
 
-class LocalOperationRouter;
-
+/**
+ * @brief The cards of the operations of a session tab, and its local operations, which need no connection. What runs on
+ *        the server is up to the ServerOperations a connected session plugs in, see RemoteOperationQueue.
+ */
 class OperationQueue
 {
   public:
     constexpr static std::chrono::seconds autoRemoveTime{5};
 
+    struct Params
+    {
+        Persistence::StateHolder* stateHolder = nullptr;
+        FrontendEvents* events = nullptr;
+        /** @brief The tab the local operations belong to, whatever session it shows. */
+        Ids::SessionTabId tab{};
+        /**
+         * @brief The name of the session in the settings, which keeps queue options changed in the queue. Nothing for
+         *        direct connects, which are not in the settings.
+         */
+        std::optional<std::string> persistenceSessionName{};
+        /** @brief The resolved queue options of the session. */
+        Persistence::QueueOptions queueOptions{};
+        /** @brief Whether the queue of a new tab waits for the user to let it run. */
+        bool startsPaused{false};
+        ConfirmDialog* confirmDialog = nullptr;
+        /** @brief Lists the sides of the file explorer again that show files an operation may have changed. */
+        std::function<void(SideOrigin)> refreshSides{};
+    };
+
     /**
-     * @param persistenceSessionName The name of the session in the settings, which keeps queue options changed in the
-     * queue. Nothing for direct connects, which are not in the settings.
-     * @param queueOptions The resolved queue options of the session.
-     * @param refreshSides Lists the sides of the file explorer again that show files an operation may have changed.
+     * @param snapshot The queue of the session this one replaces in its tab: its cards and settings show again. Those
+     *        of operations that ran on the server wait for a connection.
      */
-    OperationQueue(
-        Persistence::StateHolder* stateHolder,
-        FrontendEvents* events,
-        std::optional<std::string> persistenceSessionName,
-        Persistence::QueueOptions const& queueOptions,
-        ConfirmDialog* confirmDialog,
-        std::function<void(SideOrigin)> refreshSides
+    explicit OperationQueue(
+        Params const& params,
+        std::optional<OperationQueueSnapshot> const& snapshot = std::nullopt
     );
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_NO_MOVE(OperationQueue);
 
-    void activate(std::shared_ptr<FileEngine> fileEngine, Ids::SessionId sessionId);
+    /**
+     * @brief @p server takes what the cards and buttons ask of the operations on the server, until disconnect().
+     */
+    void connect(ServerOperations& server);
+    void disconnect();
 
     /**
-     * @brief The file engine of the session, empty before @ref activate.
+     * @brief The cards and settings for the queue of the session that replaces this one in its tab.
      */
-    std::shared_ptr<FileEngine> fileEngine() const;
-    void deactivate();
+    OperationQueueSnapshot snapshot() const;
 
     /**
-     * @brief The backend dropped the session. Local operations go straight to the local queue until the next
-     *        @ref activate.
+     * @brief The operations that ended with the last connection and no new one resumed yet.
      */
-    void loseConnection();
-
-    void enqueueDownload(
-        Paths::RemotePath const& source,
-        Paths::LocalPath const& destination,
-        std::uint64_t sizeBytes,
-        std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onComplete,
-        bool allowOverwrite,
-        bool insertRefresh,
-        bool createMissingDirectories = false,
-        SharedData::OperationMode mode = SharedData::OperationMode::Queued
-    );
-    void enqueueUpload(
-        Paths::LocalPath const& source,
-        Paths::RemotePath const& destination,
-        std::uint64_t sizeBytes,
-        std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onComplete,
-        bool allowOverwrite,
-        bool insertRefresh,
-        bool createMissingDirectories = false,
-        SharedData::OperationMode mode = SharedData::OperationMode::Queued
-    );
-    void enqueueRename(
-        Paths::RemotePath const& oldPath,
-        Paths::RemotePath const& newPath,
-        std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onComplete,
-        SharedData::OperationMode mode = SharedData::OperationMode::Queued
-    );
-    void enqueueDelete(
-        std::vector<Paths::RemotePath> const& paths,
-        bool recursive,
-        std::function<void(std::optional<std::vector<Ids::OperationId>> const&, std::string const& info)> onComplete,
-        SharedData::OperationMode mode = SharedData::OperationMode::Queued
-    );
+    std::vector<OperationCardSnapshot> interruptedOperations() const;
 
     /**
-     * @brief Bulk-add downloads from a pre-known entry list.  One RPC for the
-     *        whole batch; backend skips the per-file lstat and amortizes the
-     *        SSH thread-switch across all entries in a single strand dispatch.
-     *
-     * @param entries         Mixed file + directory entries (set isDirectory
-     *                        + sizeBytes accordingly).
-     * @param allowOverwrite  Applied to every entry.
-     * @param insertRefresh   Applied to every entry.
-     * @param mode            Queue vs. priority-queue for the batch.
-     * @param onEachComplete  Called once per entry upon its completion; the
-     *                        OperationId allows per-entry completion tracking.
-     *                        May be empty if the caller only needs the bulk
-     *                        acknowledgement.
-     * @param onBulkAck       Called once when the backend acknowledges the
-     *                        batch (before per-entry completions fire).
-     * @param onEnqueued      Invoked synchronously with the pre-generated
-     *                        per-entry OperationIds (same order as @p entries)
-     *                        before the RPC dispatches.  Lets callers register
-     *                        transfer-progress callbacks per entry.
+     * @brief Takes away the card of the interrupted operation @p operationId, another one goes on with its work.
      */
-    void enqueueBulkDownload(
-        std::vector<SharedData::BulkDownloadEntry> entries,
-        bool allowOverwrite,
-        bool insertRefresh,
-        SharedData::OperationMode mode,
-        std::function<void(Ids::OperationId const& opId, bool success)> onEachComplete,
-        std::function<void(bool success, std::string const& info)> onBulkAck,
-        std::function<void(std::vector<Ids::OperationId> const& opIds)> onEnqueued = {}
-    );
+    void removeInterrupted(Ids::OperationId const& operationId);
 
     /**
-     * @brief Enqueue an archive-download: pack a list of remote files into one
-     *        local tar[.ext] archive. @p compressionCodec is the raw int value
-     *        of TarArchive::Compression (None=1, Gzip=2, Bzip2=3, Zstd=4, Xz=5
-     *        — see the archive_transfer_dialog.hpp local enum); the frontend
-     *        stays agnostic of codec specifics. @p compressionLevel is in the
-     *        codec's own range and @p xzExtreme only applies to xz.
+     * @brief Drops what the backend keeps to resume the interrupted bulks among @p operationIds.
      */
-    void enqueueArchiveDownload(
-        std::vector<SharedData::ArchiveDownloadRoot> roots,
-        Paths::LocalPath const& localArchivePath,
-        int compressionCodec,
-        int compressionLevel,
-        bool xzExtreme,
-        bool mayOverwrite,
-        SharedData::OperationMode mode,
-        std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onOperationCreated
-    );
+    void discardResumes(std::vector<Ids::OperationId> const& operationIds);
 
-    /** @brief Upload analogue of enqueueArchiveDownload — see its docs. */
-    void enqueueArchiveUpload(
-        std::vector<Paths::LocalPath> localPaths,
-        Paths::RemotePath const& remoteArchivePath,
-        int compressionCodec,
-        int compressionLevel,
-        bool xzExtreme,
-        bool mayOverwrite,
-        SharedData::OperationMode mode,
-        std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onOperationCreated
-    );
+    /**
+     * @brief Tells the backend that no connection will resume the interrupted operations, for a tab that closes.
+     */
+    void discardInterrupted();
 
-    /** @brief Upload analogue of enqueueBulkDownload — see its docs. */
-    void enqueueBulkUpload(
-        std::vector<SharedData::BulkUploadEntry> entries,
-        bool allowOverwrite,
-        bool insertRefresh,
-        SharedData::OperationMode mode,
-        std::function<void(Ids::OperationId const& opId, bool success)> onEachComplete,
-        std::function<void(bool success, std::string const& info)> onBulkAck,
-        std::function<void(std::vector<Ids::OperationId> const& opIds)> onEnqueued = {}
-    );
-
-    /** @brief Bulk delete: one bulk-delete card for all file entries plus
-     *         standard Scan+Delete pairs for any directory entries.
-     *  @param onEnqueued  Invoked synchronously with the aggregate file-bulk
-     *                     OperationId before the RPC dispatches. */
-    void enqueueBulkDelete(
-        std::vector<SharedData::BulkDeleteEntry> entries,
-        bool insertRefresh,
-        SharedData::OperationMode mode,
-        std::function<void(bool success)> onBulkComplete,
-        std::function<void(bool success, std::string const& info)> onBulkAck,
-        std::function<void(Ids::OperationId const& bulkOpId)> onEnqueued = {}
-    );
+    bool shows(Ids::OperationId const& operationId) const;
+    TransferLimit::Limits transferLimit() const;
 
     /**
      * @brief Queues the delete of local items with their content in the backend's local operation queue, as one
-     *        operation whose card shows here and refreshes the local listing when it ends. Needs no connection; with
-     *        one the delete waits while this queue is paused. @p onAck gets the error when the backend refused it,
-     *        nothing when it was queued.
+     *        operation whose card shows here and refreshes the local listing when it ends. It waits while this queue is
+     *        paused. @p onAck gets the error when the backend refused it, nothing when it was queued.
      */
     void enqueueLocalDelete(
         std::vector<Paths::LocalPath> const& targets,
@@ -215,24 +132,13 @@ class OperationQueue
 
     /**
      * @brief Queues the copy or move of local items in the backend's local operation queue, as one operation whose
-     *        card shows here and refreshes the local listing when it ends. Needs no connection; with one it waits
-     *        while this queue is paused. @p onAck gets the error when the backend refused it, nothing when it was
-     *        queued.
+     *        card shows here and refreshes the local listing when it ends. It waits while this queue is paused.
+     *        @p onAck gets the error when the backend refused it, nothing when it was queued.
      */
     void enqueueLocalCopy(
         SharedData::LocalCopyRequest request,
         std::function<void(std::optional<std::string> const& error)> onAck
     );
-
-    /**
-     * @brief The queue belongs to a connected session and can take operations.
-     */
-    bool isActive() const;
-
-    /**
-     * @brief The queue is active and the backend still has its session.
-     */
-    bool isConnected() const;
 
     void addCompletionCallback(Ids::OperationId const& opId, std::function<void(bool success)> callback);
 
@@ -281,110 +187,37 @@ class OperationQueue
     /** @brief Hides the minimized-sync restore button (e.g. when the dialog is closed or reopened). */
     void hideMinimizedSync();
 
-    /**
-     * @brief Opens a backend SyncSession and kicks both scans.  The two scans build
-     *        sorted ScanNode trees on the backend; no entry payloads cross RPC.
-     *
-     *        The frontend learns when each side finishes via the per-side phase-done
-     *        callback (separate from scan-progress events).  A backend
-     *        @c onSyncDiffProgress stream — registered here too — is routed to the
-     *        provider-level progress callback so the Comparing phase can animate.
-     *
-     * @param syncSessionId  Pre-allocated session id; reused across later RPCs.
-     */
-    void openSyncSession(
-        Ids::SyncSessionId syncSessionId,
-        std::filesystem::path localPath,
-        std::filesystem::path remotePath,
-        bool respectIgnoreFiles,
-        bool recursive,
-        bool ignoreHidden,
-        std::function<void(SharedData::ScanProgress const&)> onRemoteProgress,
-        std::function<void(SharedData::ScanProgress const&)> onLocalProgress,
-        std::function<void(/*isLocal=*/bool)> onScanPhaseDone,
-        std::function<void(std::string const& reason)> onScanFailed,
-        std::function<void(std::uint64_t compared)> onDiffProgress
-    );
-
-    /**
-     * @brief Clears per-session routing state installed by @ref openSyncSession.
-     *        Called when the provider tears down (dialog close or session drop).
-     */
-    void clearSyncSessionRouting(Ids::SyncSessionId syncSessionId);
-
-    // Thin pass-throughs to @ref FileEngine for the sync-session RPC surface.
-    // Keep them on @ref OperationQueue so @ref BackendSyncProvider doesn't need
-    // direct FileEngine access — matches the rest of the file-op RPCs here.
-
-    void recomputeSyncDiff(
-        Ids::SyncSessionId syncSessionId,
-        SharedData::Sync::DiffOptions options,
-        SharedData::Sync::LoadedParents loadedParents,
-        std::function<void(SharedData::Sync::DiffSnapshot)> onSnapshot
-    );
-
-    void loadSyncDiffChildren(
-        Ids::SyncSessionId syncSessionId,
-        SharedData::Sync::DiffSection section,
-        std::string const& parentRelKey,
-        std::uint64_t generation,
-        std::function<void(std::vector<SharedData::Sync::DiffTreeNode>)> onResolved,
-        std::function<void(std::string const&)> onRejected
-    );
-
-    void executeSyncSelection(
-        SharedData::Sync::SyncExecutionRequest request,
-        std::function<void(SharedData::Sync::SyncExecutionResult)> onResolved,
-        std::function<void(std::string const&)> onRejected
-    );
-
-    void cancelSyncDiff(Ids::SyncSessionId syncSessionId);
-    void closeSyncSession(Ids::SyncSessionId syncSessionId);
-
-    /**
-     * @brief Extracts a resumable descriptor for every currently-in-flight
-     *        (not yet completed) card in both the priority and normal queues.
-     *        Used by Session::captureSnapshot to carry interrupted transfers
-     *        across a seamless reconnect; the replacement Session re-enqueues
-     *        each returned ResumableOp with tryContinue=true. Also every card of a canceled transfer that kept its
-     *        partial files, the replacement shows it again, see restoreKept.
-     */
-    std::vector<ResumableOp> snapshotInFlight();
-
-    /**
-     * @brief Re-enqueues a non-bulk interrupted operation captured via
-     *        snapshotInFlight().  Used by Session::applySnapshot during a
-     *        seamless reconnect for the four single-file kinds
-     *        (Download/Upload/Delete/Rename).  Bulk kinds are no-ops here
-     *        — they are adopted backend-side via adoptBulkResumes().
-     *
-     *        Whether a re-enqueued single transfer resumes a partially-
-     *        transferred file or starts fresh is governed by the session
-     *        level tryContinue setting consumed by the backend; both
-     *        paths are idempotent against the live filesystem state.
-     */
-    void enqueueResumable(ResumableOp const& op);
-
-    /**
-     * @brief Shows the card @p kept of a transfer canceled keeping its partial files again, after a reconnect.
-     */
-    void restoreKept(Resumable::Kept const& kept);
+    // Events of the queues in the backend.
+    void onOperationAdded(SharedData::OperationAdded const& added);
+    void onTransferProgress(SharedData::TransferProgress const& progress);
+    void onBulkProgress(SharedData::BulkProgress const& progress);
+    void onDeleteProgress(SharedData::BulkDeleteProgress const& progress);
+    void onScanProgress(SharedData::ScanProgress const& progress);
+    void onOperationCompleted(SharedData::OperationCompleted completed);
+    void onOperationsReordered(SharedData::OperationsReordered const& evt);
 
     Nui::ElementRenderer operator()();
 
   private:
-    friend class LocalOperationRouter;
-
     /**
      * @brief Cancels the transfer of @p operation, or removes its card once it ended. A transfer keeps its partial
      *        files when @p keepPartialFiles is set and it can, otherwise they are deleted.
      */
     template <typename OperationCard>
     void cancelOperation(OperationCard const& operation, bool keepPartialFiles = false);
-    void togglePause();
+    void setPaused(bool doPause);
+    void restore(OperationQueueSnapshot const& snapshot);
+    void restoreCard(OperationCardSnapshot const& card);
+
+    /**
+     * @brief Takes the interrupted operation @p operationId away for good, no connection resumes it.
+     */
+    void dropInterrupted(Ids::OperationId const& operationId);
+
+
     /**
      * @brief Cancels every operation and removes the cards that ended before, see showCancelAll. What becomes of the
-     *        partial files is up to @p variant. Without a session nothing runs, every card goes then.
+     *        partial files is up to @p variant. The card of an interrupted operation goes.
      */
     void askBackendToCancelAll(CancelAll::Variant variant = CancelAll::Variant::Plain);
 
@@ -451,31 +284,11 @@ class OperationQueue
     void changeTransferLimit(TransferLimit::Limits const& limits);
 
     /**
-     * @brief Tells the backend the transfer rate limit of the session. Nothing before the queue has its session.
-     */
-    void sendTransferLimit(TransferLimit::Limits const& limits);
-
-    /**
      * @brief Turns the unsafe fast mode of the connection's queue on after the user accepted its warning, or off.
      */
     void changeUnsafeFast(bool enable);
     void setUnsafeFast(bool enable);
 
-    void onOperationAdded(SharedData::OperationAdded const& added);
-    void onDownloadProgress(SharedData::TransferProgress const& progress);
-    void onUploadProgress(SharedData::TransferProgress const& progress);
-    void onArchiveDownloadProgress(SharedData::TransferProgress const& progress);
-    void onArchiveUploadProgress(SharedData::TransferProgress const& progress);
-    void onBulkDownloadProgress(SharedData::BulkProgress const& progress);
-    void onBulkUploadProgress(SharedData::BulkProgress const& progress);
-    void onDeleteProgress(SharedData::BulkDeleteProgress const& progress);
-    void onLocalCopyProgress(SharedData::BulkProgress const& progress);
-    void onScanProgress(SharedData::ScanProgress const& progress);
-    void onOperationCompleted(Nui::val val);
-    void onOperationCompleted(SharedData::OperationCompleted completed);
-    void onIsPaused(SharedData::ErrorOrSuccess<SharedData::IsPaused> const& result);
-    void onUnsafeFastMode(SharedData::ErrorOrSuccess<SharedData::UnsafeFastModeState> const& result);
-    void onOperationsReordered(SharedData::OperationsReordered const& evt);
     void requestMoveOperation(Ids::OperationId const& opId, std::size_t newIndex);
 
     /**

@@ -158,27 +158,31 @@ namespace CancelAll::Test
         EXPECT_EQ(names(result.removed), (Names{}));
     }
 
-    TEST(CancelAllTests, WithoutASessionEveryCardGoesAndTheKeptPartialFilesStayUnlessDeleted)
+    TEST(CancelAllTests, InterruptedCardsGoWhileRunningOnesAreCanceled)
     {
         using namespace CancelAllTestDetail;
-        const std::vector<Card> cards{running("r"), runningArchive("a"), ended("e"), kept("k")};
+        auto interrupted = running("i");
+        interrupted.interrupted = true;
+        const std::vector<Card> cards{runningArchive("r"), interrupted, ended("e"), kept("k")};
         for (const auto variant : {Variant::Plain, Variant::KeepingPartialFiles})
         {
-            const auto result = outcomeWithoutSession(variant, cards);
-            EXPECT_EQ(names(result.canceled), (Names{}));
-            EXPECT_EQ(names(result.removed), (Names{"r", "a", "e", "k"}));
+            const auto result = outcome(variant, cardsBefore(cards), cards);
+            EXPECT_EQ(names(result.canceled), (Names{"r"}));
+            EXPECT_EQ(names(result.removed), (Names{"i", "e", "k"}));
             EXPECT_EQ(names(result.forgotten), (Names{"k"}));
             EXPECT_EQ(names(result.discarded), (Names{}));
         }
     }
 
-    TEST(CancelAllTests, WithoutASessionDeletingPartialFilesDiscardsTheKeptOnes)
+    TEST(CancelAllTests, InterruptedCardsGoWhenPartialFilesAreDeletedToo)
     {
         using namespace CancelAllTestDetail;
-        const std::vector<Card> cards{running("r"), ended("e"), kept("k")};
-        const auto result = outcomeWithoutSession(Variant::DeletingPartialFiles, cards);
+        auto interrupted = running("i");
+        interrupted.interrupted = true;
+        const std::vector<Card> cards{interrupted, ended("e"), kept("k")};
+        const auto result = outcome(Variant::DeletingPartialFiles, cardsBefore(cards), cards);
         EXPECT_EQ(names(result.canceled), (Names{}));
-        EXPECT_EQ(names(result.removed), (Names{"r", "e"})) << "the kept card stays until its partial files are gone";
+        EXPECT_EQ(names(result.removed), (Names{"i", "e"})) << "the kept card stays until its partial files are gone";
         EXPECT_EQ(names(result.forgotten), (Names{}));
         EXPECT_EQ(names(result.discarded), (Names{"k"}));
     }

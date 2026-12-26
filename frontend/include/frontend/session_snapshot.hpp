@@ -1,6 +1,6 @@
 #pragma once
 
-#include <frontend/resumable_op.hpp>
+#include <frontend/session_components/operation_queue/operation_queue_snapshot.hpp>
 
 #include <ids/ids.hpp>
 #include <persistence/state/session_options.hpp>
@@ -89,7 +89,9 @@ struct SessionSnapshot
     std::string remoteUsername;
     bool sftpWasOpen{false};
 
-    std::vector<ResumableOp> inFlightOps;
+    /** @brief The tab as the backend knows it, its local operations belong to it whatever session it shows. */
+    Ids::SessionTabId tab;
+    OperationQueueSnapshot operationQueue;
     std::vector<LocalShellAdoption> ejectedLocalShells;
 
     /**

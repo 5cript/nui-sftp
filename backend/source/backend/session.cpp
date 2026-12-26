@@ -182,8 +182,6 @@ void Session::start()
             self->registerRpcSftpAddBulkUploadOperation();
             self->registerRpcSftpAddBulkDeleteOperation();
             self->registerRpcSftpKeptTransfers();
-            self->registerRpcAddLocalDeleteOperation();
-            self->registerRpcAddLocalCopyOperation();
             self->registerRpcSftpExistsBatch();
             self->registerRpcSftpOpenSyncSession();
             self->registerRpcSftpRecomputeSyncDiff();
@@ -261,7 +259,6 @@ void Session::stop()
             // registry TTL) handle cleanup if no resume occurs.
             if (self->bulkResumeRegistry_)
                 self->operationQueue_->dumpBulkResumes(*self->bulkResumeRegistry_);
-            self->localOperationQueue_->release(self->id_);
             self->operationQueue_->dropAll();
             self->operationQueue_.reset();
 
@@ -302,21 +299,24 @@ void Session::stop()
     waitForPostedWork.get_future().get();
 }
 
-void Session::adoptBulkResumes(std::vector<Ids::OperationId> const& operationIds)
+void Session::adoptBulkResumes(
+    std::vector<Ids::OperationId> const& operationIds,
+    std::function<void(std::vector<Ids::OperationId> const& resumed)> onResumed
+)
 {
     if (operationIds.empty())
-        return;
+        return onResumed({});
 
     within_strand_do(
-        [weak = weak_from_this(), operationIds]()
+        [weak = weak_from_this(), operationIds, onResumed = std::move(onResumed)]()
         {
             auto self = weak.lock();
             if (!self || !self->operationQueue_)
-                return;
+                return onResumed({});
             if (!self->bulkResumeRegistry_)
             {
-                Log::warn("Session::adoptBulkResumes called without a registry — ignoring");
-                return;
+                Log::warn("Session::adoptBulkResumes called without a registry, ignoring");
+                return onResumed({});
             }
             // Resume needs a file system channel.  All currently-supported bulk
             // kinds re-enter the same Session::sftp::addBulk* code paths,
@@ -330,11 +330,12 @@ void Session::adoptBulkResumes(std::vector<Ids::OperationId> const& operationIds
                     "Session::adoptBulkResumes: no file system channel open yet, deferring {} resume(s)",
                     operationIds.size()
                 );
-                return;
+                return onResumed({});
             }
             // Queueing asks the server with a timeout.
             waitForProcessingThread(*fileSystem);
 
+            std::vector<Ids::OperationId> resumed;
             for (auto const& opId : operationIds)
             {
                 auto entry = self->bulkResumeRegistry_->take(opId);
@@ -345,8 +346,10 @@ void Session::adoptBulkResumes(std::vector<Ids::OperationId> const& operationIds
                     );
                     continue;
                 }
-                self->operationQueue_->adoptBulkResume(fileSystem, opId, std::move(*entry));
+                if (self->operationQueue_->adoptBulkResume(fileSystem, opId, std::move(*entry)))
+                    resumed.push_back(opId);
             }
+            onResumed(resumed);
         }
     );
 }
@@ -1395,7 +1398,6 @@ void Session::registerOperationQueuePauseUnpause()
                 }
 
                 self->operationQueue_->paused(pause);
-                self->localOperationQueue_->hold(self->id_, pause);
                 self->wakeOperationQueue();
                 return reply(SharedData::success());
             }
@@ -1902,51 +1904,6 @@ void Session::registerRpcSftpAddBulkDeleteOperation()
                         return enqueuedReply(queue.addBulkDeleteOperation(guard, channel, request, operationId));
                     }
                 );
-            }
-        );
-}
-
-void Session::registerRpcAddLocalDeleteOperation()
-{
-    on(fmt::format("Session::{}::addLocalDelete", id_.value()))
-        .perform(
-            [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, std::vector<std::string> const& paths
-            )
-            {
-                auto self = weak.lock();
-                if (!self || !self->operationQueue_)
-                    return reply.error("Session no longer exists");
-                const auto added = self->localOperationQueue_->addExplorerDelete(
-                    Ids::makeOperationId(operationIdString), paths, self->id_, self->operationQueue_->paused()
-                );
-                if (!added)
-                    return reply.error(added.error());
-                reply(SharedData::success());
-            }
-        );
-}
-
-void Session::registerRpcAddLocalCopyOperation()
-{
-    on(fmt::format("Session::{}::addLocalCopy", id_.value()))
-        .perform(
-            [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, SharedData::LocalCopyRequest request
-            )
-            {
-                auto self = weak.lock();
-                if (!self || !self->operationQueue_)
-                    return reply.error("Session no longer exists");
-                const auto added = self->localOperationQueue_->addCopy({
-                    .operationId = Ids::makeOperationId(operationIdString),
-                    .request = std::move(request),
-                    .owner = self->id_,
-                    .held = self->operationQueue_->paused(),
-                });
-                if (!added)
-                    return reply.error(added.error());
-                reply(SharedData::success());
             }
         );
 }

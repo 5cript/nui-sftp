@@ -29,9 +29,10 @@ OperationQueue* SideModel::operationQueue()
     return operationQueue_;
 }
 
-void SideModel::engine(std::shared_ptr<FileEngine> fileEngine)
+void SideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
 {
-    fileEngine_ = std::move(fileEngine);
+    remoteOperations_ = remoteOperations;
+    fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
 }
 
 std::shared_ptr<FileEngine> SideModel::engine()
@@ -406,7 +407,7 @@ FileExplorer::OverwriteAnswer SideModel::overwriteAnswerOf(std::optional<Confirm
 
 bool SideModel::isComplete() const
 {
-    return operationQueue_ != nullptr && fileEngine_ != nullptr;
+    return remoteOperations_ != nullptr;
 }
 
 void SideModel::setItemUpdateFunction(std::function<void(bool, bool)> doUpdate)
