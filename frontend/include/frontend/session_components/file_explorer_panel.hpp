@@ -41,7 +41,7 @@ class RemoteSideModel;
 
 /**
  * @brief Wraps `NuiFileExplorer::FileGrid` into a session_components-style
- *        widget with its own Observed DOM element and SFTP-bound view blocker.
+ *        widget with its own Observed DOM element.
  *        Extracted from Session as part of the session.cpp refactor (Step 4).
  */
 class FileExplorerPanel
@@ -78,8 +78,7 @@ class FileExplorerPanel
 
         /**
          * @brief Non-owning pointer to the Session's reactive lost-connection
-         *        flag.  Drives the SFTP-bound view blocker's visibility the
-         *        grid dims whenever the owning Session is reconnecting.
+         *        flag.  The sides of the server are blocked while it is set.
          */
         Nui::Observed<bool>* isInLostConnectionState = nullptr;
     };
@@ -116,8 +115,7 @@ class FileExplorerPanel
     void setOnSynchronize(std::function<void(std::filesystem::path, std::filesystem::path)> onSync);
 
     /**
-     * @brief Factory for the file-explorer DOM subtree: the grid plus its
-     *        per-panel view blocker.
+     * @brief Factory for the file-explorer DOM subtree.
      */
     Nui::ElementRenderer makeFileExplorerElement();
 

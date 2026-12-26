@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "この側に表示"
     swapSides: "左右を入れ替え"
     remoteOnlyOnce: "サーバーを表示できるのは片側だけです。"
+    notWhileConnectionLost: "接続が切断されている間は利用できません。"
   errors:
     dropOnSameSide: "同じ側の中でのドラッグ＆ドロップによる項目の移動には対応していません。"
     dropDataUnreadable: "ドラッグ＆ドロップのデータの読み取りに失敗しました：{}"

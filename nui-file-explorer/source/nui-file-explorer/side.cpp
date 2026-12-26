@@ -280,6 +280,16 @@ namespace NuiFileExplorer
         };
     }
 
+    std::string Side::pasteRefusal() const
+    {
+        auto const& clipboard = impl_->host->clipboard();
+        auto const* const source = impl_->host->findSide(clipboard.source);
+        if (!source || clipboard.items.empty() ||
+            dropHandlerOf(source->identity().kind, identity().kind) != DropHandler::SourceSide)
+            return {};
+        return impl_->model->transferRefusal();
+    }
+
     Clipboard* Side::pasteableClipboard()
     {
         auto& clipboard = impl_->host->clipboard();
@@ -287,7 +297,7 @@ namespace NuiFileExplorer
         if (!source || clipboard.items.empty())
             return nullptr;
         if (dropHandlerOf(source->identity().kind, identity().kind) == DropHandler::SourceSide)
-            return &clipboard;
+            return pasteRefusal().empty() ? &clipboard : nullptr;
         const auto actions = impl_->model->actionsOnSide();
         return (clipboard.cut ? actions.move : actions.copy) ? &clipboard : nullptr;
     }
@@ -355,6 +365,9 @@ namespace NuiFileExplorer
                 if (impl_->column.value() == Column::Left)
                     return "order: 0; border-right: 1px solid var(--nui-file-grid-border-color);";
                 return "order: 1;";
+            }),
+            "inert"_attr = observe(impl_->isBlocked).generate([this]() -> std::optional<std::string> {
+                return impl_->isBlocked.value() ? std::optional{"true"s} : std::nullopt;
             }),
             "keydown"_event = [this](Nui::WebApi::KeyboardEvent event) {
                 processKeyboardEvent(event);
@@ -841,7 +854,9 @@ namespace NuiFileExplorer
                         {
                             pasteClipboard(pasteInto);
                         },
-                        pasteableClipboard() == nullptr
+                        pasteableClipboard() == nullptr,
+                        /*shortcut=*/{},
+                        pasteRefusal()
                     ),
                     Snc::PopupMenu::separator(),
                 }
@@ -947,6 +962,11 @@ namespace NuiFileExplorer
     {
         impl_->column = column;
         impl_->kindNextTo = std::move(kindNextTo);
+    }
+
+    void Side::blocked(bool value)
+    {
+        impl_->isBlocked = value;
     }
 
     std::vector<std::filesystem::path> Side::selectedPaths() const
@@ -1241,7 +1261,11 @@ namespace NuiFileExplorer
         const bool isCurrent = shown.kind == impl_->model->kind();
         const auto reason = [impl = impl_.get(), isCurrent, shown]()
         {
-            return !isCurrent && impl->kindNextTo.value() == shown.kind ? shown.onlyOnceReason : std::string{};
+            if (isCurrent)
+                return std::string{};
+            if (!shown.unavailableReason.empty())
+                return shown.unavailableReason;
+            return impl->kindNextTo.value() == shown.kind ? shown.onlyOnceReason : std::string{};
         };
         auto* const first = impl_->host->firstOf(shown.kind);
         const auto hostLine = [&]() -> Nui::ElementRenderer

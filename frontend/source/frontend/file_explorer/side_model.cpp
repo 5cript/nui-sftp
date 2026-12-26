@@ -195,6 +195,28 @@ SideModel::TargetCheck SideModel::checkOfEnteredDirectory(SideModel const& targe
     };
 }
 
+std::string SideModel::transferRefusal() const
+{
+    return isConnectionLost() ? language->get("fileExplorer", "origin", "notWhileConnectionLost") : std::string{};
+}
+
+SideModel::TargetCheck SideModel::whileConnected(TargetCheck mayTransfer)
+{
+    return [this, mayTransfer = std::move(mayTransfer)]()
+    {
+        if (!isConnectionLost())
+            return !mayTransfer || mayTransfer();
+        Log::info("Nothing is transferred, the connection is lost");
+        confirmDialog_->open({
+            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+            .headerText = language->get("sessionFrontend", "connectionLost"),
+            .text = transferRefusal(),
+            .buttons = ConfirmDialog::Button::Ok,
+        });
+        return false;
+    };
+}
+
 std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
     std::optional<NuiFileExplorer::OtherSide> const& otherSide
@@ -211,11 +233,17 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
     auto const* const other = isOtherKind ? onlyDirectoryOf(otherSide->selectedItems) : nullptr;
     const auto hint = [&]()
     {
+        const auto text = [](char const* key)
+        {
+            return language->get("fileExplorer", "contextMenu", key);
+        };
+        if (isConnectionLost())
+            return transferRefusal();
         if (!otherSide || !otherSide->isShown)
-            return "synchronizeOneSideHint";
-        return isOtherKind ? "synchronizeHint" : "synchronizeSameKindHint";
-    }();
-    if (!own || !other)
+            return text("synchronizeOneSideHint");
+        return text(isOtherKind ? "synchronizeHint" : "synchronizeSameKindHint");
+    };
+    if (!own || !other || isConnectionLost())
         return {
             Snc::PopupMenu::separator(),
             Snc::PopupMenu::item(
@@ -224,7 +252,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
                 {},
                 /*disabled=*/true,
                 /*shortcut=*/{},
-                language->get("fileExplorer", "contextMenu", hint)
+                hint()
             ),
         };
 

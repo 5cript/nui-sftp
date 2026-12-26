@@ -1236,6 +1236,7 @@ void Session::onConnectionLoss()
         return;
 
     impl_->isInLostConnectionState = true;
+    impl_->operationQueue.loseConnection();
     impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
     Nui::globalEventContext.executeActiveEventsImmediately();
 

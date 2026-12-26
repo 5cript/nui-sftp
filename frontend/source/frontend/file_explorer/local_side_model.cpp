@@ -1115,9 +1115,11 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
     if (!target)
         return {};
     const auto directory = target->enteredRemotePath();
-    const bool canUpload = !selectedItems.empty() && directory;
-    const auto noDirectoryHint =
-        directory ? std::string{} : language->get("fileExplorer", "contextMenu", "noTransferTargetHint");
+    const auto refusal = transferRefusal();
+    const bool canUpload = !selectedItems.empty() && directory && refusal.empty();
+    const auto refusedHint = refusal.empty() && !directory
+        ? language->get("fileExplorer", "contextMenu", "noTransferTargetHint")
+        : refusal;
     // A single directory selected on the remote side receives a watched upload, any other selection is ignored.
     auto const* const selectedDirectory = onlyDirectoryOf(remote.selectedItems);
     const auto watchDirectory = selectedDirectory
@@ -1153,7 +1155,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
             },
             !canUpload,
             /*shortcut=*/{},
-            noDirectoryHint
+            refusedHint
         )
     );
     items.push_back(
@@ -1170,7 +1172,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
             },
             !canUpload || archiveTransferDialog_ == nullptr,
             /*shortcut=*/{},
-            noDirectoryHint
+            refusedHint
         )
     );
     items.push_back(
@@ -1186,13 +1188,13 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
             {
                 onUploadAndWatch(selectedItems.front(), *watchDirectory, mayTransfer);
             },
-            selectedItems.size() != 1 || !watchDirectory || fileTracking_ == nullptr,
+            selectedItems.size() != 1 || !watchDirectory || fileTracking_ == nullptr || !refusal.empty(),
             /*shortcut=*/{},
-            watchDirectory
+            watchDirectory && refusal.empty()
                 ? fmt::format(
                       fmt::runtime(language->get("fileExplorer", "contextMenu", watchHint)), watchDirectory->value()
                   )
-                : noDirectoryHint
+                : refusedHint
         )
     );
     items.push_back(Snc::PopupMenu::separator());
@@ -1436,6 +1438,7 @@ void LocalSideModel::onTransferAsArchive(
         localPaths.push_back(*std::move(localPath));
     }
 
+    mayTransfer = whileConnected(std::move(mayTransfer));
     const auto defaultStem =
         items.size() == 1 ? items.front().name : language->get("fileExplorer", "archiveDefaultName");
 
@@ -1454,7 +1457,7 @@ void LocalSideModel::onTransferAsArchive(
                     return;
                 }
 
-                if (mayTransfer && !mayTransfer())
+                if (!mayTransfer())
                     return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));

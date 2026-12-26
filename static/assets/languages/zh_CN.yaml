@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "在此侧显示"
     swapSides: "交换两侧"
     remoteOnlyOnce: "只有一侧可以显示服务器。"
+    notWhileConnectionLost: "连接断开期间不可用。"
   errors:
     dropOnSameSide: "不支持在同一侧内通过拖放移动项目。"
     dropDataUnreadable: "无法读取拖放数据：{}"

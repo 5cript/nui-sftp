@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "Mostra su questo lato"
     swapSides: "Scambia i lati"
     remoteOnlyOnce: "Solo un lato può mostrare il server."
+    notWhileConnectionLost: "Non disponibile finché la connessione non viene ripristinata."
   errors:
     dropOnSameSide: "Lo spostamento di elementi tramite trascinamento all'interno dello stesso lato non è supportato."
     dropDataUnreadable: "Impossibile leggere i dati del trascinamento: {}"

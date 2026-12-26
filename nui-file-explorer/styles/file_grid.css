@@ -72,6 +72,11 @@
     /*position: relative;*/
 }
 
+/* A blocked side. An overlay would leave the part bright that a narrow side scrolls to */
+.nui-file-grid-side[inert] {
+    filter: brightness(45%) blur(1px);
+}
+
 .nui-file-grid-side-content {
     display: flex;
     flex-direction: column;

@@ -22,5 +22,10 @@ namespace NuiFileExplorer
          *        origin menu of the other column.
          */
         std::string onlyOnceReason{};
+        /**
+         * @brief Not empty while no column can start to show this kind: the reason, shown on its disabled entry in the
+         *        origin menu.
+         */
+        std::string unavailableReason{};
     };
 }

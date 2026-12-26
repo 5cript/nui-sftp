@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "이쪽에 표시"
     swapSides: "양쪽 바꾸기"
     remoteOnlyOnce: "서버는 한쪽에만 표시할 수 있습니다."
+    notWhileConnectionLost: "연결이 끊긴 동안에는 사용할 수 없습니다."
   errors:
     dropOnSameSide: "같은 쪽 안에서 끌어서 놓아 항목을 이동하는 기능은 지원하지 않습니다."
     dropDataUnreadable: "끌어서 놓기 데이터를 읽지 못했습니다: {}"

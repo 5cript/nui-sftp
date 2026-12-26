@@ -816,6 +816,7 @@ void RemoteSideModel::onTransferAsArchive(
         );
     }
 
+    mayTransfer = whileConnected(std::move(mayTransfer));
     const auto defaultStem =
         items.size() == 1 ? items.front().name : language->get("fileExplorer", "archiveDefaultName");
 
@@ -834,7 +835,7 @@ void RemoteSideModel::onTransferAsArchive(
                     return;
                 }
 
-                if (mayTransfer && !mayTransfer())
+                if (!mayTransfer())
                     return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
@@ -909,6 +910,9 @@ void RemoteSideModel::onProperties(NuiFileExplorer::Item const& item)
 void RemoteSideModel::navigateTo(std::filesystem::path const& path)
 {
     CHECK_COMPLETE();
+    // Nobody would answer, the side stays where it is for the reconnect.
+    if (isConnectionLost())
+        return;
 
     const auto target = FileExplorer::navigationTarget<Paths::RemotePath>(path.generic_string());
     Log::info("Navigating to: {}", target);

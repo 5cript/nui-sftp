@@ -118,6 +118,8 @@ namespace NuiFileExplorer
          */
         Nui::Observed<std::optional<Column>> column{Column::Left};
 
+        Nui::Observed<bool> isBlocked{false};
+
         /**
          * @brief The directory of the listed items, a new listing of it keeps page and scroll position.
          */

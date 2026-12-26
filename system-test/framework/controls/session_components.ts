@@ -165,6 +165,16 @@ export class FileGrid extends SessionComponent {
         return styles.map((style) => !hiddenStyle.test(style ?? ""));
     }
 
+    /** Whether a side is dimmed and takes no input, sides in the order they were made. */
+    isBlocked(side: number): Promise<boolean> {
+        return this.element.element(sideSelector).at(side).hasAttribute("inert");
+    }
+
+    /** Waits until a side is blocked, or no longer. */
+    waitForBlocked(side: number, expected: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(sideSelector).at(side).waitForAttribute("inert", expected, options);
+    }
+
     /** Opens the context menu of a local item, after bringing the file explorer's tab to the front. */
     async openLocalMenu(name: string, options: WaitOptions = {}): Promise<void> {
         await this.session.owner.page.element(dockTabLabelSelector, fileExplorerTabLabel).click(options);
