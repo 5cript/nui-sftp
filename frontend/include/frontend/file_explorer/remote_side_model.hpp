@@ -68,12 +68,12 @@ class RemoteSideModel
 
     /**
      * @brief Asks for the name, codec and level of an archive and queues a download of @p items packed into one
-     *        tar archive in @p directory, which the user entered on @p target.
+     *        tar archive in @p directory, unless @p mayTransfer refuses after that.
      */
     void onTransferAsArchive(
-        LocalSideModel& target,
         Paths::LocalPath const& directory,
-        std::vector<NuiFileExplorer::Item> const& items
+        std::vector<NuiFileExplorer::Item> const& items,
+        TargetCheck mayTransfer
     );
     std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
@@ -138,9 +138,14 @@ class RemoteSideModel
     downloadMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems, NuiFileExplorer::OtherSide const& local);
 
     /**
-     * @brief Asks the user to download @p items into @p directory and to replace what exists there, then queues them.
+     * @brief Asks the user to download @p items into @p directory and to replace what exists there, then queues them
+     *        unless @p mayTransfer refuses.
      */
-    void confirmDownloads(std::vector<NuiFileExplorer::Item> const& items, Paths::LocalPath const& directory);
+    void confirmDownloads(
+        std::vector<NuiFileExplorer::Item> const& items,
+        Paths::LocalPath const& directory,
+        TargetCheck mayTransfer
+    );
 
     /**
      * @brief Queues the downloads the user accepted, a single file as a transfer of its own.
