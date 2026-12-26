@@ -697,11 +697,6 @@ namespace NuiFileExplorer
         impl_->isPlacesOpen = value;
     }
 
-    bool Side::placesWide() const
-    {
-        return impl_->isPlacesWide.value();
-    }
-
     void Side::onItemClicked(ItemWithInternals const& item, Nui::WebApi::MouseEvent event)
     {
         event.stopPropagation();

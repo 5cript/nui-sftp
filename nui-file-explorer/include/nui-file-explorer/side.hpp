@@ -116,13 +116,6 @@ namespace NuiFileExplorer
         void placesOpen(std::optional<bool> value);
 
         /**
-         * @brief Whether the hosting element is currently wide enough for the
-         *        inline (always-open) places-panel layout.  Derived from
-         *        ResizeObserver; not writable by callers.
-         */
-        bool placesWide() const;
-
-        /**
          * @brief Returns all selected items.
          */
         std::vector<Item> selectedItems() const;

@@ -563,7 +563,6 @@ struct FileExplorerPanel::Implementation
             .showHiddenFiles = side.showHiddenFiles(),
             .sort = side.sort(),
             .placesOpen = side.placesOpen(),
-            .placesWide = side.placesWide(),
         };
     }
 

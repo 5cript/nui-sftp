@@ -29,7 +29,6 @@ struct FileExplorerSideSnapshot
     bool showHiddenFiles{false};
     std::pair<NuiFileExplorer::SortCriterion, bool> sort{NuiFileExplorer::SortCriterion::Name, true};
     std::optional<bool> placesOpen{std::nullopt};
-    bool placesWide{false};
 };
 
 /**
