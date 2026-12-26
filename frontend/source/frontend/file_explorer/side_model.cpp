@@ -6,7 +6,6 @@
 
 #include <nui/event_system/event_context.hpp>
 #include <nui/frontend/attributes/class.hpp>
-#include <nui/frontend/attributes/title.hpp>
 #include <nui/frontend/elements/div.hpp>
 #include <nui/frontend/elements/span.hpp>
 
