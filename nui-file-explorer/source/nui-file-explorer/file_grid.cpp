@@ -162,6 +162,21 @@ namespace NuiFileExplorer
             return result;
         }
 
+        bool restore(FileGridLayout const& layout)
+        {
+            bool isRestored = false;
+            changeColumns(
+                [this, &layout, &isRestored]()
+                {
+                    isRestored = columns.restore(layout.columns);
+                    if (isRestored)
+                        leftColumnPercent = layout.leftColumnPercent;
+                }
+            );
+            applyColumnSplit();
+            return isRestored;
+        }
+
         /**
          * @brief Runs @p change and shows the columns it leaves. A side that was hidden comes back as the user left it,
          *        with a new listing. One made by @p change starts in the directory of the first side of its kind.
@@ -323,6 +338,16 @@ namespace NuiFileExplorer
     Side* FileGrid::reveal(SideKind const& kind)
     {
         return impl_->reveal(kind);
+    }
+
+    FileGridLayout FileGrid::layout() const
+    {
+        return {.columns = impl_->columns.layout(), .leftColumnPercent = impl_->leftColumnPercent};
+    }
+
+    bool FileGrid::restore(FileGridLayout const& layout)
+    {
+        return impl_->restore(layout);
     }
 
     void FileGrid::kinds(std::vector<SideKindSettings> value)

@@ -5,9 +5,12 @@
 #include <nui-file-explorer/side_kind.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -23,6 +26,27 @@ namespace NuiFileExplorer
     {
         return column == Column::Left ? Column::Right : Column::Left;
     }
+
+    /**
+     * @brief Which sides the columns show, to show the same in another file explorer. The sides are named by their
+     *        index in @ref sides.
+     */
+    struct ColumnLayout
+    {
+        /**
+         * @brief The kinds of all sides, hidden ones included, in the order they were made.
+         */
+        std::vector<SideKind> sides{};
+        std::size_t left{0};
+        /**
+         * @brief Nothing when the file explorer never had a second column.
+         */
+        std::optional<std::size_t> right{};
+        /**
+         * @brief The only column shown, nothing while both are.
+         */
+        std::optional<Column> only{};
+    };
 
     /**
      * @brief The sides of a file explorer and which of them its one or two columns show. A side is kept once it was
@@ -247,7 +271,70 @@ namespace NuiFileExplorer
                 only_ = otherColumnOf(*only_);
         }
 
+        ColumnLayout layout() const
+        {
+            ColumnLayout result{.left = indexOf(*left_), .only = only_};
+            std::ranges::transform(
+                sides_,
+                std::back_inserter(result.sides),
+                [](std::shared_ptr<SideT> const& side)
+                {
+                    return side->identity().kind;
+                }
+            );
+            if (right_)
+                result.right = indexOf(*right_);
+            return result;
+        }
+
+        /**
+         * @brief Shows what @p layout says and makes the sides that are missing for it.
+         *
+         * @return False without a change of the columns when @p layout does not fit the kinds of the sides here, or a
+         *         missing side cannot be made.
+         */
+        bool restore(ColumnLayout const& layout)
+        {
+            if (!fits(layout))
+                return false;
+            for (auto const& kind : layout.sides | std::views::drop(sides_.size()))
+            {
+                if (!make(kind))
+                    return false;
+            }
+            left_ = sides_[layout.left].get();
+            right_ = layout.right ? sides_[*layout.right].get() : nullptr;
+            only_ = layout.only;
+            return true;
+        }
+
       private:
+        std::size_t indexOf(SideT const& side) const
+        {
+            const auto found = std::ranges::find(sides_, &side, &std::shared_ptr<SideT>::get);
+            return static_cast<std::size_t>(std::ranges::distance(sides_.begin(), found));
+        }
+
+        /**
+         * @brief Whether @p layout starts with the sides there are and shows two different ones, or a single column
+         *        that has a side.
+         */
+        bool fits(ColumnLayout const& layout) const
+        {
+            const auto isSameKind = [](std::shared_ptr<SideT> const& side, SideKind const& kind)
+            {
+                return side->identity().kind == kind;
+            };
+            if (layout.sides.size() < sides_.size() ||
+                !std::ranges::equal(sides_, layout.sides | std::views::take(sides_.size()), isSameKind))
+                return false;
+            if (layout.left >= layout.sides.size())
+                return false;
+            if (!layout.right)
+                return layout.only == Column::Left;
+            return *layout.right < layout.sides.size() && *layout.right != layout.left;
+        }
+
         SideT*& sideIn(Column column)
         {
             return column == Column::Left ? left_ : right_;
