@@ -42,13 +42,24 @@ using namespace Nui::Attributes;
 namespace
 {
     /**
-     * @brief The file grids of the open sessions that have a local and a remote side. They all show the sides in the
-     *        same columns.
+     * @brief The order of the Local and the Remote side, which all file grids with both share.
      */
-    std::vector<NuiFileExplorer::FileGrid*> gridsWithTwoSides{};
+    struct ColumnOrder
+    {
+        std::vector<NuiFileExplorer::FileGrid*> grids{};
+        bool remoteOnLeft{false};
+
+        void apply(bool value)
+        {
+            remoteOnLeft = value;
+            for (auto* const grid : grids)
+                grid->swapSides(value);
+        }
+    };
+    ColumnOrder columnOrder{};
 
     /**
-     * @brief Keeps a file grid with two sides in gridsWithTwoSides for as long as the registration lives.
+     * @brief Lets a file grid with two sides follow the column order for as long as the registration lives.
      */
     class TwoSidedGridRegistration
     {
@@ -57,12 +68,12 @@ namespace
             : grid_{grid.sides().size() > 1 ? &grid : nullptr}
         {
             if (grid_)
-                gridsWithTwoSides.push_back(grid_);
+                columnOrder.grids.push_back(grid_);
         }
         ~TwoSidedGridRegistration()
         {
             if (grid_)
-                std::erase(gridsWithTwoSides, grid_);
+                std::erase(columnOrder.grids, grid_);
         }
         TwoSidedGridRegistration(TwoSidedGridRegistration const&) = delete;
         TwoSidedGridRegistration(TwoSidedGridRegistration&&) = delete;
@@ -196,14 +207,28 @@ namespace
             options.showHiddenFilesRemotely = value;
     }
 
-    NuiFileExplorer::OriginSettings originSettingsOf(SideOrigin origin)
+    /**
+     * @brief What a column can show, in the order of the origin menu.
+     */
+    std::vector<NuiFileExplorer::SideKindSettings> sideKinds(bool hasRemote)
     {
-        const auto isLocal = origin == SideOrigin::Local;
-        return {
-            .label = sideOriginLabel(origin),
-            .icon = isLocal ? Ui5Icons::laptop : Ui5Icons::it_host,
-            .menuPosition = isLocal ? 0 : 1,
+        std::vector<NuiFileExplorer::SideKindSettings> kinds{
+            {
+                .kind = sideKindOf(SideOrigin::Local),
+                .label = sideOriginLabel(SideOrigin::Local),
+                .icon = Ui5Icons::laptop,
+            },
         };
+        if (hasRemote)
+        {
+            kinds.push_back({
+                .kind = sideKindOf(SideOrigin::Remote),
+                .label = sideOriginLabel(SideOrigin::Remote),
+                .icon = Ui5Icons::it_host,
+                .onlyOnceReason = language->get("fileExplorer", "origin", "remoteOnlyOnce"),
+            });
+        }
+        return kinds;
     }
 }
 
@@ -287,21 +312,15 @@ struct FileExplorerPanel::Implementation
     {}
 
     /**
-     * @brief Both sides for a remote session. A local one starts with a single side and can show a second one.
+     * @brief Both sides for a remote session, a single one for a local session. Either can show a second local side.
      */
     NuiFileExplorer::FileGrid makeFileGrid()
     {
-        if (remoteFavoritesOf(engineOptions))
-        {
-            return {
-                makeSide(SideSlot::FirstLocal, uiOptions.showHiddenFilesLocally),
-                makeSide(SideSlot::Remote, uiOptions.showHiddenFilesRemotely),
-                {}
-            };
-        }
+        const auto hasRemote = remoteFavoritesOf(engineOptions) != nullptr;
         return {
             makeSide(SideSlot::FirstLocal, uiOptions.showHiddenFilesLocally),
-            nullptr,
+            hasRemote ? makeSide(SideSlot::Remote, uiOptions.showHiddenFilesRemotely) : nullptr,
+            sideKinds(hasRemote),
             [this](NuiFileExplorer::SideKind const& kind) -> std::shared_ptr<NuiFileExplorer::Side>
             {
                 if (kind != sideKindOf(SideOrigin::Local))
@@ -359,7 +378,6 @@ struct FileExplorerPanel::Implementation
                 .onTileSizeChanged = tileSizeSaver(events, stateHolder),
                 .pageSize = uiOptions.fileGridPageSize,
                 .texts = fileExplorerTexts(),
-                .origin = originSettingsOf(originOf(slot)),
             },
             slot == SideSlot::Remote ? makeRemoteModel() : makeLocalModel(firstLocalModel)
         );
@@ -543,15 +561,13 @@ void FileExplorerPanel::setup()
 {
     if (remoteFileGridSide())
     {
-        impl_->fileGrid.swapSides(impl_->uiOptions.fileGridRemoteOnLeft);
+        // Not from the options of the session: another one may have swapped the sides while this one connected.
+        columnOrder.remoteOnLeft = impl_->stateHolder->stateCache().uiOptions.fileGridRemoteOnLeft;
+        impl_->fileGrid.swapSides(columnOrder.remoteOnLeft);
         impl_->fileGrid.onSidesSwapped(
-            [stateHolder = impl_->stateHolder, swappedGrid = &impl_->fileGrid](bool swapped)
+            [stateHolder = impl_->stateHolder](bool swapped)
             {
-                for (auto* grid : gridsWithTwoSides)
-                {
-                    if (grid != swappedGrid)
-                        grid->swapSides(swapped);
-                }
+                columnOrder.apply(swapped);
                 stateHolder->loadModifySave(
                     [swapped](Persistence::State& state)
                     {
@@ -560,7 +576,7 @@ void FileExplorerPanel::setup()
                 );
             }
         );
-        // The settings page changes the column order too.
+        // The settings page changes the column order too. Other settings leave the columns as the user picked them.
         impl_->settingsListener = Nui::smartListen(
             impl_->events->onSettingsChanged,
             [impl = impl_.get(), aliveWeak = std::weak_ptr<bool>{impl_->alive}](auto const&)
@@ -571,8 +587,8 @@ void FileExplorerPanel::setup()
                         if (!aliveWeak.lock())
                             return;
                         const bool remoteOnLeft = impl->stateHolder->stateCache().uiOptions.fileGridRemoteOnLeft;
-                        if (remoteOnLeft != impl->fileGrid.sidesSwapped())
-                            impl->fileGrid.swapSides(remoteOnLeft);
+                        if (remoteOnLeft != columnOrder.remoteOnLeft)
+                            columnOrder.apply(remoteOnLeft);
                     }
                 );
             }
@@ -629,9 +645,9 @@ void FileExplorerPanel::setup()
         [this](std::string const&)
         {
             impl_->fileGrid.texts(fileExplorerTexts());
+            impl_->fileGrid.kinds(sideKinds(remoteFileGridSide() != nullptr));
             for (auto* const side : impl_->fileGrid.sides())
             {
-                side->originLabel(sideOriginLabel(Implementation::modelOf(*side).origin()));
                 // The default place names come from the side models, which translate them when they are requested.
                 if (side->places())
                     side->places()->reloadDefaultPlaces();
@@ -670,12 +686,6 @@ void FileExplorerPanel::setup()
             );
             if (model.origin() == SideOrigin::Local)
                 side.originHost(impl->localOrigin);
-        }
-    );
-    configureLocalSides(
-        [this](LocalSideModel& side)
-        {
-            side.setRemoteModel(remoteSideModel());
         }
     );
     configureRemoteSides(
@@ -784,10 +794,9 @@ void FileExplorerPanel::configureRemoteSides(std::function<void(RemoteSideModel&
     impl_->configureModels(std::move(configure));
 }
 
-NuiFileExplorer::Side* FileExplorerPanel::shownSide(SideOrigin origin)
+NuiFileExplorer::Side* FileExplorerPanel::revealSide(SideOrigin origin)
 {
-    const auto shown = impl_->shownSidesOf(origin);
-    return shown.empty() ? impl_->firstSideOf(origin) : shown.front();
+    return impl_->fileGrid.reveal(sideKindOf(origin));
 }
 
 void FileExplorerPanel::refreshShownSides(SideOrigin origin)

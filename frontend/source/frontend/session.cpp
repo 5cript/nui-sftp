@@ -319,7 +319,7 @@ struct Session::Implementation
         fileTrackingPanel.setRevealOnServer(
             [this](Paths::RemotePath const& path)
             {
-                auto* const side = fileExplorerPanel.shownSide(SideOrigin::Remote);
+                auto* const side = fileExplorerPanel.revealSide(SideOrigin::Remote);
                 if (side == nullptr)
                     return;
                 Nui::val::global("contentPanelManager").call<bool>("activateFileExplorer", sessionLayoutId);

@@ -88,16 +88,72 @@ RemoteSideModel::RemoteSideModel(
     setFavorites(initialFavorites);
 }
 
+std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::downloadMenuItems(
+    std::vector<NuiFileExplorer::Item> const& selectedItems,
+    NuiFileExplorer::OtherSide const& local
+)
+{
+    namespace Snc = ScriptNuiComponents;
+
+    auto* const target = dynamic_cast<LocalSideModel*>(local.model);
+    if (!target)
+        return {};
+    const auto directory = target->enteredLocalPath();
+    const bool canDownload = !selectedItems.empty() && directory;
+    const auto noDirectoryHint =
+        directory ? std::string{} : language->get("fileExplorer", "contextMenu", "noTransferTargetHint");
+
+    std::vector<NuiFileExplorer::ContextMenuItem> items;
+    if (!local.isShown && directory)
+        items.push_back(transferTargetMenuItem("downloadTarget", directory->toUtf8()));
+    items.push_back(
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "download"),
+            Ui5Icons::download(),
+            [this,
+                selectedItems,
+                directory,
+                mayTransfer = checkOfEnteredDirectory(*target, language->get("remoteSideModel", "downloadFailed"))]()
+            {
+                confirmDownloads(selectedItems, *directory, mayTransfer);
+            },
+            !canDownload,
+            /*shortcut=*/{},
+            noDirectoryHint
+        )
+    );
+    items.push_back(
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
+            Ui5Icons::download(),
+            [this,
+                selectedItems,
+                directory,
+                mayTransfer =
+                    checkOfEnteredDirectory(*target, language->get("remoteSideModel", "archiveDownloadFailed"))]()
+            {
+                onTransferAsArchive(*directory, selectedItems, mayTransfer);
+            },
+            !canDownload || archiveTransferDialog_ == nullptr,
+            /*shortcut=*/{},
+            noDirectoryHint
+        )
+    );
+    items.push_back(Snc::PopupMenu::separator());
+    return items;
+}
+
 std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::contextMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
     std::optional<NuiFileExplorer::OtherSide> const& otherSide
 )
 {
     namespace Snc = ScriptNuiComponents;
-    const bool hasItems = !selectedItems.empty();
     const bool singleItem = selectedItems.size() == 1;
 
     auto items = renameAndDeleteMenuItems(selectedItems);
+    if (otherSide)
+        std::ranges::move(downloadMenuItems(selectedItems, *otherSide), std::back_inserter(items));
 
     // "Open" variants on the remote side ultimately route the downloaded file through the
     // local Opener (xdg-desktop-portal / ShellExecute), so gate them on the same capability
@@ -107,25 +163,6 @@ std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::contextMenuItems(
     const auto singleFile =
         singleItem && !selectedItems.front().isParentLink && !selectedItems.front().isDirectoryLike();
     const std::vector<NuiFileExplorer::ContextMenuItem> baseItems = {
-        Snc::PopupMenu::item(
-            language->get("fileExplorer", "contextMenu", "download"),
-            Ui5Icons::download(),
-            [this, selectedItems]()
-            {
-                onTransfer(selectedItems, std::nullopt);
-            },
-            !hasItems
-        ),
-        Snc::PopupMenu::item(
-            language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
-            Ui5Icons::download(),
-            [this, selectedItems]()
-            {
-                onTransferAsArchive(selectedItems);
-            },
-            !hasItems || archiveTransferDialog_ == nullptr
-        ),
-        Snc::PopupMenu::separator(),
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "openInEditor"),
             Ui5Icons::document_text(),
@@ -240,6 +277,11 @@ void RemoteSideModel::openInEditor(
 std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::currentRemotePath() const
 {
     return Paths::RemotePath::make(listedPath_.generic_string());
+}
+
+std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::enteredRemotePath() const
+{
+    return Paths::RemotePath::make(currentPath_.value().generic_string());
 }
 
 std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::remotePathOf(NuiFileExplorer::Item const& item) const
@@ -652,7 +694,7 @@ void RemoteSideModel::onDropExternal(
     if (!localModel_)
         return Log::error("Cannot upload dropped items: local model is not set");
     if (!mayBeIncomplete)
-        return localModel_->onTransfer(items, subDir);
+        return localModel_->onTransfer(*this, items, subDir);
     confirmDialog_->open({
         .styleVariant = ScriptNuiComponents::StyleVariant::Primary,
         .headerText = language->get("sessionFrontend", "externalDropWebkitWarningTitle"),
@@ -668,6 +710,7 @@ void RemoteSideModel::onDropExternal(
 }
 
 void RemoteSideModel::onTransfer(
+    NuiFileExplorer::ISideModel& target,
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir
 )
@@ -681,25 +724,29 @@ void RemoteSideModel::onTransfer(
         Log::error("No items selected for download");
         return;
     }
+    auto const* const local = dynamic_cast<LocalSideModel*>(&target);
+    if (!local)
+        return Log::error("Only a local side takes downloads.");
 
-    if (!localModel_)
-    {
-        Log::error("Cannot download items: local model is not set");
-        return;
-    }
-
-    const auto refuse = [this](Paths::PathError const& error)
-    {
-        showPathRefused(language->get("remoteSideModel", "downloadFailed"), error);
-    };
-    const auto destinationDirectory = localModel_->currentLocalPath().and_then(
+    const auto destinationDirectory = local->currentLocalPath().and_then(
         [&subDir](Paths::LocalPath const& directory)
         {
             return FileExplorer::targetDirectoryOf(directory, subDir);
         }
     );
     if (!destinationDirectory)
-        return refuse(destinationDirectory.error());
+        return showPathRefused(language->get("remoteSideModel", "downloadFailed"), destinationDirectory.error());
+    confirmDownloads(items, *destinationDirectory, {});
+}
+
+void RemoteSideModel::confirmDownloads(
+    std::vector<NuiFileExplorer::Item> const& items,
+    Paths::LocalPath const& directory,
+    TargetCheck mayTransfer
+)
+{
+    CHECK_COMPLETE();
+
     // A name this platform cannot hold is refused before anything is written.
     auto candidates = transferCandidates<SharedData::BulkDownloadEntry>(
         items,
@@ -707,10 +754,10 @@ void RemoteSideModel::onTransfer(
         {
             return remotePathOf(item);
         },
-        *destinationDirectory
+        directory
     );
     if (!candidates)
-        return refuse(candidates.error());
+        return showPathRefused(language->get("remoteSideModel", "downloadFailed"), candidates.error());
 
     confirmTransfer<SharedData::BulkDownloadEntry>(
         *std::move(candidates),
@@ -718,10 +765,11 @@ void RemoteSideModel::onTransfer(
             .headerText = language->get("remoteSideModel", "downloadItemsQuestion"),
             .singleText = language->get("remoteSideModel", "downloadConfirmIfSingle"),
             .multipleText = language->get("remoteSideModel", "downloadConfirmIfMultiple"),
-            .destinationDirectory = destinationDirectory->toUtf8(),
+            .destinationDirectory = directory.toUtf8(),
             .overwriteHeaderText = language->get("remoteSideModel", "fileAlreadyExistsOverwrite"),
             .overwriteText = language->get("remoteSideModel", "allowOverwritingFile"),
         },
+        std::move(mayTransfer),
         lifetime_.guarded(
             [this](std::vector<SharedData::BulkDownloadEntry> accepted)
             {
@@ -731,7 +779,11 @@ void RemoteSideModel::onTransfer(
     );
 }
 
-void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> const& items)
+void RemoteSideModel::onTransferAsArchive(
+    Paths::LocalPath const& directory,
+    std::vector<NuiFileExplorer::Item> const& items,
+    TargetCheck mayTransfer
+)
 {
     CHECK_COMPLETE();
 
@@ -745,12 +797,6 @@ void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> con
         Log::error("ArchiveTransferDialog is not wired; cannot open archive download dialog");
         return;
     }
-    if (!localModel_)
-    {
-        Log::error("Cannot download as archive: local model is not wired");
-        return;
-    }
-
     // Root entries: files go straight in, directories are flattened on the
     // backend via a recursive SFTP listDirectory in the archive op's
     // prepareInStrand step. Symlinks and other non-regular / non-directory
@@ -778,26 +824,24 @@ void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> con
         .initialFileStem = defaultStem,
         .initialCodec = ArchiveCodec::Gzip,
         .onConfirm = lifetime_.guarded(
-            [this, roots = std::move(roots)](std::optional<ArchiveTransferResult> const& result) mutable
+            [this, directory, mayTransfer = std::move(mayTransfer), roots = std::move(roots)](
+                std::optional<ArchiveTransferResult> const& result
+            ) mutable
             {
                 if (!result)
                 {
                     Log::info("Download as Archive: user cancelled");
                     return;
                 }
-                if (!localModel_)
+
+                if (mayTransfer && !mayTransfer())
                     return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
-                auto archivePath = localModel_->currentLocalPath().and_then(
-                    [&filename](Paths::LocalPath const& directory)
+                auto archivePath = Paths::LocalPathSegment::make(filename).transform(
+                    [&directory](Paths::LocalPathSegment const& segment)
                     {
-                        return Paths::LocalPathSegment::make(filename).transform(
-                            [&directory](Paths::LocalPathSegment const& segment)
-                            {
-                                return directory / segment;
-                            }
-                        );
+                        return directory / segment;
                     }
                 );
                 if (!archivePath)
@@ -869,7 +913,7 @@ void RemoteSideModel::navigateTo(std::filesystem::path const& path)
     const auto target = FileExplorer::navigationTarget<Paths::RemotePath>(path.generic_string());
     Log::info("Navigating to: {}", target);
     preNavigatePath_ = currentPath_.value();
-    currentPath_ = std::filesystem::path{target};
+    enter(target);
     fileEngine_->listDirectory(
         currentPath_.value(),
         lifetime_.guarded(

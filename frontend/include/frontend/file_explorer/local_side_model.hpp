@@ -25,7 +25,6 @@
 #include <string>
 #include <vector>
 
-class RemoteSideModel;
 class FileTrackingPanel;
 class DocumentTabs;
 
@@ -68,20 +67,29 @@ class LocalSideModel
      */
     void onOutdated() override;
     void onDelete(std::vector<NuiFileExplorer::Item> const& items) override;
-    void onTransfer(std::vector<NuiFileExplorer::Item> const& items, std::optional<std::string> const& subDir) override;
+    void onTransfer(
+        NuiFileExplorer::ISideModel& target,
+        std::vector<NuiFileExplorer::Item> const& items,
+        std::optional<std::string> const& subDir
+    ) override;
 
     /**
      * @brief Asks for the name, codec and level of an archive and queues an upload of @p items packed into one
-     *        tar archive in the listed remote directory.
+     *        tar archive in @p directory, unless @p mayTransfer refuses after that.
      */
-    void onTransferAsArchive(std::vector<NuiFileExplorer::Item> const& items);
+    void onTransferAsArchive(
+        Paths::RemotePath const& directory,
+        std::vector<NuiFileExplorer::Item> const& items,
+        TargetCheck mayTransfer
+    );
 
     /**
-     * @brief Uploads @p item into the listed remote directory, or its subdirectory @p subDir, and watches it, so its
-     *        changes go to the server too. A watch never overlaps another one, locally or on the server, such an item
-     *        is refused before anything is uploaded.
+     * @brief Uploads @p item into @p directory and watches it, so its changes go to the server too. A watch never
+     *        overlaps another one, locally or on the server, such an item is refused before anything is uploaded. So
+     *        is one @p mayTransfer refuses.
      */
-    void onUploadAndWatch(NuiFileExplorer::Item const& item, std::optional<std::string> const& subDir);
+    void
+    onUploadAndWatch(NuiFileExplorer::Item const& item, Paths::RemotePath const& directory, TargetCheck mayTransfer);
     std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
         std::optional<NuiFileExplorer::OtherSide> const& otherSide
@@ -149,7 +157,6 @@ class LocalSideModel
     {
         return openerCaps_;
     }
-    void setRemoteModel(RemoteSideModel* model);
     void setFileTracking(FileTrackingPanel* fileTracking);
     void setDocumentTabs(DocumentTabs* documentTabs);
 
@@ -157,6 +164,12 @@ class LocalSideModel
      * @brief The directory the shown items were listed from, an error before the first listing.
      */
     std::expected<Paths::LocalPath, Paths::PathError> currentLocalPath() const;
+
+    /**
+     * @brief The directory the user went to last, also while its listing still loads. The context menu transfers into
+     *        it. An error before the first one, and the listed directory again once it could not be opened.
+     */
+    std::expected<Paths::LocalPath, Paths::PathError> enteredLocalPath() const;
     bool isComplete() const override;
     void navigateTo(std::filesystem::path const& path) override;
     std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const override;
@@ -177,15 +190,33 @@ class LocalSideModel
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override;
 
     /**
-     * @brief Asks the user to upload @p items into the listed remote directory, or its subdirectory @p subDir, and to
-     *        replace what exists there. @p onAccepted gets the uploads the user agreed to.
+     * @brief The context menu entries that upload @p selectedItems to @p remote, with the separator after them. None
+     *        unless it is a remote side.
+     */
+    std::vector<NuiFileExplorer::ContextMenuItem>
+    uploadMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems, NuiFileExplorer::OtherSide const& remote);
+
+    /**
+     * @brief Asks the user to upload @p items into @p directory and to replace what exists there. @p onAccepted gets
+     *        the uploads the user agreed to, unless @p mayTransfer refuses.
      * @param sourceOf The local path that is uploaded for an item, the upload carries its name.
      */
     void confirmUploads(
         std::vector<NuiFileExplorer::Item> const& items,
-        std::optional<std::string> const& subDir,
+        Paths::RemotePath const& directory,
         std::function<std::expected<Paths::LocalPath, Paths::PathError>(NuiFileExplorer::Item const&)> const& sourceOf,
+        TargetCheck mayTransfer,
         std::function<void(std::vector<SharedData::BulkUploadEntry>)> onAccepted
+    );
+
+    /**
+     * @brief Asks the user to upload @p items into @p directory and queues what they accept, unless @p mayTransfer
+     *        refuses.
+     */
+    void uploadInto(
+        std::vector<NuiFileExplorer::Item> const& items,
+        Paths::RemotePath const& directory,
+        TargetCheck mayTransfer
     );
 
     /**
@@ -256,7 +287,6 @@ class LocalSideModel
      */
     void probeOpenerCapabilities();
 
-    RemoteSideModel* remoteModel_{nullptr};
     FileTrackingPanel* fileTracking_{nullptr};
     DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;

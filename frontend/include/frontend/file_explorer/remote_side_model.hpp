@@ -60,13 +60,21 @@ class RemoteSideModel
     void onActivateItem(NuiFileExplorer::Item const& item) override;
     void onNewItem(NuiFileExplorer::Item::Type type) override;
     void onDelete(std::vector<NuiFileExplorer::Item> const& items) override;
-    void onTransfer(std::vector<NuiFileExplorer::Item> const& items, std::optional<std::string> const& subDir) override;
+    void onTransfer(
+        NuiFileExplorer::ISideModel& target,
+        std::vector<NuiFileExplorer::Item> const& items,
+        std::optional<std::string> const& subDir
+    ) override;
 
     /**
      * @brief Asks for the name, codec and level of an archive and queues a download of @p items packed into one
-     *        tar archive in the listed local directory.
+     *        tar archive in @p directory, unless @p mayTransfer refuses after that.
      */
-    void onTransferAsArchive(std::vector<NuiFileExplorer::Item> const& items);
+    void onTransferAsArchive(
+        Paths::LocalPath const& directory,
+        std::vector<NuiFileExplorer::Item> const& items,
+        TargetCheck mayTransfer
+    );
     std::vector<NuiFileExplorer::ContextMenuItem> contextMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
         std::optional<NuiFileExplorer::OtherSide> const& otherSide
@@ -86,6 +94,10 @@ class RemoteSideModel
         return SideOrigin::Remote;
     }
     void navigateTo(std::filesystem::path const& path) override;
+    /**
+     * @brief Sets the local side that knows how files open on this machine and that uploads what the desktop drops
+     *        here.
+     */
     void setLocalModel(LocalSideModel* model);
     std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const override;
 
@@ -93,6 +105,12 @@ class RemoteSideModel
      * @brief The directory the shown items were listed from, an error before the first listing.
      */
     std::expected<Paths::RemotePath, Paths::PathError> currentRemotePath() const;
+
+    /**
+     * @brief The directory the user went to last, also while its listing still loads. The context menu transfers into
+     *        it. An error before the first one, and the listed directory again once it could not be opened.
+     */
+    std::expected<Paths::RemotePath, Paths::PathError> enteredRemotePath() const;
     void setFileTracking(FileTrackingPanel* fileTracking);
     void setDocumentTabs(DocumentTabs* documentTabs);
     bool isComplete() const override;
@@ -111,6 +129,23 @@ class RemoteSideModel
     std::expected<Paths::RemotePath, Paths::PathError> remotePathOf(NuiFileExplorer::Item const& item) const;
 
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override;
+
+    /**
+     * @brief The context menu entries that download @p selectedItems to @p local, with the separator after them. None
+     *        unless it is a local side.
+     */
+    std::vector<NuiFileExplorer::ContextMenuItem>
+    downloadMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems, NuiFileExplorer::OtherSide const& local);
+
+    /**
+     * @brief Asks the user to download @p items into @p directory and to replace what exists there, then queues them
+     *        unless @p mayTransfer refuses.
+     */
+    void confirmDownloads(
+        std::vector<NuiFileExplorer::Item> const& items,
+        Paths::LocalPath const& directory,
+        TargetCheck mayTransfer
+    );
 
     /**
      * @brief Queues the downloads the user accepted, a single file as a transfer of its own.

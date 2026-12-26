@@ -217,13 +217,34 @@ class SideModel
 
     /**
      * @brief A separator and the context menu entry to synchronize the selected directory with the one selected on the
-     *        other side. Disabled with a hint unless the other side is of the other kind and each side has exactly one
-     *        selected. Empty when setOnSynchronize was not called.
+     *        other side. Disabled with a hint unless the other side is shown, of the other kind and each side has
+     *        exactly one selected. Empty when setOnSynchronize was not called.
      */
     std::vector<NuiFileExplorer::ContextMenuItem> synchronizeMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
         std::optional<NuiFileExplorer::OtherSide> const& otherSide
     );
+
+    /**
+     * @brief The band in the context menu that names the @p directory transferred items go to, for one the user does
+     *        not see.
+     *
+     * @param textKey The text of the context menu around the directory, "{}" stands for it.
+     */
+    static NuiFileExplorer::ContextMenuItem transferTargetMenuItem(char const* textKey, std::string const& directory);
+
+    /**
+     * @brief Whether a transfer may go to its directory, tells the user when it may not. An empty one always may.
+     */
+    using TargetCheck = std::function<bool()>;
+
+    /**
+     * @brief A check for transfers into the directory @p target is at or still opens. They may go there unless the side
+     *        fails to open it, also when the user moves on to another one.
+     *
+     * @param headerText Header of the message for a directory that could not be opened.
+     */
+    TargetCheck checkOfEnteredDirectory(SideModel const& target, std::string headerText);
 
     /**
      * @brief The item of @p items when it is a single directory with a path, nullptr otherwise. A directory whose name
@@ -346,16 +367,18 @@ class SideModel
 
     /**
      * @brief Asks whether to transfer @p candidates, checks which destinations exist, asks about each existing one
-     *        and hands the accepted entries to @p onAccepted. Nothing is transferred when the check fails.
+     *        and hands the accepted entries to @p onAccepted. Nothing is transferred when the check fails, or when
+     *        @p mayTransfer refuses before the first question or after the check.
      */
     template <typename EntryT>
     void confirmTransfer(
         std::vector<EntryT> candidates,
         TransferPrompt prompt,
+        TargetCheck mayTransfer,
         std::function<void(std::vector<EntryT>)> onAccepted
     )
     {
-        if (candidates.empty())
+        if (candidates.empty() || (mayTransfer && !mayTransfer()))
             return;
         const auto text = candidates.size() > 1
             ? fmt::format(fmt::runtime(prompt.multipleText), candidates.size(), prompt.destinationDirectory)
@@ -383,9 +406,11 @@ class SideModel
             .focusButton = ConfirmDialog::Button::Yes,
             .listItems = std::move(listItems),
             .onClose = lifetime_.guarded(
-                [this, candidates = std::move(candidates), prompt, onAccepted = std::move(onAccepted)](
-                    std::optional<ConfirmDialog::Button> button
-                ) mutable
+                [this,
+                    candidates = std::move(candidates),
+                    prompt,
+                    mayTransfer = std::move(mayTransfer),
+                    onAccepted = std::move(onAccepted)](std::optional<ConfirmDialog::Button> button) mutable
                 {
                     if (button != ConfirmDialog::Button::Yes)
                     {
@@ -395,6 +420,7 @@ class SideModel
                     checkDestinations<EntryT>(
                         std::move(candidates),
                         std::move(prompt),
+                        std::move(mayTransfer),
                         [onAccepted = std::move(onAccepted)](std::vector<EntryT> accepted)
                         {
                             if (!accepted.empty())
@@ -543,12 +569,14 @@ class SideModel
     /**
      * @brief Checks which destinations of @p candidates exist, asks about each existing one with the overwrite texts
      *        of @p prompt and hands the accepted entries to @p onAccepted, also when none were accepted. Nothing is
-     *        accepted and @p onAccepted is not called when the check fails or the user cancels a question.
+     *        accepted and @p onAccepted is not called when the check fails, @p mayTransfer refuses after it or the user
+     *        cancels a question.
      */
     template <typename EntryT>
     void checkDestinations(
         std::vector<EntryT> candidates,
         TransferPrompt prompt,
+        TargetCheck mayTransfer,
         std::function<void(std::vector<EntryT>)> onAccepted
     )
     {
@@ -558,10 +586,14 @@ class SideModel
         std::ranges::transform(candidates, std::back_inserter(destinations), &EntryT::destination);
 
         auto onExists = lifetime_.guarded(
-            [this, candidates = std::move(candidates), prompt = std::move(prompt), onAccepted = std::move(onAccepted)](
-                std::vector<bool> exists, std::string const& info
-            ) mutable
+            [this,
+                candidates = std::move(candidates),
+                prompt = std::move(prompt),
+                mayTransfer = std::move(mayTransfer),
+                onAccepted = std::move(onAccepted)](std::vector<bool> exists, std::string const& info) mutable
             {
+                if (mayTransfer && !mayTransfer())
+                    return;
                 // An unknown destination is never taken for absent, the transfer stops instead.
                 if (exists.size() != candidates.size())
                     return showExistenceCheckFailed(
@@ -639,6 +671,11 @@ class SideModel
     virtual std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const = 0;
 
     /**
+     * @brief Makes @p directory the current one, its listing is still to come.
+     */
+    void enter(std::filesystem::path directory);
+
+    /**
      * @brief Shows the directory of the shown items again after a navigation failed, without listing it again.
      */
     void revertNavigation();
@@ -665,6 +702,8 @@ class SideModel
     Nui::Observed<std::filesystem::path> currentPath_{};
     /** @brief The directory the shown items were listed from, currentPath_ runs ahead while a listing loads. */
     std::filesystem::path listedPath_{};
+    /** @brief The directory the side could not open last, until it goes there again. */
+    std::optional<std::filesystem::path> unopenedPath_{};
     TEST_ONLY(Nui::Observed<bool> hasListing_{false};)
     std::filesystem::path preNavigatePath_{};
     std::function<void(bool, bool)> refreshCallback_{nullptr};

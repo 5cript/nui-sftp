@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -26,6 +27,7 @@ namespace NuiFileExplorer
     struct FileGrid::Implementation : public ISideHost
     {
         SideColumns<Side> columns;
+        Nui::Observed<std::vector<SideKindSettings>> kindSettings;
         /**
          * @brief All sides of the columns, a new one is rendered without rendering the others again.
          */
@@ -34,7 +36,6 @@ namespace NuiFileExplorer
         bool columnChoice;
         Clipboard lastClipboard{};
 
-        bool swapSides{false};
         std::function<void(bool)> onSidesSwapped{};
         /**
          * @brief Width of the left column in percent, once the user dragged the divider.
@@ -60,9 +61,11 @@ namespace NuiFileExplorer
         Implementation(
             std::shared_ptr<Side> first,
             std::shared_ptr<Side> second,
+            std::vector<SideKindSettings> kinds,
             std::function<std::shared_ptr<Side>(SideKind const&)> makeSide
         )
             : columns{std::move(first), std::move(second), makeSide}
+            , kindSettings{std::move(kinds)}
             , renderedSides{columns.all()}
             , hasTwoColumns{columns.hasTwoColumns()}
             , columnChoice{static_cast<bool>(makeSide)}
@@ -75,6 +78,21 @@ namespace NuiFileExplorer
         Side* shownNextTo(Side const& side) override
         {
             return columns.shownNextTo(side);
+        }
+
+        Side* partnerOf(Side const& side) override
+        {
+            return columns.partnerOf(side);
+        }
+
+        Side* firstOf(SideKind const& kind) override
+        {
+            return columns.firstOf(kind);
+        }
+
+        Nui::Observed<std::vector<SideKindSettings>> const& kinds() const override
+        {
+            return kindSettings;
         }
 
         Side* findSide(SideId const& id) override
@@ -92,44 +110,83 @@ namespace NuiFileExplorer
             return columnChoice;
         }
 
-        void toggleOtherColumn(Side& side) override
+        std::vector<Side*> shownSides() const
         {
-            closeMenus();
-            if (columns.hasTwoColumns())
-                hideColumnNextTo(side);
-            else
-                showColumnNextTo(side);
-            showColumns();
-            Nui::globalEventContext.executeActiveEventsImmediately();
+            std::vector<Side*> result;
+            for (const auto column : {Column::Left, Column::Right})
+            {
+                if (auto* const side = columns.shownIn(column))
+                    result.push_back(side);
+            }
+            return result;
         }
 
-        void hideColumnNextTo(Side const& side)
+        void toggleOtherColumn(Side& side) override
         {
-            if (const auto column = columns.columnOf(side))
-                columns.showOnly(*column);
+            changeColumns(
+                [this, &side]()
+                {
+                    const auto column = columns.columnOf(side);
+                    if (columns.hasTwoColumns() && column)
+                        columns.showOnly(*column);
+                    else
+                        columns.showBoth();
+                }
+            );
+        }
+
+        void showInColumnOf(Side& side, SideKind const& kind) override
+        {
+            const auto column = columns.columnOf(side);
+            if (!column)
+                return;
+            changeColumns(
+                [this, &kind, column]()
+                {
+                    columns.show(kind, *column);
+                }
+            );
+            if (auto* const shown = columns.shownIn(*column))
+                shown->focus();
+        }
+
+        Side* reveal(SideKind const& kind)
+        {
+            Side* result = nullptr;
+            changeColumns(
+                [this, &kind, &result]()
+                {
+                    result = columns.reveal(kind);
+                }
+            );
+            return result;
         }
 
         /**
-         * @brief Shows the hidden side as the user left it, with a new listing. A side made for this starts in the
-         * directory of @p side.
+         * @brief Runs @p change and shows the columns it leaves. A side that was hidden comes back as the user left it,
+         *        with a new listing. One made by @p change starts in the directory of the first side of its kind.
          */
-        void showColumnNextTo(Side& side)
+        void changeColumns(std::function<void()> const& change)
         {
+            closeMenus();
+            const auto shownBefore = shownSides();
             const auto madeBefore = columns.all().size();
-            columns.showBoth();
-            auto* const other = columns.shownNextTo(side);
-            if (!other)
-                return;
-            if (columns.all().size() == madeBefore)
+            change();
+            for (auto const& side : columns.all() | std::views::drop(madeBefore))
             {
-                if (!other->path().empty())
-                    other->model().onOutdated();
-                return;
+                side->initialize(*this);
+                renderedSides.push_back(side);
+                if (const auto directory = columns.firstOf(side->identity().kind)->path(); !directory.empty())
+                    side->path(directory);
             }
-            other->initialize(*this);
-            renderedSides.push_back(columns.all().back());
-            if (!side.path().empty())
-                other->path(side.path());
+            for (auto const& side : columns.all() | std::views::take(madeBefore))
+            {
+                const bool isShownAgain = columns.columnOf(*side) && !std::ranges::contains(shownBefore, side.get());
+                if (isShownAgain && !side->path().empty())
+                    side->model().onOutdated();
+            }
+            showColumns();
+            Nui::globalEventContext.executeActiveEventsImmediately();
         }
 
         /**
@@ -139,7 +196,12 @@ namespace NuiFileExplorer
         {
             hasTwoColumns = columns.hasTwoColumns();
             for (auto const& side : columns.all())
-                side->showInColumn(columns.columnOf(*side), !columns.hasTwoColumns());
+            {
+                auto const* const nextTo = columns.shownNextTo(*side);
+                side->showInColumn(
+                    columns.columnOf(*side), nextTo ? std::optional{nextTo->identity().kind} : std::nullopt
+                );
+            }
         }
 
         void closeMenus()
@@ -194,48 +256,42 @@ namespace NuiFileExplorer
          */
         void showSwapped(bool doSwap)
         {
-            if (doSwap == swapSides)
+            if (!columns.showFirstKindOnRight(doSwap))
                 return;
-            swapSides = doSwap;
             if (leftColumnPercent)
             {
                 leftColumnPercent = 100. - *leftColumnPercent;
                 applyColumnSplit();
             }
-            columns.swap();
             showColumns();
         }
 
-        /**
-         * @brief The user picked the origin of the other side in the origin menu of a side.
-         */
-        void swapByUser()
+        void swapColumns() override
         {
-            showSwapped(!swapSides);
+            const auto isSwapped = columns.isFirstKindOnRight();
+            if (!isSwapped)
+                return;
+            showSwapped(!*isSwapped);
             if (onSidesSwapped)
-                onSidesSwapped(swapSides);
+                onSidesSwapped(!*isSwapped);
         }
     };
 
     FileGrid::FileGrid(
         std::shared_ptr<Side> first,
         std::shared_ptr<Side> second,
+        std::vector<SideKindSettings> kinds,
         std::function<std::shared_ptr<Side>(SideKind const&)> makeSide
     )
-        : impl_(std::make_unique<Implementation>(std::move(first), std::move(second), std::move(makeSide)))
-    {
-        if (!impl_->columns.hasTwoColumns())
-            return;
-        for (auto* const side : sides())
-        {
-            side->onSwapRequested(
-                [impl = impl_.get()]()
-                {
-                    impl->swapByUser();
-                }
-            );
-        }
-    }
+        : impl_(
+              std::make_unique<Implementation>(
+                  std::move(first),
+                  std::move(second),
+                  std::move(kinds),
+                  std::move(makeSide)
+              )
+          )
+    {}
     FileGrid::~FileGrid()
     {
         if (moveDetector_.wasMoved())
@@ -261,13 +317,17 @@ namespace NuiFileExplorer
 
     std::vector<Side*> FileGrid::shownSides() const
     {
-        std::vector<Side*> result;
-        for (const auto column : {Column::Left, Column::Right})
-        {
-            if (auto* const side = impl_->columns.shownIn(column))
-                result.push_back(side);
-        }
-        return result;
+        return impl_->shownSides();
+    }
+
+    Side* FileGrid::reveal(SideKind const& kind)
+    {
+        return impl_->reveal(kind);
+    }
+
+    void FileGrid::kinds(std::vector<SideKindSettings> value)
+    {
+        impl_->kindSettings = std::move(value);
     }
 
     void FileGrid::onUneventfulClick()
@@ -285,11 +345,6 @@ namespace NuiFileExplorer
     {
         impl_->showSwapped(doSwap);
         Nui::globalEventContext.executeActiveEventsImmediately();
-    }
-
-    bool FileGrid::sidesSwapped() const
-    {
-        return impl_->swapSides;
     }
 
     void FileGrid::onSidesSwapped(std::function<void(bool)> callback)

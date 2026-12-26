@@ -1,10 +1,12 @@
 #include <frontend/file_explorer/side_model.hpp>
+#include <frontend/test_injections.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
 #include <script-nui-components/popup_menu.hpp>
 
 #include <nui/event_system/event_context.hpp>
 #include <nui/frontend/attributes/class.hpp>
+#include <nui/frontend/elements/div.hpp>
 #include <nui/frontend/elements/span.hpp>
 
 #include <ui5-sap-icons/icons/add-favorite.hpp>
@@ -137,6 +139,62 @@ void SideModel::setOnSynchronize(std::function<void(std::filesystem::path, std::
     onSynchronize_ = std::move(callback);
 }
 
+NuiFileExplorer::ContextMenuItem SideModel::transferTargetMenuItem(char const* textKey, std::string const& directory)
+{
+    return ScriptNuiComponents::PopupMenu::custom(
+        [text = language->get("fileExplorer", "contextMenu", textKey), directory]() -> Nui::ElementRenderer
+        {
+            using namespace Nui::Attributes;
+            using Nui::Elements::div;
+            using Nui::Elements::span;
+
+            constexpr std::string_view placeholder{"{}"};
+            const auto place = std::min(text.find(placeholder), text.size());
+            const auto after = std::min(place + placeholder.size(), text.size());
+            const auto words = [](std::string value) -> Nui::ElementRenderer
+            {
+                if (value.empty())
+                    return Nui::nil();
+                return span{class_ = "file-explorer-menu-target-words"}(std::move(value));
+            };
+            // clang-format off
+            return div{
+                TEST_ID("transfer-target")
+                class_ = "file-explorer-menu-target",
+            }(
+                words(text.substr(0, place)),
+                span{class_ = "file-explorer-menu-target-path"}(
+                    Nui::range(FileExplorer::pathPieces(directory)),
+                    [](auto, std::string const& piece) -> Nui::ElementRenderer
+                    {
+                        return span{}(piece);
+                    }
+                ),
+                words(text.substr(after))
+            );
+            // clang-format on
+        }
+    );
+}
+
+SideModel::TargetCheck SideModel::checkOfEnteredDirectory(SideModel const& target, std::string headerText)
+{
+    return [this, &target, directory = target.currentPath_.value(), headerText = std::move(headerText)]()
+    {
+        if (target.unopenedPath_ != directory)
+            return true;
+        const auto path = directory.generic_string();
+        Log::error("{}: '{}' could not be opened", headerText, path);
+        confirmDialog_->open({
+            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+            .headerText = headerText,
+            .text = fmt::format(fmt::runtime(language->get("sideModel", "failedToListDirectoryText")), path),
+            .buttons = ConfirmDialog::Button::Ok,
+        });
+        return false;
+    };
+}
+
 std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
     std::optional<NuiFileExplorer::OtherSide> const& otherSide
@@ -149,8 +207,14 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
 
     const auto label = language->get("fileExplorer", "contextMenu", "synchronize");
     auto const* const own = onlyDirectoryOf(selectedItems);
-    auto const* const other =
-        otherSide && otherSide->kind != kind() ? onlyDirectoryOf(otherSide->selectedItems) : nullptr;
+    const auto isOtherKind = otherSide && otherSide->kind != kind();
+    auto const* const other = isOtherKind ? onlyDirectoryOf(otherSide->selectedItems) : nullptr;
+    const auto hint = [&]()
+    {
+        if (!otherSide || !otherSide->isShown)
+            return "synchronizeOneSideHint";
+        return isOtherKind ? "synchronizeHint" : "synchronizeSameKindHint";
+    }();
     if (!own || !other)
         return {
             Snc::PopupMenu::separator(),
@@ -160,7 +224,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
                 {},
                 /*disabled=*/true,
                 /*shortcut=*/{},
-                language->get("fileExplorer", "contextMenu", "synchronizeHint")
+                language->get("fileExplorer", "contextMenu", hint)
             ),
         };
 
@@ -356,10 +420,18 @@ std::string SideModel::iconOf(SharedData::DirectoryEntry const& entry) const
     return "nui://app.example/icons/file.svg";
 }
 
+void SideModel::enter(std::filesystem::path directory)
+{
+    if (unopenedPath_ == directory)
+        unopenedPath_.reset();
+    currentPath_ = std::move(directory);
+}
+
 void SideModel::revertNavigation()
 {
     if (currentPath_.value() != listedPath_)
     {
+        unopenedPath_ = currentPath_.value();
         currentPath_ = listedPath_;
         currentPath_.modifyNow();
     }

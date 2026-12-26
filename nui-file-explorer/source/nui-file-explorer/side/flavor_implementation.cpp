@@ -71,7 +71,7 @@ namespace NuiFileExplorer
         const auto draggedItems = source->selectedItems();
         if (dropHandlerOf(source->identity().kind, side_->identity().kind) == DropHandler::SourceSide)
         {
-            source->model().onTransfer(draggedItems, eventExtracted->internalDropSubdir);
+            source->model().onTransfer(side_->model(), draggedItems, eventExtracted->internalDropSubdir);
             return;
         }
 

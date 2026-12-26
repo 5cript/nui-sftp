@@ -109,6 +109,7 @@ namespace NuiFileExplorer
         struct Origin
         {
             std::string showOnThisSide{"Show on this side"};
+            std::string swapSides{"Swap Sides"};
         };
 
         Toolbar toolbar{};

@@ -5,3 +5,50 @@
 .script-nui-popup-menu__item:not(.script-nui-popup-menu__item--disabled) .file-explorer-menu-delete-icon {
     color: var(--script-nui-components-toast-error, #d9534f);
 }
+
+.script-nui-popup-menu:has(.file-explorer-menu-target) {
+    --max-width: 360px;
+}
+
+/* The band reaches the edges of the menu, so it does not look like an entry. */
+.script-nui-popup-menu__separator:has(+ .script-nui-popup-menu__custom .file-explorer-menu-target) {
+    margin: 0.3rem -0.35rem 0;
+}
+
+.script-nui-popup-menu__custom:has(.file-explorer-menu-target) {
+    margin: 0 -0.35rem 0.3rem;
+    padding: 0.35rem 1.2rem;
+    background: color-mix(in srgb, var(--text-color) 7%, var(--bg-color));
+    border-bottom: 1px solid var(--separator-color);
+}
+
+.file-explorer-menu-target {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    cursor: default;
+    user-select: none;
+}
+
+.file-explorer-menu-target-words {
+    white-space: nowrap;
+    color: color-mix(in srgb, var(--text-color) 72%, var(--bg-color));
+}
+
+.file-explorer-menu-target-path {
+    min-width: 0;
+}
+
+/* A name moves to the next line as a whole, only one longer than a line is broken. */
+.file-explorer-menu-target-path > span {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.file-explorer-menu-target-path > span:last-child {
+    font-weight: 600;
+}

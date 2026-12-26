@@ -122,6 +122,53 @@ namespace NuiFileExplorer
             return column ? shownIn(otherColumnOf(*column)) : nullptr;
         }
 
+        /**
+         * @brief The side items of @p side go to: the one next to it. While @p side is the only one shown, a hidden
+         *        side of another kind, the one in the hidden column first. nullptr when there is none or @p side is
+         *        hidden itself.
+         */
+        SideT* partnerOf(SideT const& side) const
+        {
+            const auto column = columnOf(side);
+            if (!column)
+                return nullptr;
+            const auto kind = side.identity().kind;
+            auto* const other = *column == Column::Left ? right_ : left_;
+            if (hasTwoColumns() || (other && other->identity().kind != kind))
+                return other;
+            return findIf(
+                [&kind](SideT const& candidate)
+                {
+                    return candidate.identity().kind != kind;
+                }
+            );
+        }
+
+        /**
+         * @brief Whether the kind of the first side is in the right column, a hidden one included. Nothing while both
+         *        columns have the same kind or no second side was made yet.
+         */
+        std::optional<bool> isFirstKindOnRight() const
+        {
+            if (!left_ || !right_ || left_->identity().kind == right_->identity().kind)
+                return std::nullopt;
+            return right_->identity().kind == sides_.front()->identity().kind;
+        }
+
+        /**
+         * @brief Swaps the columns unless the kind of the first side already is where @p onRight says. Does nothing
+         *        while both columns have the same kind.
+         *
+         * @return Whether the columns were swapped.
+         */
+        bool showFirstKindOnRight(bool onRight)
+        {
+            if (isFirstKindOnRight().value_or(onRight) == onRight)
+                return false;
+            swap();
+            return true;
+        }
+
         bool hasTwoColumns() const
         {
             return !only_;
@@ -152,26 +199,45 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief Shows a side of the kind @p kind in @p column, the first one that the other column does not show.
+         * @brief Shows a side of the kind @p kind in @p column, the first one that the other column does not show. A
+         *        single column takes the side in the hidden column first, and hides the side it showed before there.
          *        Does nothing when the column is not shown or shows that kind already.
          */
         void show(SideKind const& kind, Column column)
         {
-            auto*& shown = sideIn(column);
-            auto*& other = sideIn(otherColumnOf(column));
-            if (!shownIn(column) || shown->identity().kind == kind)
+            auto* const before = shownIn(column);
+            if (!before || before->identity().kind == kind)
                 return;
-            auto* const side = findIf(
-                [&](SideT const& candidate)
-                {
-                    return candidate.identity().kind == kind && (only_ || &candidate != other);
-                }
-            );
-            // The side kept in the hidden column trades places, a side is never in both.
-            if (side && side == other)
-                other = shown;
-            if (auto* const next = side ? side : make(kind))
-                shown = next;
+            if (hasTwoColumns())
+            {
+                put(kind, column);
+                return;
+            }
+            auto*& hidden = sideIn(otherColumnOf(column));
+            if (hidden && hidden->identity().kind == kind)
+                std::swap(left_, right_);
+            else if (put(kind, column))
+                hidden = before;
+        }
+
+        /**
+         * @brief Makes sure a column shows a side of the kind @p kind. A single column gets a second one with it, of
+         *        two columns the right one changes.
+         *
+         * @return The side, nullptr when there is none of that kind and none can be made.
+         */
+        SideT* reveal(SideKind const& kind)
+        {
+            for (const auto column : {Column::Left, Column::Right})
+            {
+                if (auto* const side = shownIn(column); side && side->identity().kind == kind)
+                    return side;
+            }
+            const auto column = only_ ? otherColumnOf(*only_) : Column::Right;
+            if (!put(kind, column))
+                return nullptr;
+            only_.reset();
+            return shownIn(column);
         }
 
         void swap()
@@ -185,6 +251,32 @@ namespace NuiFileExplorer
         SideT*& sideIn(Column column)
         {
             return column == Column::Left ? left_ : right_;
+        }
+
+        /**
+         * @brief Puts a side of the kind @p kind into @p column, unless it has one. Never the side of the other
+         *        column.
+         *
+         * @return Whether the column has a side of that kind now.
+         */
+        bool put(SideKind const& kind, Column column)
+        {
+            auto*& current = sideIn(column);
+            if (current && current->identity().kind == kind)
+                return true;
+            auto const* const other = sideIn(otherColumnOf(column));
+            auto* side = findIf(
+                [&](SideT const& candidate)
+                {
+                    return candidate.identity().kind == kind && &candidate != other;
+                }
+            );
+            if (!side)
+                side = make(kind);
+            if (!side)
+                return false;
+            current = side;
+            return true;
         }
 
         template <typename PredicateT>

@@ -1,12 +1,13 @@
 // The panels of a session. A session has those its layout contains, the accessors of Session resolve null for the
 // others. So far they say little more than that the panel is there, they are the places for what tests need next.
 import path from "node:path";
-import {byAttribute} from "../page.ts";
+import {byAttribute, byTestId} from "../page.ts";
 import type {PageElement, WaitOptions} from "../page.ts";
 import {documentEditor} from "./editor.ts";
 import type {DocumentEditor} from "./editor.ts";
 import type {Session} from "./sessions.ts";
 
+const transferTargetId = "transfer-target";
 const transferLimitId = "transfer-limit";
 const transferLimitButtonId = "transfer-limit-button";
 const transferLimitSwitchId = "transfer-limit-switch";
@@ -24,14 +25,18 @@ const itemSelector = "[data-index]";
 const tileNameSelector = ".nui-file-grid-tile-name";
 const remoteOriginSelector = ".nui-file-grid-origin-remote";
 const originChipSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-chip";
-const otherOriginSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-menu-item[aria-checked=false]";
 const tableSelector = ".nui-file-grid-table";
 const tableHeaderCellSelector = ".nui-file-grid-table-header-cell";
 /** The handle between the sides, dragging it makes one wider and the other narrower. */
 const sideHandleSelector = ".nui-file-grid-grabber";
 const dropdownMenuSelector = ".script-nui-dropdown-menu";
 const viewMenuLabel = "View";
-const originMenuLabelSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-menu-item-label";
+const originMenuItemSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-menu-item";
+const originReasonSelector = ".nui-file-grid-origin-menu-item-reason";
+const originMenuLabelSelector = `${originMenuItemSelector}[role=menuitemradio] .nui-file-grid-origin-menu-item-label`;
+const originLabels = {local: "Local", remote: "Remote"};
+const swapEntrySelector = ".nui-file-grid-origin-menu-swap";
+const hiddenStyle = /display:\s*none/;
 /** The file explorer component puts the id of a side behind this in the id of the side's New menu. */
 const sideIdPrefix = "nfe-new-";
 /** The popup menu component renders the entries of a context menu with this class. */
@@ -113,6 +118,11 @@ export class FileGrid extends SessionComponent {
         return this.element.element(sideSelector).at(1).element(itemSelector, name);
     }
 
+    /** An item in the listing of a side, sides in the order they were made: a server's side before a second local one. */
+    item(side: number, name: string): PageElement {
+        return this.element.element(sideSelector).at(side).element(itemSelector, name);
+    }
+
     /** The name of an item in the tiles view of a side, sides in the order they were made. */
     tileName(side: number, name: string): PageElement {
         return this.element.element(sideSelector).at(side).element(tileNameSelector, name);
@@ -152,7 +162,7 @@ export class FileGrid extends SessionComponent {
     /** Which sides the columns show, in the order the sides were made: a hidden one is false. */
     async shownSides(): Promise<boolean[]> {
         const styles = await this.element.element(sideSelector).attributes("style");
-        return styles.map((style) => !/display:\s*none/.test(style ?? ""));
+        return styles.map((style) => !hiddenStyle.test(style ?? ""));
     }
 
     /** Opens the context menu of a local item, after bringing the file explorer's tab to the front. */
@@ -228,6 +238,27 @@ export class FileGrid extends SessionComponent {
         );
     }
 
+    /** The hint of an entry of the open context menu, disabled or not. */
+    async menuEntryHint(label: string, options: WaitOptions = {}): Promise<string | null> {
+        return this.session.owner.page.element(menuItemSelector, label).attribute("title", options);
+    }
+
+    /** The line of the open context menu that names the directory transfers go to, null when it has none. */
+    async transferTarget(): Promise<string | null> {
+        return (await this.session.owner.page.byTestId(transferTargetId).texts())[0] ?? null;
+    }
+
+    /** Whether nothing of the line that transferTarget() reads is cut off. */
+    async showsWholeTransferTarget(): Promise<boolean> {
+        return this.session.owner.page.evaluate<boolean>(`(() => {
+            const line = document.querySelector(${JSON.stringify(byTestId(transferTargetId))});
+            const text = document.createRange();
+            text.selectNodeContents(line);
+            const [shown, whole] = [line.parentElement.getBoundingClientRect(), text.getBoundingClientRect()];
+            return line.scrollWidth <= line.clientWidth && whole.right <= shown.right && whole.bottom <= shown.bottom;
+        })()`);
+    }
+
     /** Clicks the entry of the context menu that is open. */
     chooseMenuEntry(label: string, options: WaitOptions = {}): Promise<void> {
         return this.session.owner.page.element(menuItemSelector, label).click(options);
@@ -266,11 +297,39 @@ export class FileGrid extends SessionComponent {
         return (await this.columns()).map((column) => column.origin);
     }
 
-    /** Opens the origin menu in the path bar of the side in that column and picks the origin of the other side. */
-    async showOtherOrigin(column: number, options: WaitOptions = {}): Promise<void> {
-        const side = this.element.element(sideSelector).at((await this.columns())[column].index);
+    /** The sides from the left column to the right one, by their place in the order they were made. */
+    async sidesByColumn(): Promise<number[]> {
+        return (await this.columns()).map((column) => column.index);
+    }
+
+    /** Picks an origin for that column in the menu its side opens from the path bar. */
+    async showOrigin(column: number, origin: Origin, options: WaitOptions = {}): Promise<void> {
+        const side = await this.sideIn(column);
         await side.element(originChipSelector).click(options);
-        await side.element(otherOriginSelector).click(options);
+        await side.element(originMenuLabelSelector, originLabels[origin]).click(options);
+    }
+
+    /** Swaps the columns in the origin menu of the side in that column. */
+    async swapSides(column: number, options: WaitOptions = {}): Promise<void> {
+        const side = await this.sideIn(column);
+        await side.element(originChipSelector).click(options);
+        await side.element(`.nui-file-grid-path-bar ${swapEntrySelector} button`).click(options);
+    }
+
+    /** Why the side in that column cannot show an origin, empty when it can. */
+    async originRefusal(column: number, origin: Origin): Promise<string> {
+        const side = await this.sideIn(column);
+        const labels = await side.element(originMenuLabelSelector).texts();
+        const item = side.element(originMenuItemSelector).at(labels.indexOf(originLabels[origin]));
+        if (!(await item.hasAttribute("disabled")))
+            return "";
+        return (await item.element(originReasonSelector).texts()).join("");
+    }
+
+    /** Whether the origin menu of the side in that column offers to swap the columns. */
+    async offersSwap(column: number): Promise<boolean> {
+        const [style] = await (await this.sideIn(column)).element(`.nui-file-grid-path-bar ${swapEntrySelector}`).attributes("style");
+        return !hiddenStyle.test(style ?? "");
     }
 
     /** Picks a view in the View menu of the local side. */
@@ -308,7 +367,7 @@ export class FileGrid extends SessionComponent {
 
     /** Opens the origin menu in the path bar of the side in that column and reads its entries from top to bottom. */
     async originMenuLabels(column: number, options: WaitOptions = {}): Promise<string[]> {
-        const side = this.element.element(sideSelector).at((await this.columns())[column].index);
+        const side = await this.sideIn(column);
         await side.element(originChipSelector).click(options);
         const labels = await side.element(originMenuLabelSelector).texts();
         await this.session.owner.page.press("Escape");
@@ -319,7 +378,12 @@ export class FileGrid extends SessionComponent {
         return `document.querySelectorAll("${sideSelector}")[${side}].querySelector("${iconsSelector}")`;
     }
 
-    /** The sides from the left column to the right one, with their place among the sides in the page. */
+    /** The side a column shows. */
+    private async sideIn(column: number): Promise<PageElement> {
+        return this.element.element(sideSelector).at((await this.columns())[column].index);
+    }
+
+    /** The sides shown from the left column to the right one, with their place among the sides in the page. */
     private async columns(): Promise<Array<{origin: Origin; index: number}>> {
         const sides = this.element.element(sideSelector);
         const styles = await sides.attributes("style");
@@ -327,10 +391,11 @@ export class FileGrid extends SessionComponent {
             styles.map(async (style, index) => ({
                 origin: ((await sides.at(index).element(remoteOriginSelector).exists()) ? "remote" : "local") as Origin,
                 index,
+                isShown: !hiddenStyle.test(style ?? ""),
                 order: Number(/order:\s*(\d+)/.exec(style ?? "")?.[1] ?? 0),
             })),
         );
-        return columns.sort((first, second) => first.order - second.order);
+        return columns.filter((column) => column.isShown).sort((first, second) => first.order - second.order);
     }
 }
 
