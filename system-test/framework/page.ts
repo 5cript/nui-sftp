@@ -40,6 +40,7 @@ const namedKeys: Record<string, {code: string; keyCode: number; key?: string}> =
     F1: {code: "F1", keyCode: 112},
     F2: {code: "F2", keyCode: 113},
     F3: {code: "F3", keyCode: 114},
+    F5: {code: "F5", keyCode: 116},
 };
 
 /** The bits of the modifiers held, by their names: ["Control", "Shift"]. */
@@ -92,6 +93,16 @@ export interface Box {
     y: number;
     width: number;
     height: number;
+}
+
+/** Calls the page holds back by the end of their name, see Page.holdFutureBackendCalls(). */
+export interface HeldFutureCalls {
+    /** Waits until the page made at least that many calls. */
+    waitForHeld(count: number, options?: WaitOptions): Promise<void>;
+    /** How many calls are held right now. */
+    heldCount(): Promise<number>;
+    /** Lets the calls held so far and every later one through. */
+    release(): Promise<void>;
 }
 
 /** How the toolkit in the page finds elements. */
@@ -351,7 +362,7 @@ export class Page {
     /**
      * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
      * key is a letter or one of Backspace, Tab, Enter, Escape, Space, End, Home, PageUp, PageDown, Delete, the
-     * arrows, F1, F2 and F3. Enter sends no character, so it does not press a focused button: Space does.
+     * arrows, F1, F2, F3 and F5. Enter sends no character, so it does not press a focused button: Space does.
      */
     async press(chord: string): Promise<void> {
         const parts = chord.split("+");
@@ -402,6 +413,44 @@ export class Page {
                     const callbackId = typeof first === "string" ? first : first.callbackId;
                     globalThis.nui_rpc.frontend[callbackId](${JSON.stringify(value)});
                 })()`);
+            },
+        };
+    }
+
+    /**
+     * Holds back the calls of every function whose name ends like that, also of functions that do not exist, such as
+     * those of a session that still connects or that lost its server. Resolves with the way to let them through.
+     */
+    async holdFutureBackendCalls(nameEnd: string): Promise<HeldFutureCalls> {
+        const key = JSON.stringify(nameEnd);
+        await this.evaluate(`(() => {
+            const rpc = globalThis.nui_rpc;
+            const backend = rpc.backend;
+            const held = [];
+            globalThis.__heldFutureCalls ??= {};
+            globalThis.__heldFutureCalls[${key}] = {
+                held,
+                release() {
+                    rpc.backend = backend;
+                    for (const [name, args] of held.splice(0))
+                        backend[name]?.(...args);
+                },
+            };
+            rpc.backend = new Proxy(backend, {
+                get: (functions, name) =>
+                    typeof name === "string" && name.endsWith(${key})
+                        ? (...args) => held.push([name, args])
+                        : functions[name],
+            });
+        })()`);
+        const calls = `globalThis.__heldFutureCalls[${key}]`;
+        return {
+            waitForHeld: async (count: number, options: WaitOptions = {}) => {
+                await this.waitFor(`${calls}.held.length >= ${count}`, `${count} held calls of ...${nameEnd}`, options);
+            },
+            heldCount: () => this.evaluate<number>(`${calls}.held.length`),
+            release: async () => {
+                await this.evaluate(`${calls}.release()`);
             },
         };
     }
