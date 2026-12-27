@@ -126,6 +126,11 @@ namespace NuiFileExplorer
         std::filesystem::path listedDirectory{};
 
         /**
+         * @brief Where the items of a restored side go once it is laid out, which scrolling needs.
+         */
+        std::vector<double> restoredScrollPositions{};
+
+        /**
          * @brief The kind of the side in the other column, nothing while there is no other column.
          */
         Nui::Observed<std::optional<SideKind>> kindNextTo{};

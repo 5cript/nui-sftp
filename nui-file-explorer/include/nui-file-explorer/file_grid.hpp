@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nui-file-explorer/flavor.hpp>
+#include <nui-file-explorer/item.hpp>
 #include <nui-file-explorer/side.hpp>
 #include <nui-file-explorer/side_columns.hpp>
 #include <nui-file-explorer/side_identity.hpp>
@@ -10,6 +11,7 @@
 #include <nui/frontend/element_renderer.hpp>
 #include <nui/frontend/attributes/impl/attribute.hpp>
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -28,6 +30,19 @@ namespace NuiFileExplorer
          * @brief Width of the left column in percent, nothing until the user dragged the divider.
          */
         std::optional<double> leftColumnPercent{};
+    };
+
+    /**
+     * @brief The items copied or cut last in a file grid.
+     */
+    struct CopiedItems
+    {
+        /**
+         * @brief The index of the side they come from in FileGrid::sides().
+         */
+        std::size_t side{0};
+        std::vector<Item> items{};
+        bool cut{false};
     };
 
     class FileGrid
@@ -103,6 +118,16 @@ namespace NuiFileExplorer
          * @return False without a change when the sides here are of other kinds.
          */
         bool restore(FileGridLayout const& layout);
+
+        /**
+         * @brief What can be pasted, nothing before the user copied something.
+         */
+        std::optional<CopiedItems> copiedItems() const;
+
+        /**
+         * @brief Lets the user paste @p copied, for a file grid that takes the place of another one.
+         */
+        void copiedItems(CopiedItems copied);
 
         /**
          * @brief Sets a callback called when the user swaps the sides through the origin menu of a side, with whether

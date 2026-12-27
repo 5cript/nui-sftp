@@ -143,6 +143,9 @@ namespace NuiFileExplorer
                                                     // A hidden side keeps its Places as they are.
                                                     if (!impl_->column.value())
                                                         return;
+                                                    // Laid out for the first time, before it is painted.
+                                                    if (!impl_->restoredScrollPositions.empty())
+                                                        scrollTo(std::exchange(impl_->restoredScrollPositions, {}));
                                                     const bool wide = width >= 400.0;
                                                     if (wide != impl_->isPlacesWide.value())
                                                     {
@@ -503,6 +506,31 @@ namespace NuiFileExplorer
         return positions;
     }
 
+    std::vector<double> Side::scrollPositionsToKeep()
+    {
+        return impl_->restoredScrollPositions.empty() ? scrollerPositions() : impl_->restoredScrollPositions;
+    }
+
+    SideView Side::view()
+    {
+        const auto selected = impl_->selectionManager.selectedPaths();
+        return {
+            .selectedPaths = {selected.begin(), selected.end()},
+            .page = impl_->currentPage.value(),
+            .scrollPositions = scrollPositionsToKeep(),
+        };
+    }
+
+    void Side::restoreView(SideView const& view)
+    {
+        impl_->listedDirectory = impl_->model->currentPath().value();
+        impl_->currentPage = view.page;
+        impl_->restoredScrollPositions = view.scrollPositions;
+        updateItems(true, true);
+        for (auto const& path : view.selectedPaths)
+            impl_->selectionManager.select(path);
+    }
+
     void Side::scrollTo(std::vector<double> const& positions)
     {
         forEachScroller(
@@ -519,7 +547,9 @@ namespace NuiFileExplorer
 
         const auto directory = impl_->model->currentPath().value();
         const bool isSameListing = reapplySelection && directory == impl_->listedDirectory;
-        const auto scrollPositions = isSameListing ? scrollerPositions() : std::vector<double>{};
+        if (!isSameListing)
+            impl_->restoredScrollPositions.clear();
+        const auto scrollPositions = isSameListing ? scrollPositionsToKeep() : std::vector<double>{};
         impl_->listedDirectory = directory;
 
         const auto selectedPaths = impl_->selectionManager.selectedPaths();
@@ -617,7 +647,9 @@ namespace NuiFileExplorer
 
         impl_->loadingHintTimerHandle = Nui::val::global("setTimeout")(
             Nui::bind(
-                [this]() {
+                [this, alive = std::weak_ptr<bool>{impl_->alive}]() {
+                    if (alive.expired())
+                        return;
                     impl_->loadingHintTimerHandle = Nui::val::undefined();
                     if (impl_->isLoading.value())
                     {
