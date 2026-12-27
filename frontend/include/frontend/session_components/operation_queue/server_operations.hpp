@@ -45,6 +45,11 @@ class ServerOperations
     virtual void unsafeFast(bool enable, std::function<void()> onChanged) = 0;
 
     /**
+     * @brief Tries again to go on with the interrupted operation @p operationId, which was refused before.
+     */
+    virtual void resume(Ids::OperationId const& operationId) = 0;
+
+    /**
      * @brief Goes on with a transfer that was canceled keeping its partial files.
      */
     virtual void continueKept(Ids::OperationId const& operationId) = 0;
@@ -55,10 +60,8 @@ class ServerOperations
     virtual void forgetKept(std::vector<Ids::OperationId> operationIds) = 0;
 
     /**
-     * @brief Deletes the partial files of canceled transfers. @p onDiscarded gets those whose files are gone.
+     * @brief Deletes the partial files of canceled transfers. OperationQueue::onUnfinishedOperations() hears what
+     *        became of each.
      */
-    virtual void discardKept(
-        std::vector<Ids::OperationId> operationIds,
-        std::function<void(std::vector<Ids::OperationId> const& discarded)> onDiscarded
-    ) = 0;
+    virtual void discardKept(std::vector<Ids::OperationId> operationIds) = 0;
 };

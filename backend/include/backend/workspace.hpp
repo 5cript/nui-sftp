@@ -2,9 +2,8 @@
 
 #include <backend/local_operation_queue.hpp>
 #include <backend/rpc_helper.hpp>
-#include <backend/sftp/kept_transfer_registry.hpp>
+#include <backend/sftp/unfinished_operations.hpp>
 #include <ids/ids.hpp>
-#include <shared_data/file_operations/partial_files_on_cancel.hpp>
 
 #include <nui/rpc.hpp>
 #include <boost/asio/any_io_executor.hpp>
@@ -18,8 +17,8 @@
 #include <vector>
 
 /**
- * @brief What a tab of the frontend has in the backend apart from its connection: its local operations, and the
- *        transfers a lost connection or a cancel left for the next one.
+ * @brief What a tab of the frontend has in the backend apart from its connection: its local operations, and those on
+ *        the server that did not finish.
  *
  * It lives from the opening of the tab to its close. The Session of each connection the tab makes in that time shares
  * it, see SessionManager::addSession().
@@ -38,27 +37,15 @@ class Workspace
     LocalOperationQueue& localOperations();
 
     /**
-     * @brief The operations that a connection did not finish. The next one takes them out to go on with them.
-     *        Thread-safe.
+     * @brief What the connections of the workspace did not finish, and the transfers canceled keeping their partial
+     *        files. Never nullptr.
      */
-    KeptTransferRegistry& interrupted();
-
-    /**
-     * @brief Cancels the operation @p operationId that lost its connection. A transfer goes over to keptTransfers()
-     *        with @p partialFiles Kept, or when partial files of it are on a server, which only a connection can
-     *        delete. The local ones are deleted at once. From any thread.
-     * @return Whether it went over.
-     */
-    bool cancelInterrupted(Ids::OperationId const& operationId, SharedData::PartialFilesOnCancel partialFiles);
-
-    /** @brief The transfers that were canceled keeping their partial files. Thread-safe, never nullptr. */
-    std::shared_ptr<KeptTransferRegistry> const& keptTransfers() const;
+    std::shared_ptr<UnfinishedOperations> const& unfinishedOperations() const;
 
   private:
     Ids::WorkspaceId id_;
     std::shared_ptr<LocalOperationQueue> localOperations_;
-    KeptTransferRegistry interrupted_{};
-    std::shared_ptr<KeptTransferRegistry> keptTransfers_{std::make_shared<KeptTransferRegistry>()};
+    std::shared_ptr<UnfinishedOperations> unfinishedOperations_{std::make_shared<UnfinishedOperations>()};
 };
 
 /**
@@ -90,12 +77,9 @@ class Workspaces
     /**
      * @brief Handles, each with the workspace id first:
      *        "Workspace::open" and "Workspace::close",
-     *        "Workspace::discardInterrupted" (operation ids), forgets what is left of interrupted operations,
-     *        "Workspace::cancelInterrupted" (operation ids, SharedData::PartialFilesOnCancel), see
-     *        Workspace::cancelInterrupted(). Replies with {kept}, the ids that are kept transfers now,
-     *        "Workspace::forgetKept" (operation ids), forgets kept transfers, whose partial files stay,
-     *        "Workspace::discardKept" (operation ids), deletes the partial files of kept transfers that have none on a
-     *        server and replies with {discarded}, the ids nothing is kept under anymore. The others stay for a session,
+     *        "Workspace::cancelUnfinished" (operation ids, SharedData::PartialFilesOnCancel), see
+     *        UnfinishedOperations::cancel(). Replies with SharedData::UnfinishedOperationStates,
+     *        "Workspace::forgetUnfinished" (operation ids), forgets operations, whose partial files stay,
      *        "LocalOperationQueue::addDelete" (operation id, local paths), the delete of explorer items,
      *        "LocalOperationQueue::addCopy" (operation id, SharedData::LocalCopyRequest), their copy or move,
      *        "LocalOperationQueue::cancel" (operation id), "LocalOperationQueue::cancelAll" and

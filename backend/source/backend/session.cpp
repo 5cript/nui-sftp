@@ -105,7 +105,7 @@ Session::Session(
           hub,
           sftpOptions,
           id_,
-          workspace->keptTransfers(),
+          workspace->unfinishedOperations(),
           sftpOptions.concurrency.value_or(Persistence::defaultSftpConcurrency)
       )}
     , workspace_{std::move(workspace)}
@@ -251,7 +251,7 @@ void Session::stop()
             self->tracker_.reset();
 
             // Always, whether a reconnect follows is up to the frontend. What nobody resumes goes with the workspace.
-            self->operationQueue_->rememberInterrupted(self->workspace_->interrupted());
+            self->operationQueue_->rememberInterrupted();
             self->operationQueue_->dropAll();
             self->operationQueue_.reset();
 
@@ -300,38 +300,51 @@ void Session::resumeInterrupted(
     within_strand_do(
         [weak = weak_from_this(), operationIds = std::move(operationIds), onResumed = std::move(onResumed)]()
         {
+            using SharedData::UnfinishedState;
             const auto self = weak.lock();
-            const auto fileSystem = self && self->operationQueue_ ? self->anySftpChannel() : nullptr;
+            // They wait, this session has ended.
+            if (!self || !self->operationQueue_)
+                return onResumed({});
+            SharedData::ResumedOperations answer{};
+            const auto fileSystem = self->anySftpChannel();
             if (!fileSystem)
             {
                 Log::warn("No file system channel to resume {} operation(s) on, they wait", operationIds.size());
-                return onResumed({});
+                for (auto const& operationId : operationIds)
+                    answer.refused.push_back({operationId, {.type = SharedData::OperationErrorType::ChannelClosed}});
+                return onResumed(std::move(answer));
             }
             // Queueing asks the server with a timeout.
             waitForProcessingThread(*fileSystem);
 
-            SharedData::ResumedOperations answer{};
-            auto& interrupted = self->workspace_->interrupted();
+            auto& queue = *self->operationQueue_;
+            auto& unfinished = *self->workspace_->unfinishedOperations();
+            queue.deleteDuePartialFiles(fileSystem);
             for (auto const& operationId : operationIds)
             {
-                auto left = interrupted.take(operationId);
+                const auto left = unfinished.find(operationId);
                 if (!left || !left->continuation)
                 {
-                    if (left)
-                        removeRemotePartialFiles(fileSystem, std::move(left->partialFiles.remote));
+                    unfinished.cancel(operationId, SharedData::PartialFilesOnCancel::Deleted);
                     answer.ended.push_back(operationId);
                     continue;
                 }
-                const auto queued = self->operationQueue_->resumeInterrupted(fileSystem, operationId, *left);
-                if (queued)
+                if (const auto state = unfinished.state(operationId); state != UnfinishedState::Interrupted)
                 {
-                    answer.resumed.push_back(operationId);
+                    answer.canceled.push_back({.operationId = operationId, .state = state});
                     continue;
                 }
+                const auto queued = queue.resumeInterrupted(fileSystem, operationId);
+                if (queued)
+                    continue;
                 Log::warn("Cannot resume '{}': {}", operationId.value(), queued.error().toString());
-                answer.refused.push_back({.operationId = operationId, .error = queued.error()});
-                interrupted.store(operationId, *std::move(left));
+                if (const auto state = unfinished.state(operationId); state != UnfinishedState::Interrupted)
+                    answer.canceled.push_back({.operationId = operationId, .state = state});
+                else
+                    answer.refused.push_back({.operationId = operationId, .error = queued.error()});
             }
+            // Those that were canceled or ended just now.
+            queue.deleteDuePartialFiles(fileSystem);
             onResumed(std::move(answer));
         }
     );

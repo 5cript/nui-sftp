@@ -141,10 +141,11 @@ struct DisplayedBulkOperation
                     class_ = "opq-status-text opq-status-count"
                 }(
                     observe(
-                        fileCurrentIndex, fileCount, state_, scanPhase_.scanning, scanPhase_.totalScanned, interrupted_
+                        fileCurrentIndex, fileCount, state_, scanPhase_.scanning, scanPhase_.totalScanned, unfinished_,
+                        error_
                     ),
                     [this](){
-                        if (isWaitingForConnection() && scanPhase_.scanning.value())
+                        if (isInterrupted() && scanPhase_.scanning.value())
                             return std::string{};
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
@@ -162,10 +163,10 @@ struct DisplayedBulkOperation
                 span{
                     class_ = "opq-status-text opq-status-speed"
                 }(
-                    observe(bytesPerSecond, state_, interrupted_),
+                    observe(bytesPerSecond, state_, unfinished_, error_),
                     [this](){
-                        if (isWaitingForConnection())
-                            return waitingText();
+                        if (isInterrupted())
+                            return interruptedText();
                         return fmt::format(
                             "{}/s",
                             Utility::formatBytes(

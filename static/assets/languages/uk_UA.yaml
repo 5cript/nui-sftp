@@ -172,6 +172,7 @@ operationQueue:
   cancelledAtDeleted: "Скасовано на {:.0f} %, часткові файли видалено"
   cancelledAtDeletedLater: "Скасовано на {:.0f} %, часткові файли на сервері буде видалено під час наступного підключення"
   waitsForConnection: "Очікує на з'єднання"
+  couldNotGoOn: "Не вдалося продовжити"
   archiveCannotGoOn: "Передавання архіву не можна продовжити після втрати з'єднання"
   cancelledAtKept: "Скасовано на {:.0f} %, часткові файли залишено"
   continueKept: "Продовжити"

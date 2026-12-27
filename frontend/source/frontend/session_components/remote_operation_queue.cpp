@@ -34,12 +34,6 @@
 namespace
 {
     /**
-     * @brief How long after a request failed the news of a lost connection is here, if that is why. A server that ends
-     *        with the loss takes this queue with it, and the operations wait for the next one.
-     */
-    constexpr std::chrono::milliseconds connectionLossDelay{1000};
-
-    /**
      * @brief An id for each of @p entryCount entries and one more at the back for the card of the whole bulk.
      */
     std::vector<Ids::OperationId> generateBulkIds(std::size_t entryCount)
@@ -231,6 +225,13 @@ void RemoteOperationQueue::listenToQueue()
                 return Log::error("Failed to read the completion of an operation: {}", exception.what());
             }
             cards->onOperationCompleted(std::move(completed));
+        }
+    );
+    impl_->listen(
+        "onUnfinishedOperations",
+        [cards](SharedData::UnfinishedOperationStates const& states)
+        {
+            cards->onUnfinishedOperations(states.operations);
         }
     );
     impl_->listen(
@@ -491,19 +492,24 @@ void RemoteOperationQueue::resumeInterrupted()
     impl_->fileEngine->whenOpen(impl_->lifetime.guarded(
         [this](bool opened)
         {
-            if (!opened)
-                return;
-            impl_->cards->discardWaiting();
-            askToResume();
+            const auto operationIds = impl_->cards->interruptedOperations();
+            if (opened)
+                return askToResume(operationIds);
+            SharedData::ResumedOperations answer{};
+            for (auto const& operationId : operationIds)
+            {
+                answer.refused.push_back({
+                    .operationId = operationId,
+                    .error = {.type = SharedData::OperationErrorType::ChannelClosed},
+                });
+            }
+            impl_->cards->onResumed(answer);
         }
     ));
 }
 
-void RemoteOperationQueue::askToResume()
+void RemoteOperationQueue::askToResume(std::vector<Ids::OperationId> const& operationIds)
 {
-    const auto operationIds = impl_->cards->interruptedOperations();
-    if (operationIds.empty())
-        return;
     Log::info("Resuming {} operation(s) of the last connection", operationIds.size());
     Nui::RpcClient::callWithBackChannel(
         "SessionManager::resumeInterrupted",
@@ -512,28 +518,11 @@ void RemoteOperationQueue::askToResume()
             {
                 if (!answer)
                     return Log::error("Cannot resume the operations: {}", answer.error.value_or("unknown"));
-                for (auto const& operationId : answer.ended)
-                    impl_->cards->endInterrupted(operationId);
-                if (!answer.refused.empty())
-                    showRefused(answer.refused);
+                impl_->cards->onResumed(answer);
             }
         ),
         impl_->sessionId,
         operationIds
-    );
-}
-
-void RemoteOperationQueue::showRefused(std::vector<SharedData::RefusedResume> refused)
-{
-    Nui::val::global("setTimeout")(
-        Nui::bind(impl_->lifetime.guarded(
-            [this, refused = std::move(refused)]()
-            {
-                for (auto const& [operationId, error] : refused)
-                    impl_->cards->failInterrupted(operationId, error);
-            }
-        )),
-        Nui::val{static_cast<int>(connectionLossDelay.count())}
     );
 }
 
@@ -699,6 +688,14 @@ void RemoteOperationQueue::unsafeFast(bool enable, std::function<void()> onChang
     impl_->call("setUnsafeFastMode", std::move(onChanged), enable);
 }
 
+void RemoteOperationQueue::resume(Ids::OperationId const& operationId)
+{
+    if (impl_->fileEngine->isOpen())
+        return askToResume({operationId});
+    // resumeInterrupted() hears whether it opens and goes on with all of them.
+    impl_->fileEngine->open();
+}
+
 void RemoteOperationQueue::continueKept(Ids::OperationId const& operationId)
 {
     impl_->fileEngine->continueKept(
@@ -716,20 +713,14 @@ void RemoteOperationQueue::forgetKept(std::vector<Ids::OperationId> operationIds
     impl_->call("forgetKept", {}, std::move(operationIds));
 }
 
-void RemoteOperationQueue::discardKept(
-    std::vector<Ids::OperationId> operationIds,
-    std::function<void(std::vector<Ids::OperationId> const& discarded)> onDiscarded
-)
+void RemoteOperationQueue::discardKept(std::vector<Ids::OperationId> operationIds)
 {
     impl_->fileEngine->discardKept(
         operationIds,
-        [operationIds, onDiscarded = std::move(onDiscarded)](bool success, std::string const& info)
+        [count = operationIds.size()](bool success, std::string const& info)
         {
             if (!success)
-                return Log::error(
-                    "Cannot delete the partial files of {} canceled transfer(s): {}", operationIds.size(), info
-                );
-            onDiscarded(operationIds);
+                Log::error("Cannot delete the partial files of {} canceled transfer(s): {}", count, info);
         }
     );
 }

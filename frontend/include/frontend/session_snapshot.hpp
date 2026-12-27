@@ -111,7 +111,7 @@ struct LayoutSnapshot
  *
  * State that has to survive a lost connection goes in here or into the Workspace. The structs in this
  * file have no default values: a field that is not filled is an error in the frontend then, instead of state that is
- * gone after a loss. Those of the file explorer library have some, nothing reports a field of theirs that was forgotten.
+ * gone after a loss. Those of the file explorer library have some, a field of theirs that was forgotten is not noticed.
  */
 struct SessionSnapshot
 {

@@ -788,6 +788,21 @@ header.opq-controls>.script-nui-split-button {
     }
 }
 
+/* The connection could not go on with it, the user or the next connection can try again. */
+.opq-card.opq-refused {
+    --opq-state-color: rgba(255, 80, 80, 0.06);
+    border: 1px dashed rgba(255, 80, 80, 0.45);
+
+    .opq-status-text,
+    .opq-bytes-per-second {
+        color: var(--opq-warn);
+    }
+
+    .script-nui-progress-bar-fill {
+        opacity: 0.5;
+    }
+}
+
 .opq-card.opq-canceled {
     --opq-state-color: rgba(153, 153, 153, 0.04);
     border-color: rgba(153, 153, 153, 0.50);

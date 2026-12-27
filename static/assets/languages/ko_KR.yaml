@@ -172,6 +172,7 @@ operationQueue:
   cancelledAtDeleted: "{:.0f} %에서 취소됨, 부분 파일 삭제됨"
   cancelledAtDeletedLater: "{:.0f} %에서 취소됨, 서버의 부분 파일은 다음 연결 시 삭제됨"
   waitsForConnection: "연결을 기다리는 중"
+  couldNotGoOn: "이어서 할 수 없었습니다"
   archiveCannotGoOn: "연결이 끊어진 압축 파일 전송은 이어서 할 수 없습니다"
   cancelledAtKept: "{:.0f} %에서 취소됨, 부분 파일 유지됨"
   continueKept: "계속"

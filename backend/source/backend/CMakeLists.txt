@@ -72,7 +72,7 @@ add_library(
         sftp/transfer_rate.cpp
         sftp/bulk_download_operation.cpp
         sftp/bulk_upload_operation.cpp
-        sftp/kept_transfer_registry.cpp
+        sftp/unfinished_operations.cpp
         sftp/compared_state_check.cpp
         sftp/delete_operation.cpp
         sftp/local_file_problem.cpp

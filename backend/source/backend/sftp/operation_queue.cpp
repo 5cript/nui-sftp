@@ -193,6 +193,24 @@ namespace
         options.uploadOptions->tryContinue = true;
     }
 
+    /**
+     * @brief Deletes the partial file @p path on the processing thread.
+     * @return Whether there is none any more. A transfer that never started has none.
+     */
+    bool isGoneInStrand(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path)
+    {
+        const auto removed = fileSystem.inStrand(RemoteIo::RemoveFile{.path = path});
+        if (removed)
+        {
+            Log::info("Removed the partial upload '{}'.", path.value());
+            return true;
+        }
+        if (removed.error().kind == RemoteIo::RemoteErrorKind::NoSuchFile)
+            return true;
+        Log::warn("Cannot remove the partial upload '{}': {}", path.value(), removed.error().toString());
+        return false;
+    }
+
     Operation::Error cannotContinue()
     {
         return {.type = SharedData::OperationErrorType::ImplementationError, .extraInfo = "Nothing is left to continue"};
@@ -478,7 +496,7 @@ OperationQueue::OperationQueue(
     Nui::RpcHub& hub,
     Persistence::SftpOptions sftpOpts,
     Ids::SessionId sessionId,
-    std::shared_ptr<KeptTransferRegistry> keptTransfers,
+    std::shared_ptr<UnfinishedOperations> unfinishedOperations,
     int parallelism
 )
     : RpcHelper::StrandRpc{executor, strand, wnd, hub}
@@ -486,7 +504,7 @@ OperationQueue::OperationQueue(
     , sessionId_{std::move(sessionId)}
     , parallelism_{parallelism}
     , bulkConcurrency_{sftpOpts_.bulkConcurrency.value_or(Persistence::defaultBulkConcurrency)}
-    , keptTransfers_{std::move(keptTransfers)}
+    , unfinishedOperations_{std::move(unfinishedOperations)}
     , turnTimer_{*strand}
 {
     limitParallelism(std::nullopt);
@@ -781,26 +799,35 @@ OperationQueue::continueKept(std::shared_ptr<RemoteIo::IRemoteFileSystem> const&
     // A cancel of it that still waits for the batch out stores what it kept only then.
     if (std::ranges::contains(batchOperationIds(), id))
         drainBatch();
-    auto kept = keptTransfers_->take(id);
+    auto kept = unfinishedOperations_->beginResume(id);
     if (!kept)
-        return std::unexpected(fmt::format("nothing kept for '{}'", id.value()));
-    if (!kept->continuation)
-    {
-        keptTransfers_->store(id, *std::move(kept));
-        return std::unexpected(fmt::format("'{}' cannot continue", id.value()));
-    }
-    // A failed continuation queued nothing, so the files it kept stay for another try or a discard.
-    auto continuation = *kept->continuation;
+        return std::unexpected(fmt::format("nothing of '{}' can continue", id.value()));
     // The options are read while an operation is added.
     const auto configured = sftpOpts_;
     const Nui::ScopeExit restoreOptions{[this, &configured]() noexcept {
         sftpOpts_ = configured;
     }};
     forceTryContinue(sftpOpts_);
-    auto queued = queueContinuation(fileSystem, id, std::move(continuation));
+    return queueAgain(fileSystem, id, *std::move(kept)).transform_error(&Operation::Error::toString);
+}
+
+std::expected<void, Operation::Error> OperationQueue::queueAgain(
+    std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+    Ids::OperationId const& id,
+    UnfinishedOperation unfinished
+)
+{
+    auto queued = queueContinuation(fileSystem, id, *std::move(unfinished.continuation));
     if (!queued)
-        keptTransfers_->store(id, *std::move(kept));
-    return queued.transform_error(&Operation::Error::toString);
+    {
+        unfinishedOperations_->refused(id);
+        return queued;
+    }
+    if (auto* const operation = findOperation(id); operation)
+        operation->inheritPartialFiles(std::move(unfinished.partialFiles));
+    if (const auto canceled = unfinishedOperations_->resumed(id); canceled)
+        cancel(id, *canceled);
+    return queued;
 }
 
 std::expected<void, Operation::Error> OperationQueue::queueContinuation(
@@ -813,9 +840,7 @@ std::expected<void, Operation::Error> OperationQueue::queueContinuation(
         Utility::overloaded{
             [&](BulkResumeEntry& bulk) -> std::expected<void, Operation::Error>
             {
-                if (!adoptBulkResume(fileSystem, id, std::move(bulk)))
-                    return std::unexpected(cannotContinue());
-                return {};
+                return adoptBulkResume(fileSystem, id, std::move(bulk));
             },
             [&](KeptSingleTransfer const& single) -> std::expected<void, Operation::Error>
             {
@@ -865,22 +890,56 @@ void OperationQueue::discardKept(
         id,
         [this, fileSystem, id]()
         {
-            discardKeptNow(fileSystem, id);
+            const auto state = unfinishedOperations_->cancel(id, PartialFilesOnCancel::Deleted);
+            reportUnfinished({{.operationId = id, .state = state}});
+            if (state == SharedData::UnfinishedState::ToDelete)
+                deleteDuePartialFiles(fileSystem);
         }
     );
 }
 
-void OperationQueue::discardKeptNow(
-    std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
-    Ids::OperationId const& id
-)
+void OperationQueue::deleteDuePartialFiles(std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem)
 {
-    auto kept = keptTransfers_->take(id);
-    if (!kept)
+    auto due = unfinishedOperations_->toDelete();
+    if (due.empty())
         return;
-    auto& partialFiles = kept->partialFiles;
-    removeLocalPartialFiles(partialFiles.local);
-    removeRemotePartialFiles(fileSystem, std::move(partialFiles.remote));
+    fileSystem->perform(
+        [weak = weak_from_this(),
+            weakFileSystem = std::weak_ptr<RemoteIo::IRemoteFileSystem>{fileSystem},
+            unfinishedOperations = unfinishedOperations_,
+            due = std::move(due)]()
+        {
+            const auto locked = weakFileSystem.lock();
+            if (!locked)
+                return;
+            std::vector<SharedData::UnfinishedOperationState> states{};
+            for (auto const& [operationId, paths] : due)
+            {
+                // Every one is tried, whatever became of those before.
+                const auto left = std::ranges::count_if(
+                    paths,
+                    [&locked](Paths::RemotePath const& path)
+                    {
+                        return !isGoneInStrand(*locked, path);
+                    }
+                );
+                if (left == 0)
+                    unfinishedOperations->deleted(operationId);
+                states.push_back({.operationId = operationId, .state = unfinishedOperations->state(operationId)});
+            }
+            if (const auto self = weak.lock(); self)
+                self->reportUnfinished(std::move(states));
+        }
+    );
+}
+
+void OperationQueue::reportUnfinished(std::vector<SharedData::UnfinishedOperationState> operations) const
+{
+    RpcHelper::callRemoteSafely(
+        *hub_,
+        rpcName("onUnfinishedOperations"),
+        SharedData::UnfinishedOperationStates{.operations = std::move(operations)}
+    );
 }
 
 void OperationQueue::forgetKept(Ids::OperationId id)
@@ -892,7 +951,7 @@ void OperationQueue::forgetKept(Ids::OperationId id)
                 id,
                 [&self, id]()
                 {
-                    if (self.keptTransfers_->take(id))
+                    if (self.unfinishedOperations_->forget(id))
                         Log::info("OperationQueue: forgot the kept transfer '{}', its partial files stay.", id.value());
                 }
             );
@@ -1001,13 +1060,13 @@ bool OperationQueue::rememberKeptPartialFiles(Ids::OperationId const& id, Operat
     auto partialFiles = operation.keptPartialFiles();
     if (!partialFiles)
         return false;
-    KeptTransfer kept{.partialFiles = *std::move(partialFiles), .continuation = continuationOf(operation)};
+    UnfinishedOperation kept{.partialFiles = *std::move(partialFiles), .continuation = continuationOf(operation)};
     if (auto backup = bulkResumeStash_.extract(id); !backup.empty())
     {
         leaveOutFinished(operation, backup.mapped());
         kept.continuation = std::move(backup.mapped());
     }
-    keptTransfers_->store(id, std::move(kept));
+    unfinishedOperations_->store(id, std::move(kept), SharedData::UnfinishedState::Kept);
     return true;
 }
 
@@ -1174,10 +1233,10 @@ void OperationQueue::rememberFailureToast(Ids::OperationId const& operationId, L
         failuresWithoutToast_.insert(operationId);
 }
 
-std::optional<KeptTransfer>
-OperationQueue::interruptedTransferOf(Ids::OperationId const& id, Operation const& operation)
+std::optional<UnfinishedOperation>
+OperationQueue::whatIsLeftOf(Ids::OperationId const& id, Operation const& operation)
 {
-    KeptTransfer left{
+    UnfinishedOperation left{
         .partialFiles = operation.partialFilesAfterLoss(),
         .continuation = continuationOf(operation),
     };
@@ -1191,37 +1250,35 @@ OperationQueue::interruptedTransferOf(Ids::OperationId const& id, Operation cons
     return left;
 }
 
-void OperationQueue::rememberInterrupted(KeptTransferRegistry& interrupted)
+void OperationQueue::rememberInterrupted()
 {
+    using SharedData::UnfinishedState;
     // A bulk out in the batch leaves out what it finished too.
     drainBatch();
     for (auto const* queue : {&priorityOperations_, &operations_})
     {
         for (auto const& [id, operation] : *queue)
         {
-            if (auto left = interruptedTransferOf(id, *operation); left)
-                interrupted.store(id, *std::move(left));
+            if (auto left = whatIsLeftOf(id, *operation); left)
+                unfinishedOperations_->store(id, *std::move(left), UnfinishedState::Interrupted);
         }
     }
     // Nobody heard of the end of the others.
     for (auto& [id, entry] : bulkResumeStash_)
-        interrupted.store(id, KeptTransfer{.continuation = std::move(entry)});
+        unfinishedOperations_->store(id, {.continuation = std::move(entry)}, UnfinishedState::Interrupted);
     bulkResumeStash_.clear();
-    Log::info("OperationQueue::rememberInterrupted: {} operation(s) wait for a connection", interrupted.size());
+    Log::info("OperationQueue::rememberInterrupted: {} operation(s) are unfinished", unfinishedOperations_->size());
 }
 
 std::expected<void, Operation::Error> OperationQueue::resumeInterrupted(
     std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
-    Ids::OperationId const& id,
-    KeptTransfer interrupted
+    Ids::OperationId const& id
 )
 {
-    if (!interrupted.continuation)
+    auto interrupted = unfinishedOperations_->beginResume(id);
+    if (!interrupted)
         return std::unexpected(cannotContinue());
-    auto queued = queueContinuation(fileSystem, id, *std::move(interrupted.continuation));
-    if (auto* const operation = queued ? findOperation(id) : nullptr; operation)
-        operation->inheritPartialFiles(std::move(interrupted.partialFiles));
-    return queued;
+    return queueAgain(fileSystem, id, *std::move(interrupted));
 }
 
 Operation* OperationQueue::findOperation(Ids::OperationId const& operationId)
@@ -1272,7 +1329,7 @@ void OperationQueue::leaveOutFinished(Operation const& operation, BulkResumeEntr
     );
 }
 
-bool OperationQueue::adoptBulkResume(
+std::expected<void, Operation::Error> OperationQueue::adoptBulkResume(
     std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
     Ids::OperationId const& operationId,
     BulkResumeEntry entry
@@ -1308,7 +1365,7 @@ bool OperationQueue::adoptBulkResume(
             directoriesWithContent,
             entryCount
         );
-        return false;
+        return std::unexpected(cannotContinue());
     }
     Log::info(
         "OperationQueue::adoptBulkResume: re-issuing bulk operation '{}' ({} entries)", operationId.value(), entryCount
@@ -1318,30 +1375,47 @@ bool OperationQueue::adoptBulkResume(
     {
         return operationId;
     };
+    std::optional<Operation::Error> refusal{};
+    const auto noteRefusal = [&refusal](Operation::Error const& error)
+    {
+        if (!refusal)
+            refusal = error;
+    };
     std::visit(
         Utility::overloaded{
             [&](SharedData::BulkDownloadRequest& request)
             {
-                addBulkDownloadOperation(fileSystem, std::move(request), operationIdFor, operationId);
+                addBulkDownloadOperation(fileSystem, std::move(request), operationIdFor, operationId, noteRefusal);
             },
             [&](SharedData::BulkUploadRequest& request)
             {
-                addBulkUploadOperation(fileSystem, std::move(request), operationIdFor, operationId);
+                addBulkUploadOperation(
+                    fileSystem,
+                    std::move(request),
+                    operationIdFor,
+                    operationId,
+                    /*sourceMayVanish=*/false,
+                    /*onSent=*/{},
+                    Log::Toast::Show,
+                    noteRefusal
+                );
             },
             [&](SharedData::BulkDeleteRequest const& request)
             {
-                addBulkDeleteOperation(fileSystem, request, operationId);
+                auto guard = remoteDeleteGuard(fileSystem);
+                addBulkDeleteOperation(guard, fileSystem, request, operationId, noteRefusal);
             },
         },
         entry.request
     );
 
-    auto* adopted = findOperation(operationId);
-    if (adopted &&
-        (adopted->type() == SharedData::OperationType::BulkDownload ||
+    auto* const adopted = findOperation(operationId);
+    if (!adopted)
+        return std::unexpected(refusal.value_or(cannotContinue()));
+    if ((adopted->type() == SharedData::OperationType::BulkDownload ||
             adopted->type() == SharedData::OperationType::BulkUpload))
         static_cast<BulkTransferOperation&>(*adopted).countEarlierProgress(entry.finished);
-    return adopted != nullptr;
+    return {};
 }
 
 void OperationQueue::deepPause(bool pause)
@@ -2369,7 +2443,8 @@ std::size_t OperationQueue::addBulkDownloadOperation(
     std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
     SharedData::BulkDownloadRequest request,
     std::function<Ids::OperationId(std::size_t)> const& operationIdFor,
-    Ids::OperationId const& bulkCardId
+    Ids::OperationId const& bulkCardId,
+    RefusalObserver const& onRefused
 )
 {
     const WakeOnReturn wakeOnReturn{*this};
@@ -2403,6 +2478,8 @@ std::size_t OperationQueue::addBulkDownloadOperation(
                     entry.source.value(),
                     result.error().toString()
                 );
+                if (onRefused)
+                    onRefused(result.error());
             }
             return result.has_value();
         },
@@ -2672,7 +2749,8 @@ std::size_t OperationQueue::addBulkUploadOperation(
     Ids::OperationId const& bulkCardId,
     bool sourceMayVanish,
     UploadOperation::OnSent const& onSent,
-    Log::Toast failureToast
+    Log::Toast failureToast,
+    RefusalObserver const& onRefused
 )
 {
     const WakeOnReturn wakeOnReturn{*this};
@@ -2712,6 +2790,8 @@ std::size_t OperationQueue::addBulkUploadOperation(
                     entry.source.toUtf8(),
                     result.error().toString()
                 );
+                if (onRefused)
+                    onRefused(result.error());
             }
             return result.has_value();
         },
@@ -3080,7 +3160,8 @@ std::size_t OperationQueue::addBulkDeleteOperation(
     RemoteDeleteGuard& guard,
     std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
     SharedData::BulkDeleteRequest const& request,
-    Ids::OperationId bulkOperationId
+    Ids::OperationId bulkOperationId,
+    RefusalObserver const& onRefused
 )
 {
     const WakeOnReturn wakeOnReturn{*this};
@@ -3103,6 +3184,8 @@ std::size_t OperationQueue::addBulkDeleteOperation(
     std::size_t failedTargets = 0;
     const auto failTarget = [&](Paths::RemotePath const& target, Operation::Error error)
     {
+        if (onRefused)
+            onRefused(error);
         operation->addFailedTarget(target, std::move(error));
         ++failedTargets;
     };

@@ -108,11 +108,12 @@ struct DisplayedDeleteOperation
                     class_ = "opq-status-text"
                 }(
                     observe(
-                        filesDeleted_, totalFiles_, state_, scanPhase_.scanning, scanPhase_.totalScanned, interrupted_
+                        filesDeleted_, totalFiles_, state_, scanPhase_.scanning, scanPhase_.totalScanned, unfinished_,
+                        error_
                     ),
                     [this](){
-                        if (isWaitingForConnection())
-                            return waitingText();
+                        if (isInterrupted())
+                            return interruptedText();
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
                         return fmt::format("{}/{}", filesDeleted_.value(), totalFiles_.value());

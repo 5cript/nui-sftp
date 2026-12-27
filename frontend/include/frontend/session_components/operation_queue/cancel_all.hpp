@@ -2,6 +2,7 @@
 
 #include <ids/ids.hpp>
 #include <shared_data/file_operations/partial_files_on_cancel.hpp>
+#include <shared_data/file_operations/unfinished_operations.hpp>
 
 #include <unordered_set>
 #include <vector>
@@ -43,12 +44,7 @@ namespace CancelAll
         Ids::OperationId operationId{};
         /** @brief Completed, failed or canceled. */
         bool ended{false};
-        /** @brief The connection it ran on was lost, nothing works on it. */
-        bool interrupted{false};
-        /** @brief Canceled keeping its partial files. */
-        bool keptPartialFiles{false};
-        /** @brief The partial files it kept are to be deleted already, once a connection can. */
-        bool waitsToDiscard{false};
+        SharedData::UnfinishedState unfinished{SharedData::UnfinishedState::None};
         /** @brief A cancel that is asked to keep the partial files keeps them, an archive never does. */
         bool keepsWhenAsked{false};
     };
@@ -63,7 +59,7 @@ namespace CancelAll
         OperationIds active{};
         /** @brief Ended, the ones that kept their partial files included. */
         OperationIds ended{};
-        /** @brief Canceled keeping their partial files. */
+        /** @brief Canceled, with partial files that are left. */
         OperationIds kept{};
     };
 
@@ -104,7 +100,7 @@ namespace CancelAll
                 continue;
             }
             before.ended.insert(card.operationId);
-            if (card.keptPartialFiles)
+            if (card.unfinished != SharedData::UnfinishedState::None)
                 before.kept.insert(card.operationId);
         }
         return before;
@@ -124,7 +120,8 @@ namespace CancelAll
      */
     inline void takeAway(Outcome& result, Variant variant, Card const& card, bool kept)
     {
-        if (kept && (variant == Variant::DeletingPartialFiles || card.waitsToDiscard))
+        const auto isToDelete = card.unfinished == SharedData::UnfinishedState::ToDelete;
+        if (kept && (variant == Variant::DeletingPartialFiles || isToDelete))
         {
             result.discarded.push_back(card.operationId);
             return;
@@ -148,7 +145,7 @@ namespace CancelAll
                 continue;
             if (!card.ended)
             {
-                if (card.interrupted)
+                if (card.unfinished == SharedData::UnfinishedState::Interrupted)
                     result.interrupted.push_back(card.operationId);
                 else
                     result.canceled.push_back({card.operationId, keepsPartialFiles(variant, card)});
@@ -156,7 +153,8 @@ namespace CancelAll
             }
             if (!before.ended.contains(card.operationId))
                 continue;
-            takeAway(result, variant, card, card.keptPartialFiles && before.kept.contains(card.operationId));
+            const auto hasPartialFiles = card.unfinished != SharedData::UnfinishedState::None;
+            takeAway(result, variant, card, hasPartialFiles && before.kept.contains(card.operationId));
         }
         return result;
     }

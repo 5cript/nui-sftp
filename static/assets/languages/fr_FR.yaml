@@ -172,6 +172,7 @@ operationQueue:
   cancelledAtDeleted: "Annulé à {:.0f} %, fichiers partiels supprimés"
   cancelledAtDeletedLater: "Annulé à {:.0f} %, les fichiers partiels sur le serveur seront supprimés à la prochaine connexion"
   waitsForConnection: "En attente de la connexion"
+  couldNotGoOn: "N'a pas pu reprendre"
   archiveCannotGoOn: "Un transfert d'archive ne peut pas reprendre après la perte de la connexion"
   cancelledAtKept: "Annulé à {:.0f} %, fichiers partiels conservés"
   continueKept: "Reprendre"
