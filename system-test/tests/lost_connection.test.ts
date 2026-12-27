@@ -17,6 +17,10 @@ const localText = "local\n";
 const localDirectory = "local folder";
 /** Only in the local directory, tells its listing from the one of the home. */
 const nestedFile = "nested.txt";
+const remoteDirectory = "remote folder";
+const menuInPlaceSelector = ".script-nui-popup-menu:not(.script-nui-popup-menu--measuring)";
+const syncTitleSelector = ".sync-dialog-title";
+const syncTitle = "Synchronize: local folder / remote folder";
 const uploadName = "upload.bin";
 /** Takes about ten seconds at the upload limit, the connection is lost meanwhile. */
 const uploadSize = 2 * 1024 * 1024;
@@ -90,6 +94,7 @@ class ConnectedBehindRelay extends Fixture {
 
     override async setup(): Promise<void> {
         this.server = await this.startSshServer({loginScript: `echo '${serverGreeting}'; exec sh`});
+        await this.server.run(["mkdir", `${this.server.homeDirectory}/${remoteDirectory}`]);
         this.relay = await this.startRelay(this.server);
         this.home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
@@ -138,6 +143,12 @@ class ConnectedBehindRelay extends Fixture {
         await this.session.terminals();
         await this.look();
         await this.fileGrid.waitForRemoteListing();
+    }
+
+    /** Opens the menu of the local file and waits until it is where it stays, it is measured for a frame before. */
+    async openMenuInPlace(): Promise<void> {
+        await this.fileGrid.openLocalMenu(localFile);
+        await this.application.page.element(menuInPlaceSelector).waitForCount(1);
     }
 
     /** Shows the local directory next to the home. */
@@ -281,6 +292,42 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.fileGrid.item(remote, uploadName).waitForCount(1, {timeoutMilliseconds: uploadWaitMilliseconds});
         const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${uploadName}`);
         assert.equal(uploaded.length, uploadSize);
+    });
+
+    suite.test(ConnectedBehindRelay, "a menu that is open closes with the connection and with the reconnect", async (fixture) => {
+        await fixture.openMenuInPlace();
+        await fixture.loseConnection();
+        await fixture.openMenuInPlace();
+        await fixture.reconnect();
+        await fixture.fileGrid.openLocalMenu(localFile);
+        await fixture.fileGrid.chooseMenuEntry("Upload");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.fileGrid.item(remote, localFile).waitForCount(1);
+    });
+
+    suite.test(ConnectedBehindRelay, "a session can close while one of its menus is open", async (fixture) => {
+        const {application} = fixture;
+        await fixture.openMenuInPlace();
+        await application.page.evaluate(clickEveryTabClose);
+        await fixture.session.waitUntilGone();
+
+        const next = await application.connect();
+        await (await next.fileGrid())!.waitForRemoteListing();
+    });
+
+    suite.test(ConnectedBehindRelay, "an open synchronize dialog closes with the connection", async (fixture) => {
+        const {page} = fixture.application;
+        await fixture.fileGrid.item(remote, remoteDirectory).click();
+        await fixture.fileGrid.item(local, localDirectory).click();
+        await fixture.fileGrid.openLocalMenu(localDirectory);
+        await fixture.fileGrid.chooseMenuEntry("Synchronize...");
+        await page.element(syncTitleSelector, syncTitle).waitForCount(1);
+
+        await fixture.loseConnection();
+        await page.element(syncTitleSelector, syncTitle).waitForCount(0);
+
+        await fixture.reconnect();
+        await page.element(syncTitleSelector, syncTitle).waitForCount(0);
     });
 
     suite.test(ConnectedBehindRelay, "a local shell keeps its process and the focus over the loss and the reconnect", async (fixture) => {
