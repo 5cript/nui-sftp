@@ -266,16 +266,11 @@ class ConnectedThroughRelay extends ConnectedToSshServer {
         await this.relay.waitForConnections(connections + 1);
     }
 
-    /** Lets the reconnect through and resolves once the session that replaces the lost one is open. */
+    /** Lets the reconnect through and resolves once the session has its server back. */
     async finishReconnect(): Promise<void> {
-        const lost = this.session;
         this.relay.release();
-        await lost.waitUntilGone();
-        const [session] = await this.application.sessions.list();
-        assert.ok(session !== undefined, "a session replaces the lost one");
-        await session.waitUntilOpen();
-        this.session = session;
-        const fileGrid = await session.fileGrid();
+        await this.session.waitUntilReconnected();
+        const fileGrid = await this.session.fileGrid();
         assert.ok(fileGrid !== null);
         this.fileGrid = fileGrid;
     }

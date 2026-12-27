@@ -225,7 +225,7 @@ export class Session {
         return this.element.waitForCount(0, {timeoutMilliseconds: options.timeoutMilliseconds ?? defaultEndTimeoutMilliseconds});
     }
 
-    /** Whether the session lost the connection to its server. A reconnect that comes through replaces the session. */
+    /** Whether the session lost the connection to its server. */
     isConnectionLost(): Promise<boolean> {
         return this.element.hasAttribute(connectionLostAttribute);
     }
@@ -233,6 +233,13 @@ export class Session {
     /** Waits until the session noticed that the connection to its server is gone. */
     waitForConnectionLoss(options: WaitOptions = {}): Promise<void> {
         return this.element.waitForAttribute(connectionLostAttribute, true, options);
+    }
+
+    /** Waits until the session has its server back and is open again. */
+    async waitUntilReconnected(options: WaitOptions = {}): Promise<void> {
+        const timeoutMilliseconds = options.timeoutMilliseconds ?? defaultConnectTimeoutMilliseconds;
+        await this.element.waitForAttribute(connectionLostAttribute, false, {timeoutMilliseconds});
+        await this.waitUntilOpen(options);
     }
 
     /**
