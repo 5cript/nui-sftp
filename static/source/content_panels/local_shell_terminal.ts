@@ -1,6 +1,5 @@
 import { NuiWidget } from './nui_widget';
 import { announceTerminalTabActivation } from './terminal';
-import { ChannelId } from '../ids.tsx';
 import { Message } from '@lumino/messaging';
 
 /**
@@ -17,21 +16,13 @@ class LocalShellTerminal extends NuiWidget {
     constructor(
         shellName: string,
         factory: () => HTMLElement | undefined,
-        deleter: (_: ChannelId | undefined) => any
+        deleter: (terminalId: string | undefined) => any
     ) {
         super(shellName, factory, () => {}, `local-shell:${shellName}`);
         this.shellName = shellName;
 
         this.deleter = () => {
-            const channelElement = this.node.querySelector('.terminal-channel');
-            if (channelElement) {
-                const channelId = (channelElement as HTMLElement).dataset.channelid;
-                if (channelId !== undefined) {
-                    return deleter(channelId as ChannelId);
-                }
-                return;
-            }
-            deleter("INVALID_ID" as ChannelId);
+            deleter(this.node.querySelector<HTMLElement>('.terminal-channel')?.dataset.terminalid);
         };
 
         this.title.label = shellName;

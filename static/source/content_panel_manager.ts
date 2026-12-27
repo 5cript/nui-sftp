@@ -19,9 +19,9 @@ interface addPanelArguments {
     engineType: string;
     layoutString: string;
     terminalFactory: () => HTMLElement;
-    terminalDelete: (channelId: ChannelId | undefined) => any;
+    terminalDelete: (terminalId: string | undefined) => any;
     localShellFactory: (shellName: string) => HTMLElement;
-    localShellDelete: (channelId: ChannelId | undefined) => any;
+    localShellDelete: (terminalId: string | undefined) => any;
     fileExplorerFactory: () => HTMLElement;
     fileExplorerDelete: () => any;
     operationQueueFactory: () => HTMLElement;

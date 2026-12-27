@@ -28,9 +28,9 @@ import { ChannelId } from './ids.ts';
  */
 export interface PanelFactories {
     terminalFactory: () => HTMLElement | undefined;
-    terminalDelete: (channelId: ChannelId | undefined) => any;
+    terminalDelete: (terminalId: string | undefined) => any;
     localShellFactory: (shellName: string) => HTMLElement | undefined;
-    localShellDelete: (channelId: ChannelId | undefined) => any;
+    localShellDelete: (terminalId: string | undefined) => any;
     fileExplorerFactory: () => HTMLElement | undefined;
     fileExplorerDelete: () => any;
     operationQueueFactory: () => HTMLElement | undefined;

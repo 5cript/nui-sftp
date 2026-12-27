@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {byTestId, confirmDialog, Fixture, shellSession, skipOnboarding, sshSession, Suite, TimeoutError, trustHostKeys} from "../framework/index.ts";
+import {byAttribute, byTestId, confirmDialog, Fixture, shellSession, skipOnboarding, sshSession, Suite, TimeoutError, trustHostKeys} from "../framework/index.ts";
 import type {Application, FileGrid, Home, OperationQueue, Relay, Session, SessionLayout, SshServer} from "../framework/index.ts";
 
 /** The places of the sides in the page, in the order they were made. */
@@ -51,6 +51,8 @@ const menuItemSelector = ".script-nui-popup-menu__item";
 const waitsForConnection = "Waits for the connection";
 const deletedLater = "deleted on the next connection";
 const notWhileLost = "Not available while the connection is lost.";
+const dockTabSelector = ".lm-TabBar-tab";
+const dockTabCloseSelector = ".lm-TabBar-tabCloseIcon";
 const addTabButtonSelector = ".lm-TabBar-addButton";
 const pathInputSelector = ".nui-file-grid-path-bar input";
 const suggestionSelector = ".nui-file-explorer-suggestions-item";
@@ -193,6 +195,12 @@ class ConnectedBehindRelay extends Fixture {
         await this.session.element.waitForAttribute("data-test-connection-lost", false);
         await this.loseConnection();
         await this.dismissFailedListing();
+    }
+
+    /** Opens another local shell from the menu of the first tab bar. */
+    async openLocalShell(name: string): Promise<void> {
+        await this.session.element.element(addTabButtonSelector).at(0).click();
+        await this.chooseInMenu(name);
     }
 
     /** Closes the dialog about a directory whose listing was under way at the loss. */
@@ -682,6 +690,26 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.session.element.byTestId("terminal").waitForCount(1);
         await fixture.reconnect();
         assert.equal((await fixture.session.terminals()).length, 1);
+    });
+
+    suite.test(ConnectedBehindRelay, "a terminal closed before its shell failed to start shows no error", async (fixture) => {
+        const {page} = fixture.application;
+        const terminals = fixture.session.element.byTestId("terminal");
+        const spawns = await page.holdBackendCalls("ProcessStore::spawn");
+        await fixture.openLocalShell(shellName);
+        await spawns.waitForHeld(1);
+        await page.element(`${dockTabSelector}${byAttribute("title", shellName)}`).element(dockTabCloseSelector).click();
+        await terminals.waitForCount(2);
+        await spawns.answer(0, {error: "of the closed terminal"});
+
+        // The error of a terminal that is still there comes after the one of the closed terminal would have.
+        await fixture.openLocalShell(shellName);
+        await spawns.waitForHeld(2);
+        await spawns.answer(1, {error: "of the open terminal"});
+        const dialog = confirmDialog(fixture.application);
+        await dialog.waitUntilOpen();
+        assert.ok((await dialog.text()).includes("of the open terminal"), await dialog.text());
+        await terminals.waitForCount(2);
     });
 
     suite.test(ConnectedBehindRelay, "a local file that is opening at the loss opens", async (fixture) => {
