@@ -110,6 +110,8 @@ fileExplorer:
     devices: "Urządzenia"
     drives: "Dyski"
     root: "Katalog główny"
+  moveOrCopyTarget: "Przenieś lub kopiuj do {}"
+  dropNotSupported: "Tego nie można tutaj upuścić"
   origin:
     local: "Lokalne"
     remote: "Zdalne"

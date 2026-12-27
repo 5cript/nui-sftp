@@ -257,6 +257,23 @@ class SideModel
     static NuiFileExplorer::ContextMenuItem transferTargetMenuItem(char const* textKey, std::string const& directory);
 
     /**
+     * @brief @p text with @p directory in place of its "{}".
+     */
+    static Nui::ElementRenderer targetText(std::string const& text, std::string const& directory);
+
+    /**
+     * @brief The hint for a drop that goes to @p directory: @p icon and @p text, with the directory in place of its
+     *        "{}".
+     */
+    static NuiFileExplorer::DropHint
+    dropHintTo(Nui::ElementRenderer icon, std::string const& text, std::string const& directory);
+
+    /**
+     * @brief The hint for a drop that no side takes.
+     */
+    static NuiFileExplorer::DropHint refusedDropHint();
+
+    /**
      * @brief Whether a transfer may go to its directory, tells the user when it may not. An empty one always may.
      */
     using TargetCheck = std::function<bool()>;

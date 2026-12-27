@@ -594,13 +594,10 @@ void OperationQueue::cancelOperation(OperationCard const& operation, bool keepPa
             return cancelLocalOperation(impl_->workspaceId, operationId, std::move(onCanceled));
         auto* const operation = impl_->findOperation(operationId);
         if (!impl_->server || (operation && operation->isInterrupted()))
-        {
-            using SharedData::PartialFilesOnCancel;
-            return cancelUnfinished(
-                {operationId}, keepPartialFiles ? PartialFilesOnCancel::Kept : PartialFilesOnCancel::Deleted
-            );
-        }
-        impl_->server->cancel(operationId, keepPartialFiles, std::move(onCanceled));
+            return cancelAfterLoss(operationId, keepPartialFiles)();
+        impl_->server->cancel(
+            operationId, keepPartialFiles, std::move(onCanceled), cancelAfterLoss(operationId, keepPartialFiles)
+        );
     };
 
     // Keeping the partial files loses nothing that a confirmation would protect.
@@ -623,6 +620,19 @@ void OperationQueue::cancelOperation(OperationCard const& operation, bool keepPa
     {
         doCancel();
     }
+}
+
+std::function<void()> OperationQueue::cancelAfterLoss(Ids::OperationId const& operationId, bool keepPartialFiles)
+{
+    using SharedData::PartialFilesOnCancel;
+    return lifetime_.guarded(
+        [this, operationId, keepPartialFiles]()
+        {
+            cancelUnfinished(
+                {operationId}, keepPartialFiles ? PartialFilesOnCancel::Kept : PartialFilesOnCancel::Deleted
+            );
+        }
+    );
 }
 
 void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
@@ -1445,7 +1455,8 @@ void OperationQueue::askBackendToCancelAll(CancelAll::Variant variant)
     );
     if (!impl_->server)
         return onCanceled();
-    impl_->server->cancelAll(variant, std::move(onCanceled));
+    // After a loss the cards are the interrupted ones it cancels in the workspace.
+    impl_->server->cancelAll(variant, onCanceled, onCanceled);
 }
 
 void OperationQueue::showCancelAll(CancelAll::Variant variant, CancelAll::Outcome const& outcome)
@@ -1666,27 +1677,27 @@ bool OperationQueue::shows(Ids::OperationId const& operationId) const
     return impl_->findOperation(operationId) != nullptr;
 }
 
-std::vector<Ids::OperationId> OperationQueue::interruptedOperations() const
+std::vector<Ids::OperationId> OperationQueue::operationsToResume() const
 {
-    std::vector<Ids::OperationId> interrupted{};
-    const auto add = [&interrupted](auto const& entries)
+    std::vector<Ids::OperationId> operationIds{};
+    const auto add = [&operationIds](auto const& entries)
     {
         for (auto const& entry : entries)
         {
-            if (entry->isInterrupted())
-                interrupted.push_back(entry->key());
+            if (entry->isInterrupted() || entry->card().unfinished() == SharedData::UnfinishedState::ToDelete)
+                operationIds.push_back(entry->key());
         }
     };
     add(impl_->priorityOperations.observedValues().value());
     add(impl_->history);
     add(impl_->operations.observedValues().value());
-    return interrupted;
+    return operationIds;
 }
 
 void OperationQueue::onResumed(SharedData::ResumedOperations const& resumed)
 {
     for (auto const& operationId : resumed.ended)
-        endInterrupted(operationId);
+        endUnfinished(operationId);
     for (auto const& [operationId, error] : resumed.refused)
     {
         if (auto* const operation = impl_->findOperation(operationId); operation && operation->isInterrupted())
@@ -1695,10 +1706,15 @@ void OperationQueue::onResumed(SharedData::ResumedOperations const& resumed)
     onUnfinishedOperations(resumed.canceled);
 }
 
-void OperationQueue::endInterrupted(Ids::OperationId const& operationId)
+void OperationQueue::endUnfinished(Ids::OperationId const& operationId)
 {
     auto* const operation = impl_->findOperation(operationId);
-    if (!operation || !operation->isInterrupted())
+    if (!operation)
+        return;
+    // Its partial file is gone, a loss swallowed the report.
+    if (operation->card().unfinished() == SharedData::UnfinishedState::ToDelete)
+        return impl_->eraseOperation(operationId);
+    if (!operation->isInterrupted())
         return;
     if (!SharedData::isArchiveTransfer(operation->type()))
         return impl_->eraseOperation(operationId);
@@ -1740,9 +1756,8 @@ void OperationQueue::cancelUnfinished(
                     // A new connection went on with it while the cancel was on its way.
                     if (operation && !operation->isCompletedState() && !operation->isInterrupted() && impl_->server)
                     {
-                        impl_->server->cancel(
-                            operationId, partialFiles == SharedData::PartialFilesOnCancel::Kept, {}
-                        );
+                        const auto keeps = partialFiles == SharedData::PartialFilesOnCancel::Kept;
+                        impl_->server->cancel(operationId, keeps, {}, cancelAfterLoss(operationId, keeps));
                     }
                     if (state == SharedData::UnfinishedState::ToDelete)
                         toDelete.push_back(operationId);

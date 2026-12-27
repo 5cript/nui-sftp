@@ -321,15 +321,16 @@ void Session::resumeInterrupted(
             for (auto const& operationId : operationIds)
             {
                 const auto left = unfinished.find(operationId);
+                const auto state = unfinished.state(operationId);
+                if (left && state != UnfinishedState::Interrupted)
+                {
+                    answer.canceled.push_back({.operationId = operationId, .state = state});
+                    continue;
+                }
                 if (!left || !left->continuation)
                 {
                     unfinished.cancel(operationId, SharedData::PartialFilesOnCancel::Deleted);
                     answer.ended.push_back(operationId);
-                    continue;
-                }
-                if (const auto state = unfinished.state(operationId); state != UnfinishedState::Interrupted)
-                {
-                    answer.canceled.push_back({.operationId = operationId, .state = state});
                     continue;
                 }
                 const auto queued = queue.resumeInterrupted(fileSystem, operationId);

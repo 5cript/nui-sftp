@@ -10,6 +10,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern std::filesystem::path temporaryRoot;
@@ -84,7 +85,7 @@ namespace Test
         EXPECT_EQ(operations_.cancel(id_, PartialFiles::Kept), State::Kept);
 
         EXPECT_TRUE(std::filesystem::exists(partialFile));
-        EXPECT_TRUE(operations_.beginResume(id_).has_value());
+        EXPECT_TRUE(operations_.beginResume(id_, State::Kept).has_value());
     }
 
     TEST_F(UnfinishedOperationsTests, ACanceledDeleteLeavesNothingToContinue)
@@ -99,11 +100,11 @@ namespace Test
     TEST_F(UnfinishedOperationsTests, ACancelDuringTheResumeIsHandedToTheOneThatQueuedIt)
     {
         operations_.store(id_, {.continuation = InterruptedDelete{}}, State::Interrupted);
-        ASSERT_TRUE(operations_.beginResume(id_).has_value());
+        ASSERT_TRUE(operations_.beginResume(id_, State::Interrupted).has_value());
 
         EXPECT_EQ(operations_.cancel(id_, PartialFiles::Deleted), State::Resuming);
 
-        EXPECT_FALSE(operations_.beginResume(id_).has_value());
+        EXPECT_FALSE(operations_.beginResume(id_, State::Interrupted).has_value());
         EXPECT_EQ(operations_.resumed(id_), PartialFiles::Deleted);
         EXPECT_EQ(operations_.state(id_), State::None);
     }
@@ -115,7 +116,7 @@ namespace Test
             {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}},
             State::Interrupted
         );
-        ASSERT_TRUE(operations_.beginResume(id_).has_value());
+        ASSERT_TRUE(operations_.beginResume(id_, State::Interrupted).has_value());
         EXPECT_EQ(operations_.cancel(id_, PartialFiles::Deleted), State::Resuming);
 
         EXPECT_EQ(operations_.refused(id_), State::ToDelete);
@@ -126,10 +127,83 @@ namespace Test
         for (const auto state : {State::Interrupted, State::Kept})
         {
             operations_.store(id_, {.continuation = KeptSingleTransfer{}}, state);
-            ASSERT_TRUE(operations_.beginResume(id_).has_value());
+            ASSERT_TRUE(operations_.beginResume(id_, state).has_value());
             EXPECT_EQ(operations_.refused(id_), state);
-            EXPECT_TRUE(operations_.beginResume(id_).has_value());
+            EXPECT_TRUE(operations_.beginResume(id_, state).has_value());
         }
+    }
+
+    TEST_F(UnfinishedOperationsTests, ACancelJustBeforeTheResumeHolds)
+    {
+        const std::vector<std::pair<PartialFiles, State>> cancels{
+            {PartialFiles::Deleted, State::ToDelete},
+            {PartialFiles::Kept, State::Kept},
+        };
+        for (auto const& [partialFiles, expected] : cancels)
+        {
+            operations_.store(
+                id_,
+                {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}},
+                State::Interrupted
+            );
+            ASSERT_EQ(operations_.cancel(id_, partialFiles), expected);
+
+            EXPECT_FALSE(operations_.beginResume(id_, State::Interrupted).has_value());
+
+            EXPECT_EQ(operations_.state(id_), expected);
+        }
+    }
+
+    TEST_F(UnfinishedOperationsTests, FilesThatAreInUseStay)
+    {
+        const auto partialFile = makePartialFile();
+        operations_.store(
+            id_,
+            {.partialFiles = {.local = {partialFile}, .remote = onServer_}, .continuation = KeptSingleTransfer{}},
+            State::Kept
+        );
+
+        EXPECT_EQ(
+            operations_.cancel(id_, PartialFiles::Deleted, {.local = {partialFile}, .remote = onServer_}), State::None
+        );
+
+        EXPECT_TRUE(std::filesystem::exists(partialFile));
+        EXPECT_TRUE(operations_.toDelete().empty());
+    }
+
+    TEST_F(UnfinishedOperationsTests, FilesThatAnotherOperationGoesOnWithGoWithTheLastOne)
+    {
+        const auto partialFile = makePartialFile();
+        const auto otherId = Ids::generateOperationId();
+        for (auto const& id : {id_, otherId})
+        {
+            operations_.store(
+                id,
+                {.partialFiles = {.local = {partialFile}, .remote = onServer_}, .continuation = KeptSingleTransfer{}},
+                State::Kept
+            );
+        }
+
+        EXPECT_EQ(operations_.cancel(id_, PartialFiles::Deleted), State::None);
+        EXPECT_TRUE(std::filesystem::exists(partialFile));
+
+        EXPECT_EQ(operations_.cancel(otherId, PartialFiles::Deleted), State::ToDelete);
+        EXPECT_FALSE(std::filesystem::exists(partialFile));
+    }
+
+    TEST_F(UnfinishedOperationsTests, FilesThatAreDueAreNotDeletedWhileTheyAreInUse)
+    {
+        operations_.store(
+            id_,
+            {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}},
+            State::Kept
+        );
+        ASSERT_EQ(operations_.cancel(id_, PartialFiles::Deleted), State::ToDelete);
+
+        const auto due = operations_.toDelete({.remote = onServer_});
+
+        ASSERT_EQ(due.size(), 1u);
+        EXPECT_TRUE(due.front().paths.empty());
     }
 
     /** @brief Operations a queue on a file system in memory goes on with. */

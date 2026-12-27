@@ -347,6 +347,10 @@ namespace NuiFileExplorer
 
       private:
         Nui::ElementRenderer placesPanel();
+        /**
+         * @brief The frame around the side while a drop would go to it, with the label of ISideModel::dropHint().
+         */
+        Nui::ElementRenderer dropHint();
 
       private:
         std::unique_ptr<SideImplementation> impl_;

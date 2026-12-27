@@ -110,6 +110,8 @@ fileExplorer:
     devices: "장치"
     drives: "드라이브"
     root: "루트"
+  moveOrCopyTarget: "{}(으)로 이동 또는 복사"
+  dropNotSupported: "여기에 놓을 수 없습니다"
   origin:
     local: "로컬"
     remote: "원격"

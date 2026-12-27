@@ -128,6 +128,7 @@ class LocalSideModel
         std::function<void()> onQueued
     ) override;
 
+    std::optional<NuiFileExplorer::DropHint> dropHint(NuiFileExplorer::DraggedItems const& dragged) const override;
     void onRename(NuiFileExplorer::Item const& item) override;
     void onProperties(NuiFileExplorer::Item const& item) override;
     void onError(NuiFileExplorer::Error const& error) override;
@@ -252,6 +253,17 @@ class LocalSideModel
      */
     std::expected<std::vector<SharedData::LocalCopyEntry>, Paths::PathError>
     localCopyCandidates(std::vector<NuiFileExplorer::Item> const& items, std::optional<std::string> const& subDir) const;
+
+    /**
+     * @brief Whether every one of @p candidates is already where it would go.
+     */
+    static bool areInPlace(std::vector<SharedData::LocalCopyEntry> const& candidates);
+
+    /**
+     * @brief The first directory among @p candidates that would go into itself, the end when none would.
+     */
+    static std::vector<SharedData::LocalCopyEntry>::const_iterator
+    findIntoItself(std::vector<SharedData::LocalCopyEntry> const& candidates);
 
     /**
      * @brief Copies or moves @p candidates in the local operation queue after asking about each existing

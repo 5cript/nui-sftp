@@ -751,6 +751,13 @@ void ArchiveUploadOperation::setScanResultForRoot(
     );
 }
 
+Operation::KeptPartialFiles ArchiveUploadOperation::partialFilesInUse() const
+{
+    if (tempPath_.empty())
+        return {};
+    return {.remote = {tempPath_}};
+}
+
 Operation::KeptPartialFiles ArchiveUploadOperation::partialFilesAfterLoss() const
 {
     if (!tempCreated_)

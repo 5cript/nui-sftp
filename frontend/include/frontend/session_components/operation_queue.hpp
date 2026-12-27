@@ -96,12 +96,13 @@ class OperationQueue
     void disconnect(ServerOperations const& server);
 
     /**
-     * @brief The operations that ended with the last connection and no new one resumed yet, in the order they run.
+     * @brief What a new connection is asked about: the operations that ended with the last one and none resumed yet, in
+     *        the order they run, and those whose partial files wait for their delete.
      */
-    std::vector<Ids::OperationId> interruptedOperations() const;
+    std::vector<Ids::OperationId> operationsToResume() const;
 
     /**
-     * @brief What became of the interrupted operations a connection was asked to go on with. A refused one stays
+     * @brief What became of the operationsToResume() a connection was asked to go on with. A refused one stays
      *        interrupted: its card says why and can be continued, and the next connection tries again.
      */
     void onResumed(SharedData::ResumedOperations const& resumed);
@@ -205,10 +206,15 @@ class OperationQueue
     void setPaused(bool doPause);
 
     /**
-     * @brief Nothing goes on with the interrupted operation @p operationId. An archive transfer failed with that, the
-     *        card of another one goes.
+     * @brief Cancels @p operationId in the workspace, once its connection is gone.
      */
-    void endInterrupted(Ids::OperationId const& operationId);
+    std::function<void()> cancelAfterLoss(Ids::OperationId const& operationId, bool keepPartialFiles);
+
+    /**
+     * @brief Nothing is left of the unfinished operation @p operationId. An interrupted archive transfer failed with
+     *        that, the card of another one goes.
+     */
+    void endUnfinished(Ids::OperationId const& operationId);
 
     /**
      * @brief Cancels the unfinished operations @p operationIds in the workspace of the backend, which needs no

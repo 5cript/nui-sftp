@@ -5,6 +5,7 @@
 #include <nui-file-explorer/drop_event_extractor.hpp>
 #include <nui-file-explorer/drop_handler.hpp>
 #include <nui-file-explorer/side_drag_type.hpp>
+#include <nui-file-explorer/transfer_target.hpp>
 
 #include <nui/frontend/api/json.hpp>
 
@@ -25,6 +26,17 @@ namespace NuiFileExplorer
                 return "none";
             const auto copies = actions.copy && (suggested == DropAction::Copy || !actions.move);
             return copies ? "copy" : "move";
+        }
+
+        bool isAmong(std::vector<Item> const& items, Item const& item)
+        {
+            return std::ranges::any_of(
+                items,
+                [&item](Item const& other)
+                {
+                    return other.fullPath == item.fullPath;
+                }
+            );
         }
     }
 
@@ -76,14 +88,7 @@ namespace NuiFileExplorer
         }
 
         // Dropping the dragged items on one of themselves is taken for a drag that was given up.
-        if (droppedOnItem &&
-            std::ranges::any_of(
-                draggedItems,
-                [&droppedOnItem](Item const& item)
-                {
-                    return item.fullPath == droppedOnItem->fullPath;
-                }
-            ))
+        if (droppedOnItem && isAmong(draggedItems, *droppedOnItem))
             return;
         side_->model().onDropOnSide(
             draggedItems, eventExtracted->internalDropSubdir, suggestedDropAction(event, false)
@@ -119,13 +124,57 @@ namespace NuiFileExplorer
         {
             next = -1;
         }
-        if (next == currentHoverIndex_)
+        auto& current = impl().dropHoverIndex;
+        if (next == current)
             return;
-        if (currentHoverIndex_ >= 0 && static_cast<std::size_t>(currentHoverIndex_) < items.size())
-            items[currentHoverIndex_].isDropHovered(false);
+        if (current >= 0 && static_cast<std::size_t>(current) < items.size())
+            items[current].isDropHovered(false);
         if (next >= 0)
             items[next].isDropHovered(true);
-        currentHoverIndex_ = next;
+        current = next;
+    }
+
+    void FlavorImplementation::showDropHint(SideImplementation::DragPoint const& point)
+    {
+        if (impl().dragPoint == point)
+            return;
+        impl().dragPoint = point;
+        impl().dropHint = dropHintAt(point);
+    }
+
+    std::optional<DropHint>
+    FlavorImplementation::dropHintAt(SideImplementation::DragPoint const& point)
+    {
+        using Origin = DraggedItems::Origin;
+
+        if (!point.bringsItems)
+            return side_->model().dropHint({.origin = Origin::NoItem});
+
+        auto const& items = impl().items.value();
+        auto const* const item = point.itemIndex >= 0 && static_cast<std::size_t>(point.itemIndex) < items.size()
+            ? &items[point.itemIndex].item
+            : nullptr;
+        DraggedItems dragged{.origin = Origin::Desktop, .suggested = point.suggested};
+        if (item)
+        {
+            auto target = transferTargetOf(*item);
+            if (!target)
+                return std::nullopt;
+            dragged.subDir = *std::move(target);
+        }
+        if (point.source)
+        {
+            auto* const source = impl().host->findSide(*point.source);
+            if (!source)
+                return std::nullopt;
+            const auto handler = dropHandlerOf(source->identity().kind, side_->identity().kind);
+            dragged.origin = handler == DropHandler::TargetSide ? Origin::SameKind : Origin::OtherKind;
+            dragged.items = source->selectedItems();
+            const auto isOnItself = item && handler == DropHandler::TargetSide && isAmong(dragged.items, *item);
+            if (dragged.items.empty() || isOnItself)
+                return std::nullopt;
+        }
+        return side_->model().dropHint(dragged);
     }
 
     void FlavorImplementation::onDelegatedDragStart(Nui::WebApi::DragEvent event)
@@ -155,7 +204,7 @@ namespace NuiFileExplorer
     void FlavorImplementation::onDelegatedDragOver(Nui::WebApi::DragEvent event)
     {
         event.val().call<void>("preventDefault");
-        setHoverItem(resolveItemIndex(event.val()["target"]));
+        const int index = resolveItemIndex(event.val()["target"]);
 
         // The cursor tells what a drop does: a side moves or copies items of its own kind, if it can, anything else is
         // transferred or taken from the desktop as a copy. The desktop never sees a move, it must not remove what it
@@ -163,9 +212,25 @@ namespace NuiFileExplorer
         const auto dataTransfer = event.dataTransfer();
         if (!dataTransfer)
             return;
-        const auto sourceId = sideOfDragTypes(dataTransfer->types());
+        const auto types = dataTransfer->types();
+        const auto sourceId = sideOfDragTypes(types);
+        const auto foreign = foreignDragOf(types, STRINGIZE_EXPANDED(BROWSER_ENGINE) != "webkitgtk"s);
+        if (sourceId || foreign != ForeignDrag::Unknown)
+        {
+            showDropHint({
+                .source = sourceId,
+                .itemIndex = index,
+                .suggested = suggestedDropAction(event, !sourceId),
+                .bringsItems = sourceId || foreign == ForeignDrag::Files,
+            });
+        }
+        auto const& hint = impl().dropHint.value();
+        const auto isRefused = hint && hint->refused;
+        setHoverItem(isRefused ? -1 : index);
         const auto effect = [&]() -> std::string
         {
+            if (isRefused)
+                return "none";
             if (!sourceId)
                 return "copy";
             auto* const source = impl().host->findSide(*sourceId);
@@ -188,12 +253,14 @@ namespace NuiFileExplorer
             return;
         }
         setHoverItem(-1);
+        impl().endDrag();
     }
 
     void FlavorImplementation::onDelegatedDrop(Nui::WebApi::DragEvent event)
     {
         const int index = resolveItemIndex(event.val()["target"]);
         setHoverItem(-1);
+        impl().endDrag();
 
         auto& items = impl().items.value();
         std::optional<Item> droppedOn;

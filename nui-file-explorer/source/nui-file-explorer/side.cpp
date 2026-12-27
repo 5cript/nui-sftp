@@ -464,13 +464,42 @@ namespace NuiFileExplorer
                             });
                         }
                     )
-                )
+                ),
+                dropHint()
             ),
             [this]() -> Nui::ElementRenderer {
                 if (!impl_->settings.pathBarOnTop)
                     return pathBar();
                 return Nui::nil();
             }()
+        );
+        // clang-format on
+    }
+
+    Nui::ElementRenderer Side::dropHint()
+    {
+        using namespace Nui::Elements;
+        using namespace Nui::Attributes;
+        using Nui::Elements::div;
+
+        // clang-format off
+        return div{
+            class_ = observe(impl_->dropHint).generate([this]() -> std::string {
+                auto const& hint = impl_->dropHint.value();
+                return hint && hint->refused ? "nui-file-grid-drop-hint nui-file-grid-drop-hint-refused"
+                                             : "nui-file-grid-drop-hint";
+            }),
+            style = observe(impl_->dropHint).generate([this]() -> std::string {
+                return impl_->dropHint.value() ? "" : "display: none;";
+            }),
+        }(
+            observe(impl_->dropHint),
+            [this]() -> Nui::ElementRenderer {
+                auto const& hint = impl_->dropHint.value();
+                if (!hint)
+                    return Nui::nil();
+                return div{class_ = "nui-file-grid-drop-hint-label"}(hint->label);
+            }
         );
         // clang-format on
     }
@@ -548,6 +577,8 @@ namespace NuiFileExplorer
     void Side::updateItems(bool sorted, bool reapplySelection)
     {
         const auto& items = impl_->model->items();
+        // The item under the pointer may be another one now, the drag shows the hint again if it is still here.
+        impl_->endDrag();
 
         const auto directory = impl_->model->currentPath().value();
         const bool isSameListing = reapplySelection && directory == impl_->listedDirectory;

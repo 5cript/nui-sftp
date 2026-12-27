@@ -4,6 +4,7 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,5 +37,30 @@ namespace NuiFileExplorer
                 return SideId{type.substr(Detail::sideDragTypePrefix.size())};
         }
         return std::nullopt;
+    }
+
+    /**
+     * @brief What a drag from elsewhere brings, as far as its data types tell.
+     */
+    enum class ForeignDrag
+    {
+        Files,
+        /** @brief A link to a web page, which no side takes. */
+        Link,
+        /** @brief Only the drop shows it, a dragged text may turn out to be a path. */
+        Unknown,
+    };
+
+    /**
+     * @param listsFiles Whether the browser engine gives dragged files the type "Files". One that does not only says
+     *        that there are addresses, which may be those of files.
+     */
+    inline ForeignDrag foreignDragOf(std::vector<std::string> const& types, bool listsFiles)
+    {
+        if (std::ranges::contains(types, "Files"))
+            return ForeignDrag::Files;
+        if (!std::ranges::contains(types, "text/uri-list"))
+            return ForeignDrag::Unknown;
+        return listsFiles ? ForeignDrag::Link : ForeignDrag::Files;
     }
 }

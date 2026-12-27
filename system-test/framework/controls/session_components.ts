@@ -8,6 +8,7 @@ import type {DocumentEditor} from "./editor.ts";
 import type {Session} from "./sessions.ts";
 
 const transferTargetId = "transfer-target";
+const dropHintId = "drop-hint";
 const transferLimitId = "transfer-limit";
 const transferLimitButtonId = "transfer-limit-button";
 const transferLimitSwitchId = "transfer-limit-switch";
@@ -288,6 +289,11 @@ export class FileGrid extends SessionComponent {
         await this.session.owner.page.evaluate(
             `void globalThis.nui_rpc.frontend["SessionArea::onFilesDropped"](${JSON.stringify(message)})`,
         );
+    }
+
+    /** The label on a side while a drop would go to it, there only then. Sides in the order they were made. */
+    dropHint(side: number, text?: string): PageElement {
+        return this.element.element(sideSelector).at(side).element(byTestId(dropHintId), text);
     }
 
     /** The hint of an entry of the open context menu, disabled or not. */

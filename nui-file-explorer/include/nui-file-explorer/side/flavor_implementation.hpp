@@ -35,12 +35,17 @@ namespace NuiFileExplorer
          */
         void setHoverItem(int index);
 
+        /**
+         *  @brief Shows what a drop at @p point does, unless the hint is for this point already.
+         */
+        void showDropHint(SideImplementation::DragPoint const& point);
+        std::optional<DropHint> dropHintAt(SideImplementation::DragPoint const& point);
+
         void onDelegatedDragStart(Nui::WebApi::DragEvent event);
         void onDelegatedDragOver(Nui::WebApi::DragEvent event);
         void onDelegatedDragLeave(Nui::WebApi::DragEvent event);
         void onDelegatedDrop(Nui::WebApi::DragEvent event);
 
         Side* side_;
-        int currentHoverIndex_{-1};
     };
 }

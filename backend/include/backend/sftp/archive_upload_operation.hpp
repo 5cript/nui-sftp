@@ -121,6 +121,7 @@ class ArchiveUploadOperation : public Operation
     }
 
     std::expected<void, Error> cancel(bool adoptCancelState) override;
+    KeptPartialFiles partialFilesInUse() const override;
     KeptPartialFiles partialFilesAfterLoss() const override;
     /**
      * @brief Restarts the rate sample on resume, a paused queue does not work on the archive.

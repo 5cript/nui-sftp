@@ -107,9 +107,9 @@ class UnfinishedOperations
 
     /**
      * @brief What to queue again for @p operationId, which is Resuming until resumed() or refused(). Nothing when it
-     *        cannot continue.
+     *        cannot continue, or is not @p expected any more because the user canceled it.
      */
-    std::optional<UnfinishedOperation> beginResume(Ids::OperationId const& operationId);
+    std::optional<UnfinishedOperation> beginResume(Ids::OperationId const& operationId, State expected);
 
     /**
      * @brief @p operationId is queued, it is no unfinished operation any more.
@@ -124,10 +124,15 @@ class UnfinishedOperations
 
     /**
      * @brief Cancels @p operationId. A transfer is Kept when @p partialFiles says so. Otherwise its local partial files
-     *        are deleted at once, and it is ToDelete when others are on a server.
+     *        are deleted at once, and it is ToDelete when others are on a server. Files that are @p inUse, or that
+     *        another unfinished operation goes on with, stay and are not its own any more.
      * @return What it is now. Resuming when a session is queueing it: that session cancels it.
      */
-    State cancel(Ids::OperationId const& operationId, PartialFilesOnCancel partialFiles);
+    State cancel(
+        Ids::OperationId const& operationId,
+        PartialFilesOnCancel partialFiles,
+        Operation::KeptPartialFiles const& inUse = {}
+    );
 
     /**
      * @brief Forgets @p operationId, its partial files stay.
@@ -140,8 +145,11 @@ class UnfinishedOperations
         Ids::OperationId operationId{};
         std::vector<Paths::RemotePath> paths{};
     };
-    /** @brief The files of all operations that are ToDelete. */
-    std::vector<RemotePartialFiles> toDelete() const;
+    /**
+     * @brief The files of all operations that are ToDelete, without those that are @p inUse or that another unfinished
+     *        operation goes on with. An operation may have none left then.
+     */
+    std::vector<RemotePartialFiles> toDelete(Operation::KeptPartialFiles const& inUse = {}) const;
 
     /**
      * @brief The partial files of @p operationId on the server are gone. Does nothing when it is not ToDelete any more.
@@ -165,7 +173,18 @@ class UnfinishedOperations
      * @brief Turns @p entry into what a cancel makes of it, None when it can go.
      * @return The local files to delete.
      */
-    static std::vector<std::filesystem::path> cancelEntry(Entry& entry, PartialFilesOnCancel partialFiles);
+    std::vector<std::filesystem::path> cancelEntry(
+        Ids::OperationId const& operationId,
+        Entry& entry,
+        PartialFilesOnCancel partialFiles,
+        Operation::KeptPartialFiles const& inUse
+    ) const;
+
+    /**
+     * @brief The partial files of @p entry that only it needs: not @p inUse, and no other entry goes on with them.
+     */
+    Operation::KeptPartialFiles
+    ownFiles(Ids::OperationId const& operationId, Entry const& entry, Operation::KeptPartialFiles const& inUse) const;
 
     mutable std::mutex mutex_;
     std::unordered_map<Ids::OperationId, Entry, Ids::IdHash> operations_;

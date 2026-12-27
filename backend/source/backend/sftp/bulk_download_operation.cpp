@@ -272,6 +272,11 @@ std::optional<Operation::KeptPartialFiles> BulkDownloadOperation::keptPartialFil
 {
     if (!keepsPartialFiles())
         return std::nullopt;
+    return partialFilesInUse();
+}
+
+Operation::KeptPartialFiles BulkDownloadOperation::partialFilesInUse() const
+{
     const auto suffix = Persistence::effectiveTempFileSuffix(individualOptions_.tempFileSuffix);
     KeptPartialFiles kept{};
     for (const auto index : unfinishedEntryIndices())

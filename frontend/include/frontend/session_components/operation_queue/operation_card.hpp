@@ -606,7 +606,8 @@ class OperationCard : public OperationCardInterface
     }
 
     /**
-     * @brief The format of cancelNote: partial files kept, deleted, or none to speak of.
+     * @brief The format of cancelNote: partial files kept, deleted, or none to speak of. Nobody knows yet whether the
+     *        server deleted the ones of an upload.
      */
     std::string cancelNoteFormat() const
     {
@@ -614,8 +615,7 @@ class OperationCard : public OperationCardInterface
             return language->get("operationQueue", "cancelledAtDeletedLater");
         if (unfinished_.value() == SharedData::UnfinishedState::Kept)
             return language->get("operationQueue", "cancelledAtKept");
-        // A partial archive is always deleted, nothing continues it.
-        if (canKeepPartialFiles_.value() || SharedData::isArchiveTransfer(type_))
+        if (SharedData::isDownload(type_))
             return language->get("operationQueue", "cancelledAtDeleted");
         return language->get("operationQueue", "cancelledAt");
     }
@@ -634,7 +634,7 @@ class OperationCard : public OperationCardInterface
         return div{
             class_ = "opq-cancel-note"
         }(
-            observe(state_, unfinished_, canKeepPartialFiles_).generate([this, &bar]() -> std::string {
+            observe(state_, unfinished_).generate([this, &bar]() -> std::string {
                 if (state_.value() != SharedData::OperationState::Canceled)
                     return {};
                 const auto percent = bar.maximum() > 0

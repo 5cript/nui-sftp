@@ -128,21 +128,24 @@ class OperationQueue
     /**
      * @brief Deletes the partial files the transfer @p id kept when it was canceled, remote ones on @p fileSystem, see
      *        deleteDuePartialFiles(). The frontend hears what became of it with "onUnfinishedOperations". Behind a
-     *        cancel of @p id that still waits for the batch out, which stores what it kept only then. On the strand.
+     *        cancel of @p id that still waits for the batch out, which stores what it kept only then. When it goes on
+     *        already, because the user continued it just before, it is canceled. On the strand.
      */
     void discardKept(std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem, Ids::OperationId const& id);
 
     /**
      * @brief Deletes the partial files of every unfinished operation that are due, on @p fileSystem and without waiting
-     *        for it. One whose files are not gone stays due, for the next connection. The frontend hears of each with
-     *        "onUnfinishedOperations" (SharedData::UnfinishedOperationStates). On the strand.
+     *        for it. A file that an operation of this queue uses stays, it belongs to that one now. One whose files are
+     *        not gone stays due, for the next connection. The frontend hears of each with "onUnfinishedOperations"
+     *        (SharedData::UnfinishedOperationStates). Behind the batch out. On the strand.
      */
     void deleteDuePartialFiles(std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem);
 
     /**
      * @brief Forgets the transfer @p id that kept its partial files when it was canceled. The files stay, nothing
      *        continues or discards them under @p id anymore. Behind a cancel of @p id that still waits for the batch
-     *        out, which stores what it kept only then.
+     *        out, which stores what it kept only then. When it goes on already, because the user continued it just
+     *        before, it is canceled.
      */
     void forgetKept(Ids::OperationId id);
 
@@ -762,6 +765,11 @@ class OperationQueue
      * @brief Drops the scan @p id of a sync whose other scan failed, without telling its session again.
      */
     void cancelSiblingScan(Ids::OperationId const& id);
+
+    /**
+     * @brief The partial files of all operations, whether they started or not. Only while no batch is out.
+     */
+    Operation::KeptPartialFiles partialFilesInUse() const;
 
     /**
      * @brief Takes the operation @p id out of the queue it waits in, nothing when no queue has it.

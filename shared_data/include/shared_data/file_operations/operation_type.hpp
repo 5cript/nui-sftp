@@ -43,6 +43,15 @@ namespace SharedData
     }
 
     /**
+     * @brief True for a transfer from the server, its partial files are local.
+     */
+    inline bool isDownload(OperationType type)
+    {
+        return type == OperationType::Download || type == OperationType::BulkDownload ||
+            type == OperationType::ArchiveDownload;
+    }
+
+    /**
      * @brief True for the operations of the local operation queue, which runs apart from the sessions.
      */
     inline bool isLocalOperation(OperationType type)

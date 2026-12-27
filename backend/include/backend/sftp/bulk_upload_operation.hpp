@@ -62,8 +62,11 @@ class BulkUploadOperation : public BulkTransferOperation
     std::optional<SharedData::BulkUploadRequest> resumeRequest(SharedData::BulkUploadRequest request) const;
 
     /**
-     * @brief The temporary files of the entries it has not finished, see unfinishedEntryIndices. Nothing unless its
-     *        cancel keeps the partial files, see keepPartialFiles.
+     * @brief The temporary files of the entries it has not finished, see unfinishedEntryIndices. None while it scans.
+     */
+    KeptPartialFiles partialFilesInUse() const override;
+    /**
+     * @brief Those of partialFilesInUse(). Nothing unless its cancel keeps the partial files, see keepPartialFiles.
      */
     std::optional<KeptPartialFiles> keptPartialFiles() const override;
 
