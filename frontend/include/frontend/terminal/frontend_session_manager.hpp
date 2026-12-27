@@ -220,8 +220,8 @@ class FrontendSessionManager
     /**
      * @brief Returns a pointer to the auxiliary local-shell engine, or nullptr
      *        if it has not been constructed (lazy mode and no local-shell tab
-     *        has been opened yet).  Used by Session::captureSnapshot to eject
-     *        local-shell channels and by Session::applySnapshot to adopt them.
+     *        has been opened yet). A session hands its local shells over to
+     *        the next one of its workspace through it.
      */
     ExecutingTerminalEngine* auxiliaryLocalShellEngine();
 
