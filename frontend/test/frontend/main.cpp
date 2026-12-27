@@ -17,6 +17,7 @@
 #include "test_reconnect_cycle.hpp"
 #include "test_save_failure.hpp"
 #include "test_selection_model.hpp"
+#include "test_session_part.hpp"
 #include "test_side_columns.hpp"
 #include "test_side_paths.hpp"
 #include "test_tile_size.hpp"

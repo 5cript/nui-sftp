@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 /**
  * @brief Per-session overlay shown when the SSH transport is lost.  Swaps
@@ -19,6 +20,9 @@
 class ConnectionLossOverlay
 {
   public:
+    /** @brief See SessionParts. */
+    static constexpr std::string_view droppedBecause{"only the session that lost its server has it"};
+
     /**
      * @brief Wiring for ConnectionLossOverlay.  The three callbacks forward
      *        user intent to Session; Session still owns the business logic

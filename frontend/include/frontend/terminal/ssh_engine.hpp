@@ -21,6 +21,8 @@ class SshTerminalEngine
     struct Settings
     {
         Persistence::SessionOptions sessionOptions;
+        /** @brief The workspace the session is a connection of. */
+        Ids::WorkspaceId workspaceId;
         std::function<void()> onConnectionLoss;
     };
 

@@ -29,20 +29,6 @@ OperationQueue* SideModel::operationQueue()
     return operationQueue_;
 }
 
-void SideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
-{
-    // Replies of the server still under way would use it.
-    if (remoteOperations_ && !remoteOperations)
-        lifetime_.renew();
-    remoteOperations_ = remoteOperations;
-    fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
-}
-
-std::shared_ptr<FileEngine> SideModel::engine()
-{
-    return fileEngine_;
-}
-
 void SideModel::setOnFavoritesChanged(std::function<void(std::vector<std::string>)> callback)
 {
     onFavoritesChanged_ = std::move(callback);
@@ -222,6 +208,7 @@ SideModelSnapshot SideModel::snapshot() const
         .items = items_,
         .previousDirectory = preNavigatePath_,
         .favorites = favorites_->value(),
+        .places = std::nullopt,
     };
 }
 
@@ -431,11 +418,6 @@ FileExplorer::OverwriteAnswer SideModel::overwriteAnswerOf(std::optional<Confirm
     if (button == ConfirmDialog::Button::None)
         return FileExplorer::OverwriteAnswer::None;
     return FileExplorer::OverwriteAnswer::Cancel;
-}
-
-bool SideModel::isComplete() const
-{
-    return remoteOperations_ != nullptr;
 }
 
 void SideModel::setItemUpdateFunction(std::function<void(bool, bool)> doUpdate)

@@ -93,19 +93,6 @@ struct DisplayedOperation
     }
 
     /**
-     * @brief Remembers the last progress for the snapshot of the queue.
-     */
-    void progress(OperationProgress progress)
-    {
-        progress_ = std::move(progress);
-    }
-
-    void scanProgress(SharedData::ScanProgress progress)
-    {
-        scanProgress_ = std::move(progress);
-    }
-
-    /**
      * @brief Whether the connection the operation ran on was lost: nothing works on it until a new one resumes it.
      */
     bool isInterrupted() const
@@ -116,25 +103,6 @@ struct DisplayedOperation
     void isInterrupted(bool interrupted)
     {
         isInterrupted_ = interrupted;
-    }
-
-    /**
-     * @brief What it takes to show the card again in another queue.
-     */
-    OperationCardSnapshot snapshot() const
-    {
-        return OperationCardSnapshot{
-            .added = added_,
-            .state = card_->state(),
-            .scanProgress = scanProgress_,
-            .progress = progress_,
-            .barPosition = card_->barPosition(),
-            .completionTime = card_->completionTime(),
-            .error = card_->error(),
-            .failedEntries = card_->failedEntries(),
-            .keptPartialFiles = card_->keptPartialFiles(),
-            .resumable = card_->resumableDescriptor(),
-        };
     }
 
     OperationCardInterface& card()
@@ -148,7 +116,5 @@ struct DisplayedOperation
     std::unique_ptr<OperationCardInterface> card_;
     /** @brief What the card was made from. */
     SharedData::OperationAdded added_;
-    std::optional<SharedData::ScanProgress> scanProgress_{};
-    OperationProgress progress_{};
     bool isInterrupted_{false};
 };

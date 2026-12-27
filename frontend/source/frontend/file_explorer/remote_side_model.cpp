@@ -3,6 +3,7 @@
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/place_names.hpp>
+#include <frontend/session_components/remote_operation_queue.hpp>
 #include <frontend/session_components/document_tabs.hpp>
 #include <frontend/session_components/file_tracking.hpp>
 
@@ -26,9 +27,32 @@
 
 #include <algorithm>
 #include <iterator>
+#include <source_location>
 #include <utility>
 
 using namespace std::string_literals;
+
+// This should be an assertion, but assert failures are hard to debug in the frontend,
+// log messages and noop is much easier to deal with.
+#define CHECK_COMPLETE_RET(RETX) \
+    do \
+    { \
+        if (!isComplete()) \
+        { \
+            auto loc = std::source_location::current(); \
+            Log::error( \
+                "SideModel is used before the setup is complete. ({}:{} {})", \
+                loc.file_name(), \
+                loc.line(), \
+                loc.function_name() \
+            ); \
+            return RETX; \
+        } \
+    } while (false)
+
+// This should be an assertion, but assert failures are hard to debug in the frontend,
+// log messages and noop is much easier to deal with.
+#define CHECK_COMPLETE() CHECK_COMPLETE_RET()
 
 RemoteSideModel::RemoteSideModel(
     Persistence::UiOptions uiOptions,
@@ -314,7 +338,21 @@ std::expected<std::string, Paths::PathError> RemoteSideModel::itemPathText(NuiFi
 
 bool RemoteSideModel::isComplete() const
 {
-    return localModel_ != nullptr && SideModel::isComplete();
+    return localModel_ != nullptr && remoteOperations_ != nullptr;
+}
+
+void RemoteSideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
+{
+    // Replies of the server still under way would use it.
+    if (remoteOperations_ && !remoteOperations)
+        lifetime_.renew();
+    remoteOperations_ = remoteOperations;
+    fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
+}
+
+std::shared_ptr<FileEngine> RemoteSideModel::engine() const
+{
+    return fileEngine_;
 }
 
 void RemoteSideModel::onActivateItem(NuiFileExplorer::Item const& item)

@@ -12,7 +12,6 @@
 #include <frontend/terminal/file_engine.hpp>
 #include <frontend/test_injections.hpp>
 #include <frontend/session_components/operation_queue.hpp>
-#include <frontend/session_components/remote_operation_queue.hpp>
 #include <persistence/state_holder.hpp>
 #include <shared_data/opener_capabilities.hpp>
 #include <utility/language.hpp>
@@ -32,33 +31,10 @@
 #include <iterator>
 #include <memory>
 #include <optional>
-#include <source_location>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
-
-// This should be an assertion, but assert failures are hard to debug in the frontend,
-// log messages and noop is much easier to deal with.
-#define CHECK_COMPLETE_RET(RETX) \
-    do \
-    { \
-        if (!isComplete()) \
-        { \
-            auto loc = std::source_location::current(); \
-            Log::error( \
-                "SideModel is used before the setup is complete. ({}:{} {})", \
-                loc.file_name(), \
-                loc.line(), \
-                loc.function_name() \
-            ); \
-            return RETX; \
-        } \
-    } while (false)
-
-// This should be an assertion, but assert failures are hard to debug in the frontend,
-// log messages and noop is much easier to deal with.
-#define CHECK_COMPLETE() CHECK_COMPLETE_RET()
 
 // Incomplete class, provides base functionality
 class SideModel
@@ -94,12 +70,6 @@ class SideModel
     {
         return sideKindOf(origin());
     }
-
-    /**
-     * @brief The operations on the server and its file system, nullptr without a connection.
-     */
-    void remoteOperations(RemoteOperationQueue* remoteOperations);
-    std::shared_ptr<FileEngine> engine();
 
     void operationQueue(OperationQueue* operationQueue);
     OperationQueue* operationQueue();
@@ -239,8 +209,13 @@ class SideModel
         navigateTo(directory);
     }
 
-    // Design smell:
-    virtual bool isComplete() const;
+    /**
+     * @brief Answers the questions about paths on the server, nullptr for a side that reaches none.
+     */
+    virtual FileEngine* serverFiles() const
+    {
+        return nullptr;
+    }
 
     /**
      * @brief Replaces the favorites without telling the callback, for the list the side starts with.
@@ -631,8 +606,8 @@ class SideModel
         );
         if constexpr (std::is_same_v<PathT, Paths::LocalPath>)
             FileEngine::renameLocal(from, to, overwrite, std::move(onRenamed));
-        else
-            fileEngine_->rename(from, to, overwrite, std::move(onRenamed));
+        else if (auto* const server = serverFiles())
+            server->rename(from, to, overwrite, std::move(onRenamed));
     }
 
     /**
@@ -678,8 +653,8 @@ class SideModel
         );
         if constexpr (std::is_same_v<DestinationT, Paths::LocalPath>)
             FileEngine::existsBatchLocal(destinations, std::move(onExists));
-        else
-            fileEngine_->existsBatchRemote(destinations, std::move(onExists));
+        else if (auto* const server = serverFiles())
+            server->existsBatchRemote(destinations, std::move(onExists));
     }
 
   private:
@@ -761,7 +736,6 @@ class SideModel
     );
 
   protected:
-    std::shared_ptr<FileEngine> fileEngine_{nullptr};
     Persistence::UiOptions uiOptions_;
     ConfirmDialog* confirmDialog_;
     InputDialog* inputDialog_;
@@ -769,7 +743,6 @@ class SideModel
     ArchiveTransferDialog* archiveTransferDialog_;
     std::vector<NuiFileExplorer::Item> items_{};
     OperationQueue* operationQueue_{nullptr};
-    RemoteOperationQueue* remoteOperations_{nullptr};
     Nui::Observed<std::filesystem::path> currentPath_{};
     /** @brief The directory the shown items were listed from, currentPath_ runs ahead while a listing loads. */
     std::filesystem::path listedPath_{};

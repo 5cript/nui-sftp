@@ -138,13 +138,13 @@ namespace Test
         }
 
         /**
-         * @brief Pauses the queue and the local operations of its tab, as the frontend does.
+         * @brief Pauses the queue and the local operations of its workspace, as the frontend does.
          */
         void setPaused(bool pause)
         {
             queue_->paused(pause);
             runOnStrand([this, pause]() {
-                localQueue_->pause(tabId_, pause);
+                localQueue_->pause(pause);
             });
         }
 
@@ -694,7 +694,6 @@ namespace Test
         std::shared_ptr<KeptTransferRegistry> keptTransfers_{std::make_shared<KeptTransferRegistry>()};
         /** @brief Runs the local deletes of sync plans, on the strand of the queue. */
         std::shared_ptr<LocalOperationQueue> localQueue_{};
-        Ids::SessionTabId tabId_{Ids::makeSessionTabId("operation-queue-test")};
         std::mutex completionsMutex_{};
         std::vector<SharedData::OperationCompleted> completions_{};
         Utility::TemporaryDirectory localDirectory_{temporaryRoot, true};
@@ -3516,7 +3515,6 @@ namespace Test
             .downloadId = Ids::generateOperationId(),
             .remoteDeleteId = Ids::generateOperationId(),
             .localDeleteId = Ids::generateOperationId(),
-            .localDeleteOwner = tabId_,
         };
 
         const auto result = runOnStrand([&]() {
@@ -3610,7 +3608,6 @@ namespace Test
             .downloadId = Ids::generateOperationId(),
             .remoteDeleteId = Ids::generateOperationId(),
             .localDeleteId = Ids::generateOperationId(),
-            .localDeleteOwner = tabId_,
         };
         runOnStrand(
             [&]()
@@ -3676,7 +3673,6 @@ namespace Test
             .downloadId = Ids::generateOperationId(),
             .remoteDeleteId = Ids::generateOperationId(),
             .localDeleteId = Ids::generateOperationId(),
-            .localDeleteOwner = tabId_,
         };
         const auto result = runOnStrand(
             [&]()
@@ -3800,7 +3796,6 @@ namespace Test
                 .downloadId = Ids::generateOperationId(),
                 .remoteDeleteId = Ids::generateOperationId(),
                 .localDeleteId = Ids::generateOperationId(),
-                .localDeleteOwner = tabId_,
             };
             return runOnStrand(
                 [&]()
@@ -3888,7 +3883,6 @@ namespace Test
             .downloadId = Ids::generateOperationId(),
             .remoteDeleteId = Ids::generateOperationId(),
             .localDeleteId = Ids::generateOperationId(),
-            .localDeleteOwner = tabId_,
         };
 
         const auto result = runOnStrand([&]() {
@@ -3964,7 +3958,6 @@ namespace Test
             .downloadId = Ids::generateOperationId(),
             .remoteDeleteId = Ids::generateOperationId(),
             .localDeleteId = Ids::generateOperationId(),
-            .localDeleteOwner = tabId_,
         };
 
         const auto result = runOnStrand([&]() {

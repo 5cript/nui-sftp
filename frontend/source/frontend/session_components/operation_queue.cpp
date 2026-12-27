@@ -69,26 +69,11 @@ namespace
         return true;
     }
 
-    bool isEnded(SharedData::OperationState state)
-    {
-        using enum SharedData::OperationState;
-        return state == Completed || state == Failed || state == Canceled || state == PartialSuccess;
-    }
-
-    /**
-     * @brief The parameter of the RPCs of the session manager that take operations.
-     */
-    Nui::val operationIdsParameter(std::vector<Ids::OperationId> const& operationIds)
-    {
-        Nui::val ids = Nui::val::array();
-        for (auto const& operationId : operationIds)
-            ids.call<void>("push", operationId.value());
-        Nui::val parameters = Nui::val::object();
-        parameters.set("operationIds", ids);
-        return parameters;
-    }
-
-    void cancelLocalOperation(Ids::OperationId const& operationId, std::function<void()> onCanceled)
+    void cancelLocalOperation(
+        Ids::WorkspaceId const& workspaceId,
+        Ids::OperationId const& operationId,
+        std::function<void()> onCanceled
+    )
     {
         Nui::RpcClient::callWithBackChannel(
             "LocalOperationQueue::cancel",
@@ -98,6 +83,7 @@ namespace
                     return Log::error("Failed to cancel operation id {}: {}", operationId.value(), *result.error);
                 onCanceled();
             },
+            workspaceId,
             operationId
         );
     }
@@ -108,13 +94,13 @@ struct OperationQueue::Implementation
     Persistence::StateHolder* stateHolder;
     FrontendEvents* events;
     std::optional<std::string> persistenceSessionName;
-    Ids::SessionTabId tab;
+    Ids::WorkspaceId workspaceId;
     /** @brief The operations on the server, nullptr without a connection. */
     ServerOperations* server{nullptr};
     ConfirmDialog* confirmDialog;
     std::function<void(SideOrigin)> refreshSides;
 
-    /** @brief The pause of the tab, a connection takes it over. */
+    /** @brief The pause of the workspace, a connection takes it over. */
     Nui::Observed<bool> paused{false};
     std::shared_ptr<Nui::Observed<bool>> autoClean{std::make_shared<Nui::Observed<bool>>(false)};
     /** @brief Mirrors the backend queue, which starts every connection with it off. */
@@ -282,23 +268,23 @@ struct OperationQueue::Implementation
     }
 
     /**
-     * @brief Whether the queue shows the card @p id outside the failed list.
+     * @brief Marks the operations on the server that did not end: nothing works on them any more.
      */
-    bool isListed(Ids::OperationId const& id)
+    void interruptServerOperations()
     {
-        return priorityOperations.at(id) != nullptr || operations.at(id) != nullptr || historyIndex.contains(id.value());
+        const auto interrupt = [](auto const& cards)
+        {
+            for (auto const& card : cards)
+            {
+                if (!card->isCompletedState())
+                    card->isInterrupted(!SharedData::isLocalOperation(card->type()));
+            }
+        };
+        interrupt(priorityOperations.observedValues().value());
+        interrupt(history);
+        interrupt(operations.observedValues().value());
     }
 
-    /**
-     * @brief Leaves the card @p id to the failed list alone.
-     */
-    void unlist(Ids::OperationId const& id)
-    {
-        if (priorityOperations.at(id))
-            priorityOperations.erase(id);
-        if (operations.at(id))
-            operations.erase(id);
-    }
 
     /**
      * @brief The live and history cards as a Cancel All sees them, in the order priority, live, history.
@@ -429,7 +415,7 @@ struct OperationQueue::Implementation
         : stateHolder{params.stateHolder}
         , events{params.events}
         , persistenceSessionName{params.persistenceSessionName}
-        , tab{params.tab}
+        , workspaceId{params.workspaceId}
         , confirmDialog{params.confirmDialog}
         , refreshSides{params.refreshSides}
         , operations{}
@@ -441,7 +427,7 @@ struct OperationQueue::Implementation
     {}
 };
 
-OperationQueue::OperationQueue(Params const& params, std::optional<OperationQueueSnapshot> const& snapshot)
+OperationQueue::OperationQueue(Params const& params)
     : impl_{nullptr}
 {
     auto const& queueOptions = params.queueOptions;
@@ -453,7 +439,7 @@ OperationQueue::OperationQueue(Params const& params, std::optional<OperationQueu
         }
     );
     *impl_->autoClean = queueOptions.autoRemoveCompletedOperations.value_or(false);
-    impl_->liveQueuePageSize = std::clamp(queueOptions.liveQueuePageSize.value_or(200), 1, 1000);
+    livePageSize(queueOptions);
     impl_->transferLimit.limits({
         .enabled = queueOptions.transferLimitEnabled.value_or(false),
         .download = TransferLimit::storedRate(queueOptions.downloadLimitKibibytesPerSecond),
@@ -523,11 +509,15 @@ OperationQueue::OperationQueue(Params const& params, std::optional<OperationQueu
             impl_->autoCleanTimer = std::move(handle);
         })
     );
-    if (snapshot)
-        restore(*snapshot);
-    else if (params.startsPaused)
+    if (params.startsPaused)
         setPaused(true);
-    LocalOperationRouter::instance().attach(impl_->tab, *this);
+    LocalOperationRouter::instance().attach(impl_->workspaceId, *this);
+}
+
+void OperationQueue::livePageSize(Persistence::QueueOptions const& options)
+{
+    impl_->liveQueuePageSize = std::clamp(options.liveQueuePageSize.value_or(200), 1, 1000);
+    impl_->enforceLivePageSize();
 }
 
 void OperationQueue::connect(ServerOperations& server)
@@ -535,11 +525,20 @@ void OperationQueue::connect(ServerOperations& server)
     impl_->server = &server;
 }
 
-void OperationQueue::disconnect()
+void OperationQueue::disconnect(ServerOperations const& server)
 {
+    if (impl_->server != &server)
+        return;
     impl_->server = nullptr;
     // The queue of the next connection starts without it.
     *impl_->unsafeFast = false;
+    impl_->interruptServerOperations();
+    // They belong to the session of that connection.
+    impl_->completionCallbacks.clear();
+    impl_->failedEntriesCallbacks.clear();
+    impl_->transferProgressCallbacks.clear();
+    impl_->bulkProgressCallbacks.clear();
+    hideMinimizedSync();
 }
 
 TransferLimit::Limits OperationQueue::transferLimit() const
@@ -549,7 +548,7 @@ TransferLimit::Limits OperationQueue::transferLimit() const
 
 OperationQueue::~OperationQueue()
 {
-    LocalOperationRouter::instance().detach(impl_->tab, *this);
+    LocalOperationRouter::instance().detach(impl_->workspaceId, *this);
 }
 
 template <typename OperationCard>
@@ -579,7 +578,7 @@ void OperationQueue::cancelOperation(OperationCard const& operation, bool keepPa
             }
         );
         if (isLocal)
-            return cancelLocalOperation(operationId, std::move(onCanceled));
+            return cancelLocalOperation(impl_->workspaceId, operationId, std::move(onCanceled));
         auto* const operation = impl_->findOperation(operationId);
         if (!impl_->server || (operation && operation->isInterrupted()))
             return dropInterrupted(operationId);
@@ -1038,7 +1037,6 @@ void OperationQueue::onDeleteProgress(SharedData::BulkDeleteProgress const& prog
         return;
     }
     renderer->setProgress(progress);
-    operation->progress(progress);
 }
 
 void OperationQueue::onTransferProgress(SharedData::TransferProgress const& progress)
@@ -1048,7 +1046,6 @@ void OperationQueue::onTransferProgress(SharedData::TransferProgress const& prog
     if (!card)
         return Log::error("Received progress of an unknown transfer: {}", progress.operationId.value());
     card->setProgress(progress);
-    operation->progress(progress);
     const auto callback = impl_->transferProgressCallbacks.find(progress.operationId.value());
     if (callback != impl_->transferProgressCallbacks.end() && progress.max > progress.min)
         callback->second(static_cast<double>(progress.current - progress.min) / (progress.max - progress.min));
@@ -1059,7 +1056,6 @@ void OperationQueue::onScanProgress(SharedData::ScanProgress const& progress)
     auto* operation = impl_->findProgressing(progress.operationId);
     if (!operation)
         return; // Scan-only operations (for sync) may not be in the display map — that is fine.
-    operation->scanProgress(progress);
 
     // Bulk, delete and archive operations report their own scan phase under their id.
     switch (operation->type())
@@ -1107,7 +1103,6 @@ void OperationQueue::onBulkProgress(SharedData::BulkProgress const& progress)
     if (!card)
         return Log::error("Received progress of an unknown bulk operation: {}", progress.operationId.value());
     card->setProgress(progress);
-    operation->progress(progress);
     if (const auto callback = impl_->bulkProgressCallbacks.find(progress.operationId.value());
         callback != impl_->bulkProgressCallbacks.end())
         callback->second(progress);
@@ -1216,7 +1211,7 @@ void OperationQueue::enqueueLocalDelete(
     Log::info("Frontend Operation Queue local delete: {} items", paths.size());
 
     const auto operationId = Ids::generateOperationId();
-    LocalOperationRouter::instance().expect(operationId, impl_->tab);
+    LocalOperationRouter::instance().expect(operationId, impl_->workspaceId);
     Nui::RpcClient::callWithBackChannel(
         "LocalOperationQueue::addDelete",
         [onAck = std::move(onAck), operationId](SharedData::ErrorOrSuccess<> const& result)
@@ -1228,7 +1223,7 @@ void OperationQueue::enqueueLocalDelete(
             }
             onAck(std::nullopt);
         },
-        impl_->tab,
+        impl_->workspaceId,
         operationId,
         paths
     );
@@ -1242,7 +1237,7 @@ void OperationQueue::enqueueLocalCopy(
     Log::info("Frontend Operation Queue local {}: {} items", request.move ? "move" : "copy", request.entries.size());
 
     const auto operationId = Ids::generateOperationId();
-    LocalOperationRouter::instance().expect(operationId, impl_->tab);
+    LocalOperationRouter::instance().expect(operationId, impl_->workspaceId);
     Nui::RpcClient::callWithBackChannel(
         "LocalOperationQueue::addCopy",
         [onAck = std::move(onAck), operationId](SharedData::ErrorOrSuccess<> const& result)
@@ -1254,7 +1249,7 @@ void OperationQueue::enqueueLocalCopy(
             }
             onAck(std::nullopt);
         },
-        impl_->tab,
+        impl_->workspaceId,
         operationId,
         request
     );
@@ -1417,7 +1412,7 @@ void OperationQueue::setPaused(bool doPause)
             if (!result)
                 Log::error("Failed to {} the local operations: {}", doPause ? "pause" : "continue", *result.error);
         },
-        impl_->tab,
+        impl_->workspaceId,
         doPause
     );
     if (impl_->server)
@@ -1473,13 +1468,14 @@ void OperationQueue::forgetKeptInBackend(std::vector<Ids::OperationId> operation
         return impl_->server->forgetKept(std::move(operationIds));
     const auto count = operationIds.size();
     Nui::RpcClient::callWithBackChannel(
-        "SessionManager::forgetKeptTransfers",
-        [count](Nui::val reply)
+        "Workspace::forgetKept",
+        [count](SharedData::ErrorOrSuccess<> const& result)
         {
-            if (reply.hasOwnProperty("error"))
-                Log::error("Cannot forget {} canceled transfer(s): {}", count, reply["error"].as<std::string>());
+            if (!result)
+                Log::error("Cannot forget {} canceled transfer(s): {}", count, *result.error);
         },
-        operationIdsParameter(operationIds)
+        impl_->workspaceId,
+        operationIds
     );
 }
 
@@ -1544,7 +1540,7 @@ void OperationQueue::discardKept(std::vector<Ids::OperationId> operationIds)
         return impl_->server->discardKept(std::move(operationIds), std::move(removeCards));
 
     Nui::RpcClient::callWithBackChannel(
-        "SessionManager::discardKeptTransfers",
+        "Workspace::discardKept",
             [count, removeCards = std::move(removeCards)](Nui::val reply)
             {
                 if (reply.hasOwnProperty("error"))
@@ -1567,7 +1563,8 @@ void OperationQueue::discardKept(std::vector<Ids::OperationId> operationIds)
                 }
                 removeCards(discarded);
             },
-        operationIdsParameter(operationIds)
+        impl_->workspaceId,
+        operationIds
     );
 }
 
@@ -1685,106 +1682,20 @@ void OperationQueue::saveQueueOptions(std::function<void(Persistence::QueueOptio
     );
 }
 
-OperationQueueSnapshot OperationQueue::snapshot() const
-{
-    OperationQueueSnapshot result{
-        .paused = impl_->paused.value(),
-        .autoClean = impl_->autoClean->value(),
-        .transferLimit = impl_->transferLimit.limits(),
-        .activeTab = impl_->activeTab.value(),
-    };
-    const auto add = [this, &result](DisplayedOperation const& operation, bool isListed)
-    {
-        auto card = operation.snapshot();
-        card.isListed = isListed;
-        card.isInFailedList = impl_->failedIndex.contains(operation.key().value());
-        result.cards.push_back(std::move(card));
-    };
-    for (auto const& entry : impl_->failed.value())
-    {
-        if (!impl_->isListed(entry->key()))
-            add(*entry, false);
-    }
-    for (auto const& entry : impl_->priorityOperations.observedValues().value())
-        add(*entry, true);
-    for (auto const& entry : impl_->history)
-        add(*entry, true);
-    for (auto const& entry : impl_->operations.observedValues().value())
-        add(*entry, true);
-    return result;
-}
-
-void OperationQueue::restore(OperationQueueSnapshot const& snapshot)
-{
-    impl_->paused = snapshot.paused;
-    *impl_->autoClean = snapshot.autoClean;
-    impl_->transferLimit.limits(snapshot.transferLimit);
-    impl_->activeTab = snapshot.activeTab;
-    for (auto const& card : snapshot.cards)
-        restoreCard(card);
-    Nui::globalEventContext.executeActiveEventsImmediately();
-}
-
-void OperationQueue::restoreCard(OperationCardSnapshot const& card)
-{
-    const auto operationId = card.added.operationId;
-    auto added = card.added;
-    // An operation that ended listed the sides again already.
-    added.insertRefresh = added.insertRefresh && !isEnded(card.state);
-    onOperationAdded(added);
-    auto* const operation = impl_->findOperation(operationId);
-    if (!operation)
-        return;
-    if (card.scanProgress)
-        onScanProgress(*card.scanProgress);
-    std::visit(
-        Utility::overloaded{
-            [](std::monostate) {},
-            [this](SharedData::TransferProgress const& progress)
-            {
-                onTransferProgress(progress);
-            },
-            [this](SharedData::BulkProgress const& progress)
-            {
-                onBulkProgress(progress);
-            },
-            [this](SharedData::BulkDeleteProgress const& progress)
-            {
-                onDeleteProgress(progress);
-            },
-        },
-        card.progress
-    );
-    if (card.keptPartialFiles)
-        operation->card().barPosition(card.barPosition.first, card.barPosition.second);
-    operation->card().keptPartialFiles(card.keptPartialFiles);
-    operation->failedEntries(card.failedEntries);
-    if (card.error)
-        operation->setError(*card.error);
-    operation->state(card.state);
-    if (operation->isCompletedState())
-        operation->card().completionTime(card.completionTime);
-    operation->isInterrupted(!SharedData::isLocalOperation(operation->type()));
-    if (card.isInFailedList)
-        impl_->recordFailed(operationId);
-    if (!card.isListed)
-        impl_->unlist(operationId);
-}
-
 bool OperationQueue::shows(Ids::OperationId const& operationId) const
 {
     return impl_->findOperation(operationId) != nullptr;
 }
 
-std::vector<OperationCardSnapshot> OperationQueue::interruptedOperations() const
+std::vector<OperationQueue::Interrupted> OperationQueue::interruptedOperations() const
 {
-    std::vector<OperationCardSnapshot> interrupted{};
+    std::vector<Interrupted> interrupted{};
     const auto add = [&interrupted](auto const& entries)
     {
         for (auto const& entry : entries)
         {
             if (entry->isInterrupted())
-                interrupted.push_back(entry->snapshot());
+                interrupted.push_back({.operationId = entry->key(), .resumable = entry->resumableDescriptor()});
         }
     };
     add(impl_->priorityOperations.observedValues().value());
@@ -1813,14 +1724,6 @@ void OperationQueue::closeMenus()
     impl_->cancelMenu.close();
 }
 
-void OperationQueue::discardInterrupted()
-{
-    std::vector<Ids::OperationId> operationIds{};
-    for (auto const& card : interruptedOperations())
-        operationIds.push_back(card.added.operationId);
-    discardResumes(operationIds);
-}
-
 void OperationQueue::discardResumes(std::vector<Ids::OperationId> const& operationIds)
 {
     std::vector<Ids::OperationId> bulks{};
@@ -1836,13 +1739,14 @@ void OperationQueue::discardResumes(std::vector<Ids::OperationId> const& operati
     if (bulks.empty())
         return;
     Nui::RpcClient::callWithBackChannel(
-        "SessionManager::discardBulkResume",
-        [count = bulks.size()](Nui::val reply)
+        "Workspace::discardInterrupted",
+        [count = bulks.size()](SharedData::ErrorOrSuccess<> const& result)
         {
-            if (reply.hasOwnProperty("error"))
-                Log::warn("discardBulkResume failed for {} bulk(s): {}", count, reply["error"].as<std::string>());
+            if (!result)
+                Log::warn("Cannot discard {} interrupted bulk operation(s): {}", count, *result.error);
         },
-        operationIdsParameter(bulks)
+        impl_->workspaceId,
+        bulks
     );
 }
 

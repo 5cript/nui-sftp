@@ -52,7 +52,7 @@ struct RemoteOperationQueue::Implementation
     OperationQueue* cards;
     std::shared_ptr<FileEngine> fileEngine;
     Ids::SessionId sessionId;
-    Ids::SessionTabId tab;
+    Ids::WorkspaceId workspaceId;
 
     /**
      * @brief Where the events of a sync session go.
@@ -91,11 +91,11 @@ struct RemoteOperationQueue::Implementation
     {
         Nui::RpcClient::callWithBackChannel(
             channel(name),
-            [name, onDone = std::move(onDone)](SharedData::ErrorOrSuccess<> const& result)
+            [name, alive = lifetime.watch(), onDone = std::move(onDone)](SharedData::ErrorOrSuccess<> const& result)
             {
                 if (!result)
                     return Log::error("The operation queue refused '{}': {}", name, result.error.value_or("unknown"));
-                if (onDone)
+                if (onDone && !alive.expired())
                     onDone();
             },
             std::forward<ArgumentsT>(arguments)...
@@ -145,7 +145,7 @@ RemoteOperationQueue::RemoteOperationQueue(Params params)
           .cards = params.cards,
           .fileEngine = std::move(params.fileEngine),
           .sessionId = std::move(params.sessionId),
-          .tab = std::move(params.tab),
+          .workspaceId = std::move(params.workspaceId),
       })}
 {
     listenToQueue();
@@ -158,7 +158,14 @@ RemoteOperationQueue::RemoteOperationQueue(Params params)
 
 RemoteOperationQueue::~RemoteOperationQueue()
 {
-    impl_->cards->disconnect();
+    disconnect();
+}
+
+void RemoteOperationQueue::disconnect()
+{
+    impl_->registrations.clear();
+    impl_->lifetime.renew();
+    impl_->cards->disconnect(*this);
 }
 
 std::shared_ptr<FileEngine> RemoteOperationQueue::fileEngine() const
@@ -499,7 +506,7 @@ void RemoteOperationQueue::resumeInterrupted()
     std::vector<Ids::OperationId> bulks{};
     for (auto const& card : interrupted)
     {
-        const auto operationId = card.added.operationId;
+        const auto operationId = card.operationId;
         if (!card.resumable)
         {
             impl_->cards->removeInterrupted(operationId);
@@ -719,8 +726,7 @@ void RemoteOperationQueue::executeSyncSelection(
 )
 {
     const auto localDeleteId = request.localDeleteId;
-    request.localDeleteOwner = impl_->tab;
-    LocalOperationRouter::instance().expect(localDeleteId, impl_->tab);
+    LocalOperationRouter::instance().expect(localDeleteId, impl_->workspaceId);
     impl_->fileEngine->executeSyncSelection(
         std::move(request),
         [onResolved = std::move(onResolved), localDeleteId](SharedData::Sync::SyncExecutionResult result)

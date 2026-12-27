@@ -1,14 +1,13 @@
 #include <frontend/session_area.hpp>
 #include <frontend/test_injections.hpp>
 #include <frontend/close_tab_shortcut.hpp>
-#include <frontend/session.hpp>
+#include <frontend/workspace.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
 #include <frontend/documents/document_origin.hpp>
 #include <frontend/documents/document_store.hpp>
 #include <frontend/documents/unsaved_sequence.hpp>
 #include <frontend/classes.hpp>
 #include <frontend/state_holder_with_dialog.hpp>
-#include <frontend/proto_session.hpp>
 #include <log/log.hpp>
 #include <events/app_event_context.hpp>
 #include <utility/lifetime_token.hpp>
@@ -33,81 +32,8 @@
 #include <variant>
 #include <utility/language.hpp>
 
-/**
- * @brief Per-tab retry state for an in-progress reconnect cycle.  Owned by
- *        SessionArea.  The LocalSession that took over when the connection was lost
- *        goes on meanwhile; only the headless ProtoSession candidate lives here,
- *        along with the retry metadata.
- */
-struct ReconnectState
-{
-    int attempt{1};
-    /// Session name (for the loadState fetch path on each retry).
-    std::string name;
-    /// Engine options, needed to construct each retry proto.
-    Persistence::SessionOptions engineOptions;
-    Persistence::UiOptions uiOptions;
-    /// Cached layoutName so the adopting Session keeps the right saved-layout
-    /// id if its snapshot lumino layout is ever cleared.
-    std::optional<std::string> layoutName;
-    /// The user the session logged in as, kept across the retries.
-    std::optional<LocalSession::LoginUser> loginUser;
-    /**
-     * @brief The options of a direct connect, which is not in the settings and reconnects with the options it was
-     * opened with.
-     */
-    std::optional<Persistence::SessionOptions> directConnectOptions;
-    /// setTimeout handle for the pending backoff timer; cleared on cancel /
-    /// on retry firing.  Holds Nui::val::undefined() when no retry is pending.
-    Nui::val retryTimerHandle{Nui::val::undefined()};
-    /// setTimeout handle for the per-second countdown tick.
-    Nui::val countdownTimerHandle{Nui::val::undefined()};
-    /// In-flight probe.  Replaced on every new attempt; reset to null while
-    /// the backoff timer is running.
-    std::unique_ptr<ProtoSession> candidate;
-};
-
 namespace
 {
-    /**
-     * @brief The most reconnect attempts @p options allow, -1 for no limit.
-     */
-    int maximumReconnectAttemptsOf(Persistence::SessionOptions const& options)
-    {
-        if (auto const* ssh = std::get_if<Persistence::SshSessionOptions>(&options.engine))
-            return ssh->maxReconnectAttempts;
-        if (auto const* ftp = std::get_if<Persistence::FtpSessionOptions>(&options.engine))
-            return ftp->maxReconnectAttempts;
-        return -1;
-    }
-
-    /**
-     * @brief The longest wait between two reconnect attempts of @p options, in milliseconds.
-     */
-    int maximumReconnectBackoffOf(Persistence::SessionOptions const& options)
-    {
-        if (auto const* ssh = std::get_if<Persistence::SshSessionOptions>(&options.engine))
-            return ssh->maxReconnectBackoffMs;
-        if (auto const* ftp = std::get_if<Persistence::FtpSessionOptions>(&options.engine))
-            return ftp->maxReconnectBackoffMs;
-        return 16000;
-    }
-
-    /**
-     * @brief Makes @p user the one the remote session of @p options logs in as.
-     */
-    void selectLoginUser(Persistence::SessionOptions& options, LocalSession::LoginUser const& user)
-    {
-        auto* const ssh = std::get_if<Persistence::SshSessionOptions>(&options.engine);
-        auto const* const sshUser = std::get_if<Persistence::SshUser>(&user);
-        if (ssh && sshUser)
-            return ssh->selectUserLike(*sshUser);
-        auto* const ftp = std::get_if<Persistence::FtpSessionOptions>(&options.engine);
-        auto const* const ftpUser = std::get_if<Persistence::FtpUser>(&user);
-        if (ftp && ftpUser)
-            ftp->selectUserLike(*ftpUser);
-    }
-
     /**
      * @brief Makes the user at @p userIndex the one the remote session of @p options logs in as.
      */
@@ -117,40 +43,6 @@ namespace
             ssh->selectUser(userIndex);
         if (auto* ftp = std::get_if<Persistence::FtpSessionOptions>(&options.engine))
             ftp->selectUser(userIndex);
-    }
-
-    /**
-     * @brief The index of @p session among @p sessions, nothing when it is not one of them.
-     */
-    std::optional<std::size_t>
-    indexOf(std::vector<std::unique_ptr<LocalSession>> const& sessions, LocalSession const* session)
-    {
-        const auto position = std::ranges::find_if(
-            sessions,
-            [session](std::unique_ptr<LocalSession> const& candidate)
-            {
-                return candidate.get() == session;
-            }
-        );
-        if (position == sessions.end())
-            return std::nullopt;
-        return static_cast<std::size_t>(std::ranges::distance(sessions.begin(), position));
-    }
-
-    /**
-     * @brief Whether the reconnect cycle of @p state gives up when its current attempt fails.
-     */
-    bool isFinalAttempt(ReconnectState const& state)
-    {
-        const auto maximumAttempts = maximumReconnectAttemptsOf(state.engineOptions);
-        return maximumAttempts >= 0 && state.attempt >= maximumAttempts;
-    }
-
-    std::unique_ptr<LocalSession> makeSession(LocalSession::Params params)
-    {
-        if (std::holds_alternative<Persistence::ExecutingSessionOptions>(params.sessionOptions.engine))
-            return std::make_unique<LocalSession>(std::move(params));
-        return std::make_unique<Session>(std::move(params));
     }
 
     /**
@@ -188,26 +80,13 @@ namespace
 
 struct SessionArea::Implementation
 {
-    Persistence::StateHolder* stateHolder;
-    FrontendEvents* events;
-    InputDialog* newItemAskDialog;
-    ConfirmDialog* confirmDialog;
-    FilePropertyDialog* filePropertyDialog;
-    ArchiveTransferDialog* archiveTransferDialog;
-    SnippetImportDialog* snippetImportDialog;
-    SnippetPresetsDialog* snippetPresetsDialog;
+    Workspace::Services services;
     Toolbar* toolbar;
-    CommandStoreClient* commandStoreClient;
-    Documents::DocumentStore* documentStore;
-    Nui::Observed<std::vector<std::unique_ptr<LocalSession>>> sessions;
+    Nui::Observed<std::vector<std::unique_ptr<Workspace>>> workspaces{};
     /**
-     * @brief The sessions that left the page and end. They go once nothing of them is running any more.
+     * @brief The workspaces whose tab closed. They go once nothing of them is on the call stack any more.
      */
-    std::vector<std::unique_ptr<LocalSession>> retired{};
-    /**
-     * @brief The sessions that shut down and leave sessions once that is over.
-     */
-    std::vector<LocalSession const*> leaving{};
+    std::vector<std::unique_ptr<Workspace>> closed{};
     /**
      * @brief The session slots whose close asks about unsaved documents now, by tab id.
      */
@@ -228,16 +107,9 @@ struct SessionArea::Implementation
     std::uint64_t keepQuestionRun{0u};
     SaveProgressDialog saveProgressDialog{"SaveProgressDialog"};
 
-    /**
-     * @brief Whether @p session shuts down and leaves sessions once that is over.
-     */
-    bool isLeaving(LocalSession const* session) const
-    {
-        return std::ranges::contains(leaving, session);
-    }
 #ifdef NUI_SFTP_TEST_INJECTIONS
     /**
-     * @brief How many sessions were asked for and are not in sessions yet, the settings are loaded first. It starts
+     * @brief How many sessions were asked for and are not in workspaces yet, the settings are loaded first. It starts
      *        with those that open with the start, which count as one until the settings tell which they are.
      */
     Nui::Observed<std::size_t> sessionsOnTheirWay{1u};
@@ -249,7 +121,7 @@ struct SessionArea::Implementation
     }
 
     /**
-     * @brief A session that was asked for is in sessions now, or it will not come.
+     * @brief A session that was asked for is in workspaces now, or it will not come.
      */
     void sessionSettled()
     {
@@ -262,41 +134,12 @@ struct SessionArea::Implementation
     Nui::Observed<bool> hasActiveSession{false};
     Nui::ListenRemover<decltype(FrontendEvents::onNewSession)> newSessionListener{};
 
-    /// Active reconnect cycles, keyed by outer tabId.  Each cycle drives a headless
-    /// ProtoSession probe in the background until either the probe succeeds
-    /// (swap in) or the user cancels.
-    std::unordered_map<int, ReconnectState> reconnectStates;
     Utility::LifetimeToken lifetime{};
     std::optional<CloseTabShortcut> closeTabShortcut{};
 
-    Implementation(
-        Persistence::StateHolder* stateHolder,
-        FrontendEvents* events,
-        InputDialog* newItemAskDialog,
-        ConfirmDialog* confirmDialog,
-        FilePropertyDialog* filePropertyDialog,
-        ArchiveTransferDialog* archiveTransferDialog,
-        SnippetImportDialog* snippetImportDialog,
-        SnippetPresetsDialog* snippetPresetsDialog,
-        Toolbar* toolbar,
-        CommandStoreClient* commandStoreClient,
-        Documents::DocumentStore* documentStore
-    )
-        : stateHolder{stateHolder}
-        , events{events}
-        , newItemAskDialog{newItemAskDialog}
-        , confirmDialog{confirmDialog}
-        , filePropertyDialog{filePropertyDialog}
-        , archiveTransferDialog{archiveTransferDialog}
-        , snippetImportDialog{snippetImportDialog}
-        , snippetPresetsDialog{snippetPresetsDialog}
+    Implementation(Workspace::Services services, Toolbar* toolbar)
+        : services{services}
         , toolbar{toolbar}
-        , commandStoreClient{commandStoreClient}
-        , documentStore{documentStore}
-        , sessions{}
-        , dropHandlerUnregister_{}
-        , tabs{}
-        , reconnectStates{}
     {}
 };
 
@@ -310,14 +153,14 @@ void SessionArea::requestClose(int tabId)
     const auto index = findSessionIndexByTabId(tabId);
     // Once the answers are in, the session shuts down with the documents as they were answered.
     if (impl_->appClose || impl_->asking.contains(tabId) ||
-        (index && impl_->isLeaving(impl_->sessions.value()[*index].get())))
+        (index && impl_->workspaces.value()[*index]->isClosing()))
         return;
     askBeforeSessionEnd(tabId, {});
 }
 
 void SessionArea::askBeforeSessionEnd(int tabId, std::vector<Ids::DocumentId> kept)
 {
-    auto unsaved = impl_->documentStore->openDocuments().unsavedDocuments(tabId);
+    auto unsaved = impl_->services.documentStore->openDocuments().unsavedDocuments(tabId);
     std::erase_if(
         unsaved,
         [&kept](Ids::DocumentId const& id)
@@ -361,7 +204,7 @@ void SessionArea::askBeforeSessionEnd(int tabId, std::vector<Ids::DocumentId> ke
         {
             impl_->asking.erase(tabId);
             if (*failedSave && !impl_->appClose && findSessionIndexByTabId(tabId) &&
-                impl_->documentStore->lostItsServer(**failedSave))
+                impl_->services.documentStore->lostItsServer(**failedSave))
                 askToKeepLocalCopyAtSessionEnd(tabId, **failedSave, kept);
         },
         .onSaveFailed =
@@ -378,14 +221,14 @@ void SessionArea::askToKeepLocalCopyAtSessionEnd(
     std::vector<Ids::DocumentId> kept
 )
 {
-    auto const* const document = impl_->documentStore->find(id);
+    auto const* const document = impl_->services.documentStore->find(id);
     if (document == nullptr)
         return;
     auto buttonLabels = localizedButtonLabels();
     buttonLabels.yes = language->get("documentEditor", "keepLocalCopyAndEndSession");
     buttonLabels.cancel = language->get("documentEditor", "backToTheApp");
     impl_->asking.insert(tabId);
-    impl_->confirmDialog->open({
+    impl_->services.confirmDialog->open({
         .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
         .headerText = language->get("documentEditor", "keepLocalCopyHeader"),
         .text = language->get("documentEditor", "keepLocalCopyAtSessionEndText"),
@@ -401,7 +244,7 @@ void SessionArea::askToKeepLocalCopyAtSessionEnd(
                     impl_->asking.erase(tabId);
                     return showDocument(id);
                 }
-                impl_->documentStore->keepLocalCopy(
+                impl_->services.documentStore->keepLocalCopy(
                     id,
                     impl_->lifetime.guarded(
                         [this, tabId, id, kept = std::move(kept)](std::expected<void, std::string> const& saved) mutable
@@ -429,14 +272,14 @@ void SessionArea::requestAppClose(std::function<void()> onAnswered)
 {
     // A question on screen, the close's own or a session close's, is answered first.
     const auto closeQuestion = impl_->appClose && questionOnScreen(*impl_->appClose);
-    if (impl_->confirmDialog->isOpen() && (closeQuestion || !impl_->questioning.empty()))
-        return impl_->confirmDialog->drawAttention();
+    if (impl_->services.confirmDialog->isOpen() && (closeQuestion || !impl_->questioning.empty()))
+        return impl_->services.confirmDialog->drawAttention();
     if (impl_->appClose)
         return impl_->saveProgressDialog.drawAttention();
     // Session and tab closes waiting for their saves ask nothing while it runs.
     ++impl_->appCloseRun;
     impl_->appClose = AppCloseState{.onAnswered = std::move(onAnswered)};
-    impl_->documentStore->followSaves(impl_->lifetime.guarded(
+    impl_->services.documentStore->followSaves(impl_->lifetime.guarded(
         [this](Ids::DocumentId const& id)
         {
             followAppCloseSave(id);
@@ -447,13 +290,13 @@ void SessionArea::requestAppClose(std::function<void()> onAnswered)
 
 bool SessionArea::isSaving(Ids::DocumentId const& id) const
 {
-    auto const* const document = impl_->documentStore->find(id);
+    auto const* const document = impl_->services.documentStore->find(id);
     return document != nullptr && document->saveState.value() == Documents::SaveState::Saving;
 }
 
 bool SessionArea::isBusy(Ids::DocumentId const& id) const
 {
-    auto const* const document = impl_->documentStore->find(id);
+    auto const* const document = impl_->services.documentStore->find(id);
     return document != nullptr &&
         (document->saveState.value() == Documents::SaveState::Saving ||
             document->saveState.value() == Documents::SaveState::Reloading);
@@ -461,7 +304,7 @@ bool SessionArea::isBusy(Ids::DocumentId const& id) const
 
 std::vector<Ids::DocumentId> SessionArea::savingDocuments() const
 {
-    auto saving = impl_->documentStore->openDocuments().documents();
+    auto saving = impl_->services.documentStore->openDocuments().documents();
     std::erase_if(
         saving,
         [this](Ids::DocumentId const& id)
@@ -474,7 +317,7 @@ std::vector<Ids::DocumentId> SessionArea::savingDocuments() const
 
 std::vector<Ids::DocumentId> SessionArea::busyDocuments() const
 {
-    auto busy = impl_->documentStore->openDocuments().documents();
+    auto busy = impl_->services.documentStore->openDocuments().documents();
     std::erase_if(
         busy,
         [this](Ids::DocumentId const& id)
@@ -544,13 +387,11 @@ void SessionArea::askAboutOperations()
 
 std::string SessionArea::sessionTitle(Ids::SessionId const& sessionId) const
 {
-    for (auto const& session : impl_->sessions.value())
+    for (auto const& workspace : impl_->workspaces.value())
     {
-        if (session->remoteSessionId() != sessionId)
-            continue;
-        if (const auto title = session->tabTitle().lock())
-            return title->value();
-        return session->name();
+        auto const* const session = workspace->session();
+        if (session && session->remoteSessionId() == sessionId)
+            return workspace->title().value();
     }
     return language->get("sessionArea", "operationsAtCloseClosedSession");
 }
@@ -579,7 +420,7 @@ void SessionArea::showOperationsQuestion(SharedData::ErrorOrSuccess<SharedData::
     auto buttonLabels = localizedButtonLabels();
     buttonLabels.yes = language->get("sessionArea", "abortAll");
     buttonLabels.no = language->get("sessionArea", "abortAllKeepingPartialFiles");
-    impl_->confirmDialog->open({
+    impl_->services.confirmDialog->open({
         .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
         .headerText = language->get("sessionArea", "operationsAtCloseHeader"),
         .text = language->get("sessionArea", "operationsAtCloseText"),
@@ -669,7 +510,7 @@ void SessionArea::followAppCloseSave(Ids::DocumentId const& id)
 {
     if (!impl_->appClose)
         return;
-    auto const* const document = impl_->documentStore->find(id);
+    auto const* const document = impl_->services.documentStore->find(id);
     if (isSaving(id))
     {
         if (const auto progress = document->saveProgress.value())
@@ -681,7 +522,7 @@ void SessionArea::followAppCloseSave(Ids::DocumentId const& id)
     const auto saveState = document == nullptr ? Documents::SaveState::Idle : document->saveState.value();
     // A save that cannot reach its server may be kept locally, once the questions on screen are answered. Any other
     // failure stops the close at once, with its banner.
-    if (saveState == Documents::SaveState::Failed && impl_->documentStore->lostItsServer(id))
+    if (saveState == Documents::SaveState::Failed && impl_->services.documentStore->lostItsServer(id))
     {
         auto& state = *impl_->appClose;
         if (!std::ranges::contains(state.unreachable, id))
@@ -708,7 +549,7 @@ void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& busy, boo
     std::vector<SaveProgressDialog::Save> saves{};
     for (auto const& id : busy)
     {
-        if (auto const* const document = impl_->documentStore->find(id))
+        if (auto const* const document = impl_->services.documentStore->find(id))
         {
             saves.push_back({
                 .id = id,
@@ -725,7 +566,7 @@ void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& busy, boo
             saving,
             [this](Ids::DocumentId const& id)
             {
-                auto const* const document = impl_->documentStore->find(id);
+                auto const* const document = impl_->services.documentStore->find(id);
                 return document != nullptr && Documents::isRemote(document->origin);
             }
         );
@@ -760,7 +601,7 @@ void SessionArea::showSaveProgress(std::vector<Ids::DocumentId> const& busy, boo
     );
     for (auto const& id : busy)
     {
-        auto const* const document = impl_->documentStore->find(id);
+        auto const* const document = impl_->services.documentStore->find(id);
         if (document == nullptr)
             continue;
         if (const auto progress = document->saveProgress.value())
@@ -773,12 +614,12 @@ void SessionArea::askQuitWithoutWaiting()
     std::vector<ConfirmDialog::OpenOptions::ListElement> lost{};
     for (auto const& id : savingDocuments())
     {
-        if (auto const* const document = impl_->documentStore->find(id))
+        if (auto const* const document = impl_->services.documentStore->find(id))
             lost.push_back({.text = Documents::originText(document->origin)});
     }
     auto buttonLabels = localizedButtonLabels();
     buttonLabels.yes = language->get("documentEditor", "quit");
-    impl_->confirmDialog->open({
+    impl_->services.confirmDialog->open({
         .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
         .headerText = language->get("documentEditor", "quitWithoutWaitingHeader"),
         .text = language->get("documentEditor", "quitWithoutWaitingText"),
@@ -809,7 +650,7 @@ void SessionArea::askToKeepLocalCopies()
     std::vector<ConfirmDialog::OpenOptions::ListElement> unreachable{};
     for (auto const& id : state.unreachable)
     {
-        if (auto const* const document = impl_->documentStore->find(id))
+        if (auto const* const document = impl_->services.documentStore->find(id))
             unreachable.push_back({.text = Documents::originText(document->origin)});
     }
     auto buttonLabels = localizedButtonLabels();
@@ -817,7 +658,7 @@ void SessionArea::askToKeepLocalCopies()
     buttonLabels.cancel = language->get("documentEditor", "backToTheApp");
     // Before open(): the question it replaces, an earlier list of this one, is not answered.
     const auto question = ++impl_->keepQuestionRun;
-    impl_->confirmDialog->open({
+    impl_->services.confirmDialog->open({
         .styleVariant = ScriptNuiComponents::StyleVariant::Warning,
         .headerText = language->get("documentEditor", "keepLocalCopyHeader"),
         .text = language->get("documentEditor", "keepLocalCopyText"),
@@ -879,7 +720,7 @@ void SessionArea::keepLocalCopies(std::vector<Ids::DocumentId> const& documents,
     auto keeping = std::make_shared<Keeping>(Keeping{.remaining = documents.size(), .onKept = std::move(onKept)});
     for (auto const& id : documents)
     {
-        impl_->documentStore->keepLocalCopy(
+        impl_->services.documentStore->keepLocalCopy(
             id,
             impl_->lifetime.guarded(
                 [this, id, keeping, run = impl_->appCloseRun](std::expected<void, std::string> const& kept)
@@ -905,9 +746,9 @@ void SessionArea::keepLocalCopies(std::vector<Ids::DocumentId> const& documents,
 
 void SessionArea::showKeepFailure(Ids::DocumentId const& id, std::string const& error)
 {
-    auto const* const document = impl_->documentStore->find(id);
+    auto const* const document = impl_->services.documentStore->find(id);
     const auto origin = document == nullptr ? std::string{} : Documents::originText(document->origin);
-    impl_->confirmDialog->open({
+    impl_->services.confirmDialog->open({
         .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
         .headerText = language->get("documentEditor", "keepLocalCopyFailedHeader"),
         .text = fmt::format(fmt::runtime(language->get("documentEditor", "keepLocalCopyFailedText")), origin, error),
@@ -922,15 +763,15 @@ void SessionArea::stopAppClose()
     // Its question on screen goes too: one about a document or the operations, or Quit Without Waiting over the
     // dialog. Another confirm opened meanwhile stays.
     if (stopped && questionOnScreen(*stopped))
-        impl_->confirmDialog->close();
-    impl_->documentStore->followSaves({});
+        impl_->services.confirmDialog->close();
+    impl_->services.documentStore->followSaves({});
     impl_->saveProgressDialog.close();
 }
 
 void SessionArea::askAboutUnsaved(Documents::UnsavedSequenceParams params)
 {
-    params.store = impl_->documentStore;
-    params.confirmDialog = impl_->confirmDialog;
+    params.store = impl_->services.documentStore;
+    params.confirmDialog = impl_->services.confirmDialog;
     params.show = impl_->lifetime.guarded(
         [this](Ids::DocumentId const& id)
         {
@@ -953,13 +794,13 @@ void SessionArea::askAboutUnsaved(Documents::UnsavedSequenceParams params)
 
 std::vector<Ids::DocumentId> SessionArea::unsavedDocumentsBySession() const
 {
-    auto const& openDocuments = impl_->documentStore->openDocuments();
+    auto const& openDocuments = impl_->services.documentStore->openDocuments();
     std::vector<Ids::DocumentId> unsaved{};
-    for (auto const& session : impl_->sessions.value())
+    for (auto const& workspace : impl_->workspaces.value())
     {
-        if (impl_->isLeaving(session.get()))
+        if (workspace->isClosing())
             continue;
-        const auto ofSession = openDocuments.unsavedDocuments(session->tabId());
+        const auto ofSession = openDocuments.unsavedDocuments(workspace->tabId());
         unsaved.insert(unsaved.end(), ofSession.begin(), ofSession.end());
     }
     // None today, a session's documents close with it. Asked anyway, so no text is lost without a question.
@@ -974,14 +815,15 @@ std::vector<Ids::DocumentId> SessionArea::unsavedDocumentsBySession() const
 
 void SessionArea::showDocument(Ids::DocumentId const& id)
 {
-    const auto owner = impl_->documentStore->openDocuments().ownerOf(id);
+    const auto owner = impl_->services.documentStore->openDocuments().ownerOf(id);
     if (!owner)
         return;
     const auto index = findSessionIndexByTabId(*owner);
     if (!index)
         return;
     setSelected(*owner);
-    impl_->sessions.value()[*index]->showDocument(id);
+    if (auto* const session = impl_->workspaces.value()[*index]->session())
+        session->showDocument(id);
 }
 
 SessionArea::SessionArea(
@@ -998,17 +840,19 @@ SessionArea::SessionArea(
     Documents::DocumentStore* documentStore
 )
     : impl_{std::make_unique<Implementation>(
-          stateHolder,
-          events,
-          newItemAskDialog,
-          confirmDialog,
-          filePropertyDialog,
-          archiveTransferDialog,
-          snippetImportDialog,
-          snippetPresetsDialog,
-          toolbar,
-          commandStoreClient,
-          documentStore
+          Workspace::Services{
+              .stateHolder = stateHolder,
+              .events = events,
+              .newItemAskDialog = newItemAskDialog,
+              .confirmDialog = confirmDialog,
+              .filePropertyDialog = filePropertyDialog,
+              .archiveTransferDialog = archiveTransferDialog,
+              .snippetImportDialog = snippetImportDialog,
+              .snippetPresetsDialog = snippetPresetsDialog,
+              .commandStoreClient = commandStoreClient,
+              .documentStore = documentStore,
+          },
+          toolbar
       )}
 {
     impl_->tabs.onClose(
@@ -1049,7 +893,7 @@ SessionArea::SessionArea(
 
     loadState(
         *stateHolder,
-        impl_->confirmDialog,
+        impl_->services.confirmDialog,
         [this](bool success, Persistence::State const& state)
         {
             TEST_ONLY(const auto settled = Nui::ScopeExit{[this]() noexcept { impl_->sessionSettled(); }};)
@@ -1138,24 +982,18 @@ void SessionArea::removeSession(int tabId)
         return;
     }
     const auto index = *indexOpt;
-    auto* const session = impl_->sessions.value()[index].get();
-    if (impl_->isLeaving(session))
+    auto* const workspace = impl_->workspaces.value()[index].get();
+    if (workspace->isClosing())
         return;
 
-    Log::info("Removing session: {}", session->name());
+    Log::info("Closing the workspace '{}'", workspace->name());
 
-    if (session->visible())
+    if (workspace->isVisible().value())
     {
         if (const auto shown = tabShownWithout(index))
             setSelected(*shown);
     }
 
-    // A reconnect that comes through during the shutdown would replace the session and drop this removal.
-    if (impl_->reconnectStates.contains(tabId))
-        abortReconnectCycle(tabId);
-
-    // The shutdown takes its time and other sessions may leave meanwhile, so the index is looked up again then.
-    impl_->leaving.push_back(session);
     impl_->tabs.modifyTabById(
         tabId,
         [](ScriptNuiComponents::Tabs::Tab* tab)
@@ -1167,14 +1005,11 @@ void SessionArea::removeSession(int tabId)
         }
     );
     Nui::globalEventContext.executeActiveEventsImmediately();
-    session->shutdown(
-        [this, session, tabId]()
+    workspace->shutdown(
+        [this, tabId]()
         {
-            std::erase(impl_->leaving, session);
-            if (const auto remaining = indexOf(impl_->sessions.value(), session))
-                retireSession(*remaining);
-            destroyRetired(session);
-            impl_->documentStore->closeDocumentsOf(tabId);
+            removeWorkspace(tabId);
+            impl_->services.documentStore->closeDocumentsOf(tabId);
             impl_->tabs.remove(tabId);
             updateHasActiveSession();
             Nui::globalEventContext.executeActiveEventsImmediately();
@@ -1182,98 +1017,45 @@ void SessionArea::removeSession(int tabId)
     );
 }
 
-void SessionArea::retireSession(std::size_t index)
+void SessionArea::removeWorkspace(int tabId)
 {
-    impl_->retired.push_back(std::move(impl_->sessions.value()[index]));
-    impl_->sessions.erase(impl_->sessions.begin() + static_cast<std::ptrdiff_t>(index));
+    // The shutdown took its time and other tabs may have closed meanwhile, so the index is looked up again.
+    const auto index = findSessionIndexByTabId(tabId);
+    if (!index)
+        return;
+    impl_->closed.push_back(std::move(impl_->workspaces.value()[*index]));
+    impl_->workspaces.erase(impl_->workspaces.begin() + static_cast<std::ptrdiff_t>(*index));
     Nui::globalEventContext.executeActiveEventsImmediately();
-}
 
-void SessionArea::destroyRetired(LocalSession const* session)
-{
-    // The session itself may be on the call stack.
+    // The workspace itself is on the call stack.
     std::function<void()> destroy = impl_->lifetime.guarded(
-        [this, session]()
+        [this]()
         {
-            std::erase_if(
-                impl_->retired,
-                [session](std::unique_ptr<LocalSession> const& candidate)
-                {
-                    return candidate.get() == session;
-                }
-            );
+            impl_->closed.clear();
         }
     );
     Nui::val::global("setTimeout")(Nui::bind(std::move(destroy)), Nui::val{0});
 }
 
-void SessionArea::replaceSession(
-    std::size_t index,
-    std::function<std::unique_ptr<LocalSession>(SessionSnapshot snapshot)> const& makeNext
-)
-{
-    auto* const session = impl_->sessions.value()[index].get();
-    auto snapshot = session->handOver(impl_->lifetime.guarded(
-        [this, session]()
-        {
-            destroyRetired(session);
-        }
-    ));
-    // On its own, the page is redrawn as a whole when a session leaves and another one comes at once.
-    retireSession(index);
-    impl_->sessions.insert(
-        impl_->sessions.begin() + static_cast<std::ptrdiff_t>(index), makeNext(std::move(snapshot))
-    );
-    updateHasActiveSession();
-    Nui::globalEventContext.executeActiveEventsImmediately();
-}
-
-void SessionArea::onConnectionLost(LocalSession const* session)
-{
-    const auto index = indexOf(impl_->sessions.value(), session);
-    if (!index || impl_->isLeaving(session))
-        return Log::info("A session that closes lost its connection");
-
-    auto params = makeSessionParams(
-        session->engineOptions(),
-        impl_->stateHolder->stateCache().uiOptions,
-        session->name(),
-        impl_->toolbar->selectedLayout(),
-        session->visible(),
-        session->tabId(),
-        std::nullopt
-    );
-    params.isDirectConnect = !session->persistenceName();
-    replaceSession(
-        *index,
-        [&params](SessionSnapshot snapshot)
-        {
-            params.resumeFromSnapshot = std::move(snapshot);
-            return std::make_unique<LocalSession>(std::move(params));
-        }
-    );
-    impl_->sessions.value()[*index]->showConnectionLoss();
-}
-
 std::optional<int> SessionArea::tabShownWithout(std::size_t index) const
 {
-    auto const& sessions = impl_->sessions.value();
-    const auto stays = [this, &sessions, index](std::size_t candidate)
+    auto const& workspaces = impl_->workspaces.value();
+    const auto stays = [&workspaces, index](std::size_t candidate)
     {
-        return candidate != index && !impl_->isLeaving(sessions[candidate].get());
+        return candidate != index && !workspaces[candidate]->isClosing();
     };
 
     if (const auto first = findSessionIndexByTabId(impl_->tabs.firstTabId()); first && stays(*first))
-        return sessions[*first]->tabId();
-    for (auto after = index + 1u; after < sessions.size(); ++after)
+        return workspaces[*first]->tabId();
+    for (auto after = index + 1u; after < workspaces.size(); ++after)
     {
         if (stays(after))
-            return sessions[after]->tabId();
+            return workspaces[after]->tabId();
     }
     for (auto before = index; before > 0u; --before)
     {
         if (stays(before - 1u))
-            return sessions[before - 1u]->tabId();
+            return workspaces[before - 1u]->tabId();
     }
     return std::nullopt;
 }
@@ -1290,7 +1072,7 @@ void SessionArea::setSelected(int tabId)
     {
         const auto previousSessionIndex = findSessionIndexByTabId(previousSelected);
         if (previousSessionIndex)
-            impl_->sessions.value()[*previousSessionIndex]->visible(false);
+            impl_->workspaces.value()[*previousSessionIndex]->visible(false);
     }
     impl_->tabs.select(tabId);
     const auto newIndex = findSessionIndexByTabId(tabId);
@@ -1300,7 +1082,7 @@ void SessionArea::setSelected(int tabId)
         return;
     }
     Log::info("Selected session: {}", *newIndex);
-    impl_->sessions.value()[*newIndex]->visible(true);
+    impl_->workspaces.value()[*newIndex]->visible(true);
     updateHasActiveSession();
 }
 
@@ -1318,105 +1100,94 @@ void SessionArea::updateHasActiveSession()
 
 std::optional<std::size_t> SessionArea::findSessionIndexByTabId(int tabId) const
 {
-    for (size_t i = 0; i != impl_->sessions.value().size(); ++i)
-    {
-        if (impl_->sessions.value()[i]->tabId() == tabId)
-            return i;
-    }
-    return std::nullopt;
+    auto const& workspaces = impl_->workspaces.value();
+    const auto found = std::ranges::find(
+        workspaces,
+        tabId,
+        [](std::unique_ptr<Workspace> const& workspace)
+        {
+            return workspace->tabId();
+        }
+    );
+    if (found == workspaces.end())
+        return std::nullopt;
+    return static_cast<std::size_t>(std::ranges::distance(workspaces.begin(), found));
 }
 
-LocalSession::Params SessionArea::makeSessionParams(
-    Persistence::SessionOptions engineOptions,
-    Persistence::UiOptions uiOptions,
-    std::string displayName,
-    std::optional<std::string> layoutName,
-    bool visible,
-    int tabId,
-    std::optional<SessionSnapshot> resumeFromSnapshot
-)
+std::string SessionArea::takeTitle(int tabId, std::string const& desired)
 {
-    using namespace std::string_literals;
-
-    LocalSession::Params params;
-    params.stateHolder = impl_->stateHolder;
-    params.events = impl_->events;
-    params.newItemAskDialog = impl_->newItemAskDialog;
-    params.confirmDialog = impl_->confirmDialog;
-    params.filePropertyDialog = impl_->filePropertyDialog;
-    params.archiveTransferDialog = impl_->archiveTransferDialog;
-    params.snippetImportDialog = impl_->snippetImportDialog;
-    params.snippetPresetsDialog = impl_->snippetPresetsDialog;
-    params.commandStoreClient = impl_->commandStoreClient;
-    params.documentStore = impl_->documentStore;
-    params.sessionOptions = std::move(engineOptions);
-    params.uiOptions = std::move(uiOptions);
-    params.initialName = std::move(displayName);
-    params.layoutName = std::move(layoutName);
-    params.visible = visible;
-    params.tabId = tabId;
-    params.resumeFromSnapshot = std::move(resumeFromSnapshot);
-
-    params.closeSelf = [this](LocalSession const* ptr) {
-        removeSession(ptr->tabId());
-    };
-    params.requestClose = [this](LocalSession const* ptr)
+    const auto isTaken = [this, tabId](std::string const& title)
     {
-        requestClose(ptr->tabId());
-    };
-    params.mayAsk = [this]()
-    {
-        return !impl_->appClose.has_value();
-    };
-    params.disambiguateTitle = [this](LocalSession const* ptr, std::string const& desiredTitle) -> std::string {
-        std::string disambiguatedTitle = desiredTitle;
-        int suffix = 1;
-        bool titleExists = false;
-
-        do
-        {
-            titleExists = false;
-            for (auto const& session : impl_->sessions.value())
+        return std::ranges::any_of(
+            impl_->workspaces.value(),
+            [tabId, &title](std::unique_ptr<Workspace> const& workspace)
             {
-                if (auto tabTitle = session->tabTitle().lock();
-                    tabTitle && tabTitle->value() == disambiguatedTitle)
-                {
-                    titleExists = true;
-                    disambiguatedTitle = desiredTitle + " ("s + std::to_string(suffix) + ")"s;
-                    ++suffix;
-                    break;
-                }
-            }
-        } while (titleExists);
-
-        impl_->tabs.modifyTabById(
-            ptr->tabId(),
-            [&disambiguatedTitle](ScriptNuiComponents::Tabs::Tab* tab) {
-                if (!tab)
-                {
-                    Log::error("Tab not found for modifying title.");
-                    return;
-                }
-                tab->title = disambiguatedTitle;
+                return workspace->tabId() != tabId && workspace->title().value() == title;
             }
         );
-        return disambiguatedTitle;
     };
+    auto title = desired;
+    for (int suffix = 1; isTaken(title); ++suffix)
+        title = fmt::format("{} ({})", desired, suffix);
 
-    params.onConnectionLost = [this](LocalSession const* ptr) {
-        onConnectionLost(ptr);
-    };
-    params.requestReconnect = [this](LocalSession const* ptr) {
-        reconnectAtTabId(ptr->tabId(), /*attempt=*/1);
-    };
-    params.onReconnectCancel = [this](LocalSession const* ptr) {
-        abortReconnectCycle(ptr->tabId());
-    };
-    params.onReconnectNow = [this](LocalSession const* ptr) {
-        fireReconnectRetryNow(ptr->tabId());
-    };
+    impl_->tabs.modifyTabById(
+        tabId,
+        [&title](ScriptNuiComponents::Tabs::Tab* tab)
+        {
+            if (!tab)
+                return Log::error("Tab not found for modifying title.");
+            tab->title = title;
+        }
+    );
+    return title;
+}
 
-    return params;
+void SessionArea::addWorkspace(
+    std::string const& name,
+    bool isDirectConnect,
+    Persistence::SessionOptions sessionOptions,
+    Persistence::UiOptions const& uiOptions,
+    std::function<void(bool success, std::string const& info)> onOpened
+)
+{
+    const auto tabId = impl_->tabs.add(name, true);
+    const auto layoutName = impl_->toolbar->selectedLayout();
+    Log::info("Adding workspace: {} with layout {}. Tab ID: {}", name, layoutName, tabId);
+    impl_->workspaces.push_back(
+        std::make_unique<Workspace>(Workspace::Params{
+            .services = impl_->services,
+            .tabId = tabId,
+            .name = name,
+            .isDirectConnect = isDirectConnect,
+            .layoutName = layoutName,
+            .visible = impl_->workspaces.size() == 0,
+            .sessionOptions = std::move(sessionOptions),
+            .uiOptions = uiOptions,
+            .onOpened = std::move(onOpened),
+            .closeSelf =
+                [this, tabId]()
+            {
+                removeSession(tabId);
+            },
+            .requestClose =
+                [this, tabId]()
+            {
+                requestClose(tabId);
+            },
+            .mayAsk =
+                [this]()
+            {
+                return !impl_->appClose.has_value();
+            },
+            .takeTitle =
+                [this, tabId](std::string const& desired)
+            {
+                return takeTitle(tabId, desired);
+            },
+        })
+    );
+    impl_->workspaces.value().back()->open();
+    setSelected(tabId);
 }
 
 void SessionArea::addSession(
@@ -1427,8 +1198,8 @@ void SessionArea::addSession(
 {
     TEST_ONLY(impl_->sessionAskedFor();)
     loadState(
-        *impl_->stateHolder,
-        impl_->confirmDialog,
+        *impl_->services.stateHolder,
+        impl_->services.confirmDialog,
         [this, name, userIndex, onOpened = std::move(onOpened)](bool success, Persistence::State const& state)
         {
             TEST_ONLY(const auto settled = Nui::ScopeExit{[this]() noexcept { impl_->sessionSettled(); }};)
@@ -1452,22 +1223,7 @@ void SessionArea::addSession(
             auto [engineKey, engine] = *iter;
             selectLoginUser(engine, userIndex);
 
-            const auto tabId = impl_->tabs.add(name, true);
-            Log::info("Adding session: {} with layout {}. Tab ID: {}", name, impl_->toolbar->selectedLayout(), tabId);
-
-            auto params = makeSessionParams(
-                std::move(engine),
-                state.uiOptions,
-                name,
-                impl_->toolbar->selectedLayout(),
-                impl_->sessions.size() == 0,
-                tabId,
-                std::nullopt
-            );
-            params.onOpened = onOpened;
-            impl_->sessions.emplace_back(makeSession(std::move(params)));
-
-            setSelected(tabId);
+            addWorkspace(name, /*isDirectConnect=*/false, std::move(engine), state.uiOptions, onOpened);
         },
         language->get("sessionArea", "cannotAddSession")
     );
@@ -1481,8 +1237,8 @@ void SessionArea::addDirectConnectSession(
     using namespace std::string_literals;
 
     loadState(
-        *impl_->stateHolder,
-        impl_->confirmDialog,
+        *impl_->services.stateHolder,
+        impl_->services.confirmDialog,
         [this, sshOptions, inheritables](bool success, Persistence::State const& state)
         {
             if (!success)
@@ -1509,342 +1265,24 @@ void SessionArea::addDirectConnectSession(
             if (engineSsh.port)
                 displayName += ":" + std::to_string(*engineSsh.port);
 
-            const auto tabId = impl_->tabs.add(displayName, true);
-            Log::info(
-                "Adding direct connect session: {} with layout {}. Tab ID: {}",
-                displayName,
-                impl_->toolbar->selectedLayout(),
-                tabId
-            );
-
-            auto params = makeSessionParams(
-                std::move(engine),
-                state.uiOptions,
-                displayName,
-                impl_->toolbar->selectedLayout(),
-                impl_->sessions.size() == 0,
-                tabId,
-                std::nullopt
-            );
-            params.isDirectConnect = true;
-            impl_->sessions.emplace_back(makeSession(std::move(params)));
-
-            setSelected(tabId);
+            addWorkspace(displayName, /*isDirectConnect=*/true, std::move(engine), state.uiOptions, {});
         },
         language->get("sessionArea", "cannotAddDirectConnectSession")
     );
 }
 
-void SessionArea::reconnectAtTabId(int tabId, int attempt)
-{
-    Log::info("SessionArea::reconnectAtTabId: tabId={}, attempt={}", tabId, attempt);
-
-    const auto sessionIdx = findSessionIndexByTabId(tabId);
-    if (!sessionIdx)
-    {
-        Log::error("reconnectAtTabId: tabId {} not found", tabId);
-        return;
-    }
-
-    auto* session = impl_->sessions.value()[*sessionIdx].get();
-    if (impl_->isLeaving(session))
-    {
-        Log::info("reconnectAtTabId: the session at tabId {} is being removed, it is not reconnected", tabId);
-        return;
-    }
-    const std::string name = session->name();
-
-    auto [stateIter, inserted] = impl_->reconnectStates.try_emplace(tabId);
-    auto& reconnectState = stateIter->second;
-    reconnectState.attempt = attempt;
-    if (inserted)
-    {
-        reconnectState.name = name;
-        reconnectState.layoutName = impl_->toolbar->selectedLayout();
-        reconnectState.loginUser = session->loginUser();
-        if (!session->persistenceName())
-            reconnectState.directConnectOptions = session->engineOptions();
-        session->startReconnectUi();
-    }
-    session->setReconnectUiAttempt(attempt);
-    session->setReconnectUiCountdown(0);
-
-    // Resolve the *current* engine + ui options from the state cache each
-    // attempt so recent settings edits take effect (same "new tabs pick up
-    // the latest settings" semantics the user asked for earlier).
-    loadState(
-        *impl_->stateHolder,
-        impl_->confirmDialog,
-        [this, tabId](bool success, Persistence::State const& state) {
-            if (!success)
-            {
-                Log::error("reconnectAtTabId: state load failed");
-                abortReconnectCycle(tabId);
-                return;
-            }
-
-            auto rcIter = impl_->reconnectStates.find(tabId);
-            if (rcIter == impl_->reconnectStates.end())
-                return; // Cancelled between loadState call and callback.
-            auto& reconnectState = rcIter->second;
-
-            if (reconnectState.directConnectOptions)
-            {
-                reconnectState.engineOptions = *reconnectState.directConnectOptions;
-            }
-            else
-            {
-                auto sessionIter = state.sessions.find(reconnectState.name);
-                if (sessionIter == state.sessions.end())
-                {
-                    Log::error(
-                        "reconnectAtTabId: session '{}' no longer exists in settings, aborting reconnect",
-                        reconnectState.name
-                    );
-                    abortReconnectCycle(tabId);
-                    return;
-                }
-                reconnectState.engineOptions = sessionIter->second;
-            }
-            if (reconnectState.loginUser)
-                selectLoginUser(reconnectState.engineOptions, *reconnectState.loginUser);
-            reconnectState.uiOptions = state.uiOptions;
-
-            ProtoSession::Params protoParams;
-            protoParams.sessionOptions = reconnectState.engineOptions;
-            protoParams.uiOptions = reconnectState.uiOptions;
-            protoParams.onReady = [this, tabId](ProtoSession*) {
-                onProtoReady(tabId);
-            };
-            protoParams.onFailed = [this, tabId](ProtoSession*, std::string const& info) {
-                onProtoFailed(tabId, info);
-            };
-            // The next attempt would ask for the password again: the session stays lost until the user reconnects.
-            protoParams.onLoginCancelled = [this, tabId](ProtoSession*) {
-                abortReconnectCycle(tabId);
-            };
-            // A failure that is retried shows in the lost-connection overlay, the last one also as a toast.
-            protoParams.failureToast = isFinalAttempt(reconnectState) ? Log::Toast::Show : Log::Toast::Skip;
-            reconnectState.candidate = std::make_unique<ProtoSession>(std::move(protoParams));
-            reconnectState.candidate->start();
-        },
-        language->get("sessionArea", "cannotReconnectSession")
-    );
-}
-
-void SessionArea::onProtoReady(int tabId)
-{
-    Log::info("SessionArea::onProtoReady: tabId={}", tabId);
-
-    auto rcIter = impl_->reconnectStates.find(tabId);
-    if (rcIter == impl_->reconnectStates.end())
-    {
-        Log::warn("onProtoReady: no reconnect state for tabId {} — dropping proto", tabId);
-        return;
-    }
-    auto& reconnectState = rcIter->second;
-    auto proto = std::move(reconnectState.candidate);
-    if (!proto)
-    {
-        Log::error("onProtoReady: candidate slot empty for tabId {}", tabId);
-        return;
-    }
-
-    cancelReconnectTimers(tabId);
-
-    const auto sessionIdx = findSessionIndexByTabId(tabId);
-    if (!sessionIdx)
-    {
-        Log::error("onProtoReady: tabId {} vanished mid-swap", tabId);
-        impl_->reconnectStates.erase(tabId);
-        return;
-    }
-
-    auto params = makeSessionParams(
-        /*engineOptions=*/{},
-        /*uiOptions=*/{},
-        reconnectState.name,
-        reconnectState.layoutName,
-        impl_->sessions.value()[*sessionIdx]->visible(),
-        tabId,
-        std::nullopt
-    );
-    params.isDirectConnect = reconnectState.directConnectOptions.has_value();
-
-    // Drop the retry state now so any stray timer callbacks bail out early.
-    impl_->reconnectStates.erase(tabId);
-
-    replaceSession(
-        *sessionIdx,
-        [&params, &proto](SessionSnapshot snapshot)
-        {
-            params.resumeFromSnapshot = std::move(snapshot);
-            return std::make_unique<Session>(std::move(params), std::move(proto));
-        }
-    );
-}
-
-void SessionArea::onProtoFailed(int tabId, std::string const& info)
-{
-    Log::warn("SessionArea::onProtoFailed: tabId={} info={}", tabId, info);
-    auto rcIter = impl_->reconnectStates.find(tabId);
-    if (rcIter == impl_->reconnectStates.end())
-        return;
-    rcIter->second.candidate.reset();
-    scheduleReconnectRetry(tabId);
-}
-
-void SessionArea::abortReconnectCycle(int tabId)
-{
-    Log::info("SessionArea::abortReconnectCycle: tabId={}", tabId);
-    cancelReconnectTimers(tabId);
-    // Drop the proto before erasing the state; otherwise its destructor-
-    // triggered FSM teardown could fire onFailed into a stale state.
-    if (auto rcIter = impl_->reconnectStates.find(tabId); rcIter != impl_->reconnectStates.end())
-        rcIter->second.candidate.reset();
-    impl_->reconnectStates.erase(tabId);
-
-    // The user can click Reconnect to start another cycle.
-    const auto sessionIdx = findSessionIndexByTabId(tabId);
-    if (sessionIdx)
-        impl_->sessions.value()[*sessionIdx]->stopReconnectUi();
-}
-
-void SessionArea::scheduleReconnectRetry(int tabId)
-{
-    auto rcIter = impl_->reconnectStates.find(tabId);
-    if (rcIter == impl_->reconnectStates.end())
-    {
-        Log::warn("scheduleReconnectRetry: no reconnect state for tabId {}", tabId);
-        return;
-    }
-    auto& reconnectState = rcIter->second;
-
-    // Cap attempts against the session's max setting.
-    if (isFinalAttempt(reconnectState))
-    {
-        Log::warn(
-            "scheduleReconnectRetry: reached max attempts ({}) for tabId {}, giving up",
-            maximumReconnectAttemptsOf(reconnectState.engineOptions),
-            tabId
-        );
-        abortReconnectCycle(tabId);
-        return;
-    }
-
-    const int maxBackoffMs = maximumReconnectBackoffOf(reconnectState.engineOptions);
-
-    // Exponential backoff: 1s → 2s → 4s → 8s → 16s (capped at maxBackoffMs).
-    const int clampedAttempt = std::min(reconnectState.attempt, 30); // prevent shift overflow
-    const int delayMs = std::min(1000 << (clampedAttempt - 1), maxBackoffMs);
-    const int initialSeconds = std::max(1, delayMs / 1000);
-
-    // Drive the per-session overlay's attempt + countdown observables.
-    const auto sessionIdx = findSessionIndexByTabId(tabId);
-    if (sessionIdx)
-    {
-        auto& session = impl_->sessions.value()[*sessionIdx];
-        session->setReconnectUiAttempt(reconnectState.attempt + 1);
-        session->setReconnectUiCountdown(initialSeconds);
-    }
-
-    // Tick the countdown once per second.  Stored as an opaque setTimeout
-    // handle so cancelReconnectTimers can clear it on user Cancel or success.
-    auto tick = std::make_shared<std::function<void()>>();
-    *tick = [this, tabId, tick, remaining = std::make_shared<int>(initialSeconds)]() mutable {
-        auto rc = impl_->reconnectStates.find(tabId);
-        if (rc == impl_->reconnectStates.end())
-            return;
-        (*remaining) -= 1;
-        const auto sessionIdx = findSessionIndexByTabId(tabId);
-        if (!sessionIdx)
-            return;
-        auto& sess = impl_->sessions.value()[*sessionIdx];
-        if (*remaining <= 0)
-        {
-            sess->setReconnectUiCountdown(0);
-            return;
-        }
-        sess->setReconnectUiCountdown(*remaining);
-        rc->second.countdownTimerHandle = Nui::val::global("setTimeout")(
-            Nui::bind(*tick), Nui::val{1000}
-        );
-    };
-    reconnectState.countdownTimerHandle = Nui::val::global("setTimeout")(
-        Nui::bind(*tick), Nui::val{1000}
-    );
-
-    // Schedule the actual retry firing after the full backoff.
-    reconnectState.retryTimerHandle = Nui::val::global("setTimeout")(
-        Nui::bind([this, tabId]() {
-            auto rc = impl_->reconnectStates.find(tabId);
-            if (rc == impl_->reconnectStates.end())
-                return;
-            const int nextAttempt = rc->second.attempt + 1;
-            rc->second.retryTimerHandle = Nui::val::undefined();
-            if (!rc->second.countdownTimerHandle.isUndefined())
-            {
-                Nui::val::global("clearTimeout")(rc->second.countdownTimerHandle);
-                rc->second.countdownTimerHandle = Nui::val::undefined();
-            }
-            reconnectAtTabId(tabId, nextAttempt);
-        }),
-        Nui::val{delayMs}
-    );
-}
-
-void SessionArea::fireReconnectRetryNow(int tabId)
-{
-    auto rcIter = impl_->reconnectStates.find(tabId);
-    if (rcIter == impl_->reconnectStates.end())
-    {
-        Log::warn("fireReconnectRetryNow: no reconnect state for tabId {}", tabId);
-        return;
-    }
-
-    cancelReconnectTimers(tabId);
-
-    const int nextAttempt = rcIter->second.attempt + 1;
-    reconnectAtTabId(tabId, nextAttempt);
-}
-
-void SessionArea::cancelReconnectTimers(int tabId)
-{
-    auto rc = impl_->reconnectStates.find(tabId);
-    if (rc == impl_->reconnectStates.end())
-        return;
-    if (!rc->second.retryTimerHandle.isUndefined())
-    {
-        Nui::val::global("clearTimeout")(rc->second.retryTimerHandle);
-        rc->second.retryTimerHandle = Nui::val::undefined();
-    }
-    if (!rc->second.countdownTimerHandle.isUndefined())
-    {
-        Nui::val::global("clearTimeout")(rc->second.countdownTimerHandle);
-        rc->second.countdownTimerHandle = Nui::val::undefined();
-    }
-}
-
 LocalSession* SessionArea::getActiveSession()
 {
-    const auto selected = impl_->tabs.selectedId();
-    if (selected == -1)
-        return nullptr;
-
-    for (auto const& session : impl_->sessions.value())
-    {
-        if (session->tabId() == selected)
-            return session.get();
-    }
-    return nullptr;
+    const auto index = findSessionIndexByTabId(impl_->tabs.selectedId());
+    return index ? impl_->workspaces.value()[*index]->session() : nullptr;
 }
 
 LocalSession* SessionArea::getSessionBySide(NuiFileExplorer::SideId const& side)
 {
-    for (auto const& session : impl_->sessions.value())
+    for (auto const& workspace : impl_->workspaces.value())
     {
-        if (session->hasSide(side))
-            return session.get();
+        if (auto* const session = workspace->session(); session && session->hasSide(side))
+            return session;
     }
     return nullptr;
 }
@@ -1870,7 +1308,7 @@ Nui::ElementRenderer SessionArea::operator()()
         return div{
             TEST_ID("session-area")
             TEST_ATTRIBUTE("sessions-on-their-way", impl_->sessionsOnTheirWay)
-            TEST_ATTRIBUTE("documents", impl_->documentStore->documentCount())
+            TEST_ATTRIBUTE("documents", impl_->services.documentStore->documentCount())
             class_ = "session-area"
         }(
             impl_->tabs({
@@ -1881,11 +1319,9 @@ Nui::ElementRenderer SessionArea::operator()()
                 style = "position: relative; width: 100%; height: calc(100% - 30px); display: block",
                 class_ = "session-area-content"
             }(
-                range(impl_->sessions),
-                [this](long long i, auto& session) -> Nui::ElementRenderer {
-                    Log::info("Rendering session '{}'", session->name());
-                    Log::info("Session number {} of {}", i + 1, impl_->sessions.value().size());
-                    return (*session)();
+                range(impl_->workspaces),
+                [](long long, auto& workspace) -> Nui::ElementRenderer {
+                    return (*workspace)();
                 }
             ),
             impl_->saveProgressDialog()

@@ -30,6 +30,9 @@ namespace NuiFileExplorer
 {
     class FileGrid;
 }
+class RemoteOperationQueue;
+class FileTrackingPanel;
+class DocumentTabs;
 struct FileExplorerSnapshot;
 struct FrontendEvents;
 class ConfirmDialog;
@@ -47,6 +50,9 @@ class RemoteSideModel;
 class FileExplorerPanel
 {
   public:
+    /** @brief For the session that replaces this one, see SessionParts. */
+    using Snapshot = FileExplorerSnapshot;
+
     /**
      * @brief Wiring for FileExplorerPanel.  Bundled so the call site does not
      *        degrade into a positional argument marathon as the surface grows.
@@ -107,10 +113,24 @@ class FileExplorerPanel
     void setUploadsNeedUnsafeFastMode(bool value);
 
     /**
-     * @brief Attaches the caller-provided synchronize callback to both sides
-     *        of the grid.  Used by Session::setupFileGrid to wire in the
-     *        sync-dialog + progress-dialog open flow, which themselves stay
-     *        on Session. Without a remote side there is nothing to synchronize with, the callback is dropped then.
+     * @brief What a connected session lends to the sides.
+     */
+    struct Server
+    {
+        RemoteOperationQueue* operations = nullptr;
+        FileTrackingPanel* fileTracking = nullptr;
+        DocumentTabs* documentTabs = nullptr;
+    };
+
+    /**
+     * @brief Lets the sides work with @p server, also those made later. Before a connection ends it is called with
+     *        nothing.
+     */
+    void useServer(Server const& server);
+
+    /**
+     * @brief What "Synchronize..." of the sides calls, they have no such entry without it. Dropped for a file explorer
+     *        without a remote side.
      */
     void setOnSynchronize(std::function<void(std::filesystem::path, std::filesystem::path)> onSync);
 

@@ -9,10 +9,14 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 class SessionOptions
 {
   public:
+    /** @brief See SessionParts. */
+    static constexpr std::string_view droppedBecause{"it shows what the settings hold"};
+
     /**
      * @param persistenceSessionName The name of the session in the settings, nothing for direct connects.
      */

@@ -261,6 +261,8 @@ struct FileExplorerPanel::Implementation
      * @brief Run for each side of the file grid, also when one is made later.
      */
     std::vector<std::function<void(NuiFileExplorer::Side&)>> sideConfigurations{};
+    FileExplorerPanel::Server server{};
+    std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize{};
 
     NuiFileExplorer::FileGrid fileGrid;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridTileSize>> tileSizeListener;
@@ -340,6 +342,7 @@ struct FileExplorerPanel::Implementation
                 auto side = makeSecondLocalSide();
                 for (auto const& configure : sideConfigurations)
                     configure(*side);
+                lendServerTo(*side);
                 return side;
             },
         };
@@ -470,6 +473,22 @@ struct FileExplorerPanel::Implementation
         for (auto* const side : fileGrid.sides())
             configure(*side);
         sideConfigurations.push_back(std::move(configure));
+    }
+
+    void lendServerTo(NuiFileExplorer::Side& side)
+    {
+        modelOf(side).setOnSynchronize(onSynchronize);
+        if (auto* const local = dynamic_cast<LocalSideModel*>(&side.model()))
+        {
+            local->uploadQueue(server.operations);
+            local->setFileTracking(server.fileTracking);
+        }
+        else if (auto* const remote = dynamic_cast<RemoteSideModel*>(&side.model()))
+        {
+            remote->remoteOperations(server.operations);
+            remote->setFileTracking(server.fileTracking);
+            remote->setDocumentTabs(server.documentTabs);
+        }
     }
 
     template <typename ModelT>
@@ -778,12 +797,16 @@ void FileExplorerPanel::setOnSynchronize(std::function<void(std::filesystem::pat
 {
     if (!remoteFileGridSide())
         return;
-    impl_->configureSides(
-        [onSync = std::move(onSync)](NuiFileExplorer::Side& side)
-        {
-            Implementation::modelOf(side).setOnSynchronize(onSync);
-        }
-    );
+    impl_->onSynchronize = std::move(onSync);
+    for (auto* const side : impl_->fileGrid.sides())
+        impl_->lendServerTo(*side);
+}
+
+void FileExplorerPanel::useServer(Server const& server)
+{
+    impl_->server = server;
+    for (auto* const side : impl_->fileGrid.sides())
+        impl_->lendServerTo(*side);
 }
 
 Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
@@ -877,14 +900,15 @@ void FileExplorerPanel::closeMenus()
 
 FileExplorerSnapshot FileExplorerPanel::captureSnapshot()
 {
-    FileExplorerSnapshot snapshot{
+    std::vector<FileExplorerSideSnapshot> sides{};
+    for (auto* const side : impl_->fileGrid.sides())
+        sides.push_back(Implementation::snapshotOf(*side));
+    return {
         .layout = impl_->fileGrid.layout(),
+        .sides = std::move(sides),
         .copiedItems = impl_->fileGrid.copiedItems(),
         .uploadsNeedUnsafeFastMode = impl_->uploadsNeedUnsafeFastMode,
     };
-    for (auto* const side : impl_->fileGrid.sides())
-        snapshot.sides.push_back(Implementation::snapshotOf(*side));
-    return snapshot;
 }
 
 void FileExplorerPanel::restore(FileExplorerSnapshot const& snapshot)

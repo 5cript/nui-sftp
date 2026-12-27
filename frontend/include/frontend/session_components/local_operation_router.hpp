@@ -17,10 +17,10 @@ class OperationQueue;
 
 /**
  * @brief Shows the operations of the backend's LocalOperationQueue, which belong to no connection, in the operation
- *        queues of the session tabs.
+ *        queues of the workspaces.
  *
- * An operation belongs to the tab that started it, whatever session the tab shows: its events go to the queue attached
- * for the tab. What ends while the tab has no queue is reported as a notification.
+ * An operation belongs to the workspace that started it, whatever session that shows: its events go to the queue attached
+ * for the workspace. What ends while that has no queue is reported as a notification.
  */
 class LocalOperationRouter
 {
@@ -34,19 +34,19 @@ class LocalOperationRouter
     ~LocalOperationRouter() = default;
 
     /**
-     * @brief The operations of @p tab show in @p queue from now on, also those that run already.
+     * @brief The operations of @p workspace show in @p queue from now on, also those that run already.
      */
-    void attach(Ids::SessionTabId const& tab, OperationQueue& queue);
+    void attach(Ids::WorkspaceId const& workspace, OperationQueue& queue);
 
     /**
-     * @brief @p queue goes away. Another one that took its place for @p tab stays.
+     * @brief @p queue goes away. Another one that took its place for @p workspace stays.
      */
-    void detach(Ids::SessionTabId const& tab, OperationQueue const& queue);
+    void detach(Ids::WorkspaceId const& workspace, OperationQueue const& queue);
 
     /**
-     * @brief The events of @p operationId go to the queue of @p tab. Call before the operation is queued.
+     * @brief The events of @p operationId go to the queue of @p workspace. Call before the operation is queued.
      */
-    void expect(Ids::OperationId const& operationId, Ids::SessionTabId const& tab);
+    void expect(Ids::OperationId const& operationId, Ids::WorkspaceId const& workspace);
 
     /**
      * @brief Drops @p operationId, which was not queued.
@@ -63,7 +63,7 @@ class LocalOperationRouter
 
     struct Routed
     {
-        Ids::SessionTabId tab{};
+        Ids::WorkspaceId workspace{};
         std::optional<SharedData::OperationAdded> added{};
         std::optional<SharedData::ScanProgress> scanProgress{};
         std::optional<SharedData::BulkDeleteProgress> deleteProgress{};
@@ -82,11 +82,11 @@ class LocalOperationRouter
     static void show(Routed const& routed, OperationQueue& queue);
 
     /**
-     * @brief The queue that shows the operations of @p tab, nullptr without any.
+     * @brief The queue that shows the operations of @p workspace, nullptr without any.
      */
-    OperationQueue* queueOf(Ids::SessionTabId const& tab) const;
+    OperationQueue* queueOf(Ids::WorkspaceId const& workspace) const;
 
-    std::unordered_map<Ids::SessionTabId, OperationQueue*, Ids::IdHash> queues_{};
+    std::unordered_map<Ids::WorkspaceId, OperationQueue*, Ids::IdHash> queues_{};
     std::unordered_map<Ids::OperationId, Routed, Ids::IdHash> routed_{};
     std::vector<Nui::RpcClient::AutoUnregister> registrations_{};
 };

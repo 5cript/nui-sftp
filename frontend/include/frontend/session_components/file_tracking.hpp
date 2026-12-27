@@ -25,6 +25,9 @@
 class FileTrackingPanel
 {
   public:
+    /** @brief For the session that replaces this one, see SessionParts. */
+    using Snapshot = FileTracking::TrackingSnapshot;
+
     /**
      * @brief What the panel does with the local copies of documents, filled by the session.
      */

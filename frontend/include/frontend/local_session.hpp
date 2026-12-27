@@ -1,5 +1,6 @@
 #pragma once
 
+#include <frontend/file_explorer/side_origin.hpp>
 #include <frontend/session_snapshot.hpp>
 #include <ids/ids.hpp>
 #include <persistence/state/session_options.hpp>
@@ -8,11 +9,11 @@
 
 #include <nui-file-explorer/side.hpp>
 
-#include <nui/event_system/observed_value.hpp>
 #include <nui/frontend/element_renderer.hpp>
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -21,22 +22,7 @@
 #include <variant>
 #include <vector>
 
-namespace Persistence
-{
-    class StateHolder;
-}
-namespace Documents
-{
-    class DocumentStore;
-}
-struct FrontendEvents;
-class InputDialog;
-class ConfirmDialog;
-class FilePropertyDialog;
-class ArchiveTransferDialog;
-class SnippetImportDialog;
-class SnippetPresetsDialog;
-class CommandStoreClient;
+class Workspace;
 class FrontendSessionManager;
 enum class EngineOpenResult;
 
@@ -44,9 +30,9 @@ enum class EngineOpenResult;
  * @brief A session on this machine: a local shell, or what is left of a session whose server is gone. It has nothing
  *        that reaches a server, Session adds that.
  *
- * A session never changes its kind. When the connection is lost its Session hands everything over to a new
- * LocalSession, which shows the same and keeps the local part going, and that hands it over to a new Session once the
- * server is back.
+ * A session never changes its kind. When the connection is lost its Session hands over to a new LocalSession, which
+ * shows the same, and that hands over to a new Session once the server is back. What goes on meanwhile belongs to the
+ * Workspace, which owns the sessions.
  */
 class LocalSession
 {
@@ -58,51 +44,14 @@ class LocalSession
 
     struct Params
     {
-        /* Not owned, they outlive the session. */
-        Persistence::StateHolder* stateHolder = nullptr;
-        FrontendEvents* events = nullptr;
-        InputDialog* newItemAskDialog = nullptr;
-        ConfirmDialog* confirmDialog = nullptr;
-        FilePropertyDialog* filePropertyDialog = nullptr;
-        ArchiveTransferDialog* archiveTransferDialog = nullptr;
-        SnippetImportDialog* snippetImportDialog = nullptr;
-        SnippetPresetsDialog* snippetPresetsDialog = nullptr;
-        /** @brief The process global command store; commands executed in this session are recorded there. */
-        CommandStoreClient* commandStoreClient = nullptr;
-        /** @brief The documents open in the editor, which the session shows those of its slot of. */
-        Documents::DocumentStore* documentStore = nullptr;
-
+        /** @brief What the session belongs to, outlives it. */
+        Workspace* workspace = nullptr;
         Persistence::SessionOptions sessionOptions{};
         Persistence::UiOptions uiOptions{};
-        std::string initialName{};
-        std::optional<std::string> layoutName{};
-        /** @brief A direct connect is not in the settings, so its name is only a display name. */
-        bool isDirectConnect = false;
-        bool visible = false;
-        int tabId = -1;
-
-        /** @brief What the session this one replaces in its tab handed over. */
+        /** @brief What the session this one replaces handed over. */
         std::optional<SessionSnapshot> resumeFromSnapshot{};
-
-        /** @brief Removes this session from its owner. */
-        std::function<void(LocalSession const*)> closeSelf{};
-        /** @brief The user wants the session closed: the owner asks about its unsaved documents, then removes it. */
-        std::function<void(LocalSession const*)> requestClose{};
-        /** @brief Whether a tab close may ask about its document now, see DocumentTabs::Params::mayAsk. */
-        std::function<bool()> mayAsk{};
-        /** @brief Resolves a desired tab title against sibling sessions' titles. */
-        std::function<std::string(LocalSession const* ptr, std::string const&)> disambiguateTitle{};
         /** @brief Called once when the session opened or failed to open, with the reason on failure. */
         std::function<void(bool success, std::string const& info)> onOpened{};
-
-        /** @brief The connection of a Session is gone: the owner replaces it with a LocalSession. */
-        std::function<void(LocalSession const*)> onConnectionLost{};
-        /** @brief The user wants the server of a session without a connection back. */
-        std::function<void(LocalSession const*)> requestReconnect{};
-        /** @brief The user gives up the reconnect under way. */
-        std::function<void(LocalSession const*)> onReconnectCancel{};
-        /** @brief The user does not want to wait for the next attempt of the reconnect under way. */
-        std::function<void(LocalSession const*)> onReconnectNow{};
     };
 
     /**
@@ -119,24 +68,25 @@ class LocalSession
     Nui::ElementRenderer operator()();
 
     /**
-     * @brief The tab closes: ends the session with all its operations, then calls @p onShutdown.
+     * @brief The tab closes: ends the session, then calls @p onShutdown.
      */
     void shutdown(std::function<void()> onShutdown);
 
     /**
-     * @brief Ends the session for the one that replaces it in its tab: what it shows leaves the screen, its local
-     *        operations and shells go on for the next one.
+     * @brief Ends the session for the one that replaces it: what it shows leaves the screen, its local shells go on for
+     *        the next one.
      *
      * @param onEnded Called once the session may be destroyed, maybe before this returns.
      */
     SessionSnapshot handOver(std::function<void()> onEnded);
 
-    std::string name() const;
     std::string layoutId() const;
-    std::weak_ptr<Nui::Observed<std::string>> tabTitle() const;
-    int tabId() const;
-    void visible(bool value);
-    bool visible() const;
+
+    /** @brief Puts the keyboard focus into a terminal of the session. */
+    void focusTerminal();
+
+    /** @brief Lists the sides of the file explorer again that show files of @p origin. */
+    void refreshShownSides(SideOrigin origin);
 
     /**
      * @brief The id of its connection in the backend, nothing before it is connected and for a session without one.
@@ -145,9 +95,6 @@ class LocalSession
 
     /** @brief The user a remote session logged in as, nothing for local sessions. */
     std::optional<LoginUser> loginUser() const;
-
-    /** @brief The name of the session in the settings, nothing for a direct connect. */
-    std::optional<std::string> persistenceName() const;
 
     /** @brief The options the session was opened with. */
     Persistence::SessionOptions const& engineOptions() const;
@@ -182,9 +129,8 @@ class LocalSession
     /** @brief A reconnect is under way: the dialog counts its attempts and lets the user give it up. */
     void startReconnectUi();
     void stopReconnectUi();
-    void setReconnectUiAttempt(int attempt);
-    /** @brief The seconds until the next attempt, 0 while it runs. */
-    void setReconnectUiCountdown(int seconds);
+    /** @brief The attempt that runs or comes next, @p wait is how long until then. */
+    void showReconnectAttempt(int attempt, std::chrono::seconds wait);
 
   protected:
     struct ForServer
@@ -223,10 +169,8 @@ class LocalSession
     /** @brief Names @p user and the address of the server on the server's side of the explorer. */
     void showServerUser(std::string const& user);
 
-    /** @brief Gives the tab the title @p desired, with a number when another session has it. */
-    void rename(std::string const& desired);
-
-    void closeSelf();
+    Workspace& workspace();
+    Workspace const& workspace() const;
 
     struct Implementation;
     Implementation& implementation();
@@ -245,8 +189,12 @@ class LocalSession
 
     void startLocalShell();
     void showLostSession();
-    void requestClose();
-    void reconnect();
+
+    /** @brief Takes the menus and questions of a session that leaves off the screen. */
+    void closePopups();
+
+    /** @brief Lets go of the server and the terminals, then calls @p onEnded. What the session shows is gone then. */
+    void end(std::function<void()> onEnded);
 
     std::unique_ptr<Implementation> impl_;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <frontend/terminal/frontend_session_manager.hpp>
+#include <ids/ids.hpp>
 #include <log/toast.hpp>
 #include <persistence/state/session_options.hpp>
 #include <persistence/state/ui_options.hpp>
@@ -21,27 +22,25 @@
  * the question "can we reach the backend session engine?" and, on success,
  * hand its opened FSM to a full Session via the adoption constructor.
  *
- * Used by SessionArea during reconnect cycles: on Reconnect click the
- * LocalSession of the lost one stays (with its reconnect dialog on top), while
- * a ProtoSession probes the transport in the background.  When it fires
- * onReady, SessionArea lets the LocalSession hand over to a new Session
- * that consumes the ProtoSession, which is destroyed at the end
- * of that constructor, never visible to the user.
+ * A Workspace that lost its connection keeps its LocalSession on the page while a ProtoSession probes the transport in
+ * the background. When it fires onReady, the LocalSession hands over to a new Session that consumes the ProtoSession,
+ * which is destroyed at the end of that constructor, never visible to the user.
  *
- * ProtoSession does not hold the retry state.  SessionArea owns the retry
- * timers + attempt counter and spawns a fresh ProtoSession on each attempt.
+ * It does not hold the retry state. The ReconnectCycle of the Workspace does, each attempt is a fresh ProtoSession.
  */
 class ProtoSession
 {
   public:
     struct Params
     {
+        /** @brief The workspace that reconnects. */
+        Ids::WorkspaceId workspaceId{};
         /// Engine options (connection details, termios, terminal options).
         Persistence::SessionOptions sessionOptions{};
         /// UiOptions carried through to the adopting Session untouched.
         Persistence::UiOptions uiOptions{};
         /// Fired when FSM::open succeeds.  The ProtoSession stays alive; the
-        /// caller (SessionArea) is expected to route it into a Session
+        /// caller (Workspace) is expected to route it into a Session
         /// adoption constructor and destroy it there.
         std::function<void(ProtoSession*)> onReady{};
         /// Fired when FSM::open fails.  The ProtoSession is still alive and

@@ -63,6 +63,7 @@ void FtpTerminalEngine::open(std::function<void(EngineOpenResult, std::string co
     }
 
     Nui::val parameters = Nui::val::object();
+    parameters.set("workspaceId", impl_->settings.workspaceId.value());
     parameters.set("engineType", std::string{"ftp"});
     parameters.set("engineOptions", asVal(impl_->settings.options));
     parameters.set("showFailureToast", failureToast == Log::Toast::Show);

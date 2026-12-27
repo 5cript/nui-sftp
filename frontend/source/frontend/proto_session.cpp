@@ -20,7 +20,7 @@ struct ProtoSession::Implementation
     std::string engineNameCache;
     bool started{false};
 
-    explicit Implementation(ProtoSession::Params&& params)
+    explicit Implementation(ProtoSession::Params params)
         : sessionOptions{std::move(params.sessionOptions)}
         , uiOptions{std::move(params.uiOptions)}
         , onReady{std::move(params.onReady)}
@@ -31,13 +31,13 @@ struct ProtoSession::Implementation
 };
 
 ProtoSession::ProtoSession(Params params)
-    : impl_{std::make_unique<Implementation>(std::move(params))}
+    : impl_{std::make_unique<Implementation>(params)}
 {
     // Build the engine now so engineName() is valid even before start() runs.
     // onConnectionLoss is left unbound here: if the transport drops
     // between open() and adoption the probe fails cleanly via onOpen,
     // and after adoption Session::Session rebinds this.
-    if (auto remoteEngine = makeRemoteTerminalEngine(impl_->sessionOptions, {}))
+    if (auto remoteEngine = makeRemoteTerminalEngine(impl_->sessionOptions, params.workspaceId, {}))
     {
         impl_->engineNameCache = remoteEngine->engineName();
         impl_->frontendSessionManager = std::make_unique<FrontendSessionManager>(

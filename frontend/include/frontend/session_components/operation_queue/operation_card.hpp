@@ -111,11 +111,6 @@ class OperationCard : public OperationCardInterface
         error_ = error;
     }
 
-    std::optional<SharedData::OperationError> error() const override
-    {
-        return error_.value();
-    }
-
     Nui::ElementRenderer operator()() const override
     {
         using namespace Nui::Elements;
@@ -363,11 +358,6 @@ class OperationCard : public OperationCardInterface
         return completionTime_.value();
     }
 
-    void completionTime(std::chrono::steady_clock::time_point time) override
-    {
-        completionTime_ = time;
-    }
-
     std::chrono::steady_clock::time_point startTime() const
     {
         return startTime_;
@@ -402,11 +392,6 @@ class OperationCard : public OperationCardInterface
     void failedEntries(std::vector<std::pair<std::string, SharedData::OperationError>> entries) override
     {
         failedEntries_ = std::move(entries);
-    }
-
-    std::vector<std::pair<std::string, SharedData::OperationError>> failedEntries() const override
-    {
-        return failedEntries_.value();
     }
 
     void setKickToTopHandler(std::function<void()> handler) override

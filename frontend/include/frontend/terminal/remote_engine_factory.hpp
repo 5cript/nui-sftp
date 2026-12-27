@@ -12,10 +12,14 @@
 /**
  * @brief The engine of the remote session that @p options describes, nothing for a local session.
  *
+ * @param workspaceId The workspace the session is a connection of.
  * @param onConnectionLoss Runs when the connection is lost after the engine opened.
  */
-std::unique_ptr<TerminalEngine>
-makeRemoteTerminalEngine(Persistence::SessionOptions const& options, std::function<void()> onConnectionLoss);
+std::unique_ptr<TerminalEngine> makeRemoteTerminalEngine(
+    Persistence::SessionOptions const& options,
+    Ids::WorkspaceId const& workspaceId,
+    std::function<void()> onConnectionLoss
+);
 
 /**
  * @brief How a SessionManager::connect that answered @p reply without a session failed: LoginCancelled when its

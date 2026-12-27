@@ -2,7 +2,6 @@
 #include <frontend/local_session/local_session_implementation.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
-#include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/remote_side_model.hpp>
 #include <frontend/proto_session.hpp>
 #include <frontend/server_options.hpp>
@@ -106,7 +105,7 @@ struct Session::ServerSide
 
     explicit ServerSide(LocalSession::Implementation& local)
         : local{&local}
-        , syncDialog{local.confirmDialog, &local.operationQueue}
+        , syncDialog{local.confirmDialog, &local.workspace->operationQueue()}
     {
         syncDialog.setOnRecompareRequested(
             [this](SyncDialog::RecompareRequest request)
@@ -117,14 +116,14 @@ struct Session::ServerSide
             }
         );
         // Every synchronization scans and compares with the settings the dialog shows.
-        local.fileExplorerPanel.setOnSynchronize(
+        local.parts.fileExplorerPanel.setOnSynchronize(
             [this](std::filesystem::path localPath, std::filesystem::path remotePath)
             {
                 const auto settings = syncDialog.currentSettings();
                 startSyncFlow(std::move(localPath), std::move(remotePath), settings.scan, settings.diffOptions);
             }
         );
-        local.fileTrackingPanel.setRevealOnServer(
+        local.parts.fileTrackingPanel.setRevealOnServer(
             [this](Paths::RemotePath const& path)
             {
                 revealOnServer(path);
@@ -134,7 +133,7 @@ struct Session::ServerSide
 
     void revealOnServer(Paths::RemotePath const& path)
     {
-        auto* const side = local->fileExplorerPanel.revealSide(SideOrigin::Remote);
+        auto* const side = local->parts.fileExplorerPanel.revealSide(SideOrigin::Remote);
         if (side == nullptr)
             return;
         Nui::val::global("contentPanelManager").call<bool>("activateFileExplorer", local->sessionLayoutId);
@@ -145,21 +144,18 @@ struct Session::ServerSide
         side->navigateAndSelect(parent->value(), name->value());
     }
 
-    /** @brief Lets every side of the explorer start operations through @p operations, nothing without any. */
-    void useRemoteOperations(RemoteOperationQueue* operations)
+    /**
+     * @brief Takes back everything the panels of the session got from here, before the connection goes.
+     */
+    void detach()
     {
-        local->fileExplorerPanel.configureRemoteSides(
-            [operations](RemoteSideModel& side)
-            {
-                side.remoteOperations(operations);
-            }
-        );
-        local->fileExplorerPanel.configureLocalSides(
-            [operations](LocalSideModel& side)
-            {
-                side.remoteOperations(operations);
-            }
-        );
+        local->parts.fileExplorerPanel.setOnSynchronize({});
+        local->parts.fileExplorerPanel.useServer({});
+        local->parts.fileTrackingPanel.setRevealOnServer({});
+        local->parts.fileTrackingPanel.deactivate();
+        lifetime.renew();
+        if (remoteOperations)
+            remoteOperations->disconnect();
     }
 
     /**
@@ -250,7 +246,7 @@ struct Session::ServerSide
                     return;
                 }
                 const bool uploadsNeedUnsafeFastMode = !capabilities->probeEntries;
-                local->fileExplorerPanel.setUploadsNeedUnsafeFastMode(uploadsNeedUnsafeFastMode);
+                local->parts.fileExplorerPanel.setUploadsNeedUnsafeFastMode(uploadsNeedUnsafeFastMode);
                 auto const* ftp = std::get_if<Persistence::FtpSessionOptions>(&local->engineOptions.engine);
                 if (uploadsNeedUnsafeFastMode && announce && ftp)
                     announceUncheckedUploads(ftp->host);
@@ -269,6 +265,7 @@ Session::Session(Params params)
 {
     auto engine = makeRemoteTerminalEngine(
         implementation().engineOptions,
+        workspace().id(),
         [this]()
         {
             onConnectionLoss();
@@ -334,9 +331,9 @@ std::optional<Ids::SessionId> Session::remoteSessionId() const
 void Session::onConnected()
 {
     auto& local = implementation();
-    if (!local.remoteUsername.empty())
+    if (const auto user = workspace().knownServer().user; !user.empty())
     {
-        enterServer(local.remoteUsername);
+        enterServer(user);
     }
     else if (auto const* const ftp = std::get_if<Persistence::FtpSessionOptions>(&local.engineOptions.engine))
     {
@@ -365,15 +362,14 @@ void Session::enterServer(std::string const& user)
 {
     auto& local = implementation();
     // A session that lost its server before it knew its user never showed the server.
-    const bool isResumed = local.resumed && !local.resumed->remoteUsername.empty();
-    rename(serverAddressOf(local.engineOptions, user));
+    const bool isResumed = local.replacesSession && !workspace().knownServer().user.empty();
+    workspace().rename(serverAddressOf(local.engineOptions, user));
     showServerUser(user);
-    if (isResumed ? local.remoteFileSystemIsOpen : opensFileSystemByDefault(local.engineOptions))
+    if (isResumed ? workspace().knownServer().fileSystemIsOpen : opensFileSystemByDefault(local.engineOptions))
         openFileSystem(user, isResumed);
     restoreExplorer();
     if (isResumed && server_->remoteOperations)
         server_->remoteOperations->resumeInterrupted();
-    local.resumed.reset();
 }
 
 void Session::openFileSystem(std::string const& user, bool isResumed)
@@ -384,7 +380,7 @@ void Session::openFileSystem(std::string const& user, bool isResumed)
         return Log::error("The engine of a session on a server has no connection");
 
     Log::info("Opening the remote file system");
-    local.remoteFileSystemIsOpen = true;
+    workspace().knownServer().fileSystemIsOpen = true;
     auto fileEngine = std::make_shared<FileEngine>(remoteSession);
 
     // A reconnect only marks the remote side again, the user heard about it when the session started.
@@ -398,40 +394,31 @@ void Session::openFileSystem(std::string const& user, bool isResumed)
             [&local, binding = *std::move(binding)](bool opened)
             {
                 if (opened)
-                    return local.documentTabs.bindRemote(binding);
-                local.documentTabs.showConnection(Documents::Connection::NotConnected);
+                    return local.parts.documentTabs.bindRemote(binding);
+                local.parts.documentTabs.showConnection(Documents::Connection::NotConnected);
             }
         ));
     }
     server_->remoteOperations = std::make_unique<RemoteOperationQueue>(RemoteOperationQueue::Params{
-        .cards = &local.operationQueue,
+        .cards = &workspace().operationQueue(),
         .fileEngine = fileEngine,
         .sessionId = remoteSession->sessionId(),
-        .tab = local.tab,
+        .workspaceId = workspace().id(),
     });
-    server_->useRemoteOperations(server_->remoteOperations.get());
-    local.fileExplorerPanel.configureRemoteSides(
-        [&local](RemoteSideModel& side)
-        {
-            side.setFileTracking(&local.fileTrackingPanel);
-            side.setDocumentTabs(&local.documentTabs);
-        }
-    );
-    local.fileExplorerPanel.configureLocalSides(
-        [&local](LocalSideModel& side)
-        {
-            side.setFileTracking(&local.fileTrackingPanel);
-        }
-    );
-    local.fileTrackingPanel.activate(remoteSession->sessionId());
-    if (auto* const model = local.fileExplorerPanel.remoteSideModel())
+    local.parts.fileExplorerPanel.useServer({
+        .operations = server_->remoteOperations.get(),
+        .fileTracking = &local.parts.fileTrackingPanel,
+        .documentTabs = &local.parts.documentTabs,
+    });
+    local.parts.fileTrackingPanel.activate(remoteSession->sessionId());
+    if (auto* const model = local.parts.fileExplorerPanel.remoteSideModel())
         showRemoteDirectory(*model, user);
     openLocalFilesystem();
 }
 
 void Session::showRemoteDirectory(RemoteSideModel& model, std::string const& user)
 {
-    auto& panel = implementation().fileExplorerPanel;
+    auto& panel = implementation().parts.fileExplorerPanel;
     auto const* const transferOptions = transferOptionsOf(implementation().engineOptions);
     if (transferOptions->defaultDirectory)
     {
@@ -469,15 +456,13 @@ void Session::onConnectionLoss()
 {
     if (std::exchange(server_->isLost, true))
         return;
-    Log::info("The connection of the session '{}' is lost", name());
-    if (implementation().onConnectionLost)
-        implementation().onConnectionLost(this);
+    Log::info("The connection of the session '{}' is lost", workspace().name());
+    workspace().onConnectionLost(*this);
 }
 
 void Session::releaseServer()
 {
-    implementation().operationQueue.disconnect();
-    server_->useRemoteOperations(nullptr);
+    server_->detach();
 }
 
 Nui::ElementRenderer Session::dialogs()

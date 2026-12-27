@@ -101,6 +101,7 @@ target_sources(
         sidebar.cpp
         toolbar.cpp
         session_area.cpp
+        workspace.cpp
         close_tab_rules.cpp
         close_tab_shortcut.cpp
         local_session.cpp
@@ -468,5 +469,8 @@ target_link_libraries(
         script-nui-components
         rapidfuzz::rapidfuzz
 )
+
+# A snapshot that leaves out a field would lose its state in a reconnect, see session_snapshot.hpp.
+target_compile_options(${PROJECT_NAME} PRIVATE -Werror=missing-designated-field-initializers)
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE -DBROWSER_ENGINE=${BROWSER_ENGINE})

@@ -9,6 +9,9 @@
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/notifications.hpp>
 #include <frontend/server_options.hpp>
+#include <frontend/session_components/command_history_panel.hpp>
+#include <frontend/session_components/command_snippets_panel.hpp>
+#include <frontend/session_components/operation_queue.hpp>
 #include <frontend/terminal/disconnected_engine.hpp>
 #include <frontend/terminal/executing_engine.hpp>
 #include <nui-file-explorer/file_grid.hpp>
@@ -64,148 +67,130 @@ namespace
         );
         return texts;
     }
-
-    template <typename Panel, typename... Arguments>
-    std::unique_ptr<Panel> takenOver(std::unique_ptr<Panel> panel, Arguments... arguments)
-    {
-        return panel ? std::move(panel) : std::make_unique<Panel>(arguments...);
-    }
 }
 
 LocalSession::Implementation::Implementation(Params params, Kind kind)
-    : stateHolder{params.stateHolder}
-    , events{params.events}
-    , confirmDialog{params.confirmDialog}
-    , commandStoreClient{params.commandStoreClient}
+    : workspace{params.workspace}
+    , confirmDialog{workspace->services().confirmDialog}
     , kind{kind}
-    , initialName{std::move(params.initialName)}
-    , persistenceName{params.isDirectConnect ? std::nullopt : std::optional{this->initialName}}
-    , resumed{std::move(params.resumeFromSnapshot)}
-    , tabTitle{std::make_shared<Nui::Observed<std::string>>(resumed ? resumed->tabTitle : this->initialName)}
+    , replacesSession{params.resumeFromSnapshot.has_value()}
     , sessionLayoutId{Nui::val::global("generateId")().as<std::string>()}
-    , isVisible{params.visible}
-    , tabId{params.tabId}
-    , tab{resumed ? resumed->tab : Ids::generateSessionTabId()}
-    , remoteUsername{resumed ? resumed->remoteUsername : std::string{}}
-    , remoteFileSystemIsOpen{resumed && resumed->sftpWasOpen}
     , engineOptions{std::move(params.sessionOptions)}
-    , layoutName{std::move(params.layoutName)}
-    , documentTabs{DocumentTabs::Params{
-          .store = params.documentStore,
-          .confirmDialog = params.confirmDialog,
-          .inputDialog = params.newItemAskDialog,
-          .sessionLayoutId = this->sessionLayoutId,
-          .owner = params.tabId,
-          .mayAsk = params.mayAsk,
-          .onMoved =
-              [this](Documents::Origin const& origin)
-          {
-              showSavedAs(origin);
-          },
-      }}
-    , fileExplorerPanel{FileExplorerPanel::Params{
-          .stateHolder = params.stateHolder,
-          .events = params.events,
-          .confirmDialog = params.confirmDialog,
-          .inputDialog = params.newItemAskDialog,
-          .filePropertyDialog = params.filePropertyDialog,
-          .archiveTransferDialog = params.archiveTransferDialog,
-          .persistenceSessionName = this->persistenceName,
-          .uiOptions = params.uiOptions,
-          .engineOptions = this->engineOptions,
-          .isDisconnected = kind == Kind::LostServer,
-      }}
-    , operationQueue{
-          OperationQueue::Params{
-              .stateHolder = params.stateHolder,
-              .events = params.events,
-              .tab = this->tab,
-              .persistenceSessionName = this->persistenceName,
-              .queueOptions = this->engineOptions.queueOptions.value(),
-              .startsPaused = kind != Kind::LocalShell &&
-                  this->engineOptions.queueOptions.value().startInPausedState.value_or(true),
-              .confirmDialog = params.confirmDialog,
-              .refreshSides =
-                  [this](SideOrigin origin)
+    , parts{
+          .documentTabs = DocumentTabs{DocumentTabs::Params{
+              .store = workspace->services().documentStore,
+              .confirmDialog = confirmDialog,
+              .inputDialog = workspace->services().newItemAskDialog,
+              .sessionLayoutId = this->sessionLayoutId,
+              .owner = workspace->tabId(),
+              .mayAsk =
+                  [workspace = params.workspace]()
               {
-                  fileExplorerPanel.refreshShownSides(origin);
+                  return workspace->mayAsk();
               },
+              .onMoved =
+                  [this](Documents::Origin const& origin)
+              {
+                  showSavedAs(origin);
+              },
+          }},
+          .fileExplorerPanel = FileExplorerPanel{FileExplorerPanel::Params{
+              .stateHolder = workspace->services().stateHolder,
+              .events = workspace->services().events,
+              .confirmDialog = confirmDialog,
+              .inputDialog = workspace->services().newItemAskDialog,
+              .filePropertyDialog = workspace->services().filePropertyDialog,
+              .archiveTransferDialog = workspace->services().archiveTransferDialog,
+              .persistenceSessionName = workspace->persistenceName(),
+              .uiOptions = params.uiOptions,
+              .engineOptions = this->engineOptions,
+              .isDisconnected = kind == Kind::LostServer,
+          }},
+          .sessionOptions = SessionOptions{
+              workspace->services().stateHolder,
+              workspace->services().events,
+              workspace->persistenceName(),
+              this->sessionLayoutId,
+              confirmDialog
           },
-          resumed ? std::optional{std::move(resumed->operationQueue)} : std::nullopt
+          .fileTrackingPanel = FileTrackingPanel{FileTrackingPanel::Params{
+              .confirmDialog = confirmDialog,
+              .sessionLayoutId = this->sessionLayoutId,
+          }},
       }
-    , sessionOptions{
-          params.stateHolder, params.events, this->persistenceName, this->sessionLayoutId, params.confirmDialog
-      }
-    , fileTrackingPanel{FileTrackingPanel::Params{
-          .confirmDialog = params.confirmDialog,
-          .sessionLayoutId = this->sessionLayoutId,
-      }}
-    , commandHistoryPanel{takenOver(
-          resumed ? std::move(resumed->commandHistoryPanel) : nullptr,
-          params.commandStoreClient,
-          params.events,
-          params.confirmDialog
-      )}
-    , commandSnippetsPanel{takenOver(
-          resumed ? std::move(resumed->commandSnippetsPanel) : nullptr,
-          params.commandStoreClient,
-          params.events,
-          params.confirmDialog,
-          params.snippetImportDialog,
-          params.snippetPresetsDialog
-      )}
-    , closeSelf{std::move(params.closeSelf)}
-    , requestClose{std::move(params.requestClose)}
-    , disambiguateTitle{std::move(params.disambiguateTitle)}
     , onOpened{std::move(params.onOpened)}
-    , onConnectionLost{std::move(params.onConnectionLost)}
-    , requestReconnect{std::move(params.requestReconnect)}
-    , onReconnectCancel{std::move(params.onReconnectCancel)}
-    , onReconnectNow{std::move(params.onReconnectNow)}
 {
     // The Implementation outlives every mounted panel and never moves.
     const auto run = [this](std::string const& command, bool execute)
     {
         runInTerminal(command, execute);
     };
-    commandHistoryPanel->useTerminal(run, kind == Kind::LostServer);
-    commandSnippetsPanel->useTerminal(run, kind == Kind::LostServer);
+    workspace->commandHistoryPanel().useTerminal(run, kind == Kind::LostServer);
+    workspace->commandSnippetsPanel().useTerminal(run, kind == Kind::LostServer);
 
-    fileExplorerPanel.configureLocalSides(
+    parts.fileExplorerPanel.configureLocalSides(
         [this](LocalSideModel& side)
         {
-            side.setDocumentTabs(&documentTabs);
+            side.setDocumentTabs(&parts.documentTabs);
         }
     );
-    fileTrackingPanel.setDocumentActions(
+    parts.fileTrackingPanel.setDocumentActions(
         [this](Ids::DocumentId const& documentId)
         {
-            documentTabs.show(documentId);
+            parts.documentTabs.show(documentId);
         },
         [this](Ids::DocumentId const& documentId)
         {
-            documentTabs.requestClose(documentId.value());
+            parts.documentTabs.requestClose(documentId.value());
         }
     );
-    if (params.documentStore != nullptr)
-        wireBackups(*params.documentStore);
+    if (auto* const documentStore = workspace->services().documentStore)
+        wireBackups(*documentStore);
 
-    fileExplorerPanel.setup();
+    parts.fileExplorerPanel.setup();
     // Local operations need no connection, their cards show in this queue from the start.
-    fileExplorerPanel.configureLocalSides(
+    parts.fileExplorerPanel.configureLocalSides(
         [this](LocalSideModel& side)
         {
-            side.operationQueue(&operationQueue);
+            side.operationQueue(&workspace->operationQueue());
         }
     );
 
-    if (!resumed)
-        return;
-    fileTrackingPanel.showSnapshot(resumed->fileTracking);
+    if (params.resumeFromSnapshot)
+        takeOver(*std::move(params.resumeFromSnapshot));
+}
+
+void LocalSession::Implementation::takeOver(SessionSnapshot snapshot)
+{
+    auto& [fileExplorer, terminals, fileTracking, layout] = snapshot;
+    restoredExplorer = std::move(fileExplorer);
     restoredTerminals = {
-        .texts = {resumed->primaryChannelScrollback.begin(), resumed->primaryChannelScrollback.end()},
-        .localShells = std::move(resumed->ejectedLocalShells),
+        .texts = {terminals.serverTexts.begin(), terminals.serverTexts.end()},
+        .localShells = std::move(terminals.localShells),
     };
+    parts.fileTrackingPanel.showSnapshot(fileTracking);
+    restoredLayout = std::move(layout);
+}
+
+void LocalSession::Implementation::checkDecisions(Parts& parts, SessionSnapshot& snapshot)
+{
+    using namespace SessionParts;
+    [[maybe_unused]] auto& [documentTabs, fileExplorer, options, fileTracking, terminals, layout, lossOverlay] = parts;
+    [[maybe_unused]] auto& [explorerSaved, terminalsSaved, trackingSaved, layoutSaved] = snapshot;
+    static_assert(
+        everyPartDecides(
+            List<
+                UnwrappedType<decltype(documentTabs)>,
+                UnwrappedType<decltype(fileExplorer)>,
+                UnwrappedType<decltype(options)>,
+                UnwrappedType<decltype(fileTracking)>,
+                UnwrappedType<decltype(terminals)>,
+                UnwrappedType<decltype(layout)>,
+                UnwrappedType<decltype(lossOverlay)>>{},
+            List<decltype(explorerSaved), decltype(terminalsSaved), decltype(trackingSaved), decltype(layoutSaved)>{}
+        ),
+        "SessionSnapshot needs one field for each part that names a Snapshot."
+    );
 }
 
 void LocalSession::Implementation::runInTerminal(std::string const& command, bool execute)
@@ -225,30 +210,30 @@ void LocalSession::Implementation::showSavedAs(Documents::Origin const& origin)
     if (auto const* const local = std::get_if<Paths::LocalPath>(&origin))
     {
         if (const auto folder = local->parent())
-            fileExplorerPanel.refreshSidesShowing(SideOrigin::Local, std::filesystem::path{folder->toUtf8()});
+            parts.fileExplorerPanel.refreshSidesShowing(SideOrigin::Local, std::filesystem::path{folder->toUtf8()});
         return;
     }
     auto const& remote = std::get<Documents::RemoteOrigin>(origin);
     const auto folder = remote.path.parent();
     if (folder)
-        fileExplorerPanel.refreshSidesShowing(SideOrigin::Remote, std::filesystem::path{folder->value()});
+        parts.fileExplorerPanel.refreshSidesShowing(SideOrigin::Remote, std::filesystem::path{folder->value()});
     // A link may end in another folder.
     if (const auto targetFolder = remote.savedTo.parent(); targetFolder && targetFolder != folder)
-        fileExplorerPanel.refreshSidesShowing(SideOrigin::Remote, std::filesystem::path{targetFolder->value()});
+        parts.fileExplorerPanel.refreshSidesShowing(SideOrigin::Remote, std::filesystem::path{targetFolder->value()});
 }
 
 void LocalSession::Implementation::wireBackups(Documents::DocumentStore& store)
 {
-    fileTrackingPanel.setBackupActions({
+    parts.fileTrackingPanel.setBackupActions({
         .canOpen =
             [this](SharedData::DocumentBackup const& backup)
         {
-            return documentTabs.canOpenBackup(backup);
+            return parts.documentTabs.canOpenBackup(backup);
         },
         .open =
             [this](SharedData::DocumentBackup const& backup)
         {
-            documentTabs.openBackup(backup);
+            parts.documentTabs.openBackup(backup);
         },
         .remove =
             [&store](
@@ -264,12 +249,12 @@ void LocalSession::Implementation::wireBackups(Documents::DocumentStore& store)
             store.backups(),
             [this](std::vector<SharedData::DocumentBackup> const& backups)
             {
-                fileTrackingPanel.showBackups(backups);
+                parts.fileTrackingPanel.showBackups(backups);
                 Nui::globalEventContext.executeActiveEventsImmediately();
             }
         )
     );
-    fileTrackingPanel.showBackups(store.backups().value());
+    parts.fileTrackingPanel.showBackups(store.backups().value());
 }
 
 void LocalSession::Implementation::captureCommandsOf(FrontendSessionManager& manager)
@@ -278,11 +263,12 @@ void LocalSession::Implementation::captureCommandsOf(FrontendSessionManager& man
         engineOptions.historyOptions.value().captureMode.value_or(Persistence::HistoryCaptureMode::smart);
     manager.setCaptureMode(captureMode);
 
+    auto* const commandStoreClient = workspace->services().commandStoreClient;
     if (captureMode == Persistence::HistoryCaptureMode::off || !commandStoreClient)
         return;
 
     manager.setOnCommandExecuted(
-        [this, host = makeHostLabel(engineOptions)](
+        [commandStoreClient, host = makeHostLabel(engineOptions)](
             Ids::ChannelId const&, std::optional<std::string> const& localShell, std::string const& command
         )
         {
@@ -305,9 +291,9 @@ LocalSession::Implementation::terminalTexts(std::vector<std::optional<Ids::Chann
 
 void LocalSession::Implementation::closeMenus()
 {
-    fileExplorerPanel.closeMenus();
-    operationQueue.closeMenus();
-    layoutInitializer->closeMenus();
+    parts.fileExplorerPanel.closeMenus();
+    workspace->operationQueue().closeMenus();
+    parts.layoutInitializer->closeMenus();
 }
 
 std::vector<LocalShellAdoption>
@@ -332,7 +318,7 @@ LocalSession::Implementation::ejectLocalShells(std::vector<std::optional<Ids::Ch
     std::vector<LocalShellAdoption> shells{};
     for (auto const& ejected : engine->ejectAllChannels())
     {
-        auto const* const meta = terminalPanel->findLocalShellMeta(ejected.processId);
+        auto const* const meta = parts.terminalPanel->findLocalShellMeta(ejected.processId);
         if (!meta)
         {
             Log::warn("The local shell '{}' has no settings, it is dropped", ejected.processId.value());
@@ -350,7 +336,7 @@ LocalSession::Implementation::ejectLocalShells(std::vector<std::optional<Ids::Ch
             .stderrReceptacle = ejected.stderrReceptacle,
         });
     }
-    terminalPanel->clearLocalShellMeta();
+    parts.terminalPanel->clearLocalShellMeta();
     std::ranges::stable_sort(
         shells,
         {},
@@ -388,30 +374,28 @@ LocalSession::LocalSession(Kind kind, Params params)
     const bool isDisconnected = kind == Kind::LostServer;
     if (isDisconnected)
     {
-        impl_->connectionLossOverlay = std::make_unique<ConnectionLossOverlay>(ConnectionLossOverlay::Params{
+        impl_->parts.connectionLossOverlay = std::make_unique<ConnectionLossOverlay>(ConnectionLossOverlay::Params{
             .sessionLayoutId = impl_->sessionLayoutId,
             .onReconnectClicked =
                 [this]()
             {
-                reconnect();
+                workspace().reconnect();
             },
             .onReconnectNowClicked =
                 [this]()
             {
-                if (impl_->onReconnectNow)
-                    impl_->onReconnectNow(this);
+                workspace().reconnectNow();
             },
             .onReconnectCancelClicked =
                 [this]()
             {
-                if (impl_->onReconnectCancel)
-                    impl_->onReconnectCancel(this);
+                workspace().cancelReconnect();
             },
         });
     }
 
-    impl_->terminalPanel = std::make_unique<TerminalPanel>(TerminalPanel::Params{
-        .stateHolder = impl_->stateHolder,
+    impl_->parts.terminalPanel = std::make_unique<TerminalPanel>(TerminalPanel::Params{
+        .stateHolder = workspace().services().stateHolder,
         .confirmDialog = impl_->confirmDialog,
         .frontendSessionManager = &impl_->frontendSessionManager,
         .engineOptions = &impl_->engineOptions,
@@ -419,52 +403,61 @@ LocalSession::LocalSession(Kind kind, Params params)
         .lostConnectionText = isDisconnected
             ? std::string{language->get("sessionFrontend", "connectionLostTerminalMessage")}
             : std::string{},
-        .savedContents = isDisconnected && impl_->resumed ? withoutEmpty(impl_->resumed->primaryChannelScrollback)
-                                                          : std::vector<std::string>{},
+        .savedContents = isDisconnected ? withoutEmpty(
+                                               {impl_->restoredTerminals.texts.begin(),
+                                                   impl_->restoredTerminals.texts.end()}
+                                           )
+                                         : std::vector<std::string>{},
         .onReconnectRequested =
             [this]()
         {
-            reconnect();
+            workspace().reconnect();
         },
         .onCloseSelfRequested =
             [this]()
         {
-            requestClose();
+            workspace().requestClose();
         },
     });
 
-    std::optional<nlohmann::json> restoredLayout{};
-    if (impl_->resumed && !impl_->resumed->luminoLayout.is_null())
-        restoredLayout = std::move(impl_->resumed->luminoLayout);
-    impl_->layoutInitializer = std::make_unique<SessionLayoutInitializer>(SessionLayoutInitializer::Params{
-        .stateHolder = impl_->stateHolder,
+    impl_->parts.layoutInitializer = std::make_unique<SessionLayoutInitializer>(SessionLayoutInitializer::Params{
+        .stateHolder = workspace().services().stateHolder,
         .confirmDialog = impl_->confirmDialog,
         .sessionLayoutId = impl_->sessionLayoutId,
-        .layoutName = impl_->layoutName,
+        .layoutName = workspace().layoutName(),
         .engineOptions = &impl_->engineOptions,
         .frontendSessionManager = &impl_->frontendSessionManager,
         .isDisconnected = isDisconnected,
-        .terminalPanel = impl_->terminalPanel.get(),
-        .fileExplorerPanel = &impl_->fileExplorerPanel,
-        .operationQueue = &impl_->operationQueue,
-        .fileTrackingPanel = &impl_->fileTrackingPanel,
-        .sessionOptions = &impl_->sessionOptions,
-        .commandHistoryPanel = impl_->commandHistoryPanel.get(),
-        .commandSnippetsPanel = impl_->commandSnippetsPanel.get(),
-        .documentTabs = &impl_->documentTabs,
+        .terminalPanel = impl_->parts.terminalPanel.get(),
+        .fileExplorerPanel = &impl_->parts.fileExplorerPanel,
+        .operationQueue = &workspace().operationQueue(),
+        .fileTrackingPanel = &impl_->parts.fileTrackingPanel,
+        .sessionOptions = &impl_->parts.sessionOptions,
+        .commandHistoryPanel = &workspace().commandHistoryPanel(),
+        .commandSnippetsPanel = &workspace().commandSnippetsPanel(),
+        .documentTabs = &impl_->parts.documentTabs,
         .restoredTerminals = &impl_->restoredTerminals,
-        .restoredLayout = std::move(restoredLayout),
-        .restoredView = impl_->resumed ? std::move(impl_->resumed->layoutView) : nlohmann::json{},
+        .restoredLayout = impl_->restoredLayout,
         .onLayoutCreationFailed =
             [this]()
         {
-            closeSelf();
+            workspace().closeSelf();
         },
         TEST_ONLY(.onLayoutAdded = [this]() { impl_->openState = "open"; },)
     });
 }
 
 LocalSession::~LocalSession() = default;
+
+Workspace& LocalSession::workspace()
+{
+    return *impl_->workspace;
+}
+
+Workspace const& LocalSession::workspace() const
+{
+    return *impl_->workspace;
+}
 
 LocalSession::Implementation& LocalSession::implementation()
 {
@@ -486,7 +479,7 @@ void LocalSession::startLocalShell()
                     [this](Ids::ChannelId const& channelId, std::string const& cmdline)
                 {
                     Log::info("Tab title changed for channel '{}'", channelId.value());
-                    rename(cmdline);
+                    workspace().rename(cmdline);
                     Nui::val::global("contentPanelManager")
                         .call<void>("renameTerminalById", impl_->sessionLayoutId, channelId.value(), cmdline);
                     Nui::globalEventContext.executeActiveEventsImmediately();
@@ -507,7 +500,7 @@ void LocalSession::startLocalShell()
 void LocalSession::showLostSession()
 {
     const auto terminalCount =
-        impl_->replacesLayout ? std::optional{impl_->restoredTerminals.texts.size()} : std::nullopt;
+        impl_->restoredLayout.layout ? std::optional{impl_->restoredTerminals.texts.size()} : std::nullopt;
     useTerminals(
         std::make_unique<FrontendSessionManager>(
             std::make_unique<DisconnectedEngine>(DisconnectedEngine::Settings{
@@ -516,19 +509,18 @@ void LocalSession::showLostSession()
                 .onUserInput =
                     [this](std::string const& input)
                 {
-                    impl_->terminalPanel->onInputWithoutConnection(input);
+                    impl_->parts.terminalPanel->onInputWithoutConnection(input);
                 },
             }),
             /*eagerAuxEngine=*/true
         )
     );
-    impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
-    if (!impl_->remoteUsername.empty())
-        showServerUser(impl_->remoteUsername);
+    impl_->parts.documentTabs.showConnection(Documents::Connection::NotConnected);
+    if (auto const& user = workspace().knownServer().user; !user.empty())
+        showServerUser(user);
     restoreExplorer();
     openLocalFilesystem();
     showPanels();
-    impl_->resumed.reset();
 }
 
 void LocalSession::useTerminals(std::unique_ptr<FrontendSessionManager> manager)
@@ -560,7 +552,7 @@ bool LocalSession::reportOpened(EngineOpenResult result, std::string const& info
             .neverShowAgainId = "sessionCreationFailed",
         });
     }
-    closeSelf();
+    workspace().closeSelf();
     return false;
 }
 
@@ -569,7 +561,7 @@ void LocalSession::showPanels()
     // The panels of a session that replaces another one put the focus back where it was.
     if (!impl_->replacesSession)
         impl_->frontendSessionManager.value()->focusFirst();
-    impl_->layoutInitializer->initialize();
+    impl_->parts.layoutInitializer->initialize();
 }
 
 void LocalSession::openLocalFilesystem()
@@ -601,7 +593,7 @@ void LocalSession::openLocalFilesystem()
                     });
                     return;
                 }
-                impl_->fileExplorerPanel.showFirstLocalDirectory(response["path"].as<std::string>());
+                impl_->parts.fileExplorerPanel.showFirstLocalDirectory(response["path"].as<std::string>());
             }
         )
     );
@@ -609,79 +601,65 @@ void LocalSession::openLocalFilesystem()
 
 void LocalSession::restoreExplorer()
 {
-    if (impl_->resumed)
-        impl_->fileExplorerPanel.restore(impl_->resumed->fileExplorer);
+    if (const auto explorer = std::exchange(impl_->restoredExplorer, std::nullopt))
+        impl_->parts.fileExplorerPanel.restore(*explorer);
 }
 
 void LocalSession::showServerUser(std::string const& user)
 {
-    impl_->remoteUsername = user;
-    impl_->fileExplorerPanel.setRemoteOrigin(serverAddressOf(impl_->engineOptions, user));
-}
-
-void LocalSession::rename(std::string const& desired)
-{
-    *impl_->tabTitle = impl_->disambiguateTitle(this, desired);
+    workspace().knownServer().user = user;
+    impl_->parts.fileExplorerPanel.setRemoteOrigin(serverAddressOf(impl_->engineOptions, user));
 }
 
 void LocalSession::releaseServer()
 {}
 
+void LocalSession::closePopups()
+{
+    // The answers would go to this session.
+    impl_->parts.fileExplorerPanel.closeQuestions();
+    impl_->closeMenus();
+}
+
+void LocalSession::end(std::function<void()> onEnded)
+{
+    impl_->inertEverything = true;
+    Nui::globalEventContext.executeActiveEventsImmediately();
+    // The operations on the server end with it, their cards wait for the next connection.
+    releaseServer();
+    impl_->frontendSessionManager.value()->dispose(std::move(onEnded));
+}
+
 SessionSnapshot LocalSession::handOver(std::function<void()> onEnded)
 {
-    Log::info("The session '{}' hands over to the next one of its tab", impl_->initialName);
-    // The operations on the server end with it, their cards wait in the snapshot for the next connection.
-    releaseServer();
-    // The answers would go to this session.
-    impl_->fileExplorerPanel.closeQuestions();
-    impl_->closeMenus();
+    Log::info("The session '{}' hands over to the next one", workspace().name());
+    closePopups();
 
-    const auto terminals = impl_->layoutInitializer->terminalIds();
+    const auto terminals = impl_->parts.layoutInitializer->terminalIds();
     SessionSnapshot snapshot{
-        .primaryChannelScrollback = impl_->terminalTexts(terminals.server),
-        .tabTitle = impl_->tabTitle->value(),
-        .fileExplorer = impl_->fileExplorerPanel.captureSnapshot(),
-        .remoteUsername = impl_->remoteUsername,
-        .sftpWasOpen = impl_->remoteFileSystemIsOpen,
-        .tab = impl_->tab,
-        .operationQueue = impl_->operationQueue.snapshot(),
-        .ejectedLocalShells = impl_->ejectLocalShells(terminals.localShells),
-        .fileTracking = impl_->fileTrackingPanel.snapshot(),
-        .luminoLayout = impl_->layoutInitializer->getLayout(LayoutPurpose::Snapshot).value_or(nlohmann::json{}),
-        .layoutView = impl_->layoutInitializer->view(),
+        .fileExplorer = impl_->parts.fileExplorerPanel.captureSnapshot(),
+        .terminals =
+            {
+                .serverTexts = impl_->terminalTexts(terminals.server),
+                .localShells = impl_->ejectLocalShells(terminals.localShells),
+            },
+        .fileTracking = impl_->parts.fileTrackingPanel.snapshot(),
+        .layout = impl_->parts.layoutInitializer->snapshot(),
     };
 
-    impl_->inertEverything = true;
-    impl_->fileTrackingPanel.deactivate();
     // Before the panels go, a terminal that leaves the page would end its shell.
-    impl_->frontendSessionManager.value()->dispose(std::move(onEnded));
+    end(std::move(onEnded));
     Nui::val::global("contentPanelManager").call<void>("removePanel", impl_->sessionLayoutId);
-
-    snapshot.commandHistoryPanel = std::move(impl_->commandHistoryPanel);
-    snapshot.commandSnippetsPanel = std::move(impl_->commandSnippetsPanel);
     return snapshot;
 }
 
 void LocalSession::shutdown(std::function<void()> onShutdown)
 {
     Log::info("Session shutdown started.");
-    impl_->inertEverything = true;
-    impl_->closeMenus();
-    Nui::globalEventContext.executeActiveEventsImmediately();
-
-    releaseServer();
-    impl_->fileTrackingPanel.deactivate();
-    const auto cancelLocalOperations = [tab = impl_->tab]()
-    {
-        Nui::RpcClient::callWithBackChannel("LocalOperationQueue::cancelAllOf", [](Nui::val) {}, tab.value());
-    };
-    cancelLocalOperations();
-    impl_->operationQueue.discardInterrupted();
-    impl_->frontendSessionManager.value()->dispose(
-        [this, cancelLocalOperations, onShutdown = std::move(onShutdown)]()
+    closePopups();
+    end(
+        [this, onShutdown = std::move(onShutdown)]()
         {
-            // The server may have started local operations for a synchronization until it was gone.
-            cancelLocalOperations();
             Nui::val::global("contentPanelManager").call<void>("removePanel", impl_->sessionLayoutId);
             Log::info("Session shutdown complete.");
             onShutdown();
@@ -689,64 +667,34 @@ void LocalSession::shutdown(std::function<void()> onShutdown)
     );
 }
 
-void LocalSession::closeSelf()
-{
-    if (impl_->closeSelf)
-        impl_->closeSelf(this);
-}
-
-void LocalSession::requestClose()
-{
-    if (!impl_->requestClose)
-        return closeSelf();
-    impl_->requestClose(this);
-}
-
-void LocalSession::reconnect()
-{
-    if (!impl_->connectionLossOverlay || impl_->connectionLossOverlay->isReconnectCycleActive())
-        return Log::warn("The session is not reconnected, it has its server or tries to reach it already");
-    if (impl_->requestReconnect)
-        impl_->requestReconnect(this);
-}
-
 void LocalSession::showConnectionLoss()
 {
-    if (impl_->connectionLossOverlay)
-        impl_->connectionLossOverlay->show();
+    if (impl_->parts.connectionLossOverlay)
+        impl_->parts.connectionLossOverlay->show();
 }
 
 void LocalSession::startReconnectUi()
 {
-    if (!impl_->connectionLossOverlay)
+    if (!impl_->parts.connectionLossOverlay)
         return;
-    impl_->connectionLossOverlay->startReconnectUi();
-    impl_->documentTabs.showConnection(Documents::Connection::Reconnecting);
+    impl_->parts.connectionLossOverlay->startReconnectUi();
+    impl_->parts.documentTabs.showConnection(Documents::Connection::Reconnecting);
 }
 
 void LocalSession::stopReconnectUi()
 {
-    if (!impl_->connectionLossOverlay)
+    if (!impl_->parts.connectionLossOverlay)
         return;
-    impl_->connectionLossOverlay->stopReconnectUi();
-    impl_->documentTabs.showConnection(Documents::Connection::NotConnected);
+    impl_->parts.connectionLossOverlay->stopReconnectUi();
+    impl_->parts.documentTabs.showConnection(Documents::Connection::NotConnected);
 }
 
-void LocalSession::setReconnectUiAttempt(int attempt)
+void LocalSession::showReconnectAttempt(int attempt, std::chrono::seconds wait)
 {
-    if (impl_->connectionLossOverlay)
-        impl_->connectionLossOverlay->setReconnectUiAttempt(attempt);
-}
-
-void LocalSession::setReconnectUiCountdown(int seconds)
-{
-    if (impl_->connectionLossOverlay)
-        impl_->connectionLossOverlay->setReconnectUiCountdown(seconds);
-}
-
-std::string LocalSession::name() const
-{
-    return impl_->initialName;
+    if (!impl_->parts.connectionLossOverlay)
+        return;
+    impl_->parts.connectionLossOverlay->setReconnectUiAttempt(attempt);
+    impl_->parts.connectionLossOverlay->setReconnectUiCountdown(static_cast<int>(wait.count()));
 }
 
 std::string LocalSession::layoutId() const
@@ -754,27 +702,14 @@ std::string LocalSession::layoutId() const
     return impl_->sessionLayoutId;
 }
 
-std::weak_ptr<Nui::Observed<std::string>> LocalSession::tabTitle() const
+void LocalSession::focusTerminal()
 {
-    return impl_->tabTitle;
+    impl_->frontendSessionManager.value()->focusFirst();
 }
 
-int LocalSession::tabId() const
+void LocalSession::refreshShownSides(SideOrigin origin)
 {
-    return impl_->tabId;
-}
-
-void LocalSession::visible(bool value)
-{
-    impl_->isVisible = value;
-    Nui::globalEventContext.executeActiveEventsImmediately();
-    if (value)
-        impl_->frontendSessionManager.value()->focusFirst();
-}
-
-bool LocalSession::visible() const
-{
-    return impl_->isVisible.value();
+    impl_->parts.fileExplorerPanel.refreshShownSides(origin);
 }
 
 std::optional<Ids::SessionId> LocalSession::remoteSessionId() const
@@ -791,11 +726,6 @@ std::optional<LocalSession::LoginUser> LocalSession::loginUser() const
     return std::nullopt;
 }
 
-std::optional<std::string> LocalSession::persistenceName() const
-{
-    return impl_->persistenceName;
-}
-
 Persistence::SessionOptions const& LocalSession::engineOptions() const
 {
     return impl_->engineOptions;
@@ -803,17 +733,17 @@ Persistence::SessionOptions const& LocalSession::engineOptions() const
 
 std::optional<nlohmann::json> LocalSession::getLayout() const
 {
-    return impl_->layoutInitializer->getLayout(LayoutPurpose::Saved);
+    return impl_->parts.layoutInitializer->getLayout(LayoutPurpose::Saved);
 }
 
 void LocalSession::showDocument(Ids::DocumentId const& id)
 {
-    impl_->documentTabs.show(id);
+    impl_->parts.documentTabs.show(id);
 }
 
 bool LocalSession::hasSide(NuiFileExplorer::SideId const& side)
 {
-    return impl_->fileExplorerPanel.fileGrid().findSide(side) != nullptr;
+    return impl_->parts.fileExplorerPanel.fileGrid().findSide(side) != nullptr;
 }
 
 void LocalSession::onDrop(
@@ -823,12 +753,12 @@ void LocalSession::onDrop(
     NuiFileExplorer::DropAction suggested
 )
 {
-    impl_->fileExplorerPanel.onDrop(targetSide, std::move(entries), subdir, suggested);
+    impl_->parts.fileExplorerPanel.onDrop(targetSide, std::move(entries), subdir, suggested);
 }
 
 Nui::ElementRenderer LocalSession::dialogs()
 {
-    return impl_->connectionLossOverlay ? (*impl_->connectionLossOverlay)() : Nui::nil();
+    return impl_->parts.connectionLossOverlay ? (*impl_->parts.connectionLossOverlay)() : Nui::nil();
 }
 
 Nui::ElementRenderer LocalSession::operator()()
@@ -841,19 +771,19 @@ Nui::ElementRenderer LocalSession::operator()()
     // clang-format off
     return div{
         TEST_ID("session")
-        // The same for every session of a tab, a test sees one session that loses its server and gets it back.
-        TEST_ATTRIBUTE("session-id", impl_->tab.value())
-        TEST_ATTRIBUTE("name", impl_->initialName)
-        TEST_ATTRIBUTE("title", *impl_->tabTitle)
-        TEST_ATTRIBUTE("selected", impl_->isVisible)
+        // The same for every session of a workspace, a test sees one session that loses its server and gets it back.
+        TEST_ATTRIBUTE("session-id", workspace().id().value())
+        TEST_ATTRIBUTE("name", workspace().name())
+        TEST_ATTRIBUTE("title", workspace().title())
+        TEST_ATTRIBUTE("selected", workspace().isVisible())
         TEST_ATTRIBUTE("state", impl_->openState)
         TEST_ATTRIBUTE("connection-lost", impl_->lostServer)
-        class_ = observe(impl_->isVisible).generate([this]() {
-            return classes("terminal-session", impl_->isVisible.value() ? "terminal-session-visible" : "terminal-session-hidden");
+        class_ = observe(workspace().isVisible()).generate([this]() {
+            return classes("terminal-session", workspace().isVisible().value() ? "terminal-session-visible" : "terminal-session-hidden");
         }),
         !(reference = [this](std::weak_ptr<Nui::Dom::BasicElement>&& elem) {
             try {
-                impl_->layoutInitializer->attachLayoutHost(std::move(elem));
+                impl_->parts.layoutInitializer->attachLayoutHost(std::move(elem));
             } catch (const std::exception& e) {
                 Log::error("Error while initializing layout in layout host: {}", e.what());
             }
@@ -862,7 +792,7 @@ Nui::ElementRenderer LocalSession::operator()()
             return impl_->inertEverything.value() ? std::optional<std::string>{"true"} : std::nullopt;
         })
     }(
-        impl_->layoutInitializer->tabAddMenuRenderer(),
+        impl_->parts.layoutInitializer->tabAddMenuRenderer(),
         dialogs()
     );
     // clang-format on

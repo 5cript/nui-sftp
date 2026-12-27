@@ -1,10 +1,7 @@
 #pragma once
 
 #include <frontend/file_explorer/side_model_snapshot.hpp>
-#include <frontend/session_components/command_history_panel.hpp>
-#include <frontend/session_components/command_snippets_panel.hpp>
 #include <frontend/session_components/file_tracking/tracking_snapshot.hpp>
-#include <frontend/session_components/operation_queue/operation_queue_snapshot.hpp>
 
 #include <ids/ids.hpp>
 #include <persistence/state/session_options.hpp>
@@ -30,12 +27,12 @@
  */
 struct FileExplorerSideSnapshot
 {
-    SideModelSnapshot model{};
-    NuiFileExplorer::SideView view{};
-    NuiFileExplorer::Flavor flavor{NuiFileExplorer::Flavor::Icons};
-    bool showHiddenFiles{false};
-    std::pair<NuiFileExplorer::SortCriterion, bool> sort{NuiFileExplorer::SortCriterion::Name, true};
-    std::optional<bool> placesOpen{std::nullopt};
+    SideModelSnapshot model;
+    NuiFileExplorer::SideView view;
+    NuiFileExplorer::Flavor flavor;
+    bool showHiddenFiles;
+    std::pair<NuiFileExplorer::SortCriterion, bool> sort;
+    std::optional<bool> placesOpen;
 };
 
 /**
@@ -43,12 +40,12 @@ struct FileExplorerSideSnapshot
  */
 struct FileExplorerSnapshot
 {
-    NuiFileExplorer::FileGridLayout layout{};
+    NuiFileExplorer::FileGridLayout layout;
     /** @brief In the order of the sides in @ref layout. */
-    std::vector<FileExplorerSideSnapshot> sides{};
-    std::optional<NuiFileExplorer::CopiedItems> copiedItems{};
+    std::vector<FileExplorerSideSnapshot> sides;
+    std::optional<NuiFileExplorer::CopiedItems> copiedItems;
     /** @brief See FileExplorerPanel::setUploadsNeedUnsafeFastMode(). */
-    bool uploadsNeedUnsafeFastMode{false};
+    bool uploadsNeedUnsafeFastMode;
 };
 
 /**
@@ -64,9 +61,9 @@ struct LocalShellAdoption
     std::string shellConfigName;
     /// Last-known cmdline — used for the inner Lumino tab title.
     std::string cmdline;
-    Persistence::TerminalOptions terminalOptions{};
-    Persistence::Termios termios{};
-    Persistence::ExecutingSessionOptions execOpts{};
+    Persistence::TerminalOptions terminalOptions;
+    Persistence::Termios termios;
+    Persistence::ExecutingSessionOptions execOpts;
     /// xterm serializeAddon dump, replayed after adoption.
     std::string savedScrollback;
     /**
@@ -81,40 +78,34 @@ struct LocalShellAdoption
 };
 
 /**
- * @brief Everything a session hands to the one that replaces it in its tab: a LocalSession when the connection is lost,
- *        a Session when it is back.
+ * @brief The terminals of a session, in the order of its layout.
+ */
+struct TerminalsSnapshot
+{
+    /** @brief The text of each terminal of the server, empty for one that had none. */
+    std::vector<std::string> serverTexts;
+    std::vector<LocalShellAdoption> localShells;
+};
+
+struct LayoutSnapshot
+{
+    /** @brief The arrangement of the panels, nothing for a session that had none yet. */
+    std::optional<nlohmann::json> layout;
+    /** @brief The titles of the terminals and where the focus is, which the layout leaves out. */
+    nlohmann::json view;
+};
+
+/**
+ * @brief What a session hands to the one that replaces it: a LocalSession when the connection is lost, a Session when
+ *        it is back. One field for each part of the session that saves its state, see SessionParts.
+ *
+ * State that has to survive a lost connection goes in here or into the Workspace. No struct of a snapshot has default
+ * values: a field that is not filled is an error then, instead of state that is gone after a loss.
  */
 struct SessionSnapshot
 {
-    /**
-     * @brief The text of each terminal of the server, in the order of @ref luminoLayout. Empty for one that had none.
-     */
-    std::vector<std::string> primaryChannelScrollback;
-
-    std::string tabTitle;
-
     FileExplorerSnapshot fileExplorer;
-
-    std::string remoteUsername;
-    bool sftpWasOpen{false};
-
-    /** @brief The tab as the backend knows it, its local operations belong to it whatever session it shows. */
-    Ids::SessionTabId tab;
-    OperationQueueSnapshot operationQueue;
-    /** @brief In the order of @ref luminoLayout. */
-    std::vector<LocalShellAdoption> ejectedLocalShells;
+    TerminalsSnapshot terminals;
     FileTracking::TrackingSnapshot fileTracking;
-
-    /**
-     * @brief Saved Lumino layout from contentPanelManager.getPanelLayout — passed
-     *        to initializeLayout on the new Session so exactly the same set of
-     *        panels respawns in the same visual arrangement.
-     */
-    nlohmann::json luminoLayout;
-    /** @brief What the layout leaves out, see SessionLayoutInitializer::view(). */
-    nlohmann::json layoutView;
-
-    /** @brief The panels themselves, nothing in them depends on the session. */
-    std::unique_ptr<CommandHistoryPanel> commandHistoryPanel{};
-    std::unique_ptr<CommandSnippetsPanel> commandSnippetsPanel{};
+    LayoutSnapshot layout;
 };

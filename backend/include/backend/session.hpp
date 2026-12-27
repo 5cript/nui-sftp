@@ -5,10 +5,8 @@
 #include <remote_io/remote_file_system.hpp>
 #include <ids/ids.hpp>
 #include <backend/sftp/operation_queue.hpp>
-#include <backend/local_operation_queue.hpp>
+#include <backend/workspace.hpp>
 #include <backend/connection_cuts.hpp>
-#include <backend/sftp/bulk_resume_registry.hpp>
-#include <backend/sftp/kept_transfer_registry.hpp>
 #include <backend/documents/remote_documents.hpp>
 #include <backend/file_tracking/tracker.hpp>
 #include <backend/rpc_helper.hpp>
@@ -66,9 +64,7 @@ class Session
         Nui::Window& wnd,
         Nui::RpcHub& hub,
         Persistence::SftpOptions const& sftpOptions,
-        BulkResumeRegistry* bulkResumeRegistry,
-        std::shared_ptr<KeptTransferRegistry> keptTransferRegistry,
-        std::shared_ptr<LocalOperationQueue> localOperationQueue,
+        std::shared_ptr<Workspace> workspace,
         std::shared_ptr<ConnectionCuts> connectionCuts,
         FileTracking::TrackerServices fileTracking = {}
     );
@@ -490,15 +486,13 @@ class Session
     /** @brief Part of connection_, nothing without terminals or once connection_ is gone. */
     SecureShell::Session* terminalHost_{nullptr};
     std::shared_ptr<OperationQueue> operationQueue_;
-    /// Non-owning. Lifetime is the SessionManager's, which outlives all
-    /// sessions it created.
-    BulkResumeRegistry* bulkResumeRegistry_{};
+    /** @brief The tab this is a connection of. It outlives the connection, so its local work and interrupted transfers
+     *         do. Never nullptr. */
+    std::shared_ptr<Workspace> workspace_;
     std::unordered_map<Ids::ChannelId, std::weak_ptr<SecureShell::Channel>, Ids::IdHash> channels_{};
     std::unordered_map<Ids::ChannelId, std::weak_ptr<RemoteIo::IRemoteFileSystem>, Ids::IdHash> sftpChannels_{};
     /** @brief The temp file suffix of uploads, which names where a replaced item is kept during a rename. */
     std::string remoteTempFileSuffix_;
-    /** @brief Runs the local deletes of this session, which go on when it ends. */
-    std::shared_ptr<LocalOperationQueue> localOperationQueue_;
     /** @brief Holds this session for the cuts of its close and the shutdown until connection_ goes. */
     std::shared_ptr<ConnectionCuts> connectionCuts_;
     FileTracking::TrackerServices fileTrackingServices_;

@@ -8,13 +8,17 @@
 #include <utility>
 #include <variant>
 
-std::unique_ptr<TerminalEngine>
-makeRemoteTerminalEngine(Persistence::SessionOptions const& options, std::function<void()> onConnectionLoss)
+std::unique_ptr<TerminalEngine> makeRemoteTerminalEngine(
+    Persistence::SessionOptions const& options,
+    Ids::WorkspaceId const& workspaceId,
+    std::function<void()> onConnectionLoss
+)
 {
     if (std::holds_alternative<Persistence::SshSessionOptions>(options.engine))
     {
         return std::make_unique<SshTerminalEngine>(SshTerminalEngine::Settings{
             .sessionOptions = options,
+            .workspaceId = workspaceId,
             .onConnectionLoss = std::move(onConnectionLoss),
         });
     }
@@ -22,6 +26,7 @@ makeRemoteTerminalEngine(Persistence::SessionOptions const& options, std::functi
     {
         return std::make_unique<FtpTerminalEngine>(FtpTerminalEngine::Settings{
             .options = *ftp,
+            .workspaceId = workspaceId,
             .onConnectionLoss = std::move(onConnectionLoss),
         });
     }
