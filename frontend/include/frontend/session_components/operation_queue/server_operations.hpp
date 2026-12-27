@@ -24,16 +24,23 @@ class ServerOperations
     virtual ~ServerOperations() = default;
 
     /**
-     * @brief Cancels the operation, a transfer keeps its partial files with @p keepPartialFiles. @p onCanceled runs
-     *        unless the backend refused.
+     * @brief Cancels the operation, a transfer keeps its partial files with @p keepPartialFiles.
+     *
+     * @param onLost Runs instead of @p onCanceled when the connection ended before the backend confirmed the cancel,
+     *        after the cards show the loss. The operation may be waiting for the next connection then.
      */
-    virtual void
-    cancel(Ids::OperationId const& operationId, bool keepPartialFiles, std::function<void()> onCanceled) = 0;
+    virtual void cancel(
+        Ids::OperationId const& operationId,
+        bool keepPartialFiles,
+        std::function<void()> onCanceled,
+        std::function<void()> onLost
+    ) = 0;
 
     /**
-     * @brief Cancels every operation. @p onCanceled runs unless the backend refused.
+     * @brief Cancels every operation, @p onLost is that of cancel().
      */
-    virtual void cancelAll(CancelAll::Variant variant, std::function<void()> onCanceled) = 0;
+    virtual void
+    cancelAll(CancelAll::Variant variant, std::function<void()> onCanceled, std::function<void()> onLost) = 0;
 
     virtual void pause(bool doPause) = 0;
     virtual void move(Ids::OperationId const& operationId, std::size_t newIndex) = 0;
