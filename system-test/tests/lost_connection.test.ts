@@ -22,9 +22,14 @@ const menuInPlaceSelector = ".script-nui-popup-menu:not(.script-nui-popup-menu--
 const syncTitleSelector = ".sync-dialog-title";
 const syncTitle = "Synchronize: local folder / remote folder";
 const uploadName = "upload.bin";
+const downloadName = "download.bin";
 /** Takes about ten seconds at the upload limit, the connection is lost meanwhile. */
 const uploadSize = 2 * 1024 * 1024;
 const uploadLimitKibibytesPerSecond = 192;
+const downloadLimitKibibytesPerSecond = 192;
+const partialFileSuffix = ".filepart";
+/** What the server gets besides the content of a file that goes on after a reconnect: the login, the listings. */
+const sentBesidesTheRest = 128 * 1024;
 /** What the upload sends before the connection is lost, beyond what the session sent before it. */
 const uploadedBeforeTheLoss = 256 * 1024;
 const uploadWaitMilliseconds = 40_000;
@@ -34,6 +39,21 @@ const copyToOtherSide = "Copy to Other Side";
 const pausedAttribute = "data-paused";
 /** The first button of the operation queue: Pause, or Continue while it is paused. */
 const pauseButtonSelector = ".opq-controls button";
+const interruptedCardSelector = ".opq-card.opq-interrupted";
+const canceledCardSelector = ".opq-card.opq-canceled";
+const keptCardSelector = ".opq-card.opq-kept";
+const cancelNoteSelector = ".opq-cancel-note";
+const cancelButtonSelector = ".opq-card .opq-cancel-main";
+const moreCancelButtonSelector = ".opq-card .opq-cancel-more";
+const discardButtonSelector = ".opq-discard-btn";
+const continueButtonSelector = ".opq-kept .opq-actions .script-nui-button";
+const menuItemSelector = ".script-nui-popup-menu__item";
+const waitsForConnection = "Waits for the connection";
+const deletedLater = "deleted on the next connection";
+const notWhileLost = "Not available while the connection is lost.";
+const addTabButtonSelector = ".lm-TabBar-addButton";
+const pathInputSelector = ".nui-file-grid-path-bar input";
+const suggestionSelector = ".nui-file-explorer-suggestions-item";
 const dockTabLabelSelector = ".lm-TabBar-tabLabel";
 const fileWaitMilliseconds = 10_000;
 const filePollMilliseconds = 50;
@@ -55,6 +75,21 @@ const longestPause = `(() => {
     };
     requestAnimationFrame(look);
 })()`;
+
+/** Where every tab bar of the shown session is, with the label of the tab in front. */
+const arrangement = `[...document.querySelectorAll(".lm-TabBar")].filter((bar) => bar.offsetParent !== null).map((bar) => {
+    const {x, y, width} = bar.getBoundingClientRect();
+    const front = bar.querySelector(".lm-mod-current ${dockTabLabelSelector}")?.textContent ?? "";
+    return [front, Math.round(x), Math.round(y), Math.round(width)].join(" ");
+}).sort()`;
+
+/** Content in which every place differs, so a gap, a repetition or a swap shows. */
+function variedContent(size: number): Buffer {
+    const content = Buffer.alloc(size);
+    for (let offset = 0; offset + 4 <= size; offset += 4)
+        content.writeUInt32LE(offset, offset);
+    return content;
+}
 
 /** Every panel at once, with a local shell next to the terminal of the server. */
 function layoutWithEverything(): SessionLayout {
@@ -95,12 +130,13 @@ class ConnectedBehindRelay extends Fixture {
     override async setup(): Promise<void> {
         this.server = await this.startSshServer({loginScript: `echo '${serverGreeting}'; exec sh`});
         await this.server.run(["mkdir", `${this.server.homeDirectory}/${remoteDirectory}`]);
+        await this.server.writeFile(`${this.server.homeDirectory}/${downloadName}`, variedContent(uploadSize));
         this.relay = await this.startRelay(this.server);
         this.home = await this.createConfiguredHome((configuration, home) => {
             skipOnboarding(configuration);
             configuration.sessions[sessionName] = {
                 ...sshSession(home, this.server, this.relay),
-                queueOptions: {startInPausedState: false, transferLimitEnabled: true, uploadLimitKibibytesPerSecond},
+                queueOptions: {startInPausedState: false, transferLimitEnabled: true, uploadLimitKibibytesPerSecond, downloadLimitKibibytesPerSecond},
             };
             configuration.sessions[shellName] = shellSession();
             configuration.sessionLayouts.ssh[layoutName] = layoutWithEverything();
@@ -108,7 +144,7 @@ class ConnectedBehindRelay extends Fixture {
         fs.writeFileSync(this.inHome(localFile), localText);
         fs.mkdirSync(this.inHome(localDirectory));
         fs.writeFileSync(this.inHome(localDirectory, nestedFile), "nested\n");
-        fs.writeFileSync(this.inHome(uploadName), Buffer.alloc(uploadSize, "u"));
+        fs.writeFileSync(this.inHome(uploadName), variedContent(uploadSize));
         await trustHostKeys(this.home, this.server, this.relay);
         this.application = await this.startApplication({home: this.home});
         await this.application.sessionConfigurations.select(sessionName);
@@ -129,9 +165,14 @@ class ConnectedBehindRelay extends Fixture {
         this.queue = queue;
     }
 
-    async loseConnection(): Promise<void> {
+    /** The server goes away, whether the application knows or not. */
+    dropServer(): void {
         this.relay.hold();
         this.relay.drop();
+    }
+
+    async loseConnection(): Promise<void> {
+        this.dropServer();
         await this.session.waitForConnectionLoss();
         await this.look();
     }
@@ -143,6 +184,65 @@ class ConnectedBehindRelay extends Fixture {
         await this.session.terminals();
         await this.look();
         await this.fileGrid.waitForRemoteListing();
+    }
+
+    /** Loses the connection again right after a reconnect came through, before the session opened its channels. */
+    async reconnectAndLoseItAgain(): Promise<void> {
+        this.relay.release();
+        await this.session.reconnect();
+        await this.session.element.waitForAttribute("data-test-connection-lost", false);
+        await this.loseConnection();
+        await this.dismissFailedListing();
+    }
+
+    /** Closes the dialog about a directory whose listing was under way at the loss. */
+    async dismissFailedListing(): Promise<void> {
+        const dialog = confirmDialog(this.application);
+        if ((await dialog.question()) !== null)
+            await dialog.press("ok");
+    }
+
+    /** Uploads the item and waits until some of it reached the server. */
+    async startUpload(name: string): Promise<void> {
+        const before = this.relay.bytesToTarget;
+        await this.fileGrid.openLocalMenu(name);
+        await this.fileGrid.chooseMenuEntry("Upload");
+        await confirmDialog(this.application).press("yes");
+        await this.relay.waitForBytesToTarget(before + uploadedBeforeTheLoss, uploadWaitMilliseconds);
+    }
+
+    /** The names on the server below the home, with the partial files. */
+    async namesOnServer(directory = ""): Promise<string[]> {
+        const names = await this.server.run(["ls", "-A", `${this.server.homeDirectory}/${directory}`]);
+        return names.toString().split("\n").filter((name) => name !== "");
+    }
+
+    /** Waits until the partial file of the upload is gone from the server. */
+    async waitUntilPartIsGone(directory = ""): Promise<void> {
+        const deadline = Date.now() + fileWaitMilliseconds;
+        while ((await this.namesOnServer(directory)).includes(uploadName + partialFileSuffix)) {
+            if (Date.now() > deadline)
+                throw new TimeoutError("the partial file is still on the server");
+            await new Promise((resolve) => setTimeout(resolve, filePollMilliseconds));
+        }
+    }
+
+    /** How many cards of the queue match the selector. */
+    waitForCards(selector: string, count: number): Promise<void> {
+        return this.queue.element.element(selector).waitForCount(count, {timeoutMilliseconds: uploadWaitMilliseconds});
+    }
+
+    /** Presses the button of the queue with that label. */
+    async pressInQueue(label: string): Promise<void> {
+        await this.queue.element.element("button", label).click();
+    }
+
+    async chooseInMenu(label: string): Promise<void> {
+        await this.application.page.element(menuItemSelector, label).click();
+    }
+
+    async pageText(): Promise<string> {
+        return this.application.page.evaluate<string>("document.body.innerText");
     }
 
     /** Opens the menu of the local file and waits until it is where it stays, it is measured for a frame before. */
@@ -278,20 +378,151 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         });
     }
 
-    suite.test(ConnectedBehindRelay, "an upload the loss interrupted goes on after the reconnect", async (fixture) => {
-        const before = fixture.relay.bytesToTarget;
-        await fixture.fileGrid.openLocalMenu(uploadName);
-        await fixture.fileGrid.chooseMenuEntry("Upload");
-        await confirmDialog(fixture.application).press("yes");
-        await fixture.relay.waitForBytesToTarget(before + uploadedBeforeTheLoss, uploadWaitMilliseconds);
+    suite.test(ConnectedBehindRelay, "an upload the loss interrupted waits for the connection and goes on after the reconnect", async (fixture) => {
+        await fixture.startUpload(uploadName);
 
         await fixture.loseConnection();
-        await fixture.waitForCard(uploadName);
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        const [card] = await fixture.queue.element.element(interruptedCardSelector).texts();
+        assert.ok(card!.includes(uploadName) && card!.includes(waitsForConnection), card);
+        assert.doesNotMatch(card!, /B\/s/, "a speed of an upload that stands still");
+        const before = fixture.relay.bytesToTarget;
         await fixture.reconnect();
 
         await fixture.fileGrid.item(remote, uploadName).waitForCount(1, {timeoutMilliseconds: uploadWaitMilliseconds});
         const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${uploadName}`);
-        assert.equal(uploaded.length, uploadSize);
+        assert.ok(uploaded.equals(variedContent(uploadSize)), "the content differs");
+        const sent = fixture.relay.bytesToTarget - before;
+        assert.ok(sent < uploadSize - uploadedBeforeTheLoss + sentBesidesTheRest, `${sent} bytes, the upload started over`);
+        await fixture.waitForCards(interruptedCardSelector, 0);
+    });
+
+    suite.test(ConnectedBehindRelay, "an upload survives a second loss right after the reconnect", async (fixture) => {
+        await fixture.startUpload(uploadName);
+        await fixture.loseConnection();
+
+        await fixture.reconnectAndLoseItAgain();
+
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        await fixture.reconnect();
+        await fixture.fileGrid.item(remote, uploadName).waitForCount(1, {timeoutMilliseconds: uploadWaitMilliseconds});
+        const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${uploadName}`);
+        assert.ok(uploaded.equals(variedContent(uploadSize)), "the content differs");
+    });
+
+    suite.test(ConnectedBehindRelay, "a directory survives a loss before the server heard of the resume", async (fixture) => {
+        fs.renameSync(fixture.inHome(uploadName), fixture.inHome(localDirectory, uploadName));
+        await fixture.startUpload(localDirectory);
+        await fixture.loseConnection();
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        const {page} = fixture.application;
+        const resume = await page.holdBackendCalls("SessionManager::resumeInterrupted");
+        fixture.relay.release();
+        await fixture.session.reconnect();
+        await resume.waitForHeld(1);
+
+        fixture.dropServer();
+        await resume.release();
+        await fixture.session.waitForConnectionLoss();
+        await fixture.dismissFailedListing();
+
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        await fixture.reconnect();
+        await fixture.waitForCards(".opq-card.opq-completed", 1);
+        const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${localDirectory}/${uploadName}`);
+        assert.ok(uploaded.equals(variedContent(uploadSize)), "the content differs");
+    });
+
+    suite.test(ConnectedBehindRelay, "a download the loss interrupted goes on after the reconnect", async (fixture) => {
+        await fixture.fileGrid.openRemoteMenu(downloadName);
+        await fixture.fileGrid.chooseMenuEntry("Download");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.waitForCards(".opq-card.opq-running", 1);
+
+        await fixture.loseConnection();
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        await fixture.reconnect();
+
+        await fixture.waitForCards(".opq-card.opq-completed", 1);
+        assert.ok(fs.readFileSync(fixture.inHome(downloadName)).equals(variedContent(uploadSize)), "the content differs");
+    });
+
+    for (const [what, cancel] of [
+        ["Cancel", (fixture: ConnectedBehindRelay) => fixture.queue.element.element(cancelButtonSelector).click()],
+        ["Cancel All", (fixture: ConnectedBehindRelay) => fixture.pressInQueue("Cancel All")],
+    ] as const) {
+        suite.test(ConnectedBehindRelay, `${what} of an interrupted upload deletes its partial file on the next connection`, async (fixture) => {
+            await fixture.startUpload(uploadName);
+            await fixture.loseConnection();
+
+            await cancel(fixture);
+
+            await fixture.waitForCards(canceledCardSelector, 1);
+            const [note] = await fixture.queue.element.element(cancelNoteSelector).texts();
+            assert.ok(note!.includes(deletedLater), note);
+            assert.ok((await fixture.namesOnServer()).includes(uploadName + partialFileSuffix));
+            // A second one must not forget what is still to do.
+            await fixture.pressInQueue("Cancel All");
+            await fixture.waitForCards(canceledCardSelector, 1);
+
+            await fixture.reconnect();
+            await fixture.waitForCards(".opq-card", 0);
+            await fixture.waitUntilPartIsGone();
+            assert.ok(!(await fixture.namesOnServer()).includes(uploadName));
+        });
+    }
+
+    suite.test(ConnectedBehindRelay, "Cancel of an interrupted directory deletes its partial file on the next connection", async (fixture) => {
+        fs.renameSync(fixture.inHome(uploadName), fixture.inHome(localDirectory, uploadName));
+        await fixture.startUpload(localDirectory);
+        await fixture.loseConnection();
+        assert.ok((await fixture.namesOnServer(localDirectory)).includes(uploadName + partialFileSuffix));
+
+        await fixture.queue.element.element(cancelButtonSelector).click();
+        await confirmDialog(fixture.application).press("yes");
+
+        await fixture.waitForCards(canceledCardSelector, 1);
+        await fixture.reconnect();
+        await fixture.waitForCards(".opq-card", 0);
+        await fixture.waitUntilPartIsGone(localDirectory);
+    });
+
+    suite.test(ConnectedBehindRelay, "an interrupted upload canceled keeping its partial file continues once it is connected", async (fixture) => {
+        await fixture.startUpload(uploadName);
+        await fixture.loseConnection();
+
+        await fixture.queue.element.element(moreCancelButtonSelector).click();
+        await fixture.chooseInMenu("Cancel and keep partial files");
+
+        await fixture.waitForCards(keptCardSelector, 1);
+        const continueButton = () => fixture.queue.element.element(continueButtonSelector);
+        assert.equal(await continueButton().hasAttribute("disabled"), true);
+        assert.equal(await continueButton().attribute("title"), notWhileLost);
+
+        await fixture.reconnect();
+        await continueButton().waitForAttribute("disabled", false);
+        await continueButton().click();
+        await fixture.fileGrid.item(remote, uploadName).waitForCount(1, {timeoutMilliseconds: uploadWaitMilliseconds});
+        const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${uploadName}`);
+        assert.ok(uploaded.equals(variedContent(uploadSize)), "the content differs");
+    });
+
+    suite.test(ConnectedBehindRelay, "the partial file a canceled upload kept can be deleted while the connection is lost", async (fixture) => {
+        await fixture.startUpload(uploadName);
+        await fixture.queue.element.element(moreCancelButtonSelector).click();
+        await fixture.chooseInMenu("Cancel and keep partial files");
+        await fixture.waitForCards(keptCardSelector, 1);
+        await fixture.loseConnection();
+
+        await fixture.queue.element.element(discardButtonSelector).click();
+
+        await fixture.application.page.waitFor(
+            `[...document.querySelectorAll("${cancelNoteSelector}")].some((note) => note.textContent.includes("${deletedLater}")) || null`,
+            "a card that says when the partial file is deleted",
+        );
+        await fixture.reconnect();
+        await fixture.waitForCards(".opq-card", 0);
+        await fixture.waitUntilPartIsGone();
     });
 
     suite.test(ConnectedBehindRelay, "a menu that is open closes with the connection and with the reconnect", async (fixture) => {
@@ -372,6 +603,100 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         assert.equal(fixture.copyExists(), true);
     });
 
+    suite.test(ConnectedBehindRelay, "files copied from the server cannot be pasted without it, and the app says so", async (fixture) => {
+        await fixture.fileGrid.item(remote, remoteDirectory).click();
+        await fixture.application.page.press("Control+c");
+        await fixture.loseConnection();
+
+        await fixture.fileGrid.item(local, localFile).click();
+        await fixture.application.page.press("Control+v");
+
+        const dialog = confirmDialog(fixture.application);
+        await dialog.waitUntilOpen();
+        assert.ok((await dialog.text()).includes(notWhileLost));
+    });
+
+    suite.test(ConnectedBehindRelay, "the path bar suggests local directories while the connection is lost", async (fixture) => {
+        await fixture.loseConnection();
+        const {page} = fixture.application;
+
+        await fixture.fileGrid.element.element(pathInputSelector).at(local).click();
+        await page.press("Control+a");
+        await page.type(`${fixture.home.directory}/local f`);
+
+        await page.element(suggestionSelector, fixture.inHome(localDirectory)).waitForCount(1);
+        assert.ok(!(await fixture.pageText()).includes("before the setup is complete"));
+    });
+
+    suite.test(ConnectedBehindRelay, "a lost session offers no terminal of the server and opens another local shell", async (fixture) => {
+        const terminals = () => fixture.session.element.byTestId("terminal");
+        const [, shell] = await fixture.session.terminals();
+        await shell!.element.click();
+        const shellProcess = await fixture.answerOfShell("echo $$", "before");
+        await fixture.loseConnection();
+
+        await fixture.session.element.element(addTabButtonSelector).at(0).click();
+        assert.equal(await fixture.fileGrid.disabledMenuEntryHint("Terminal"), notWhileLost);
+        await fixture.chooseInMenu(shellName);
+
+        await terminals().waitForCount(3);
+        await shell!.element.click();
+        assert.equal(await fixture.answerOfShell("echo $$", "after"), shellProcess);
+        await fixture.waitForTerminalText(serverGreeting);
+    });
+
+    suite.test(ConnectedBehindRelay, "a loss before the terminal of the server opened leaves the local shell and the text", async (fixture) => {
+        const {page} = fixture.application;
+        const [, shell] = await fixture.session.terminals();
+        await shell!.element.click();
+        const shellProcess = await fixture.answerOfShell("echo $$", "before");
+        await fixture.waitForTerminalText(serverGreeting);
+        await fixture.loseConnection();
+        const creations = await page.holdFutureBackendCalls("::Channel::create");
+        fixture.relay.release();
+        await fixture.session.reconnect();
+        await creations.waitForHeld(1);
+
+        fixture.dropServer();
+        await creations.release();
+        await fixture.session.waitForConnectionLoss();
+
+        await fixture.waitForTerminalText(serverGreeting);
+        await fixture.session.element.byTestId("terminal").waitForCount(2);
+        await shell!.element.click();
+        assert.equal(await fixture.answerOfShell("echo $$", "after"), shellProcess);
+        await fixture.reconnect();
+        assert.equal((await fixture.session.terminals()).length, 2);
+    });
+
+    suite.test(ConnectedBehindRelay, "a local shell that ended just before the loss is not started again", async (fixture) => {
+        const [, shell] = await fixture.session.terminals();
+        await shell!.element.click();
+        const shellProcess = (await fixture.answerOfShell("echo $$", "process")).trim();
+
+        await fixture.type("exit");
+        while (fs.existsSync(`/proc/${shellProcess}`))
+            await new Promise((resolve) => setTimeout(resolve, 1));
+        await fixture.loseConnection();
+
+        await fixture.session.element.byTestId("terminal").waitForCount(1);
+        await fixture.reconnect();
+        assert.equal((await fixture.session.terminals()).length, 1);
+    });
+
+    suite.test(ConnectedBehindRelay, "a local file that is opening at the loss opens", async (fixture) => {
+        const {page} = fixture.application;
+        const open = await page.holdBackendCalls("DocumentStore::open");
+        await fixture.fileGrid.openLocalMenu(localFile);
+        await fixture.chooseInMenu("Open in Editor");
+        await open.waitForHeld(1);
+
+        await fixture.loseConnection();
+        await open.release();
+
+        await page.element(dockTabLabelSelector, localFile).waitForCount(1);
+    });
+
     suite.test(ConnectedBehindRelay, "Enter in the terminal of the server does not close the session that just lost it", async (fixture) => {
         const [terminal] = await fixture.session.terminals();
         await terminal!.element.click();
@@ -384,14 +709,19 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
     });
 
     suite.test(ConnectedBehindRelay, "the panels and their arrangement stay over the loss and the reconnect", async (fixture) => {
+        const {page} = fixture.application;
         const tabs = () => fixture.session.element.element(dockTabLabelSelector).texts();
         const before = await tabs();
+        const placesBefore = await page.evaluate<string[]>(arrangement);
+        assert.equal(placesBefore.length, 4);
 
         await fixture.loseConnection();
         assert.deepEqual(await tabs(), before);
+        assert.deepEqual(await page.evaluate(arrangement), placesBefore);
 
         await fixture.reconnect();
         assert.deepEqual(await tabs(), before);
+        assert.deepEqual(await page.evaluate(arrangement), placesBefore);
     });
 
     suite.test(ConnectedBehindRelay, "a terminal behind another tab does not block the page and shows its text later", async (fixture) => {
