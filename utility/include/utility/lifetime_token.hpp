@@ -45,6 +45,14 @@ namespace Utility
         }
 
         /**
+         * @brief Ends the callbacks made so far, as if the owner were gone. Those made from now on run.
+         */
+        void renew()
+        {
+            alive_ = std::make_shared<bool>(true);
+        }
+
+        /**
          * @brief Checks whether the owner still exists, for callbacks that need the check without @ref guarded.
          */
         std::weak_ptr<bool const> watch() const
