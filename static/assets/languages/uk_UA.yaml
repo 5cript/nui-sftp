@@ -111,6 +111,7 @@ fileExplorer:
     drives: "Диски"
     root: "Корінь"
   moveOrCopyTarget: "Перемістити або копіювати в {}"
+  dropNotSupported: "Це не можна перетягнути сюди"
   origin:
     local: "Локальний"
     remote: "Віддалений"

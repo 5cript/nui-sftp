@@ -12,9 +12,14 @@ const remoteDirectory = "remote folder";
 /** The places of the sides in the page, in the order they were made. */
 const local = 0;
 const remote = 1;
+const secondLocal = 2;
 const refreshButtonSelector = ".nui-file-grid-path-bar button";
 
 const desktopFileName = "desktop.txt";
+const refusedDrop = "This cannot be dropped here";
+const refusedHintSelector = ".nui-file-grid-drop-hint-refused";
+const highlightedItemSelector = ".drop-hovered";
+const linkAddress = "https://example.org/page";
 
 const fileTimeoutMilliseconds = 5_000;
 const filePollMilliseconds = 20;
@@ -73,6 +78,13 @@ class ConnectedToServer extends Fixture {
     async waitForDropHint(side: number, text: string): Promise<void> {
         await this.fileGrid.dropHint(side, text).waitForCount(1);
         await this.fileGrid.dropHint(side === local ? remote : local).waitForCount(0);
+    }
+
+    /** Waits until the side says in the color of an error that it does not take the drop. */
+    async waitForRefusedDrop(side: number): Promise<void> {
+        await this.waitForDropHint(side, refusedDrop);
+        await this.fileGrid.element.element(refusedHintSelector).waitForCount(1);
+        await this.fileGrid.element.element(highlightedItemSelector).waitForCount(0);
     }
 
     async waitForNoDropHint(): Promise<void> {
@@ -278,12 +290,52 @@ new Suite("Drag and drop, cut and paste in the file explorer").define((suite) =>
         await fixture.waitForNoDropHint();
     });
 
+    suite.test(ConnectedToServer, "a link dragged from a browser is refused by both sides", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const link = {
+            items: [
+                {mimeType: "text/uri-list", data: linkAddress},
+                {mimeType: "text/plain", data: linkAddress},
+                {mimeType: "text/html", data: `<a href="${linkAddress}">page</a>`},
+            ],
+            files: [],
+            dragOperationsMask: 1,
+        };
+        const drag = new Drag(application.page, link, {x: 0, y: 0});
+
+        assert.equal(await drag.over(fileGrid.localItem(localDirectory)), "none");
+        await fixture.waitForRefusedDrop(local);
+        assert.equal(await drag.over(fileGrid.remoteItem(remoteDirectory)), "none");
+        await fixture.waitForRefusedDrop(remote);
+        await drag.over(fileGrid.element.element(refreshButtonSelector).at(0));
+        await fixture.waitForNoDropHint();
+    });
+
+    suite.test(ConnectedToServer, "a directory dragged into itself is refused", async (fixture) => {
+        const {fileGrid, localHome} = fixture;
+        const inner = "inner";
+        fs.mkdirSync(path.join(localHome, localDirectory, inner));
+        await fileGrid.showOrigin(1, "local");
+        await fileGrid.item(secondLocal, localDirectory).doubleClick();
+        await fileGrid.item(secondLocal, inner).waitForCount(1);
+        await fileGrid.localItem(localDirectory).click();
+        const drag = await fileGrid.localItem(localDirectory).startDrag();
+
+        for (const held of [[], ["Control"]]) {
+            assert.equal(await drag.over(fileGrid.item(secondLocal, inner), held), "none");
+            await fileGrid.dropHint(secondLocal, refusedDrop).waitForCount(1);
+        }
+        await drag.over(fileGrid.element.element(refreshButtonSelector).at(0));
+        await drag.drop();
+    });
+
     suite.test(ConnectedToServer, "a listing that changes during a drag takes its hint away until the drag moves on", async (fixture) => {
         const {application, fileGrid, remoteHome} = fixture;
         await fileGrid.localItem(localFile).click();
         const drag = await fileGrid.localItem(localFile).startDrag();
-        await drag.over(fileGrid.remoteItem(remoteFile));
+        await drag.over(fileGrid.remoteItem(remoteDirectory));
         await fileGrid.dropHint(remote).waitForCount(1);
+        await fileGrid.element.element(highlightedItemSelector).waitForCount(1);
 
         // An event that bubbled would clear the selection, as a click elsewhere does.
         await application.page.evaluate(
@@ -292,8 +344,9 @@ new Suite("Drag and drop, cut and paste in the file explorer").define((suite) =>
         );
         await fixture.waitForNoDropHint();
 
-        await drag.over(fileGrid.remoteItem(remoteFile));
-        await fixture.waitForDropHint(remote, `Upload to ${remoteHome}`);
+        await drag.over(fileGrid.remoteItem(remoteDirectory));
+        await fixture.waitForDropHint(remote, `Upload to ${remoteHome}/${remoteDirectory}`);
+        await fileGrid.element.element(highlightedItemSelector).waitForCount(1);
         await drag.drop();
         await confirmDialog(application).press("no");
     });

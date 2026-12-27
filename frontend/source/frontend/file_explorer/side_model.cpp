@@ -10,6 +10,7 @@
 #include <nui/frontend/elements/span.hpp>
 
 #include <ui5-sap-icons/icons/add-favorite.hpp>
+#include <ui5-sap-icons/icons/decline.hpp>
 #include <ui5-sap-icons/icons/delete.hpp>
 #include <ui5-sap-icons/icons/edit.hpp>
 #include <ui5-sap-icons/icons/synchronize.hpp>
@@ -19,6 +20,27 @@
 #include <iterator>
 #include <string_view>
 #include <unordered_set>
+
+namespace
+{
+    Nui::ElementRenderer dropHintLabel(Nui::ElementRenderer icon, Nui::ElementRenderer text)
+    {
+        using namespace Nui::Attributes;
+        using Nui::Elements::div;
+
+        // clang-format off
+        return Nui::Elements::fragment(
+            std::move(icon),
+            div{
+                TEST_ID("drop-hint")
+                class_ = "file-explorer-target",
+            }(
+                std::move(text)
+            )
+        );
+        // clang-format on
+    }
+}
 
 void SideModel::operationQueue(OperationQueue* operationQueue)
 {
@@ -178,23 +200,20 @@ NuiFileExplorer::ContextMenuItem SideModel::transferTargetMenuItem(char const* t
     );
 }
 
-Nui::ElementRenderer
-SideModel::dropHintLabel(Nui::ElementRenderer icon, std::string const& text, std::string const& directory)
+NuiFileExplorer::DropHint
+SideModel::dropHintTo(Nui::ElementRenderer icon, std::string const& text, std::string const& directory)
 {
-    using namespace Nui::Attributes;
-    using Nui::Elements::div;
+    return {.label = dropHintLabel(std::move(icon), targetText(text, directory))};
+}
 
-    // clang-format off
-    return Nui::Elements::fragment(
-        std::move(icon),
-        div{
-            TEST_ID("drop-hint")
-            class_ = "file-explorer-target",
-        }(
-            targetText(text, directory)
-        )
-    );
-    // clang-format on
+NuiFileExplorer::DropHint SideModel::refusedDropHint()
+{
+    return {
+        .label = dropHintLabel(
+            Ui5Icons::decline(), Nui::Elements::span{}(language->get("fileExplorer", "dropNotSupported"))
+        ),
+        .refused = true,
+    };
 }
 
 SideModel::TargetCheck SideModel::checkOfEnteredDirectory(SideModel const& target, std::string headerText)

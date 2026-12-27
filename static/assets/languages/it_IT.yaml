@@ -111,6 +111,7 @@ fileExplorer:
     drives: "Unità"
     root: "Radice"
   moveOrCopyTarget: "Sposta o copia in {}"
+  dropNotSupported: "Impossibile rilasciare questo qui"
   origin:
     local: "Locale"
     remote: "Remoto"

@@ -753,9 +753,14 @@ void RemoteSideModel::onDropExternal(
     });
 }
 
-std::optional<Nui::ElementRenderer> RemoteSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
+std::optional<NuiFileExplorer::DropHint>
+RemoteSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
 {
-    if (dragged.origin == NuiFileExplorer::DraggedItems::Origin::SameKind)
+    using Origin = NuiFileExplorer::DraggedItems::Origin;
+
+    if (dragged.origin == Origin::NoItem)
+        return refusedDropHint();
+    if (dragged.origin == Origin::SameKind)
         return std::nullopt;
     const auto directory = currentRemotePath().and_then(
         [&dragged](Paths::RemotePath const& listed)
@@ -765,7 +770,7 @@ std::optional<Nui::ElementRenderer> RemoteSideModel::dropHint(NuiFileExplorer::D
     );
     if (!directory)
         return std::nullopt;
-    return dropHintLabel(
+    return dropHintTo(
         Ui5Icons::upload(), language->get("fileExplorer", "contextMenu", "uploadTarget"), directory->value()
     );
 }

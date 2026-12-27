@@ -111,6 +111,7 @@ fileExplorer:
     drives: "驱动器"
     root: "根目录"
   moveOrCopyTarget: "移动或复制到 {}"
+  dropNotSupported: "无法拖放到此处"
   origin:
     local: "本地"
     remote: "远程"

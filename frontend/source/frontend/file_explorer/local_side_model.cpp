@@ -702,10 +702,26 @@ bool LocalSideModel::areInPlace(std::vector<SharedData::LocalCopyEntry> const& c
     );
 }
 
-std::optional<Nui::ElementRenderer> LocalSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
+std::vector<SharedData::LocalCopyEntry>::const_iterator
+LocalSideModel::findIntoItself(std::vector<SharedData::LocalCopyEntry> const& candidates)
+{
+    return std::ranges::find_if(
+        candidates,
+        [](SharedData::LocalCopyEntry const& candidate)
+        {
+            return candidate.isDirectory && candidate.source != candidate.destination &&
+                candidate.destination.isWithin(candidate.source);
+        }
+    );
+}
+
+std::optional<NuiFileExplorer::DropHint>
+LocalSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
 {
     using Origin = NuiFileExplorer::DraggedItems::Origin;
 
+    if (dragged.origin == Origin::NoItem)
+        return refusedDropHint();
     const auto directory = currentLocalPath().and_then(
         [&dragged](Paths::LocalPath const& listed)
         {
@@ -716,18 +732,20 @@ std::optional<Nui::ElementRenderer> LocalSideModel::dropHint(NuiFileExplorer::Dr
         return std::nullopt;
     if (dragged.origin == Origin::OtherKind)
     {
-        return dropHintLabel(
+        return dropHintTo(
             Ui5Icons::download(), language->get("fileExplorer", "contextMenu", "downloadTarget"), directory->toUtf8()
         );
     }
-    if (dragged.origin == Origin::SameKind && dragged.suggested == NuiFileExplorer::DropAction::Move)
+    if (dragged.origin == Origin::SameKind)
     {
-        // Such a drop does nothing, see onDropOnSide().
+        // See onDropOnSide() and copyOrMove().
         const auto candidates = localCopyCandidates(dragged.items, dragged.subDir);
-        if (candidates && areInPlace(*candidates))
+        if (!candidates || findIntoItself(*candidates) != candidates->end())
+            return refusedDropHint();
+        if (dragged.suggested == NuiFileExplorer::DropAction::Move && areInPlace(*candidates))
             return std::nullopt;
     }
-    return dropHintLabel(Ui5Icons::move(), language->get("fileExplorer", "moveOrCopyTarget"), directory->toUtf8());
+    return dropHintTo(Ui5Icons::move(), language->get("fileExplorer", "moveOrCopyTarget"), directory->toUtf8());
 }
 
 void LocalSideModel::onDropOnSide(
@@ -807,14 +825,7 @@ void LocalSideModel::copyOrMove(
 {
     using NuiFileExplorer::DropAction;
 
-    const auto intoItself = std::ranges::find_if(
-        candidates,
-        [](SharedData::LocalCopyEntry const& candidate)
-        {
-            return candidate.isDirectory && candidate.source != candidate.destination &&
-                candidate.destination.isWithin(candidate.source);
-        }
-    );
+    const auto intoItself = findIntoItself(candidates);
     if (intoItself != candidates.end())
         return showCopyFailed(
             fmt::format(

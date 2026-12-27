@@ -40,17 +40,27 @@ namespace NuiFileExplorer
     }
 
     /**
-     * @brief Whether a drag from elsewhere with the data types @p types brings files, as far as the types tell. A
-     *        dragged text may still turn out to be a path.
+     * @brief What a drag from elsewhere brings, as far as its data types tell.
      */
-    inline bool bringsFiles(std::vector<std::string> const& types)
+    enum class ForeignDrag
     {
-        return std::ranges::any_of(
-            types,
-            [](std::string const& type)
-            {
-                return type == "Files" || type == "text/uri-list";
-            }
-        );
+        Files,
+        /** @brief A link to a web page, which no side takes. */
+        Link,
+        /** @brief Only the drop shows it, a dragged text may turn out to be a path. */
+        Unknown,
+    };
+
+    /**
+     * @param listsFiles Whether the browser engine gives dragged files the type "Files". One that does not only says
+     *        that there are addresses, which may be those of files.
+     */
+    inline ForeignDrag foreignDragOf(std::vector<std::string> const& types, bool listsFiles)
+    {
+        if (std::ranges::contains(types, "Files"))
+            return ForeignDrag::Files;
+        if (!std::ranges::contains(types, "text/uri-list"))
+            return ForeignDrag::Unknown;
+        return listsFiles ? ForeignDrag::Link : ForeignDrag::Files;
     }
 }

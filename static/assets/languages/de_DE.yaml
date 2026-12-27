@@ -111,6 +111,7 @@ fileExplorer:
     drives: "Laufwerke"
     root: "Wurzelverzeichnis"
   moveOrCopyTarget: "Verschieben oder kopieren nach {}"
+  dropNotSupported: "Das kann hier nicht abgelegt werden"
   origin:
     local: "Lokal"
     remote: "Remote"
