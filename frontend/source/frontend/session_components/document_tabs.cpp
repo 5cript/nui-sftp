@@ -403,6 +403,11 @@ void DocumentTabs::bindRemote(RemoteBinding binding)
     );
 }
 
+void DocumentTabs::unbindRemote()
+{
+    impl_->remote.reset();
+}
+
 void DocumentTabs::showConnection(Documents::Connection connection)
 {
     impl_->params.store->setConnection(impl_->params.owner, connection);

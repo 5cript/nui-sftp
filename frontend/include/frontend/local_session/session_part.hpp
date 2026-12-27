@@ -7,9 +7,10 @@
 #include <type_traits>
 
 /**
- * @brief A session is replaced by another one when its connection is lost or comes back. Each of its parts decides
- *        what becomes of its state then: it names a Snapshot, which SessionSnapshot has to carry, or it says why the
- *        state goes with droppedBecause. A part without a decision does not compile, see everyPartDecides().
+ * @brief A session is replaced by another one when its connection is lost or comes back. Each member of
+ *        LocalSession::Implementation::Parts decides what becomes of its state then: it names a Snapshot, which
+ *        SessionSnapshot has to carry, or it says why the state goes with droppedBecause. A part without a decision does
+ *        not compile, see everyPartDecides(). New state within a part that has a Snapshot is not noticed.
  */
 namespace SessionParts
 {

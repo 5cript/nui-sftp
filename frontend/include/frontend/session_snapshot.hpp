@@ -109,8 +109,9 @@ struct LayoutSnapshot
  * @brief What a session hands to the one that replaces it: a LocalSession when the connection is lost, a Session when
  *        it is back. One field for each part of the session that saves its state, see SessionParts.
  *
- * State that has to survive a lost connection goes in here or into the Workspace. No struct of a snapshot has default
- * values: a field that is not filled is an error then, instead of state that is gone after a loss.
+ * State that has to survive a lost connection goes in here or into the Workspace. The structs in this
+ * file have no default values: a field that is not filled is an error in the frontend then, instead of state that is
+ * gone after a loss. Those of the file explorer library have some, nothing reports a field of theirs that was forgotten.
  */
 struct SessionSnapshot
 {

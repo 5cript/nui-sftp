@@ -95,7 +95,7 @@ class ExecutingTerminalEngine : public TerminalEngine
 
     /**
      * @brief Partial adoption record the engine can produce on its own.  The
-     *        caller (FSM / Session::captureSnapshot) enriches this with the
+     *        caller (see LocalSession::handOver) enriches this with the
      *        shell config name, cmdline, terminal options, termios, execOpts
      *        and scrollback before storing it in SessionSnapshot.
      */

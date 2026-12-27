@@ -44,10 +44,8 @@ struct SessionConnection
 };
 
 /**
- * @brief This session is the implementation equivalent of one tab in the UI.
- * A tab in the UI represents everything related to one server address and port.
- *
- * These sessions are managed by SessionManager. Each session has an id, ssh channels and file system channels.
+ * @brief One connection to a server, with its terminals, file system channels and operation queue. It ends with the
+ *        connection. A tab of the UI is a Workspace, each connection the tab makes has a session of its own.
  */
 class Session
     : public RpcHelper::StrandRpc
@@ -87,8 +85,9 @@ class Session
     void cutOff() noexcept override;
 
     /**
-     * @brief Goes on with the operations @p operationIds, which an earlier connection of the workspace did not finish.
-     *        One that is refused stays in the workspace, the reason may be that this connection is lost too.
+     * @brief Goes on with the operations @p operationIds, which an earlier connection of the workspace did not finish,
+     *        and deletes the partial files that waited for a connection. One that is refused stays interrupted, the
+     *        reason may be that this connection is lost too.
      */
     void resumeInterrupted(
         std::vector<Ids::OperationId> operationIds,

@@ -89,7 +89,9 @@ namespace
 }
 
 /**
- * @brief What a session has only while it is connected.
+ * @brief What a session has only while it is connected. All of it goes with the connection: the compiler does not ask here
+ *        what becomes of its state, as it does for LocalSession::Implementation::Parts. State that has to survive a
+ *        lost connection belongs into the Workspace.
  */
 struct Session::ServerSide
 {
@@ -153,6 +155,7 @@ struct Session::ServerSide
         local->parts.fileExplorerPanel.useServer({});
         local->parts.fileTrackingPanel.setRevealOnServer({});
         local->parts.fileTrackingPanel.deactivate();
+        local->parts.documentTabs.unbindRemote();
         lifetime.renew();
         if (remoteOperations)
             remoteOperations->disconnect();
