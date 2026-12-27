@@ -172,6 +172,12 @@ namespace NuiFileExplorer
         }
 
         /**
+         * @brief The user pasted with the keyboard while transferRefusal() gives a reason. Tells it.
+         */
+        virtual void showTransferRefused()
+        {}
+
+        /**
          * @brief Items from the desktop were dropped on this side.
          *
          * @param items Known by their absolute path on this machine only, see Item::dropped.

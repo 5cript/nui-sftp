@@ -185,6 +185,7 @@ class SideModel
     }
 
     std::string transferRefusal() const override;
+    void showTransferRefused() override;
 
     /**
      * @brief Takes the questions of this side off the screen as if the user cancelled them, for a side that is
@@ -329,9 +330,6 @@ class SideModel
      * @brief Tells the user an action was refused because of the path in @p error.
      */
     void showPathRefused(std::string const& headerText, Paths::PathError const& error);
-
-    /** @brief Tells the user why nothing goes to or comes from the server, see transferRefusal(). */
-    void showTransferRefused();
 
     /**
      * @brief Tells the user a transfer stopped because the destinations could not be checked, @p reason says why.

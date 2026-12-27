@@ -5,7 +5,8 @@
 #include <ids/ids.hpp>
 #include <shared_data/file_operations/operation_added.hpp>
 
-#include <optional>
+#include <memory>
+#include <utility>
 
 struct DisplayedOperation
 {
@@ -82,11 +83,6 @@ struct DisplayedOperation
         return added_.queuedFirst;
     }
 
-    std::optional<ResumableOp> resumableDescriptor() const
-    {
-        return card_->resumableDescriptor();
-    }
-
     bool keptPartialFiles() const
     {
         return card_->keptPartialFiles();
@@ -97,12 +93,12 @@ struct DisplayedOperation
      */
     bool isInterrupted() const
     {
-        return isInterrupted_ && !isCompletedState();
+        return card_->interrupted() && !isCompletedState();
     }
 
     void isInterrupted(bool interrupted)
     {
-        isInterrupted_ = interrupted;
+        card_->interrupted(interrupted);
     }
 
     OperationCardInterface& card()
@@ -116,5 +112,4 @@ struct DisplayedOperation
     std::unique_ptr<OperationCardInterface> card_;
     /** @brief What the card was made from. */
     SharedData::OperationAdded added_;
-    bool isInterrupted_{false};
 };

@@ -309,7 +309,11 @@ namespace NuiFileExplorer
     {
         auto* const clipboardPointer = pasteableClipboard();
         if (clipboardPointer == nullptr)
+        {
+            if (!pasteRefusal().empty())
+                impl_->model->showTransferRefused();
             return;
+        }
         auto const& clipboard = *clipboardPointer;
         Side& source = *impl_->host->findSide(clipboard.source);
 

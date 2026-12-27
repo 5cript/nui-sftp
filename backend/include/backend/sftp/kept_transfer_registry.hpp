@@ -1,6 +1,6 @@
 #pragma once
 
-#include <backend/sftp/bulk_resume_registry.hpp>
+#include <backend/sftp/bulk_resume_entry.hpp>
 #include <backend/sftp/operation.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -28,13 +29,29 @@ struct KeptSingleTransfer
     bool createMissingDirectories{false};
 };
 
-/**
- * @brief How a continuation queues a kept transfer again: a bulk from its backup, a single transfer anew.
- */
-using KeptContinuation = std::variant<BulkResumeEntry, KeptSingleTransfer>;
+struct InterruptedRename
+{
+    Paths::RemotePath source{};
+    Paths::RemotePath destination{};
+};
 
 /**
- * @brief A transfer the user canceled that kept its partial files.
+ * @brief The delete of one remote item.
+ */
+struct InterruptedDelete
+{
+    Paths::RemotePath target{};
+    bool recursive{false};
+};
+
+/**
+ * @brief How an operation is queued again: a bulk from its backup, a single one anew.
+ */
+using KeptContinuation = std::variant<BulkResumeEntry, KeptSingleTransfer, InterruptedRename, InterruptedDelete>;
+
+/**
+ * @brief What is left of a transfer the user canceled that kept its partial files, or of an operation that lost its
+ *        connection.
  */
 struct KeptTransfer
 {
@@ -49,10 +66,17 @@ struct KeptTransfer
 void removeLocalPartialFiles(std::vector<std::filesystem::path> const& paths);
 
 /**
- * @brief The transfers canceled keeping their partial files, keyed by operation id. A Workspace shares it with the
- *        queues of its sessions, so a card can continue or discard after a reconnect replaced the session that canceled
- *        it. Entries stay until a continue, a discard or a card that is removed
- *        alone takes them. Thread-safe.
+ * @brief Deletes the partial files @p paths through @p fileSystem, without waiting for it.
+ */
+void removeRemotePartialFiles(
+    std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+    std::vector<Paths::RemotePath> paths
+);
+
+/**
+ * @brief What is left of transfers, keyed by operation id. A Workspace has two that outlive its sessions, the transfers
+ *        canceled keeping their partial files and the operations a lost connection interrupted, so the card of either
+ *        can go on or be discarded with another session. Entries stay until something takes them. Thread-safe.
  */
 class KeptTransferRegistry
 {

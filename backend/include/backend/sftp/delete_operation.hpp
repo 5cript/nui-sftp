@@ -120,6 +120,12 @@ class DeleteOperation : public Operation
         return remotePath_;
     }
 
+    /** @brief Whether it deletes a directory with its content. */
+    bool isRecursive() const noexcept
+    {
+        return recursive_;
+    }
+
     std::expected<void, DeleteOperation::Error> cancel(bool adoptCancelState) override;
 
     /**

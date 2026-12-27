@@ -15,6 +15,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 namespace
 {
@@ -23,6 +24,18 @@ namespace
         if (!result)
             return reply.error(result.error());
         reply(SharedData::success());
+    }
+
+    /**
+     * @brief Whether @p left can go on and transfers files.
+     */
+    bool isTransfer(KeptTransfer const& left)
+    {
+        if (!left.continuation)
+            return false;
+        if (auto const* const bulk = std::get_if<BulkResumeEntry>(&*left.continuation))
+            return !std::holds_alternative<SharedData::BulkDeleteRequest>(bulk->request);
+        return std::holds_alternative<KeptSingleTransfer>(*left.continuation);
     }
 }
 
@@ -41,9 +54,26 @@ LocalOperationQueue& Workspace::localOperations()
     return *localOperations_;
 }
 
-BulkResumeRegistry& Workspace::interruptedBulks()
+KeptTransferRegistry& Workspace::interrupted()
 {
-    return interruptedBulks_;
+    return interrupted_;
+}
+
+bool Workspace::cancelInterrupted(Ids::OperationId const& operationId, SharedData::PartialFilesOnCancel partialFiles)
+{
+    auto left = interrupted_.take(operationId);
+    if (!left)
+        return false;
+    if (partialFiles == SharedData::PartialFilesOnCancel::Kept && isTransfer(*left))
+    {
+        keptTransfers_->store(operationId, *std::move(left));
+        return true;
+    }
+    removeLocalPartialFiles(std::exchange(left->partialFiles.local, {}));
+    if (left->partialFiles.remote.empty())
+        return false;
+    keptTransfers_->store(operationId, *std::move(left));
+    return true;
 }
 
 std::shared_ptr<KeptTransferRegistry> const& Workspace::keptTransfers() const
@@ -107,8 +137,27 @@ void Workspaces::registerRpc()
         [](RpcHelper::RpcOnce&& reply, Workspace& workspace, OperationIds const& operationIds)
         {
             for (auto const& operationId : operationIds)
-                workspace.interruptedBulks().discard(operationId);
+                std::ignore = workspace.interrupted().take(operationId);
             reply(SharedData::success());
+        }
+    );
+    onWorkspace<OperationIds, SharedData::PartialFilesOnCancel>(
+        "Workspace::cancelInterrupted",
+        [](RpcHelper::RpcOnce&& reply,
+            Workspace& workspace,
+            OperationIds const& operationIds,
+            SharedData::PartialFilesOnCancel partialFiles)
+        {
+            OperationIds kept{};
+            std::ranges::copy_if(
+                operationIds,
+                std::back_inserter(kept),
+                [&workspace, partialFiles](Ids::OperationId const& operationId)
+                {
+                    return workspace.cancelInterrupted(operationId, partialFiles);
+                }
+            );
+            reply({{"success", true}, {"kept", kept}});
         }
     );
     onWorkspace<OperationIds>(

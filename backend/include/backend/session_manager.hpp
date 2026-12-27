@@ -319,12 +319,10 @@ class SessionManager
     void onSessionLost(Ids::SessionId const& sessionId);
 
     /**
-     * @brief Handles "Session::sftp::adoptBulkResume" — pulls saved bulk
-     *        operations from the workspace of the session and re-enqueues them
-     *        into the named session's OperationQueue.  Called from
-     *        Session::applySnapshot during a seamless reconnect.
+     * @brief Handles "SessionManager::resumeInterrupted" (session id, operation ids), see Session::resumeInterrupted().
+     *        Replies with SharedData::ResumedOperations.
      */
-    void registerRpcAdoptBulkResume();
+    void registerRpcResumeInterrupted();
 
     /**
      * @brief Handles "SessionManager::operationsAtClose": replies with SharedData::OperationsAtClose, how many

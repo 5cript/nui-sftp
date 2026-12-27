@@ -773,6 +773,21 @@ header.opq-controls>.script-nui-split-button {
     color: var(--opq-red)
 }
 
+/* Waits for a connection: neither running nor ended. */
+.opq-card.opq-interrupted {
+    --opq-state-color: rgba(255, 181, 52, 0.06);
+    border: 1px dashed rgba(255, 181, 52, 0.40);
+
+    .opq-status-text,
+    .opq-bytes-per-second {
+        color: var(--opq-warn);
+    }
+
+    .script-nui-progress-bar-fill {
+        opacity: 0.5;
+    }
+}
+
 .opq-card.opq-canceled {
     --opq-state-color: rgba(153, 153, 153, 0.04);
     border-color: rgba(153, 153, 153, 0.50);

@@ -204,6 +204,8 @@ class UploadOperation : public Operation
     void keepPartialFiles() override;
     void deletePartialFiles() override;
     std::optional<KeptPartialFiles> keptPartialFiles() const override;
+    KeptPartialFiles partialFilesAfterLoss() const override;
+    void inheritPartialFiles(KeptPartialFiles partialFiles) override;
 
     std::expected<void, Error> prepare();
     std::expected<void, Error> finalize();
@@ -429,7 +431,7 @@ class UploadOperation : public Operation
     std::optional<std::pair<CheckedPart, bool>> tailCheck_{};
     /** @brief The upload continued a temp file an earlier one left, whose content is not known to be the source's. */
     bool continued_{false};
-    /** @brief The upload opened tempPath_ to write to it, created anew or continued. */
+    /** @brief The upload opened tempPath_ to write to it, created anew or continued, or inherited it. */
     bool openedTemporaryFile_{false};
     /** @brief The file is written in the unsafe fast mode, decided when it is opened. */
     bool unsafeFast_{false};

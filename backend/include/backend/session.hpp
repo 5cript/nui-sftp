@@ -4,6 +4,7 @@
 #include <remote_io/connection.hpp>
 #include <remote_io/remote_file_system.hpp>
 #include <ids/ids.hpp>
+#include <shared_data/file_operations/resumed_operations.hpp>
 #include <backend/sftp/operation_queue.hpp>
 #include <backend/workspace.hpp>
 #include <backend/connection_cuts.hpp>
@@ -86,12 +87,12 @@ class Session
     void cutOff() noexcept override;
 
     /**
-     * @brief Adopts previously-saved bulk operations into this session's OperationQueue. Each id is looked up in the
-     *        registry. @p onResumed gets those that are queued again, the others have no usable backup.
+     * @brief Goes on with the operations @p operationIds, which an earlier connection of the workspace did not finish.
+     *        One that is refused stays in the workspace, the reason may be that this connection is lost too.
      */
-    void adoptBulkResumes(
-        std::vector<Ids::OperationId> const& operationIds,
-        std::function<void(std::vector<Ids::OperationId> const& resumed)> onResumed
+    void resumeInterrupted(
+        std::vector<Ids::OperationId> operationIds,
+        std::function<void(SharedData::ResumedOperations)> onResumed
     );
 
     /**

@@ -1,7 +1,5 @@
 #pragma once
 
-#include <frontend/resumable_op.hpp>
-
 #include <shared_data/file_operations/transfer_progress.hpp>
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/scan_progress.hpp>
@@ -16,11 +14,13 @@
 #include <shared_data/error_or_success.hpp>
 #include <ids/ids.hpp>
 
+#include <nui/event_system/observed_value.hpp>
 #include <nui/frontend/element_renderer.hpp>
 
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -58,6 +58,8 @@ class OperationCardInterface
         std::function<void()> discardPartialFiles{};
         /** @brief Opens the menu of the ways to remove a card that kept its partial files. */
         std::function<void(std::string const& anchorId)> openRemoveMenu{};
+        /** @brief Only a connection can continue a transfer. */
+        std::shared_ptr<Nui::Observed<bool>> isConnected{};
     };
     virtual void setPartialFileHandlers(PartialFileHandlers handlers) = 0;
 
@@ -84,6 +86,19 @@ class OperationCardInterface
     virtual bool keptPartialFiles() const = 0;
 
     /**
+     * @brief The partial files the card kept are to be deleted, some of them are on the server and wait for a
+     *        connection.
+     */
+    virtual void waitsToDiscard(bool waits) = 0;
+    virtual bool waitsToDiscard() const = 0;
+
+    /**
+     * @brief The connection the operation ran on was lost, nothing works on it until a new one goes on with it.
+     */
+    virtual void interrupted(bool isInterrupted) = 0;
+    virtual bool interrupted() const = 0;
+
+    /**
      * @brief Install a click handler for the kick-to-top affordance.  The
      *        OperationQueue calls this after the card is constructed so the
      *        button can directly trigger a `moveOperation(id, 0)` RPC
@@ -92,16 +107,4 @@ class OperationCardInterface
      *        the queue root has `data-paused`).
      */
     virtual void setKickToTopHandler(std::function<void()> handler) = 0;
-
-    /**
-     * @brief Describe this operation so it can be re-enqueued (with
-     *        tryContinue=true) after a seamless reconnect.  Scan/sync
-     *        operations return std::nullopt and are dropped from the snapshot.
-     *        Completed / failed / canceled cards should also return nullopt
-     *        — only in-flight work needs resuming.
-     */
-    virtual std::optional<ResumableOp> resumableDescriptor() const
-    {
-        return std::nullopt;
-    }
 };

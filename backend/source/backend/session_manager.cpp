@@ -807,7 +807,7 @@ void SessionManager::registerRpc()
 {
     registerRpcSessionConnect();
     registerRpcSessionDisconnect();
-    registerRpcAdoptBulkResume();
+    registerRpcResumeInterrupted();
     registerRpcOperationsAtClose();
     registerRpcAbortOperationsAtClose();
     registerRpcStopFileTracking();
@@ -960,57 +960,25 @@ void SessionManager::registerRpcSessionDisconnect()
         );
 }
 
-void SessionManager::registerRpcAdoptBulkResume()
+void SessionManager::registerRpcResumeInterrupted()
 {
-    on("SessionManager::adoptBulkResume")
+    on("SessionManager::resumeInterrupted")
         .perform(
-            [this](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+            [this](
+                RpcHelper::RpcOnce&& reply, Ids::SessionId const& sessionId, std::vector<Ids::OperationId> operationIds
+            )
             {
-                if (!RpcHelper::ParameterVerifyView{reply, "SessionManager::adoptBulkResume", parameters}.hasValueDeep(
-                        "sessionId"
-                    ))
-                    return;
-                if (!RpcHelper::ParameterVerifyView{reply, "SessionManager::adoptBulkResume", parameters}.hasValueDeep(
-                        "operationIds"
-                    ))
-                    return;
-
-                try
+                auto answer = [reply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply))](
+                                  SharedData::ResumedOperations operations
+                              )
                 {
-                    const auto sessionId = Ids::makeSessionId(parameters["sessionId"].get<std::string>());
-                    std::vector<Ids::OperationId> ids;
-                    for (auto const& raw : parameters["operationIds"])
-                        ids.push_back(Ids::makeOperationId(raw.get<std::string>()));
-
-                    const auto sharedReply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply));
-                    const auto onResumed = [sharedReply](std::vector<Ids::OperationId> const& resumed)
-                    {
-                        (*sharedReply)({{"resumed", resumed}});
-                    };
-                    within_strand_do(
-                        [weak = weak_from_this(), sessionId, ids = std::move(ids), onResumed]()
-                        {
-                            auto self = weak.lock();
-                            if (!self)
-                                return;
-                            const auto iter = self->sessions_.find(sessionId);
-                            if (iter == self->sessions_.end())
-                            {
-                                Log::warn(
-                                    "adoptBulkResume: no session '{}' found, leaving registry untouched",
-                                    sessionId.value()
-                                );
-                                return onResumed({});
-                            }
-                            iter->second->adoptBulkResumes(ids, onResumed);
-                        }
-                    );
-                }
-                catch (std::exception const& e)
-                {
-                    Log::error("Error in adoptBulkResume: {}", Utility::errorMessage(e));
-                    return reply({{"error", Utility::errorMessage(e)}});
-                }
+                    (*reply)(SharedData::ErrorOrSuccess{std::move(operations)});
+                };
+                const auto session = sessions_.find(sessionId);
+                // It lost its connection meanwhile, the operations wait for the next one.
+                if (session == sessions_.end())
+                    return answer({});
+                session->second->resumeInterrupted(std::move(operationIds), std::move(answer));
             }
         );
 }

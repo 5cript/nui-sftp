@@ -3,17 +3,16 @@
 #include <frontend/session_components/operation_queue.hpp>
 #include <frontend/terminal/file_engine.hpp>
 
-#include <constants/sftp.hpp>
 #include <log/log.hpp>
 #include <shared_data/error_or_success.hpp>
 #include <shared_data/file_operations/bulk_delete_progress.hpp>
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/operation_added.hpp>
 #include <shared_data/file_operations/operation_completed.hpp>
+#include <shared_data/file_operations/resumed_operations.hpp>
 #include <shared_data/file_operations/transfer_progress.hpp>
 #include <utility/enum_string_convert.hpp>
 #include <utility/lifetime_token.hpp>
-#include <utility/overloaded.hpp>
 
 #include <nui/frontend/utility/val_conversion.hpp>
 #include <nui/frontend/val.hpp>
@@ -23,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <exception>
 #include <iterator>
 #include <string_view>
@@ -33,8 +33,11 @@
 
 namespace
 {
-    // Resumes take the big-file path, the small-file path does not honour tryContinue.
-    constexpr auto resumeSize = static_cast<std::uint64_t>(Constants::bigFileCutOff) + 1;
+    /**
+     * @brief How long after a request failed the news of a lost connection is here, if that is why. A server that ends
+     *        with the loss takes this queue with it, and the operations wait for the next one.
+     */
+    constexpr std::chrono::milliseconds connectionLossDelay{1000};
 
     /**
      * @brief An id for each of @p entryCount entries and one more at the back for the card of the whole bulk.
@@ -124,19 +127,6 @@ struct RemoteOperationQueue::Implementation
                 }
             );
         }
-    }
-
-    /**
-     * @brief Drops what the backend keeps to resume the bulks @p operationIds, and their cards.
-     */
-    void giveUp(std::vector<Ids::OperationId> const& operationIds)
-    {
-        if (operationIds.empty())
-            return;
-        Log::error("Cannot resume {} bulk operation(s)", operationIds.size());
-        cards->discardResumes(operationIds);
-        for (auto const& operationId : operationIds)
-            cards->removeInterrupted(operationId);
     }
 };
 
@@ -498,120 +488,52 @@ void RemoteOperationQueue::enqueueBulkDelete(
 
 void RemoteOperationQueue::resumeInterrupted()
 {
-    const auto interrupted = impl_->cards->interruptedOperations();
-    if (interrupted.empty())
-        return;
-    Log::info("Resuming {} operation(s) of the last connection", interrupted.size());
-
-    std::vector<Ids::OperationId> bulks{};
-    for (auto const& card : interrupted)
-    {
-        const auto operationId = card.operationId;
-        if (!card.resumable)
+    impl_->fileEngine->whenOpen(impl_->lifetime.guarded(
+        [this](bool opened)
         {
-            impl_->cards->removeInterrupted(operationId);
-            continue;
+            if (!opened)
+                return;
+            impl_->cards->discardWaiting();
+            askToResume();
         }
-
-        // The new card shows by now, the interrupted one goes in either case.
-        const std::function<void(std::optional<Ids::OperationId> const&, std::string const&)> onQueued =
-            impl_->lifetime.guarded(
-                [this, operationId](std::optional<Ids::OperationId> const& resumed, std::string const& info)
-                {
-                    if (!resumed)
-                        Log::error("Failed to resume the operation '{}': {}", operationId.value(), info);
-                    impl_->cards->removeInterrupted(operationId);
-                }
-            );
-        std::visit(
-            Utility::overloaded{
-                [&](Resumable::Download const& download)
-                {
-                    enqueueDownload(
-                        download.source,
-                        download.destination,
-                        resumeSize,
-                        onQueued,
-                        download.allowOverwrite,
-                        /*insertRefresh=*/true
-                    );
-                },
-                [&](Resumable::Upload const& upload)
-                {
-                    enqueueUpload(
-                        upload.source,
-                        upload.destination,
-                        resumeSize,
-                        onQueued,
-                        upload.allowOverwrite,
-                        /*insertRefresh=*/true
-                    );
-                },
-                [&](Resumable::Rename const& rename)
-                {
-                    enqueueRename(rename.source, rename.destination, onQueued);
-                },
-                [&](Resumable::Delete const& remove)
-                {
-                    enqueueDelete(
-                        {remove.target},
-                        remove.recursive,
-                        [onQueued](
-                            std::optional<std::vector<Ids::OperationId>> const& operationIds, std::string const& info
-                        )
-                        {
-                            if (!operationIds || operationIds->empty())
-                                return onQueued(std::nullopt, info);
-                            onQueued(operationIds->front(), info);
-                        }
-                    );
-                },
-                [&](Resumable::Bulk const& bulk)
-                {
-                    bulks.push_back(bulk.operationId);
-                },
-            },
-            *card.resumable
-        );
-    }
-    if (!bulks.empty())
-        resumeBulks(bulks);
+    ));
 }
 
-void RemoteOperationQueue::resumeBulks(std::vector<Ids::OperationId> const& operationIds)
+void RemoteOperationQueue::askToResume()
 {
-    Nui::val ids = Nui::val::array();
-    for (auto const& operationId : operationIds)
-        ids.call<void>("push", operationId.value());
-    Nui::val parameters = Nui::val::object();
-    parameters.set("sessionId", impl_->sessionId.value());
-    parameters.set("operationIds", ids);
+    const auto operationIds = impl_->cards->interruptedOperations();
+    if (operationIds.empty())
+        return;
+    Log::info("Resuming {} operation(s) of the last connection", operationIds.size());
     Nui::RpcClient::callWithBackChannel(
-        "SessionManager::adoptBulkResume",
+        "SessionManager::resumeInterrupted",
         impl_->lifetime.guarded(
-            [this, operationIds](Nui::val reply)
+            [this](SharedData::ErrorOrSuccess<SharedData::ResumedOperations> const& answer)
             {
-                if (reply.hasOwnProperty("error"))
-                {
-                    Log::error("Cannot resume the bulk operations: {}", reply["error"].as<std::string>());
-                    return impl_->giveUp(operationIds);
-                }
-                // The card of a resumed one took the place of the interrupted one.
-                std::vector<Ids::OperationId> resumed{};
-                Nui::convertFromVal(reply["resumed"], resumed);
-                std::vector<Ids::OperationId> refused{};
-                std::ranges::copy_if(
-                    operationIds,
-                    std::back_inserter(refused),
-                    [&resumed](auto const& operationId)
-                    {
-                        return !std::ranges::contains(resumed, operationId);
-                    }
-                );
-                impl_->giveUp(refused);
+                if (!answer)
+                    return Log::error("Cannot resume the operations: {}", answer.error.value_or("unknown"));
+                for (auto const& operationId : answer.ended)
+                    impl_->cards->endInterrupted(operationId);
+                if (!answer.refused.empty())
+                    showRefused(answer.refused);
             }
         ),
-        parameters
+        impl_->sessionId,
+        operationIds
+    );
+}
+
+void RemoteOperationQueue::showRefused(std::vector<SharedData::RefusedResume> refused)
+{
+    Nui::val::global("setTimeout")(
+        Nui::bind(impl_->lifetime.guarded(
+            [this, refused = std::move(refused)]()
+            {
+                for (auto const& [operationId, error] : refused)
+                    impl_->cards->failInterrupted(operationId, error);
+            }
+        )),
+        Nui::val{static_cast<int>(connectionLossDelay.count())}
     );
 }
 
