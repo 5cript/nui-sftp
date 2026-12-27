@@ -772,6 +772,44 @@ namespace FileTracking
         impl_->refreshBackups(openable);
     }
 
+    TrackingSnapshot TrackingStore::snapshot() const
+    {
+        return {
+            .model = impl_->model,
+            .selection = impl_->selection.value(),
+            .detailTab = impl_->detailTab,
+            .filter = impl_->appliedFilter,
+            .expanded = impl_->expanded,
+        };
+    }
+
+    void TrackingStore::showSnapshot(
+        TrackingSnapshot const& snapshot,
+        std::function<bool(SharedData::DocumentBackup const&)> const& openable
+    )
+    {
+        clear();
+        impl_->model = snapshot.model;
+        impl_->expanded = snapshot.expanded;
+        for (const auto group : outlinerGroupOrder)
+        {
+            for (auto const& member : impl_->model.members(group, {}))
+            {
+                auto const* const watchId = std::get_if<Ids::WatchId>(&member);
+                if (watchId == nullptr)
+                    continue;
+                impl_->watches[*watchId].item = std::make_shared<WatchItem>(*watchId);
+                impl_->refreshWatch(*watchId, everyPart);
+            }
+        }
+        impl_->refreshOrphans();
+        impl_->refreshBackups(openable);
+        setFilter(snapshot.filter);
+        setDetailTab(snapshot.detailTab);
+        select(snapshot.selection);
+        impl_->notifyAttention();
+    }
+
     void TrackingStore::clear()
     {
         impl_->selectNothing();

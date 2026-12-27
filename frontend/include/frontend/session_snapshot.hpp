@@ -1,5 +1,9 @@
 #pragma once
 
+#include <frontend/file_explorer/side_model_snapshot.hpp>
+#include <frontend/session_components/command_history_panel.hpp>
+#include <frontend/session_components/command_snippets_panel.hpp>
+#include <frontend/session_components/file_tracking/tracking_snapshot.hpp>
 #include <frontend/session_components/operation_queue/operation_queue_snapshot.hpp>
 
 #include <ids/ids.hpp>
@@ -10,10 +14,12 @@
 #include <nui-file-explorer/file_grid.hpp>
 #include <nui-file-explorer/flavor.hpp>
 #include <nui-file-explorer/side/side_implementation.hpp>
+#include <nui-file-explorer/side_view.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -24,7 +30,8 @@
  */
 struct FileExplorerSideSnapshot
 {
-    std::filesystem::path currentPath;
+    SideModelSnapshot model{};
+    NuiFileExplorer::SideView view{};
     NuiFileExplorer::Flavor flavor{NuiFileExplorer::Flavor::Icons};
     bool showHiddenFiles{false};
     std::pair<NuiFileExplorer::SortCriterion, bool> sort{NuiFileExplorer::SortCriterion::Name, true};
@@ -39,6 +46,9 @@ struct FileExplorerSnapshot
     NuiFileExplorer::FileGridLayout layout{};
     /** @brief In the order of the sides in @ref layout. */
     std::vector<FileExplorerSideSnapshot> sides{};
+    std::optional<NuiFileExplorer::CopiedItems> copiedItems{};
+    /** @brief See FileExplorerPanel::setUploadsNeedUnsafeFastMode(). */
+    bool uploadsNeedUnsafeFastMode{false};
 };
 
 /**
@@ -71,18 +81,17 @@ struct LocalShellAdoption
 };
 
 /**
- * @brief Full snapshot extracted from a dying Session, injected into the
- *        replacement Session via its constructor.  Consumed exactly once.
+ * @brief Everything a session hands to the one that replaces it in its tab: a LocalSession when the connection is lost,
+ *        a Session when it is back.
  */
 struct SessionSnapshot
 {
     /**
-     * @brief Scrollback per primary (SSH) channel, in FSM::forEachChannel(PrimaryOnly)
-     *        iteration order.  The replacement Session walks its newly-materialized
-     *        primary channels in factory-call order (which is the restored Lumino
-     *        layout's tab order) and replays slot-by-slot.
+     * @brief The text of each terminal of the server, in the order of @ref luminoLayout. Empty for one that had none.
      */
     std::vector<std::string> primaryChannelScrollback;
+
+    std::string tabTitle;
 
     FileExplorerSnapshot fileExplorer;
 
@@ -92,7 +101,9 @@ struct SessionSnapshot
     /** @brief The tab as the backend knows it, its local operations belong to it whatever session it shows. */
     Ids::SessionTabId tab;
     OperationQueueSnapshot operationQueue;
+    /** @brief In the order of @ref luminoLayout. */
     std::vector<LocalShellAdoption> ejectedLocalShells;
+    FileTracking::TrackingSnapshot fileTracking;
 
     /**
      * @brief Saved Lumino layout from contentPanelManager.getPanelLayout — passed
@@ -100,4 +111,10 @@ struct SessionSnapshot
      *        panels respawns in the same visual arrangement.
      */
     nlohmann::json luminoLayout;
+    /** @brief What the layout leaves out, see SessionLayoutInitializer::view(). */
+    nlohmann::json layoutView;
+
+    /** @brief The panels themselves, nothing in them depends on the session. */
+    std::unique_ptr<CommandHistoryPanel> commandHistoryPanel{};
+    std::unique_ptr<CommandSnippetsPanel> commandSnippetsPanel{};
 };

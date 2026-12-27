@@ -1,6 +1,6 @@
 #pragma once
 
-#include <frontend/session.hpp>
+#include <frontend/local_session.hpp>
 #include <frontend/session_snapshot.hpp>
 #include <frontend/toolbar.hpp>
 #include <frontend/dialog/input_dialog.hpp>
@@ -21,6 +21,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -98,7 +99,7 @@ class SessionArea
      */
     void removeActiveSession();
 
-    Session* getActiveSession();
+    LocalSession* getActiveSession();
     /**
      * @brief Whether a session is selected, whose layout can be saved.
      */
@@ -106,7 +107,7 @@ class SessionArea
     /**
      * @brief The session whose file explorer has the side with that id, nullptr without one.
      */
-    Session* getSessionBySide(NuiFileExplorer::SideId const& side);
+    LocalSession* getSessionBySide(NuiFileExplorer::SideId const& side);
 
   private:
     std::optional<std::size_t> findSessionIndexByTabId(int tabId) const;
@@ -218,17 +219,35 @@ class SessionArea
     void updateHasActiveSession();
 
     /**
-     * @brief Reconnect entry point invoked from a Session's requestReconnect
-     *        callback and from the internal retry backoff.  Tears down the
-     *        Session currently at @p tabId (if any) and schedules / performs
-     *        construction of a fresh Session with the saved snapshot applied.
-     *        @p attempt bumps across retries; @p snapshot is preserved in
-     *        impl_->reconnectStates and re-used on subsequent failures.
+     * @brief The connection of @p session is gone: a LocalSession takes its place, with everything it showed.
      */
-    void replaceAtTabId(int tabId, SessionSnapshot snapshot, int attempt);
+    void onConnectionLost(LocalSession const* session);
+
+    /**
+     * @brief Lets the session at @p index hand over to the one @p makeNext makes, in the same place.
+     */
+    void replaceSession(
+        std::size_t index,
+        std::function<std::unique_ptr<LocalSession>(SessionSnapshot snapshot)> const& makeNext
+    );
+
+    /**
+     * @brief Takes the session at @p index off the page. It stays alive until destroyRetired().
+     */
+    void retireSession(std::size_t index);
+
+    /**
+     * @brief Destroys the retired @p session, once nothing of it runs any more.
+     */
+    void destroyRetired(LocalSession const* session);
+
+    /**
+     * @brief Tries to reach the server of the lost session at @p tabId again, for the @p attempt th time.
+     */
+    void reconnectAtTabId(int tabId, int attempt);
 
     /// Starts the per-second countdown tick + schedules the next retry's
-    /// replaceAtTabId call after the appropriate exponential backoff.
+    /// reconnectAtTabId call after the appropriate exponential backoff.
     void scheduleReconnectRetry(int tabId);
 
     /// Clears any pending retry timer/countdown for @p tabId.
@@ -241,13 +260,12 @@ class SessionArea
 
     /// User-triggered Cancel on the in-session reconnect overlay.  Destroys
     /// any in-flight ProtoSession, clears retry timers and the per-tab
-    /// ReconnectState, then flips the old Session's overlay back to its
+    /// ReconnectState, then flips the session's reconnect dialog back to its
     /// idle [Reconnect] state so the user can re-initiate when ready.
     void abortReconnectCycle(int tabId);
 
     /// Fires when a candidate ProtoSession's transport open has succeeded.
-    /// Consumes the proto, tears down the preserved old Session at @p tabId,
-    /// and inserts a fresh adopting Session in its place.
+    /// The lost session at @p tabId hands over to a Session with that connection.
     void onProtoReady(int tabId);
 
     /// Fires when a candidate ProtoSession's open has failed.  Drops the
@@ -255,11 +273,9 @@ class SessionArea
     void onProtoFailed(int tabId, std::string const& info);
 
     /**
-     * @brief Builds a Session::Params ready to instantiate.  Centralises the
-     *        closeSelf / disambiguateTitle / requestReconnect / onReconnect*
-     *        callback wiring that every Session in this area needs.
+     * @brief The parameters of a session of this area, with the callbacks into it.
      */
-    Session::Params makeSessionParams(
+    LocalSession::Params makeSessionParams(
         Persistence::SessionOptions engineOptions,
         Persistence::UiOptions uiOptions,
         std::string displayName,

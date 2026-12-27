@@ -31,6 +31,9 @@ OperationQueue* SideModel::operationQueue()
 
 void SideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
 {
+    // Replies of the server still under way would use it.
+    if (remoteOperations_ && !remoteOperations)
+        lifetime_.renew();
     remoteOperations_ = remoteOperations;
     fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
 }
@@ -198,24 +201,49 @@ SideModel::TargetCheck SideModel::checkOfEnteredDirectory(SideModel const& targe
 
 std::string SideModel::transferRefusal() const
 {
-    return isConnectionLost() ? language->get("fileExplorer", "origin", "notWhileConnectionLost") : std::string{};
+    return isDisconnected_ ? language->get("fileExplorer", "origin", "notWhileConnectionLost") : std::string{};
 }
 
-SideModel::TargetCheck SideModel::whileConnected(TargetCheck mayTransfer)
+void SideModel::showTransferRefused()
 {
-    return [this, mayTransfer = std::move(mayTransfer)]()
-    {
-        if (!isConnectionLost())
-            return !mayTransfer || mayTransfer();
-        Log::info("Nothing is transferred, the connection is lost");
-        confirmDialog_->open({
-            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-            .headerText = language->get("sessionFrontend", "connectionLost"),
-            .text = transferRefusal(),
-            .buttons = ConfirmDialog::Button::Ok,
-        });
-        return false;
+    confirmDialog_->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+        .headerText = language->get("sessionFrontend", "connectionLost"),
+        .text = transferRefusal(),
+        .buttons = ConfirmDialog::Button::Ok,
+    });
+}
+
+SideModelSnapshot SideModel::snapshot() const
+{
+    return {
+        .directory = restoredDirectory_.value_or(currentPath_.value()),
+        .listedDirectory = listedPath_,
+        .items = items_,
+        .previousDirectory = preNavigatePath_,
+        .favorites = favorites_->value(),
     };
+}
+
+void SideModel::showSnapshot(SideModelSnapshot const& snapshot)
+{
+    *favorites_ = snapshot.favorites;
+    items_ = snapshot.items;
+    listedPath_ = snapshot.listedDirectory;
+    currentPath_ = snapshot.listedDirectory;
+    preNavigatePath_ = snapshot.previousDirectory;
+    if (!snapshot.directory.empty())
+        restoredDirectory_ = snapshot.directory;
+}
+
+void SideModel::openRestored()
+{
+    if (!restoredDirectory_)
+        return;
+    reapplySelectionOnce_ = true;
+    const auto previous = preNavigatePath_;
+    openRestoredDirectory(*restoredDirectory_);
+    preNavigatePath_ = previous;
 }
 
 std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
@@ -225,7 +253,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
 {
     namespace Snc = ScriptNuiComponents;
 
-    if (!onSynchronize_)
+    if (!onSynchronize_ && !isDisconnected_)
         return {};
 
     const auto label = language->get("fileExplorer", "contextMenu", "synchronize");
@@ -238,13 +266,13 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
         {
             return language->get("fileExplorer", "contextMenu", key);
         };
-        if (isConnectionLost())
+        if (isDisconnected_)
             return transferRefusal();
         if (!otherSide || !otherSide->isShown)
             return text("synchronizeOneSideHint");
         return text(isOtherKind ? "synchronizeHint" : "synchronizeSameKindHint");
     };
-    if (!own || !other || isConnectionLost())
+    if (!own || !other || isDisconnected_)
         return {
             Snc::PopupMenu::separator(),
             Snc::PopupMenu::item(
@@ -466,6 +494,12 @@ void SideModel::enter(std::filesystem::path directory)
 
 void SideModel::revertNavigation()
 {
+    // What the side before this one showed is not kept in place of a directory that is gone.
+    if (restoredDirectory_)
+    {
+        items_.clear();
+        listedPath_.clear();
+    }
     if (currentPath_.value() != listedPath_)
     {
         unopenedPath_ = currentPath_.value();

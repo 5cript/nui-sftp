@@ -175,7 +175,7 @@ class LocalSideModel
     /**
      * @brief Shows the next parent that still exists when @p directory is gone.
      */
-    void openRestored(std::filesystem::path const& directory) override;
+    void openRestoredDirectory(std::filesystem::path const& directory) override;
     std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const override;
 
     void generatePathBoxSuggestions(
@@ -192,6 +192,11 @@ class LocalSideModel
     std::expected<Paths::LocalPath, Paths::PathError> localPathOf(NuiFileExplorer::Item const& item) const;
 
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override;
+
+    /**
+     * @brief The entries that upload to a server the session lost, all disabled and with the reason.
+     */
+    std::vector<NuiFileExplorer::ContextMenuItem> refusedUploadMenuItems() const;
 
     /**
      * @brief The context menu entries that upload @p selectedItems to @p remote, with the separator after them. None

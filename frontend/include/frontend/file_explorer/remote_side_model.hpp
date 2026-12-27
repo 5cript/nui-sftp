@@ -57,6 +57,9 @@ class RemoteSideModel
      */
     void setRemoteHome(std::filesystem::path home, bool readUserDirectories);
 
+    SideModelSnapshot snapshot() const override;
+    void showSnapshot(SideModelSnapshot const& snapshot) override;
+
     void onActivateItem(NuiFileExplorer::Item const& item) override;
     void onNewItem(NuiFileExplorer::Item::Type type) override;
     void onDelete(std::vector<NuiFileExplorer::Item> const& items) override;
@@ -188,15 +191,9 @@ class RemoteSideModel
      * @brief Requests the places again for pending requests that were made for a previous home.
      */
     void retryPlacesRequests();
-    std::vector<PlaceEntry> defaultPlaceEntries() const;
 
   private:
-    std::filesystem::path remoteHome_;
-    bool readUserDirectories_{true};
-    /**
-     * @brief Kind and path of the default places besides home, determined once per home.
-     */
-    std::optional<std::vector<std::pair<std::string, std::filesystem::path>>> remotePlaces_;
+    RemotePlaces places_{};
     /**
      * @brief Requests waiting for the places request in flight.
      */

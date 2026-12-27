@@ -48,7 +48,7 @@ const loadWebglRenderer = (terminal, addons) => {
     addons.rendererAddon = webgl;
 };
 
-globalThis.terminalUtility.createTerminal = (host, options) => {
+globalThis.terminalUtility.createTerminal = (host, options, takesFocus) => {
     const defaultedOptions = {
         cursorBlink: true,
         fontSize: 14,
@@ -92,32 +92,57 @@ globalThis.terminalUtility.createTerminal = (host, options) => {
             if (host.offsetParent === null)
                 return;
 
+            open();
             globalThis.terminalUtility.refitTerminal(id);
         });
     });
     addons.resizeObserver = resizeObserver;
     globalThis.terminalUtility.set(id, terminal, addons);
 
-    const openAndObserve = () => {
+    // A hidden terminal opens once it is shown: without a layout xterm measures the width of each cell anew whenever it
+    // renders, which blocks the page for seconds.
+    const opening = { host, isOpen: false, takesFocus, open: () => open() };
+    const open = () => {
+        if (opening.isOpen || !globalThis.terminalUtility.terminals.has(id))
+            return;
+        opening.isOpen = true;
         terminal.open(host);
         if (options.renderer === "webgl")
             loadWebglRenderer(terminal, addons);
-        resizeObserver.observe(host);
-        terminal.focus();
+        if (opening.takesFocus)
+            terminal.focus();
     };
-    if (host.isConnected) {
-        openAndObserve();
-    } else {
-        const wait = () => {
-            if (host.isConnected) {
-                openAndObserve();
-            } else {
-                requestAnimationFrame(wait);
-            }
-        };
-        wait();
-    }
+    globalThis.terminalUtility.get(id).opening = opening;
+
+    const observeOnceConnected = () => {
+        if (!globalThis.terminalUtility.terminals.has(id))
+            return;
+        if (!host.isConnected) {
+            requestAnimationFrame(observeOnceConnected);
+            return;
+        }
+        resizeObserver.observe(host);
+        if (host.offsetParent !== null)
+            open();
+        else
+            opening.takesFocus = false;
+    };
+    observeOnceConnected();
     return id;
+};
+// Focuses the terminal, one that is not open yet once it opens.
+globalThis.terminalUtility.focusTerminal = (id) => {
+    const { terminal, opening } = globalThis.terminalUtility.get(id);
+    if (opening.isOpen)
+        terminal.focus();
+    else
+        opening.takesFocus = true;
+};
+// xterm pastes only into an open terminal.
+globalThis.terminalUtility.pasteIntoTerminal = (id, text) => {
+    const { terminal, opening } = globalThis.terminalUtility.get(id);
+    opening.open();
+    terminal.paste(text);
 };
 globalThis.terminalUtility.getTerminal = (id) => {
     if (!globalThis.terminalUtility.terminals.has(id))
@@ -149,21 +174,31 @@ globalThis.terminalUtility.set = (id, terminal, addons) => {
         addons: addons
     });
 };
+// The texts each terminal took and did not process yet, in order.
+const unprocessedTexts = new WeakMap();
 globalThis.terminalUtility.dumpTerminal = (id) => {
     const found = globalThis.terminalUtility.get(id);
     if (!found)
         return undefined;
-    return found.addons.serializeAddon.serialize();
+    return found.addons.serializeAddon.serialize() + (unprocessedTexts.get(found.terminal) ?? []).join("");
 };
 // xterm throws once more output waits than it keeps. Caught here: an exception that unwinds through the WebAssembly
 // code calling write runs no destructors there, thousands of them corrupted the memory of the frontend.
 // onWritten runs once the terminal processed the text, not when it refused it.
 // Returns the message of what was thrown, nothing when the terminal took the text.
 globalThis.terminalUtility.write = (terminal, text, onWritten) => {
+    if (!unprocessedTexts.has(terminal))
+        unprocessedTexts.set(terminal, []);
+    const waiting = unprocessedTexts.get(terminal);
+    waiting.push(text);
     try {
-        terminal.write(text, onWritten);
+        terminal.write(text, () => {
+            waiting.shift();
+            onWritten?.();
+        });
         return undefined;
     } catch (error) {
+        waiting.pop();
         return String(error?.message ?? error);
     }
 };
@@ -191,37 +226,21 @@ globalThis.terminalUtility.registerOscHandler = (id, code, cb) => {
     });
 };
 // Calls back when the terminal gains focus or its dock tab is clicked (terminal-tab-activated,
-// dispatched on the channel element by the Lumino widget). The textarea only exists once the
-// terminal has opened on its host, which may still be pending (createTerminal waits for the host
-// to be connected), so attachment retries until then. The returned disposable detaches the
-// listeners or cancels a pending attachment.
+// dispatched on the channel element by the Lumino widget). The returned disposable detaches the
+// listeners.
 globalThis.terminalUtility.registerInteractionListener = (id, cb) => {
-    let disposed = false;
-    let textarea = undefined;
-    let channelElement = undefined;
-    const attach = () => {
-        if (disposed)
-            return;
-        const terminal = globalThis.terminalUtility.getTerminal(id);
-        if (!terminal)
-            return;
-        if (!terminal.textarea) {
-            requestAnimationFrame(attach);
-            return;
-        }
-        textarea = terminal.textarea;
-        textarea.addEventListener("focus", cb);
-        channelElement = terminal.element?.closest(".terminal-channel") ?? undefined;
-        channelElement?.addEventListener("terminal-tab-activated", cb);
+    const host = globalThis.terminalUtility.get(id)?.opening.host;
+    const channelElement = host?.closest(".terminal-channel");
+    const onFocus = (event) => {
+        if (event.target.classList.contains("xterm-helper-textarea"))
+            cb(event);
     };
-    attach();
+    host?.addEventListener("focusin", onFocus);
+    channelElement?.addEventListener("terminal-tab-activated", cb);
     return {
         dispose: () => {
-            disposed = true;
-            textarea?.removeEventListener("focus", cb);
+            host?.removeEventListener("focusin", onFocus);
             channelElement?.removeEventListener("terminal-tab-activated", cb);
-            textarea = undefined;
-            channelElement = undefined;
         }
     };
 };
@@ -312,8 +331,6 @@ struct TerminalChannel::Implementation
     /** @brief Completes the oldest of unprocessedWrites, made by the first write. */
     Nui::val onWritten{Nui::val::undefined()};
     std::function<void(std::string const&, bool, Utility::OutputReceipt)> doWrite{};
-    bool isLocked{false};
-    std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput;
     Persistence::HistoryCaptureMode captureMode{Persistence::HistoryCaptureMode::off};
     std::function<void(std::string const&)> onCommandExecuted{};
     /// Fired on every keystroke, on focus and on a click on its tab; marks this channel as the
@@ -358,12 +375,6 @@ struct TerminalChannel::Implementation
 
     void writeUser(std::string const& data)
     {
-        if (isLocked)
-        {
-            onLockedUserInput(channelId, data);
-            return;
-        }
-
         if (auto* chan = channel(); chan)
         {
             chan->write(data);
@@ -411,11 +422,9 @@ struct TerminalChannel::Implementation
     Implementation(
         TerminalEngine* engine,
         Ids::ChannelId channelId,
-        std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput,
         Persistence::HistoryCaptureMode captureMode
     )
         : channelId{std::move(channelId)}
-        , onLockedUserInput{std::move(onLockedUserInput)}
         , captureMode{captureMode}
         , engine{engine}
     {
@@ -549,20 +558,12 @@ void TerminalChannel::Implementation::reportRefusedWrite(Nui::val const& refusal
 TerminalChannel::TerminalChannel(
     TerminalEngine* engine,
     Ids::ChannelId channelId,
-    std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput,
     Persistence::HistoryCaptureMode captureMode
 )
-    : impl_{
-          std::make_unique<Implementation>(engine, std::move(channelId), std::move(onLockedUserInput), captureMode)
-      }
+    : impl_{std::make_unique<Implementation>(engine, std::move(channelId), captureMode)}
 {}
 TerminalChannel::~TerminalChannel() = default;
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL_NO_DTOR(TerminalChannel);
-
-void TerminalChannel::connectionLossMode(bool isLocked)
-{
-    impl_->isLocked = isLocked;
-}
 
 std::string TerminalChannel::getAllTextContent() const
 {
@@ -597,6 +598,7 @@ std::string TerminalChannel::stealTerminal()
 void TerminalChannel::open(
     Nui::val host,
     Persistence::TerminalOptions const& options,
+    bool takesFocus,
     std::function<void(bool, std::string const&)> onOpen
 )
 {
@@ -605,7 +607,7 @@ void TerminalChannel::open(
 
     Log::info("Opening terminal channel");
 
-    impl_->termId = terminalUtility().call<std::string>("createTerminal", host, asVal(options));
+    impl_->termId = terminalUtility().call<std::string>("createTerminal", host, asVal(options), takesFocus);
 
     auto term = impl_->terminal();
     if (term.isUndefined())
@@ -684,8 +686,6 @@ void TerminalChannel::open(
             {
                 if (!aliveWeak.lock())
                     return;
-                if (impl_->isLocked)
-                    return;
                 if (auto* channel = impl_->channel(); channel)
                     channel->resize(obj["cols"].as<int>(), obj["rows"].as<int>());
             },
@@ -719,7 +719,7 @@ void TerminalChannel::pasteAsUser(std::string const& text, bool execute)
         Log::error("Failed to get terminal with id to paste into it: '{}", impl_->termId);
         return;
     }
-    term.call<void>("paste", text);
+    terminalUtility().call<void>("pasteIntoTerminal", impl_->termId, text);
     if (execute)
         term.call<void>("input", std::string{"\r"}, true);
 }
@@ -727,13 +727,12 @@ void TerminalChannel::focus()
 {
     if (!isOpen())
         return;
-    auto term = impl_->terminal();
-    if (term.isUndefined())
+    if (impl_->terminal().isUndefined())
     {
         Log::error("Failed to get terminal with id to focus it: '{}", impl_->termId);
         return;
     }
-    term.call<void>("focus");
+    terminalUtility().call<void>("focusTerminal", impl_->termId);
 }
 void TerminalChannel::dispose(std::function<void()> onComplete, bool closeBackendChannel)
 {
