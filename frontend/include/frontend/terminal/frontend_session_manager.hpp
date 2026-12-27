@@ -29,7 +29,7 @@ class FrontendSessionManager
 {
   public:
     /**
-     * @brief Filter selector for forEachChannel / broadcast / connectionLossMode.
+     * @brief Filter selector for forEachChannel.
      */
     enum class EngineFilter
     {
@@ -42,10 +42,6 @@ class FrontendSessionManager
      * @brief Constructs the manager.
      *
      * @param engine             Ownership of the backend transport engine.
-     * @param onLockedUserInput  Callback invoked with (channelId, data) when a
-     *                           channel is in connection-loss mode and the user
-     *                           types into the xterm widget.  Allows the owner
-     *                           to buffer or react to the input.
      * @param eagerAuxEngine     If true, construct the auxiliary
      *                           ExecutingTerminalEngine up-front rather than on
      *                           first local-shell use.  Required for seamless
@@ -57,7 +53,6 @@ class FrontendSessionManager
      */
     FrontendSessionManager(
         std::unique_ptr<TerminalEngine> engine,
-        std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput,
         bool eagerAuxEngine = false
     );
     ROAR_PIMPL_SPECIAL_FUNCTIONS(FrontendSessionManager);
@@ -248,28 +243,6 @@ class FrontendSessionManager
     bool sendToLastInteracted(std::string const& data, bool execute);
 
     /**
-     * @brief Writes @p msg to matching channels as non-user-input data.
-     *
-     * Intended for system messages (e.g. "connection lost") — the filter
-     * defaults to PrimaryOnly so local-shell channels stay clean when the
-     * SSH transport drops.  No-op when the manager is being disposed.
-     *
-     * @param msg     Text to write; newlines are normalised to CR+LF by
-     *                TerminalChannel.
-     * @param filter  Which engine's channels to write to.
-     */
-    void broadcast(std::string const& msg, EngineFilter filter = EngineFilter::PrimaryOnly);
-
-    /**
-     * @brief Swap in the locked-user-input handler.  Used when a ProtoSession
-     *        is adopted into a Session — ProtoSession binds a no-op while it's
-     *        only probing the connection, and the Session replaces it with
-     *        its own handler on adoption.  Only affects channels created after
-     *        this call — existing channels copy the handler at construction.
-     */
-    void setLockedUserInputHandler(std::function<void(Ids::ChannelId, std::string const&)> handler);
-
-    /**
      * @brief Selects how commands are captured for the command history.
      *
      * Only affects channels created after this call, the mode is copied into each TerminalChannel at
@@ -287,21 +260,6 @@ class FrontendSessionManager
         std::function<void(Ids::ChannelId const&, std::optional<std::string> const&, std::string const&)>
             onCommandExecuted
     );
-
-    /**
-     * @brief Enables or disables connection-loss mode.
-     *
-     * By default targets only primary-engine channels — local-shell channels
-     * are independent of the SSH transport and must keep functioning when
-     * SSH drops. When @p active is true, user input is routed to the
-     * onLockedUserInput callback instead of the backend and resize events
-     * are suppressed. Pass false to restore normal operation after
-     * reconnection.
-     *
-     * @param active  True to enter connection-loss mode, false to leave it.
-     * @param filter  Which engine's channels to lock (default: PrimaryOnly).
-     */
-    void connectionLossMode(bool active, EngineFilter filter = EngineFilter::PrimaryOnly);
 
   private:
     /// Logs a warning and returns true when the manager is being disposed.

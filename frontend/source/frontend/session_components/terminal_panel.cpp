@@ -47,15 +47,14 @@ struct TerminalPanel::Implementation
     Persistence::SessionOptions const* engineOptions;
     std::string sessionLayoutId;
 
-    std::function<bool()> isInLostConnectionState;
+    std::string lostConnectionText;
+    std::vector<std::string> savedContents;
     std::function<void()> onReconnectRequested;
     std::function<void()> onCloseSelfRequested;
-    std::function<void(std::optional<Ids::ChannelId>, std::string const&)> onChannelOpened;
 
     Nui::Observed<Persistence::TerminalOptions> options;
     std::vector<std::shared_ptr<Nui::Dom::Element>> channelElements;
     std::unordered_map<Ids::ChannelId, LocalShellMeta, Ids::IdHash> localShellMeta;
-    std::vector<std::string> savedTerminalContents;
 
     explicit Implementation(Params&& params)
         : stateHolder{params.stateHolder}
@@ -63,12 +62,26 @@ struct TerminalPanel::Implementation
         , frontendSessionManager{params.frontendSessionManager}
         , engineOptions{params.engineOptions}
         , sessionLayoutId{std::move(params.sessionLayoutId)}
-        , isInLostConnectionState{std::move(params.isInLostConnectionState)}
+        , lostConnectionText{std::move(params.lostConnectionText)}
+        , savedContents{std::move(params.savedContents)}
         , onReconnectRequested{std::move(params.onReconnectRequested)}
         , onCloseSelfRequested{std::move(params.onCloseSelfRequested)}
-        , onChannelOpened{std::move(params.onChannelOpened)}
         , options{engineOptions->terminalOptions.value()}
     {}
+
+    /**
+     * @brief Writes what the terminal showed in the session before this one, and that the connection is lost if it is.
+     */
+    void showRestored(Ids::ChannelId const& channelId, std::string const& restoredText)
+    {
+        auto* const manager = frontendSessionManager->value().get();
+        auto* const channel = manager ? manager->channel(channelId) : nullptr;
+        if (!channel)
+            return;
+        channel->replayContent(restoredText);
+        if (!lostConnectionText.empty())
+            channel->write(lostConnectionText, false);
+    }
 };
 
 namespace
@@ -219,14 +232,14 @@ TerminalPanel::~TerminalPanel() = default;
 TerminalPanel::TerminalPanel(TerminalPanel&&) = default;
 TerminalPanel& TerminalPanel::operator=(TerminalPanel&&) = default;
 
-Nui::ElementRenderer TerminalPanel::makeChannelElement()
+Nui::ElementRenderer TerminalPanel::makeChannelElement(std::optional<std::string> restoredText)
 {
     using Nui::Elements::div;
 
     // clang-format off
     return div{}(
         observe(*impl_->frontendSessionManager),
-        [this]() -> Nui::ElementRenderer {
+        [this, restoredText = std::move(restoredText)]() -> Nui::ElementRenderer {
             const bool isLocalShellEngine =
                 std::holds_alternative<Persistence::ExecutingSessionOptions>(impl_->engineOptions->engine);
             const std::string terminalBackgroundColor =
@@ -257,18 +270,18 @@ Nui::ElementRenderer TerminalPanel::makeChannelElement()
                     }),
                     TEST_ID("terminal")
                     class_ = "terminal-channel",
-                    reference.onMaterialize([this, channelIdCell](Nui::val element) {
+                    reference.onMaterialize([this, channelIdCell, restoredText](Nui::val element) {
                         Log::info("Channel terminal materialized");
                         if (!impl_->frontendSessionManager->value())
                             return;
 
-                        auto onCreated = [this, channelIdCell](
+                        auto onCreated = [this, channelIdCell, restoredText](
                             std::optional<Ids::ChannelId> chId, std::string const& info
                         ) {
-                            if (chId)
-                                *channelIdCell = chId;
-                            if (impl_->onChannelOpened)
-                                impl_->onChannelOpened(chId, info);
+                            if (!chId)
+                                return onChannelCreationFailed(info);
+                            *channelIdCell = chId;
+                            impl_->showRestored(*chId, restoredText.value_or(std::string{}));
                         };
 
                         // Engine-specific per-call options: shell sessions spawn a process;
@@ -278,6 +291,7 @@ Nui::ElementRenderer TerminalPanel::makeChannelElement()
                             ExecutingChannelCreationOptions creationOptions;
                             creationOptions.executingOptions = *execOpts;
                             creationOptions.termios = impl_->engineOptions->termios.value();
+                            creationOptions.takesFocus = !restoredText;
                             impl_->frontendSessionManager->value()->createChannel(
                                 element,
                                 *impl_->options,
@@ -289,6 +303,7 @@ Nui::ElementRenderer TerminalPanel::makeChannelElement()
                         else
                         {
                             ChannelCreationOptions creationOptions{};
+                            creationOptions.takesFocus = !restoredText;
                             impl_->frontendSessionManager->value()->createChannel(
                                 element,
                                 *impl_->options,
@@ -394,9 +409,9 @@ Nui::ElementRenderer TerminalPanel::makeLocalShellChannelElement(std::string con
                                     .execOpts = execOpts,
                                 };
                                 impl_->localShellMeta.emplace(*channelId, std::move(meta));
+                                return;
                             }
-                            if (impl_->onChannelOpened)
-                                impl_->onChannelOpened(channelId, info);
+                            onChannelCreationFailed(info);
                         };
 
                         // Shell-specific terminalOptions its colour theme, font,
@@ -495,9 +510,9 @@ Nui::ElementRenderer TerminalPanel::makeAdoptedLocalShellChannelElement(LocalShe
                                     .execOpts = adoption.execOpts,
                                 };
                                 impl_->localShellMeta.emplace(*channelId, std::move(meta));
+                                return;
                             }
-                            if (impl_->onChannelOpened)
-                                impl_->onChannelOpened(channelId, info);
+                            onChannelCreationFailed(info);
                         };
 
                         impl_->frontendSessionManager->value()->adoptLocalShellChannel(
@@ -589,9 +604,8 @@ void TerminalPanel::copyChannelToClipboardPlain(Ids::ChannelId const& channelId)
         .call<void>("call", Nui::val::global("globalThis"), dump);
 }
 
-void TerminalPanel::onLockedModeUserInput(Ids::ChannelId channelId, std::string const& input)
+void TerminalPanel::onInputWithoutConnection(std::string const& input)
 {
-    Log::info("Received user input by channel '{}' in locked mode", channelId.id());
     if (input == "\r" || input == "\n")
     {
         if (impl_->onCloseSelfRequested)
@@ -608,9 +622,6 @@ void TerminalPanel::onLockedModeUserInput(Ids::ChannelId channelId, std::string 
 
     if (input == "s" || input == "S")
     {
-        if (!impl_->frontendSessionManager->value())
-            return;
-
         Nui::FileDialog::showSaveDialog(
             Nui::FileDialog::SaveDialogOptions{
                 // all are optional
@@ -620,11 +631,11 @@ void TerminalPanel::onLockedModeUserInput(Ids::ChannelId channelId, std::string 
                 .forcePath = false,
                 .forceOverwrite = false,
             },
-            [contents = impl_->savedTerminalContents](std::optional<std::filesystem::path> const& result) mutable
+            [contents = impl_->savedContents](std::optional<std::filesystem::path> const& result) mutable
             {
                 if (!result.has_value())
                 {
-                    Log::info("User cancelled save dialog in locked mode");
+                    Log::info("User cancelled the save dialog of a lost session");
                     return;
                 }
 
@@ -633,21 +644,6 @@ void TerminalPanel::onLockedModeUserInput(Ids::ChannelId channelId, std::string 
         );
         return;
     }
-}
-
-void TerminalPanel::captureChannelContentsForLockedMode()
-{
-    if (!impl_->frontendSessionManager->value())
-        return;
-    impl_->frontendSessionManager->value()->forEachChannel(
-        FrontendSessionManager::EngineFilter::PrimaryOnly,
-        [this](Ids::ChannelId const&, TerminalChannel& channel) -> bool
-        {
-            const auto content = channel.getAllTextContent();
-            impl_->savedTerminalContents.push_back(content);
-            return true;
-        }
-    );
 }
 
 void TerminalPanel::onChannelCreationFailed(std::string const& info)
@@ -674,28 +670,15 @@ void TerminalPanel::onChannelLoss(Ids::ChannelId const& id)
 {
     Log::warn("Channel loss detected for channel '{}'", id.value());
 
-    // Local-shell death is a process exit, not transport loss: close
-    // unconditionally.  For SSH channels, isInLostConnectionState gates it.
-    const bool isLocalShell = impl_->frontendSessionManager->value() &&
-        impl_->frontendSessionManager->value()->isLocalShellChannel(id);
-
     impl_->localShellMeta.erase(id);
 
-    const bool inLostConnection = impl_->isInLostConnectionState && impl_->isInLostConnectionState();
-    if (!isLocalShell && inLostConnection)
-        return; // SSH transport already lost; keep tab open for save.
-
-    // 100ms debounce: onDisconnect and sshTerminalOnExit race across threads;
-    // letting onDisconnect land first lets the above guard fire correctly.
-    const std::string sessionLayoutId = impl_->sessionLayoutId;
-    const std::string channelId = id.value();
+    // The channels of a connection may report their loss before the connection does. Its session needs the terminals
+    // with their text then.
     Nui::val::global("setTimeout")(
         Nui::bind(lifetime_.guarded(
-            [this, sessionLayoutId, channelId, isLocalShell]()
+            [sessionLayoutId = impl_->sessionLayoutId, channelId = id.value()]()
             {
-                const bool stillLost = impl_->isInLostConnectionState && impl_->isInLostConnectionState();
-                if (isLocalShell || !stillLost)
-                    Nui::val::global("contentPanelManager").call<void>("closeTerminalById", sessionLayoutId, channelId);
+                Nui::val::global("contentPanelManager").call<void>("closeTerminalById", sessionLayoutId, channelId);
             }
         )),
         Nui::val{100}

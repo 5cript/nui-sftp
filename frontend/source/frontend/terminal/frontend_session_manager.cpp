@@ -55,8 +55,6 @@ struct FrontendSessionManager::Implementation
     std::unordered_map<Ids::ChannelId, TerminalEngine*, Ids::IdHash> channelEngine;
     bool beingDisposed{false};
     bool disposeComplete{false};
-    bool isInLockedMode{false};
-    std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput;
     Persistence::HistoryCaptureMode captureMode{Persistence::HistoryCaptureMode::off};
     std::function<void(Ids::ChannelId const&, std::optional<std::string> const&, std::string const&)>
         onCommandExecuted;
@@ -96,24 +94,19 @@ struct FrontendSessionManager::Implementation
         });
     }
 
-    Implementation(
-        std::unique_ptr<TerminalEngine> primaryEngine,
-        std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput
-    )
+    explicit Implementation(std::unique_ptr<TerminalEngine> primaryEngine)
         : primaryEngine{std::move(primaryEngine)}
         , auxLocalShellEngine{}
         , channels{}
         , channelEngine{}
-        , onLockedUserInput{std::move(onLockedUserInput)}
     {}
 };
 
 FrontendSessionManager::FrontendSessionManager(
     std::unique_ptr<TerminalEngine> engine,
-    std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput,
     bool eagerAuxEngine
 )
-    : impl_{std::make_unique<Implementation>(std::move(engine), std::move(onLockedUserInput))}
+    : impl_{std::make_unique<Implementation>(std::move(engine))}
 {
     if (eagerAuxEngine)
     {
@@ -135,13 +128,6 @@ bool FrontendSessionManager::guardDisposal() const
         return true;
     }
     return false;
-}
-
-void FrontendSessionManager::setLockedUserInputHandler(
-    std::function<void(Ids::ChannelId, std::string const&)> handler
-)
-{
-    impl_->onLockedUserInput = std::move(handler);
 }
 
 void FrontendSessionManager::setCaptureMode(Persistence::HistoryCaptureMode captureMode)
@@ -192,54 +178,6 @@ void FrontendSessionManager::forEachChannel(
     forEachChannel(EngineFilter::AllChannels, handler);
 }
 
-void FrontendSessionManager::connectionLossMode(bool active, EngineFilter filter)
-{
-    if (guardDisposal())
-        return;
-
-    // Only primary-engine channels flip global locked state — local shells
-    // don't care about the SSH transport.
-    if (filter == EngineFilter::PrimaryOnly || filter == EngineFilter::AllChannels)
-        impl_->isInLockedMode = active;
-
-    forEachChannel(
-        filter,
-        [active](Ids::ChannelId const&, TerminalChannel& channel) -> bool
-        {
-            channel.connectionLossMode(active);
-            return true;
-        }
-    );
-}
-
-void FrontendSessionManager::broadcast(std::string const& msg, EngineFilter filter)
-{
-    if (guardDisposal())
-        return;
-
-    forEachChannel(
-        filter,
-        [&msg](Ids::ChannelId const&, TerminalChannel& channel) -> bool
-        {
-            channel.write(msg, false);
-            return true;
-        }
-    );
-}
-
-namespace
-{
-    // Shared create-channel body used by both primary and aux-engine paths.
-    // Wires the engine-agnostic handlers to a TerminalChannel in the manager's
-    // map, tagged with @p ownerEngine for filtering later.
-    struct CreateChannelContext
-    {
-        TerminalEngine* ownerEngine;
-        Nui::val host;
-        Persistence::TerminalOptions const& terminalOptions;
-    };
-} // namespace
-
 void FrontendSessionManager::createChannel(
     Nui::val host,
     Persistence::TerminalOptions const& options,
@@ -252,13 +190,6 @@ void FrontendSessionManager::createChannel(
         return;
 
     using namespace std::string_literals;
-
-    if (impl_->isInLockedMode)
-    {
-        Log::warn("Cannot create channel, frontend ssh manager is in locked mode");
-        onChannelCreated(std::nullopt, "Cannot create channel, connection is lost");
-        return;
-    }
 
     Log::info("Creating channel on primary engine");
 
@@ -288,7 +219,14 @@ void FrontendSessionManager::createChannel(
                 channel->writeStderr(data, std::move(receipt));
         },
         lifetime_.guarded(
-            [this, channelId, onChannelCreated, host, options, primary, bootstrap = bootstrapFor(channelOptions)](
+            [this,
+                channelId,
+                onChannelCreated,
+                host,
+                options,
+                primary,
+                takesFocus = channelOptions.takesFocus,
+                bootstrap = bootstrapFor(channelOptions)](
                 std::optional<Ids::ChannelId> const& creationResult, std::string const& info
             )
             {
@@ -304,7 +242,9 @@ void FrontendSessionManager::createChannel(
                 [[maybe_unused]] auto [channelIter, _] = impl_->channels.emplace(
                     **channelId,
                     std::make_unique<TerminalChannel>(
-                        primary, **channelId, impl_->onLockedUserInput, impl_->captureMode
+                        primary,
+                        **channelId,
+                        primary->runsShells() ? impl_->captureMode : Persistence::HistoryCaptureMode::off
                     )
                 );
                 if (channelIter == impl_->channels.end())
@@ -321,6 +261,7 @@ void FrontendSessionManager::createChannel(
                 channelIter->second->open(
                     host,
                     options,
+                    takesFocus,
                     lifetime_.guarded(
                         [this, onChannelCreated, chId = **channelId, host, bootstrap](
                             bool success, std::string const& info
@@ -342,16 +283,11 @@ void FrontendSessionManager::createChannel(
                 );
             }
         ),
-        [this, onChannelLoss](Ids::ChannelId const& lostChannelId)
+        [onChannelLoss](Ids::ChannelId const& lostChannelId)
         {
+            // The owner closes the channel, its text is still needed when the connection turns out to be lost.
             Log::info("Channel lost: '{}'", lostChannelId.value());
             onChannelLoss(lostChannelId);
-            // In locked mode the terminal stays visible so the user can save its
-            // contents or press Enter to close.  Destroying the TerminalChannel
-            // here would leave the xterm onData callback with a dangling this
-            // pointer.  dispose() will clean it up when the session actually closes.
-            if (!impl_->isInLockedMode)
-                closeChannel(lostChannelId);
         }
     );
 }
@@ -433,7 +369,7 @@ void FrontendSessionManager::createLocalShellChannel(
 
                 [[maybe_unused]] auto [channelIter, _] = impl_->channels.emplace(
                     **channelId,
-                    std::make_unique<TerminalChannel>(aux, **channelId, impl_->onLockedUserInput, impl_->captureMode)
+                    std::make_unique<TerminalChannel>(aux, **channelId, impl_->captureMode)
                 );
                 if (channelIter == impl_->channels.end())
                 {
@@ -449,6 +385,7 @@ void FrontendSessionManager::createLocalShellChannel(
                 channelIter->second->open(
                     host,
                     terminalOptions,
+                    /*takesFocus=*/true,
                     lifetime_.guarded(
                         [this, onChannelCreated, chId = **channelId, host, bootstrap](
                             bool success, std::string const& info
@@ -623,7 +560,7 @@ void FrontendSessionManager::adoptLocalShellChannel(
 
     [[maybe_unused]] auto [channelIter, _] = impl_->channels.emplace(
         channelId,
-        std::make_unique<TerminalChannel>(aux, channelId, impl_->onLockedUserInput, impl_->captureMode)
+        std::make_unique<TerminalChannel>(aux, channelId, impl_->captureMode)
     );
     if (channelIter == impl_->channels.end())
     {
@@ -640,6 +577,7 @@ void FrontendSessionManager::adoptLocalShellChannel(
     channelIter->second->open(
         host,
         adoption.terminalOptions,
+        /*takesFocus=*/false,
         [onChannelCreated, channelId, host, adoption](bool success, std::string const& info) mutable {
             if (!success)
             {

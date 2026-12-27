@@ -77,10 +77,10 @@ class FileExplorerPanel
         Persistence::SessionOptions engineOptions{};
 
         /**
-         * @brief Non-owning pointer to the Session's reactive lost-connection
-         *        flag.  The sides of the server are blocked while it is set.
+         * @brief Whether the session lost its server. The side of the server then only shows its last listing and is
+         *        blocked.
          */
-        Nui::Observed<bool>* isInLostConnectionState = nullptr;
+        bool isDisconnected = false;
     };
 
     explicit FileExplorerPanel(Params params);
@@ -187,6 +187,10 @@ class FileExplorerPanel
     NuiFileExplorer::Side& localFileGridSide();
     NuiFileExplorer::Side* remoteFileGridSide();
     LocalSideModel& localSideModel();
+
+    /**
+     * @brief The model of the server's side, nullptr for a session without a connection.
+     */
     RemoteSideModel* remoteSideModel();
 
     /**

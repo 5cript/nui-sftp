@@ -22,7 +22,6 @@ class TerminalChannel
     TerminalChannel(
         TerminalEngine* engine,
         Ids::ChannelId channelId,
-        std::function<void(Ids::ChannelId, std::string const&)> onLockedUserInput,
         Persistence::HistoryCaptureMode captureMode = Persistence::HistoryCaptureMode::off
     );
     virtual ~TerminalChannel();
@@ -34,6 +33,7 @@ class TerminalChannel
     void open(
         Nui::val host,
         Persistence::TerminalOptions const& options,
+        bool takesFocus,
         std::function<void(bool, std::string const&)> onOpen
     );
     bool isOpen() const;
@@ -59,7 +59,6 @@ class TerminalChannel
     void focus();
     void dispose(std::function<void()> onComplete, bool closeBackendChannel = true);
     std::string stealTerminal();
-    void connectionLossMode(bool isLocked);
     std::string getAllTextContent() const;
     /**
      * @brief Writes a serialized scrollback dump (output of getAllTextContent)

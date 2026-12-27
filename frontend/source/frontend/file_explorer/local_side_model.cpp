@@ -987,7 +987,7 @@ void LocalSideModel::onOutdated()
     listDirectory(currentPath_.value(), whenGone);
 }
 
-void LocalSideModel::openRestored(std::filesystem::path const& directory)
+void LocalSideModel::openRestoredDirectory(std::filesystem::path const& directory)
 {
     listDirectory(directory, WhenGone::ShowParent);
 }
@@ -1106,6 +1106,29 @@ void LocalSideModel::enqueueSingleUpload(
     );
 }
 
+std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::refusedUploadMenuItems() const
+{
+    namespace Snc = ScriptNuiComponents;
+
+    const auto refused = [this](char const* key, Nui::ElementRenderer icon)
+    {
+        return Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", key),
+            std::move(icon),
+            {},
+            /*disabled=*/true,
+            /*shortcut=*/{},
+            transferRefusal()
+        );
+    };
+    return {
+        refused("upload", Ui5Icons::upload()),
+        refused("uploadAsArchive", Ui5Icons::upload()),
+        refused("uploadAndWatch", Ui5Icons::show()),
+        Snc::PopupMenu::separator(),
+    };
+}
+
 std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
     NuiFileExplorer::OtherSide const& remote
@@ -1115,13 +1138,12 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
 
     auto* const target = dynamic_cast<RemoteSideModel*>(remote.model);
     if (!target)
-        return {};
+        return remote.kind == sideKindOf(SideOrigin::Remote) ? refusedUploadMenuItems()
+                                                             : std::vector<NuiFileExplorer::ContextMenuItem>{};
     const auto directory = target->enteredRemotePath();
-    const auto refusal = transferRefusal();
-    const bool canUpload = !selectedItems.empty() && directory && refusal.empty();
-    const auto refusedHint = refusal.empty() && !directory
-        ? language->get("fileExplorer", "contextMenu", "noTransferTargetHint")
-        : refusal;
+    const bool canUpload = !selectedItems.empty() && directory;
+    const auto refusedHint =
+        directory ? std::string{} : language->get("fileExplorer", "contextMenu", "noTransferTargetHint");
     // A single directory selected on the remote side receives a watched upload, any other selection is ignored.
     auto const* const selectedDirectory = onlyDirectoryOf(remote.selectedItems);
     const auto watchDirectory = selectedDirectory
@@ -1190,9 +1212,9 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
             {
                 onUploadAndWatch(selectedItems.front(), *watchDirectory, mayTransfer);
             },
-            selectedItems.size() != 1 || !watchDirectory || fileTracking_ == nullptr || !refusal.empty(),
+            selectedItems.size() != 1 || !watchDirectory || fileTracking_ == nullptr,
             /*shortcut=*/{},
-            watchDirectory && refusal.empty()
+            watchDirectory
                 ? fmt::format(
                       fmt::runtime(language->get("fileExplorer", "contextMenu", watchHint)), watchDirectory->value()
                   )
@@ -1440,7 +1462,6 @@ void LocalSideModel::onTransferAsArchive(
         localPaths.push_back(*std::move(localPath));
     }
 
-    mayTransfer = whileConnected(std::move(mayTransfer));
     const auto defaultStem =
         items.size() == 1 ? items.front().name : language->get("fileExplorer", "archiveDefaultName");
 
@@ -1460,7 +1481,7 @@ void LocalSideModel::onTransferAsArchive(
                     return;
                 }
 
-                if (!mayTransfer())
+                if (mayTransfer && !mayTransfer())
                     return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));

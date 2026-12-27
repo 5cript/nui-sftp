@@ -35,25 +35,23 @@
 
 /**
  * @brief Per-tab retry state for an in-progress reconnect cycle.  Owned by
- *        SessionArea.  The old (visible) Session stays rendered in
- *        impl_->sessions untouched for the duration of the cycle; only the
- *        headless ProtoSession candidate lives here, along with the retry
- *        metadata.
+ *        SessionArea.  The LocalSession that took over when the connection was lost
+ *        goes on meanwhile; only the headless ProtoSession candidate lives here,
+ *        along with the retry metadata.
  */
 struct ReconnectState
 {
-    SessionSnapshot snapshot;
     int attempt{1};
     /// Session name (for the loadState fetch path on each retry).
     std::string name;
-    /// Snapshot-free engine options — needed to construct each retry proto.
+    /// Engine options, needed to construct each retry proto.
     Persistence::SessionOptions engineOptions;
     Persistence::UiOptions uiOptions;
     /// Cached layoutName so the adopting Session keeps the right saved-layout
     /// id if its snapshot lumino layout is ever cleared.
     std::optional<std::string> layoutName;
     /// The user the session logged in as, kept across the retries.
-    std::optional<Session::LoginUser> loginUser;
+    std::optional<LocalSession::LoginUser> loginUser;
     /**
      * @brief The options of a direct connect, which is not in the settings and reconnects with the options it was
      * opened with.
@@ -65,8 +63,7 @@ struct ReconnectState
     /// setTimeout handle for the per-second countdown tick.
     Nui::val countdownTimerHandle{Nui::val::undefined()};
     /// In-flight probe.  Replaced on every new attempt; reset to null while
-    /// the backoff timer is running.  Never held here while the old Session
-    /// is trying to reconnect itself — only SessionArea keeps the proto.
+    /// the backoff timer is running.
     std::unique_ptr<ProtoSession> candidate;
 };
 
@@ -99,7 +96,7 @@ namespace
     /**
      * @brief Makes @p user the one the remote session of @p options logs in as.
      */
-    void selectLoginUser(Persistence::SessionOptions& options, Session::LoginUser const& user)
+    void selectLoginUser(Persistence::SessionOptions& options, LocalSession::LoginUser const& user)
     {
         auto* const ssh = std::get_if<Persistence::SshSessionOptions>(&options.engine);
         auto const* const sshUser = std::get_if<Persistence::SshUser>(&user);
@@ -126,11 +123,11 @@ namespace
      * @brief The index of @p session among @p sessions, nothing when it is not one of them.
      */
     std::optional<std::size_t>
-    indexOf(std::vector<std::unique_ptr<Session>> const& sessions, Session const* session)
+    indexOf(std::vector<std::unique_ptr<LocalSession>> const& sessions, LocalSession const* session)
     {
         const auto position = std::ranges::find_if(
             sessions,
-            [session](std::unique_ptr<Session> const& candidate)
+            [session](std::unique_ptr<LocalSession> const& candidate)
             {
                 return candidate.get() == session;
             }
@@ -147,6 +144,13 @@ namespace
     {
         const auto maximumAttempts = maximumReconnectAttemptsOf(state.engineOptions);
         return maximumAttempts >= 0 && state.attempt >= maximumAttempts;
+    }
+
+    std::unique_ptr<LocalSession> makeSession(LocalSession::Params params)
+    {
+        if (std::holds_alternative<Persistence::ExecutingSessionOptions>(params.sessionOptions.engine))
+            return std::make_unique<LocalSession>(std::move(params));
+        return std::make_unique<Session>(std::move(params));
     }
 
     /**
@@ -195,11 +199,15 @@ struct SessionArea::Implementation
     Toolbar* toolbar;
     CommandStoreClient* commandStoreClient;
     Documents::DocumentStore* documentStore;
-    Nui::Observed<std::vector<std::unique_ptr<Session>>> sessions;
+    Nui::Observed<std::vector<std::unique_ptr<LocalSession>>> sessions;
+    /**
+     * @brief The sessions that left the page and end. They go once nothing of them is running any more.
+     */
+    std::vector<std::unique_ptr<LocalSession>> retired{};
     /**
      * @brief The sessions that shut down and leave sessions once that is over.
      */
-    std::vector<Session const*> leaving{};
+    std::vector<LocalSession const*> leaving{};
     /**
      * @brief The session slots whose close asks about unsaved documents now, by tab id.
      */
@@ -223,7 +231,7 @@ struct SessionArea::Implementation
     /**
      * @brief Whether @p session shuts down and leaves sessions once that is over.
      */
-    bool isLeaving(Session const* session) const
+    bool isLeaving(LocalSession const* session) const
     {
         return std::ranges::contains(leaving, session);
     }
@@ -254,8 +262,7 @@ struct SessionArea::Implementation
     Nui::Observed<bool> hasActiveSession{false};
     Nui::ListenRemover<decltype(FrontendEvents::onNewSession)> newSessionListener{};
 
-    /// Active reconnect cycles, keyed by outer tabId.  Each cycle preserves
-    /// its old Session in impl_->sessions untouched and drives a headless
+    /// Active reconnect cycles, keyed by outer tabId.  Each cycle drives a headless
     /// ProtoSession probe in the background until either the probe succeeds
     /// (swap in) or the user cancels.
     std::unordered_map<int, ReconnectState> reconnectStates;
@@ -1101,7 +1108,7 @@ void SessionArea::registerRpc()
             const auto json = nlohmann::json::parse(Nui::JSON::stringify(val));
             const auto targetSide = NuiFileExplorer::SideId{json.value("sideId", "")};
 
-            Session* session = getSessionBySide(targetSide);
+            LocalSession* session = getSessionBySide(targetSide);
             if (!session)
             {
                 Log::error("Files were dropped on side '{}', which no session has.", targetSide.value());
@@ -1165,13 +1172,87 @@ void SessionArea::removeSession(int tabId)
         {
             std::erase(impl_->leaving, session);
             if (const auto remaining = indexOf(impl_->sessions.value(), session))
-                impl_->sessions.erase(impl_->sessions.begin() + *remaining);
+                retireSession(*remaining);
+            destroyRetired(session);
             impl_->documentStore->closeDocumentsOf(tabId);
             impl_->tabs.remove(tabId);
             updateHasActiveSession();
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
     );
+}
+
+void SessionArea::retireSession(std::size_t index)
+{
+    impl_->retired.push_back(std::move(impl_->sessions.value()[index]));
+    impl_->sessions.erase(impl_->sessions.begin() + static_cast<std::ptrdiff_t>(index));
+    Nui::globalEventContext.executeActiveEventsImmediately();
+}
+
+void SessionArea::destroyRetired(LocalSession const* session)
+{
+    // The session itself may be on the call stack.
+    std::function<void()> destroy = impl_->lifetime.guarded(
+        [this, session]()
+        {
+            std::erase_if(
+                impl_->retired,
+                [session](std::unique_ptr<LocalSession> const& candidate)
+                {
+                    return candidate.get() == session;
+                }
+            );
+        }
+    );
+    Nui::val::global("setTimeout")(Nui::bind(std::move(destroy)), Nui::val{0});
+}
+
+void SessionArea::replaceSession(
+    std::size_t index,
+    std::function<std::unique_ptr<LocalSession>(SessionSnapshot snapshot)> const& makeNext
+)
+{
+    auto* const session = impl_->sessions.value()[index].get();
+    auto snapshot = session->handOver(impl_->lifetime.guarded(
+        [this, session]()
+        {
+            destroyRetired(session);
+        }
+    ));
+    // On its own, the page is redrawn as a whole when a session leaves and another one comes at once.
+    retireSession(index);
+    impl_->sessions.insert(
+        impl_->sessions.begin() + static_cast<std::ptrdiff_t>(index), makeNext(std::move(snapshot))
+    );
+    updateHasActiveSession();
+    Nui::globalEventContext.executeActiveEventsImmediately();
+}
+
+void SessionArea::onConnectionLost(LocalSession const* session)
+{
+    const auto index = indexOf(impl_->sessions.value(), session);
+    if (!index || impl_->isLeaving(session))
+        return Log::info("A session that closes lost its connection");
+
+    auto params = makeSessionParams(
+        session->engineOptions(),
+        impl_->stateHolder->stateCache().uiOptions,
+        session->name(),
+        impl_->toolbar->selectedLayout(),
+        session->visible(),
+        session->tabId(),
+        std::nullopt
+    );
+    params.isDirectConnect = !session->persistenceName();
+    replaceSession(
+        *index,
+        [&params](SessionSnapshot snapshot)
+        {
+            params.resumeFromSnapshot = std::move(snapshot);
+            return std::make_unique<LocalSession>(std::move(params));
+        }
+    );
+    impl_->sessions.value()[*index]->showConnectionLoss();
 }
 
 std::optional<int> SessionArea::tabShownWithout(std::size_t index) const
@@ -1245,7 +1326,7 @@ std::optional<std::size_t> SessionArea::findSessionIndexByTabId(int tabId) const
     return std::nullopt;
 }
 
-Session::Params SessionArea::makeSessionParams(
+LocalSession::Params SessionArea::makeSessionParams(
     Persistence::SessionOptions engineOptions,
     Persistence::UiOptions uiOptions,
     std::string displayName,
@@ -1257,7 +1338,7 @@ Session::Params SessionArea::makeSessionParams(
 {
     using namespace std::string_literals;
 
-    Session::Params params;
+    LocalSession::Params params;
     params.stateHolder = impl_->stateHolder;
     params.events = impl_->events;
     params.newItemAskDialog = impl_->newItemAskDialog;
@@ -1276,10 +1357,10 @@ Session::Params SessionArea::makeSessionParams(
     params.tabId = tabId;
     params.resumeFromSnapshot = std::move(resumeFromSnapshot);
 
-    params.closeSelf = [this](Session const* ptr) {
+    params.closeSelf = [this](LocalSession const* ptr) {
         removeSession(ptr->tabId());
     };
-    params.requestClose = [this](Session const* ptr)
+    params.requestClose = [this](LocalSession const* ptr)
     {
         requestClose(ptr->tabId());
     };
@@ -1287,7 +1368,7 @@ Session::Params SessionArea::makeSessionParams(
     {
         return !impl_->appClose.has_value();
     };
-    params.disambiguateTitle = [this](Session const* ptr, std::string const& desiredTitle) -> std::string {
+    params.disambiguateTitle = [this](LocalSession const* ptr, std::string const& desiredTitle) -> std::string {
         std::string disambiguatedTitle = desiredTitle;
         int suffix = 1;
         bool titleExists = false;
@@ -1322,22 +1403,16 @@ Session::Params SessionArea::makeSessionParams(
         return disambiguatedTitle;
     };
 
-    params.requestReconnect = [this](Session const* ptr, SessionSnapshot snapshot) {
-        replaceAtTabId(ptr->tabId(), std::move(snapshot), /*attempt=*/1);
+    params.onConnectionLost = [this](LocalSession const* ptr) {
+        onConnectionLost(ptr);
     };
-    // Adoption succeeded — no SessionArea-level wrap-up left here (the swap
-    // in replaceAtTabId already cleared the retry state).  Kept as a hook
-    // for any future telemetry.
-    params.onReconnectSucceeded = [](Session const* /*ptr*/) {};
-    // ProtoSession carries the actual "open failed" signal now, so the old
-    // Session-driven failure callback is unused.  Left empty rather than
-    // removed from Params to keep the wiring surface stable for the local-
-    // shell / executing path that still uses the fresh Session ctor.
-    params.onReconnectFailed = [](Session const* /*ptr*/) {};
-    params.onReconnectCancel = [this](Session const* ptr) {
+    params.requestReconnect = [this](LocalSession const* ptr) {
+        reconnectAtTabId(ptr->tabId(), /*attempt=*/1);
+    };
+    params.onReconnectCancel = [this](LocalSession const* ptr) {
         abortReconnectCycle(ptr->tabId());
     };
-    params.onReconnectNow = [this](Session const* ptr) {
+    params.onReconnectNow = [this](LocalSession const* ptr) {
         fireReconnectRetryNow(ptr->tabId());
     };
 
@@ -1390,7 +1465,7 @@ void SessionArea::addSession(
                 std::nullopt
             );
             params.onOpened = onOpened;
-            impl_->sessions.emplace_back(std::make_unique<Session>(std::move(params)));
+            impl_->sessions.emplace_back(makeSession(std::move(params)));
 
             setSelected(tabId);
         },
@@ -1452,7 +1527,7 @@ void SessionArea::addDirectConnectSession(
                 std::nullopt
             );
             params.isDirectConnect = true;
-            impl_->sessions.emplace_back(std::make_unique<Session>(std::move(params)));
+            impl_->sessions.emplace_back(makeSession(std::move(params)));
 
             setSelected(tabId);
         },
@@ -1460,30 +1535,25 @@ void SessionArea::addDirectConnectSession(
     );
 }
 
-void SessionArea::replaceAtTabId(int tabId, SessionSnapshot snapshot, int attempt)
+void SessionArea::reconnectAtTabId(int tabId, int attempt)
 {
-    Log::info("SessionArea::replaceAtTabId: tabId={}, attempt={}", tabId, attempt);
+    Log::info("SessionArea::reconnectAtTabId: tabId={}, attempt={}", tabId, attempt);
 
     const auto sessionIdx = findSessionIndexByTabId(tabId);
     if (!sessionIdx)
     {
-        Log::error("replaceAtTabId: tabId {} not found", tabId);
+        Log::error("reconnectAtTabId: tabId {} not found", tabId);
         return;
     }
 
-    auto* oldSession = impl_->sessions.value()[*sessionIdx].get();
-    if (impl_->isLeaving(oldSession))
+    auto* session = impl_->sessions.value()[*sessionIdx].get();
+    if (impl_->isLeaving(session))
     {
-        Log::info("replaceAtTabId: the session at tabId {} is being removed, it is not reconnected", tabId);
+        Log::info("reconnectAtTabId: the session at tabId {} is being removed, it is not reconnected", tabId);
         return;
     }
-    const std::string name = oldSession->name();
+    const std::string name = session->name();
 
-    // First-attempt bookkeeping: stash the snapshot / per-tab retry state
-    // and flip the old Session's overlay into its in-progress UI.  The old
-    // Session stays rendered — only the ProtoSession probe is headless, and
-    // the user sees the retry attempt counter + countdown + [Now] + [Cancel]
-    // sitting on top of the lost-connection overlay they already had.
     auto [stateIter, inserted] = impl_->reconnectStates.try_emplace(tabId);
     auto& reconnectState = stateIter->second;
     reconnectState.attempt = attempt;
@@ -1491,19 +1561,13 @@ void SessionArea::replaceAtTabId(int tabId, SessionSnapshot snapshot, int attemp
     {
         reconnectState.name = name;
         reconnectState.layoutName = impl_->toolbar->selectedLayout();
-        reconnectState.loginUser = oldSession->loginUser();
-        if (!oldSession->persistenceName())
-            reconnectState.directConnectOptions = oldSession->engineOptions();
-        reconnectState.snapshot = std::move(snapshot);
-        oldSession->startReconnectUi();
+        reconnectState.loginUser = session->loginUser();
+        if (!session->persistenceName())
+            reconnectState.directConnectOptions = session->engineOptions();
+        session->startReconnectUi();
     }
-    else
-    {
-        // Later attempt — caller's snapshot is redundant with the stored one.
-        (void)snapshot;
-    }
-    oldSession->setReconnectUiAttempt(attempt);
-    oldSession->setReconnectUiCountdown(0);
+    session->setReconnectUiAttempt(attempt);
+    session->setReconnectUiCountdown(0);
 
     // Resolve the *current* engine + ui options from the state cache each
     // attempt so recent settings edits take effect (same "new tabs pick up
@@ -1514,7 +1578,7 @@ void SessionArea::replaceAtTabId(int tabId, SessionSnapshot snapshot, int attemp
         [this, tabId](bool success, Persistence::State const& state) {
             if (!success)
             {
-                Log::error("replaceAtTabId: state load failed");
+                Log::error("reconnectAtTabId: state load failed");
                 abortReconnectCycle(tabId);
                 return;
             }
@@ -1534,7 +1598,7 @@ void SessionArea::replaceAtTabId(int tabId, SessionSnapshot snapshot, int attemp
                 if (sessionIter == state.sessions.end())
                 {
                     Log::error(
-                        "replaceAtTabId: session '{}' no longer exists in settings — aborting reconnect",
+                        "reconnectAtTabId: session '{}' no longer exists in settings, aborting reconnect",
                         reconnectState.name
                     );
                     abortReconnectCycle(tabId);
@@ -1546,15 +1610,9 @@ void SessionArea::replaceAtTabId(int tabId, SessionSnapshot snapshot, int attemp
                 selectLoginUser(reconnectState.engineOptions, *reconnectState.loginUser);
             reconnectState.uiOptions = state.uiOptions;
 
-            // Build the ProtoSession, hook it up, start it.  The proto
-            // carries a COPY of the snapshot so the stored one remains
-            // available for subsequent retries; only onProtoReady's adopt
-            // path drains the stored snapshot (via takeResumeSnapshot on
-            // the proto, which got that copy).
             ProtoSession::Params protoParams;
             protoParams.sessionOptions = reconnectState.engineOptions;
             protoParams.uiOptions = reconnectState.uiOptions;
-            protoParams.resumeFromSnapshot = reconnectState.snapshot;
             protoParams.onReady = [this, tabId](ProtoSession*) {
                 onProtoReady(tabId);
             };
@@ -1602,63 +1660,28 @@ void SessionArea::onProtoReady(int tabId)
         return;
     }
 
-    const bool wasVisible = (impl_->tabs.selectedId() == tabId);
-
-    // Evict local-shell channels from the OLD Session's aux engine right
-    // before swap — the processes survive as backend-only state for the
-    // new Session to adopt, while the old Session's frontend wrappers are
-    // cleared in the same breath.  This is the destructive step we
-    // deliberately kept out of Session::reconnect so that cancelling a
-    // cycle leaves local shells untouched.
-    reconnectState.snapshot.ejectedLocalShells =
-        impl_->sessions.value()[*sessionIdx]->ejectLocalShellsForHandoff();
-    // Their answers would go to the session that is replaced.
-    impl_->sessions.value()[*sessionIdx]->closeFileExplorerQuestions();
-    // The local sides stayed usable while the session was lost.
-    reconnectState.snapshot.fileExplorer = impl_->sessions.value()[*sessionIdx]->captureFileExplorer();
-    reconnectState.snapshot.operationQueue = impl_->sessions.value()[*sessionIdx]->captureOperations();
-
-    // Hold a shared_ptr to the dying Session so its async shutdown drain
-    // can outlive the local scope.  Remove it from the vector via the
-    // Observed's erase (NOT value().erase) so Nui sees the modification
-    // and unmounts the old Session's DOM — otherwise the lost-connection
-    // overlay renders on top of the new Session and looks "stuck".
-    auto draining =
-        std::shared_ptr<Session>(std::move(impl_->sessions.value()[*sessionIdx]));
-    impl_->sessions.erase(impl_->sessions.begin() + *sessionIdx);
-
-    const auto name = reconnectState.name;
-    const auto layoutName = reconnectState.layoutName;
-    const bool isDirectConnect = reconnectState.directConnectOptions.has_value();
-    // Move the enriched snapshot into a Params field so the new Session
-    // sees the ejected shells via its adoption path.  The adoption ctor's
-    // code path honours Params.resumeFromSnapshot when non-empty.
-    auto enrichedSnapshot = std::move(reconnectState.snapshot);
+    auto params = makeSessionParams(
+        /*engineOptions=*/{},
+        /*uiOptions=*/{},
+        reconnectState.name,
+        reconnectState.layoutName,
+        impl_->sessions.value()[*sessionIdx]->visible(),
+        tabId,
+        std::nullopt
+    );
+    params.isDirectConnect = reconnectState.directConnectOptions.has_value();
 
     // Drop the retry state now so any stray timer callbacks bail out early.
     impl_->reconnectStates.erase(tabId);
 
-    auto params = makeSessionParams(
-        /*engineOptions=*/{},
-        /*uiOptions=*/{},
-        name,
-        layoutName,
-        wasVisible,
-        tabId,
-        std::move(enrichedSnapshot)
+    replaceSession(
+        *sessionIdx,
+        [&params, &proto](SessionSnapshot snapshot)
+        {
+            params.resumeFromSnapshot = std::move(snapshot);
+            return std::make_unique<Session>(std::move(params), std::move(proto));
+        }
     );
-    params.isDirectConnect = isDirectConnect;
-    impl_->sessions.emplace_back(std::make_unique<Session>(std::move(params), std::move(proto)));
-    if (wasVisible)
-        setSelected(tabId);
-
-    // Shut the old Session down after the swap.  Its snapshot has already
-    // been handed off via the proto, so it owns nothing the new Session
-    // depends on — the drain just walks DOM teardown and backend RPC
-    // cleanup.  The lambda keeps it alive until shutdown completes.
-    draining->shutdown([draining]() {
-        Log::info("Preserved old Session drained after successful reconnect");
-    });
 }
 
 void SessionArea::onProtoFailed(int tabId, std::string const& info)
@@ -1681,9 +1704,7 @@ void SessionArea::abortReconnectCycle(int tabId)
         rcIter->second.candidate.reset();
     impl_->reconnectStates.erase(tabId);
 
-    // Flip the old (preserved) Session's overlay back to its idle
-    // [Reconnect] affordance.  The session itself is untouched — user can
-    // re-click Reconnect to start another cycle.
+    // The user can click Reconnect to start another cycle.
     const auto sessionIdx = findSessionIndexByTabId(tabId);
     if (sessionIdx)
         impl_->sessions.value()[*sessionIdx]->stopReconnectUi();
@@ -1722,9 +1743,9 @@ void SessionArea::scheduleReconnectRetry(int tabId)
     const auto sessionIdx = findSessionIndexByTabId(tabId);
     if (sessionIdx)
     {
-        auto& oldSession = impl_->sessions.value()[*sessionIdx];
-        oldSession->setReconnectUiAttempt(reconnectState.attempt + 1);
-        oldSession->setReconnectUiCountdown(initialSeconds);
+        auto& session = impl_->sessions.value()[*sessionIdx];
+        session->setReconnectUiAttempt(reconnectState.attempt + 1);
+        session->setReconnectUiCountdown(initialSeconds);
     }
 
     // Tick the countdown once per second.  Stored as an opaque setTimeout
@@ -1766,8 +1787,7 @@ void SessionArea::scheduleReconnectRetry(int tabId)
                 Nui::val::global("clearTimeout")(rc->second.countdownTimerHandle);
                 rc->second.countdownTimerHandle = Nui::val::undefined();
             }
-            auto snapshotCopy = rc->second.snapshot;
-            replaceAtTabId(tabId, std::move(snapshotCopy), nextAttempt);
+            reconnectAtTabId(tabId, nextAttempt);
         }),
         Nui::val{delayMs}
     );
@@ -1785,8 +1805,7 @@ void SessionArea::fireReconnectRetryNow(int tabId)
     cancelReconnectTimers(tabId);
 
     const int nextAttempt = rcIter->second.attempt + 1;
-    auto snapshotCopy = rcIter->second.snapshot;
-    replaceAtTabId(tabId, std::move(snapshotCopy), nextAttempt);
+    reconnectAtTabId(tabId, nextAttempt);
 }
 
 void SessionArea::cancelReconnectTimers(int tabId)
@@ -1806,7 +1825,7 @@ void SessionArea::cancelReconnectTimers(int tabId)
     }
 }
 
-Session* SessionArea::getActiveSession()
+LocalSession* SessionArea::getActiveSession()
 {
     const auto selected = impl_->tabs.selectedId();
     if (selected == -1)
@@ -1820,7 +1839,7 @@ Session* SessionArea::getActiveSession()
     return nullptr;
 }
 
-Session* SessionArea::getSessionBySide(NuiFileExplorer::SideId const& side)
+LocalSession* SessionArea::getSessionBySide(NuiFileExplorer::SideId const& side)
 {
     for (auto const& session : impl_->sessions.value())
     {

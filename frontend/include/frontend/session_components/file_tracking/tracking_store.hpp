@@ -5,6 +5,7 @@
 #include <frontend/session_components/file_tracking/panel_state.hpp>
 #include <frontend/session_components/file_tracking/tracking_items.hpp>
 #include <frontend/session_components/file_tracking/tracking_model.hpp>
+#include <frontend/session_components/file_tracking/tracking_snapshot.hpp>
 #include <shared_data/file_tracking/orphaned_copy.hpp>
 #include <shared_data/file_tracking/tracked_entry.hpp>
 #include <shared_data/file_tracking/upload_failure.hpp>
@@ -95,6 +96,19 @@ namespace FileTracking
          */
         void showBackups(
             std::vector<SharedData::DocumentBackup> backups,
+            std::function<bool(SharedData::DocumentBackup const&)> const& openable
+        );
+
+        /**
+         * @brief What the panel shows now.
+         */
+        TrackingSnapshot snapshot() const;
+
+        /**
+         * @brief Shows @p snapshot instead of what is shown. @p openable as for showBackups().
+         */
+        void showSnapshot(
+            TrackingSnapshot const& snapshot,
             std::function<bool(SharedData::DocumentBackup const&)> const& openable
         );
 

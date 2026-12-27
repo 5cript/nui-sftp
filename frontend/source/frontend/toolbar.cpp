@@ -2,7 +2,7 @@
 #include <frontend/test_injections.hpp>
 #include <frontend/classes.hpp>
 #include <frontend/session_area.hpp>
-#include <frontend/session.hpp>
+#include <frontend/local_session.hpp>
 #include <frontend/settings.hpp>
 #include <frontend/notification_center.hpp>
 #include <frontend/state_holder_with_dialog.hpp>
@@ -375,7 +375,7 @@ void Toolbar::Implementation::reloadLayouts()
 
 void Toolbar::saveLayout()
 {
-    Session* session = impl_->sessionArea ? impl_->sessionArea->getActiveSession() : nullptr;
+    LocalSession* session = impl_->sessionArea ? impl_->sessionArea->getActiveSession() : nullptr;
     auto layout = session ? session->getLayout() : std::nullopt;
     if (!layout)
     {

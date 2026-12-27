@@ -111,7 +111,7 @@ struct MainPage::Implementation
         , snippetPresetsDialog{"SnippetPresetsDialog", &commandStoreClient, &snippetImportDialog}
         , sessionArea{stateHolder, events, &newItemAskDialog, &confirmDialog, &filePropertyDialog, &archiveTransferDialog, &snippetImportDialog, &snippetPresetsDialog, &toolbar, &commandStoreClient, &documentStore}
         , settings{stateHolder, events, [this](Persistence::TerminalEngineType type) -> std::optional<nlohmann::json> {
-            Session* session = sessionArea.getActiveSession();
+            LocalSession* session = sessionArea.getActiveSession();
             if (!session || session->engineOptions().type != type)
                 return std::nullopt;
             return session->getLayout();

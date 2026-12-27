@@ -140,8 +140,8 @@ struct CommandHistoryPanel::Implementation
     CommandStoreClient* client;
     FrontendEvents* events;
     ConfirmDialog* confirmDialog;
-    std::function<void(std::string const&, bool)> runInTerminal;
-    Nui::Observed<bool>* connectionLost;
+    std::function<void(std::string const&, bool)> runInTerminal{};
+    bool isDisconnected{false};
 
     Nui::Observed<std::string> searchQuery{};
     Nui::Observed<bool> favoritesOnly{false};
@@ -172,15 +172,11 @@ struct CommandHistoryPanel::Implementation
     Implementation(
         CommandStoreClient* client,
         FrontendEvents* events,
-        ConfirmDialog* confirmDialog,
-        std::function<void(std::string const&, bool)> runInTerminal,
-        Nui::Observed<bool>* connectionLost
+        ConfirmDialog* confirmDialog
     )
         : client{client}
         , events{events}
         , confirmDialog{confirmDialog}
-        , runInTerminal{std::move(runInTerminal)}
-        , connectionLost{connectionLost}
     {}
 
     /// The client's list is shared by every session, so it stays unfiltered; host filter and sort
@@ -518,18 +514,18 @@ Nui::ElementRenderer CommandHistoryPanel::Implementation::renderCommand(CommandR
         div{class_ = "cmdh-row-actions"}(
             button{
                 class_ = "cmdh-action",
-                CommandPanels::connectionTooltip(
-                    *connectionLost, std::string{language->get("commandHistoryPanel", "runTooltip")}),
-                CommandPanels::disabledWhileDisconnected(*connectionLost),
+                title = CommandPanels::connectionTooltip(
+                    isDisconnected, std::string{language->get("commandHistoryPanel", "runTooltip")}),
+                disabled = isDisconnected,
                 onClick = [this, command = entry.command](Nui::val) {
                     runInTerminal(command, true);
                 },
             }(Ui5Icons::media_play()),
             button{
                 class_ = "cmdh-action",
-                CommandPanels::connectionTooltip(
-                    *connectionLost, std::string{language->get("commandHistoryPanel", "editAndRunTooltip")}),
-                CommandPanels::disabledWhileDisconnected(*connectionLost),
+                title = CommandPanels::connectionTooltip(
+                    isDisconnected, std::string{language->get("commandHistoryPanel", "editAndRunTooltip")}),
+                disabled = isDisconnected,
                 onClick = [this, command = entry.command](Nui::val) {
                     runInTerminal(command, false);
                 },
@@ -618,12 +614,10 @@ Nui::ElementRenderer CommandHistoryPanel::Implementation::renderBulkBar()
 CommandHistoryPanel::CommandHistoryPanel(
     CommandStoreClient* commandStoreClient,
     FrontendEvents* events,
-    ConfirmDialog* confirmDialog,
-    std::function<void(std::string const&, bool)> runInTerminal,
-    Nui::Observed<bool>* connectionLost
+    ConfirmDialog* confirmDialog
 )
     : impl_{std::make_unique<Implementation>(
-          commandStoreClient, events, confirmDialog, std::move(runInTerminal), connectionLost
+          commandStoreClient, events, confirmDialog
       )}
 {
     // A null client means the backend store failed to open; the panel then only shows a notice.
@@ -647,6 +641,12 @@ CommandHistoryPanel::CommandHistoryPanel(
 CommandHistoryPanel::~CommandHistoryPanel() = default;
 CommandHistoryPanel::CommandHistoryPanel(CommandHistoryPanel&&) = default;
 CommandHistoryPanel& CommandHistoryPanel::operator=(CommandHistoryPanel&&) = default;
+
+void CommandHistoryPanel::useTerminal(std::function<void(std::string const&, bool)> runInTerminal, bool isDisconnected)
+{
+    impl_->runInTerminal = std::move(runInTerminal);
+    impl_->isDisconnected = isDisconnected;
+}
 
 Nui::ElementRenderer CommandHistoryPanel::operator()()
 {

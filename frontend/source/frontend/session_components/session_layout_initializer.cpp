@@ -50,7 +50,7 @@ struct SessionLayoutInitializer::Implementation
     std::optional<std::string> layoutName;
     Persistence::SessionOptions const* engineOptions;
     Nui::Observed<std::unique_ptr<FrontendSessionManager>>* frontendSessionManager;
-    Nui::Observed<bool>* isInLostConnectionState;
+    bool isDisconnected;
     TerminalPanel* terminalPanel;
     FileExplorerPanel* fileExplorerPanel;
     OperationQueue* operationQueue;
@@ -59,8 +59,9 @@ struct SessionLayoutInitializer::Implementation
     CommandHistoryPanel* commandHistoryPanel;
     CommandSnippetsPanel* commandSnippetsPanel;
     DocumentTabs* documentTabs;
-    std::vector<LocalShellAdoption>* pendingLocalShellAdoptions;
-    std::function<std::optional<nlohmann::json>()> takeResumeLayout;
+    RestoredTerminals* restoredTerminals;
+    std::optional<nlohmann::json> restoredLayout;
+    nlohmann::json restoredView;
     std::function<void()> onLayoutCreationFailed;
     TEST_ONLY(std::function<void()> onLayoutAdded;)
 
@@ -91,7 +92,7 @@ struct SessionLayoutInitializer::Implementation
         , layoutName{std::move(params.layoutName)}
         , engineOptions{params.engineOptions}
         , frontendSessionManager{params.frontendSessionManager}
-        , isInLostConnectionState{params.isInLostConnectionState}
+        , isDisconnected{params.isDisconnected}
         , terminalPanel{params.terminalPanel}
         , fileExplorerPanel{params.fileExplorerPanel}
         , operationQueue{params.operationQueue}
@@ -100,41 +101,72 @@ struct SessionLayoutInitializer::Implementation
         , commandHistoryPanel{params.commandHistoryPanel}
         , commandSnippetsPanel{params.commandSnippetsPanel}
         , documentTabs{params.documentTabs}
-        , pendingLocalShellAdoptions{params.pendingLocalShellAdoptions}
-        , takeResumeLayout{std::move(params.takeResumeLayout)}
+        , restoredTerminals{params.restoredTerminals}
+        , restoredLayout{std::move(params.restoredLayout)}
+        , restoredView(std::move(params.restoredView))
         , onLayoutCreationFailed{std::move(params.onLayoutCreationFailed)}
         TEST_ONLY(, onLayoutAdded{std::move(params.onLayoutAdded)})
     {}
+
+    /**
+     * @brief The text of the terminal the layout shows next, nothing for one the user opens.
+     */
+    std::optional<std::string> takeRestoredText()
+    {
+        if (restoredTerminals == nullptr || restoredTerminals->texts.empty())
+            return std::nullopt;
+        auto text = std::move(restoredTerminals->texts.front());
+        restoredTerminals->texts.pop_front();
+        return text;
+    }
+
+    std::optional<LocalShellAdoption> takeRestoredShell(std::string const& shellName)
+    {
+        if (restoredTerminals == nullptr)
+            return std::nullopt;
+        auto& localShells = restoredTerminals->localShells;
+        const auto match = std::ranges::find(localShells, shellName, &LocalShellAdoption::shellConfigName);
+        if (match == localShells.end())
+            return std::nullopt;
+        auto adoption = std::move(*match);
+        localShells.erase(match);
+        return adoption;
+    }
 };
 
 namespace
 {
     /**
-     * @brief Wraps a panel's renderer with the SFTP-bound view blocker that
-     *        dims it during a reconnect cycle.
+     * @brief Dims @p body and keeps the pointer off it when @p isBlocked.
      */
-    Nui::ElementRenderer withBlocker(
-        Nui::ElementRenderer body,
-        Nui::Observed<bool>& isInLostConnectionState
-    )
+    Nui::ElementRenderer withBlocker(Nui::ElementRenderer body, bool isBlocked)
     {
         using Nui::Elements::div;
         using Nui::Attributes::class_;
         using Nui::Attributes::style;
 
+        if (!isBlocked)
+            return body;
         // clang-format off
         return div{
             style = "width: 100%; height: 100%; position: relative; display: block",
         }(
             std::move(body),
-            div{
-                style = observe(isInLostConnectionState).generate([&isInLostConnectionState](){
-                    return fmt::format("display: {};", isInLostConnectionState.value() ? "block" : "none");
-                }),
-                class_ = "session-panel-blocker",
-            }()
+            div{class_ = "session-panel-blocker"}()
         );
         // clang-format on
+    }
+
+    std::vector<std::optional<Ids::ChannelId>> channelIdsOf(Nui::val const& ids)
+    {
+        std::vector<std::optional<Ids::ChannelId>> channelIds{};
+        const auto count = ids["length"].as<int>();
+        for (int index = 0; index < count; ++index)
+        {
+            const Nui::val id = ids[index];
+            channelIds.push_back(id.isString() ? std::optional{Ids::makeChannelId(id.as<std::string>())} : std::nullopt);
+        }
+        return channelIds;
     }
 }
 
@@ -371,12 +403,7 @@ void SessionLayoutInitializer::initialize()
         return;
     }
 
-    std::optional<nlohmann::json> layout = std::nullopt;
-
-    // Reconnect path: prefer the snapshot's layout to round-trip the exact
-    // set of panels that were open at the moment of disconnection.
-    if (impl_->takeResumeLayout)
-        layout = impl_->takeResumeLayout();
+    auto layout = std::exchange(impl_->restoredLayout, std::nullopt);
 
     if (!layout && impl_->layoutName != Constants::defaultLayoutName)
     {
@@ -415,7 +442,9 @@ void SessionLayoutInitializer::initialize()
                     "terminalFactory invoked (channelElements size before: {}).",
                     impl_->terminalPanel->channelElements().size()
                 );
-                auto elem = Nui::Dom::makeStandaloneElement(impl_->terminalPanel->makeChannelElement());
+                auto elem = Nui::Dom::makeStandaloneElement(
+                    impl_->terminalPanel->makeChannelElement(impl_->takeRestoredText())
+                );
                 impl_->terminalPanel->channelElements().push_back(elem);
                 return elem->val();
             }
@@ -500,7 +529,7 @@ void SessionLayoutInitializer::initialize()
                     return Nui::val::undefined();
                 }
                 impl_->operationQueueElement = Nui::Dom::makeStandaloneElement(
-                    withBlocker((*impl_->operationQueue)(), *impl_->isInLostConnectionState)
+                    (*impl_->operationQueue)()
                 );
                 Nui::globalEventContext.executeActiveEventsImmediately();
                 return impl_->operationQueueElement.value()->val();
@@ -566,7 +595,7 @@ void SessionLayoutInitializer::initialize()
                     return Nui::val::undefined();
                 }
                 impl_->fileTrackingElement = Nui::Dom::makeStandaloneElement(
-                    withBlocker((*impl_->fileTrackingPanel)(), *impl_->isInLostConnectionState)
+                    withBlocker((*impl_->fileTrackingPanel)(), impl_->isDisconnected)
                 );
                 Nui::globalEventContext.executeActiveEventsImmediately();
                 return impl_->fileTrackingElement.value()->val();
@@ -701,27 +730,15 @@ void SessionLayoutInitializer::initialize()
                 }
                 const std::string shellName = shellNameVal.as<std::string>();
 
-                // Reconnect: adopt a pending entry for this shell rather than
-                // spawning fresh.  First match wins (materialization-order = capture-order).
-                if (impl_->pendingLocalShellAdoptions && !impl_->pendingLocalShellAdoptions->empty())
+                // The shell of the session before this one goes on instead of a new one.
+                if (auto adoption = impl_->takeRestoredShell(shellName))
                 {
-                    auto match = std::ranges::find_if(
-                        *impl_->pendingLocalShellAdoptions,
-                        [&shellName](LocalShellAdoption const& adoption) {
-                            return adoption.shellConfigName == shellName;
-                        }
+                    Log::info("localShellFactory: adopting local shell '{}'", shellName);
+                    auto elem = Nui::Dom::makeStandaloneElement(
+                        impl_->terminalPanel->makeAdoptedLocalShellChannelElement(*std::move(adoption))
                     );
-                    if (match != impl_->pendingLocalShellAdoptions->end())
-                    {
-                        Log::info("localShellFactory: adopting local shell '{}'", shellName);
-                        LocalShellAdoption adoption = std::move(*match);
-                        impl_->pendingLocalShellAdoptions->erase(match);
-                        auto elem = Nui::Dom::makeStandaloneElement(
-                            impl_->terminalPanel->makeAdoptedLocalShellChannelElement(std::move(adoption))
-                        );
-                        impl_->terminalPanel->channelElements().push_back(elem);
-                        return elem->val();
-                    }
+                    impl_->terminalPanel->channelElements().push_back(elem);
+                    return elem->val();
                 }
 
                 // Drop the widget if the shell config was deleted since save.
@@ -819,9 +836,28 @@ void SessionLayoutInitializer::initialize()
         return;
     }
     Log::info("Panel added to content panel manager successfully");
+    if (const auto view = std::exchange(impl_->restoredView, nlohmann::json{}); !view.is_null())
+    {
+        Nui::val::global("contentPanelManager")
+            .call<void>("restorePanelView", impl_->sessionLayoutId, Nui::JSON::parse(view.dump()));
+    }
     // addPanel made every panel of the layout before it returned, the tests rely on that for an open session.
     TEST_ONLY(if (impl_->onLayoutAdded) impl_->onLayoutAdded();)
     TEST_ONLY(Nui::globalEventContext.executeActiveEventsImmediately();)
+}
+
+nlohmann::json SessionLayoutInitializer::view() const
+{
+    const auto view = Nui::val::global("contentPanelManager").call<Nui::val>("panelView", impl_->sessionLayoutId);
+    return view.isUndefined() ? nlohmann::json{} : nlohmann::json::parse(Nui::JSON::stringify(view));
+}
+
+SessionLayoutInitializer::TerminalIds SessionLayoutInitializer::terminalIds() const
+{
+    const auto ids = Nui::val::global("contentPanelManager").call<Nui::val>("terminalIds", impl_->sessionLayoutId);
+    if (ids.isUndefined())
+        return {};
+    return {.server = channelIdsOf(ids["server"]), .localShells = channelIdsOf(ids["localShells"])};
 }
 
 std::optional<nlohmann::json> SessionLayoutInitializer::getLayout(LayoutPurpose purpose) const

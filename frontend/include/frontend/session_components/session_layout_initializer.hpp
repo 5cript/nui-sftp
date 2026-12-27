@@ -13,6 +13,7 @@
 
 #include <roar/detail/pimpl_special_functions.hpp>
 
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -33,6 +34,16 @@ class SessionOptions;
 class CommandHistoryPanel;
 class CommandSnippetsPanel;
 class DocumentTabs;
+
+/**
+ * @brief The terminals of a replaced session that the session after it did not show yet.
+ */
+struct RestoredTerminals
+{
+    /** @brief The text of each terminal of the server, in the order of the layout. */
+    std::deque<std::string> texts{};
+    std::vector<LocalShellAdoption> localShells{};
+};
 
 /**
  * @brief What a layout is taken for. A layout the user saves has no documents, they belong to this run of the
@@ -76,8 +87,8 @@ class SessionLayoutInitializer
         /** @brief Non-owning reference to the Session's FSM observable. */
         Nui::Observed<std::unique_ptr<FrontendSessionManager>>* frontendSessionManager = nullptr;
 
-        /** @brief Drives the per-panel view blocker on operation-queue / file-tracking factories. */
-        Nui::Observed<bool>* isInLostConnectionState = nullptr;
+        /** @brief Whether the session lost its server. The panel that needs it is dimmed and blocked then. */
+        bool isDisconnected = false;
 
         /** @brief Non-owning pointers to the panels the layout mounts. */
         TerminalPanel* terminalPanel = nullptr;
@@ -90,23 +101,16 @@ class SessionLayoutInitializer
         DocumentTabs* documentTabs = nullptr;
 
         /**
-         * @brief Local-shell adoptions queued for consumption by
-         *        localShellFactory on reconnect.  Non-owning pointer so the
-         *        factory can match & erase entries in place.  Stays on
-         *        Session::Implementation until Step 7 (SessionSnapshotManager).
+         * @brief The terminals of the session this one replaces, which the factories show again in the order of the
+         *        layout. Nothing for a session of its own.
          */
-        std::vector<LocalShellAdoption>* pendingLocalShellAdoptions = nullptr;
+        RestoredTerminals* restoredTerminals = nullptr;
 
-        /**
-         * @brief Called from within the factory to learn the preferred
-         *        layout for this initialization: the reconnect-snapshot
-         *        layout (if any), otherwise the saved layout named by
-         *        `layoutName`.  Returning nullopt means "let Lumino pick
-         *        the default blank layout".  The callback is expected to
-         *        consume any one-shot state so subsequent calls return
-         *        nullopt.
-         */
-        std::function<std::optional<nlohmann::json>()> takeResumeLayout;
+        /** @brief The layout of the session this one replaces, instead of the one named by layoutName. */
+        std::optional<nlohmann::json> restoredLayout{};
+
+        /** @brief What view() of that session returned. */
+        nlohmann::json restoredView{};
 
         /** @brief Called when `contentPanelManager.addPanel(...)` returns false. */
         std::function<void()> onLayoutCreationFailed;
@@ -131,6 +135,19 @@ class SessionLayoutInitializer
      *        call before the DOM host attaches (it'll defer itself).
      */
     void initialize();
+
+    /**
+     * @brief The titles of the terminals and where the focus is, which the layout leaves out.
+     */
+    nlohmann::json view() const;
+
+    /** @brief The channels of the terminals in the layout, in its order. A terminal without a channel has no id. */
+    struct TerminalIds
+    {
+        std::vector<std::optional<Ids::ChannelId>> server{};
+        std::vector<std::optional<Ids::ChannelId>> localShells{};
+    };
+    TerminalIds terminalIds() const;
 
     /** @brief Serialize the current Lumino layout. */
     std::optional<nlohmann::json> getLayout(LayoutPurpose purpose) const;

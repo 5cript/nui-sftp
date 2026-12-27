@@ -180,6 +180,14 @@ struct FileTrackingPanel::Implementation
         });
     }
 
+    std::function<bool(SharedData::DocumentBackup const&)> canOpenBackup() const
+    {
+        return [this](SharedData::DocumentBackup const& backup)
+        {
+            return backupActions.canOpen && backupActions.canOpen(backup);
+        };
+    }
+
     void openBackup(Ids::DocumentBackupId const& backupId)
     {
         auto const* const backup = store.model().backupOf(backupId);
@@ -543,14 +551,17 @@ void FileTrackingPanel::setBackupActions(BackupActions actions)
 
 void FileTrackingPanel::showBackups(std::vector<SharedData::DocumentBackup> backups)
 {
-    auto const& canOpen = impl_->backupActions.canOpen;
-    impl_->store.showBackups(
-        std::move(backups),
-        [&canOpen](SharedData::DocumentBackup const& backup)
-        {
-            return canOpen && canOpen(backup);
-        }
-    );
+    impl_->store.showBackups(std::move(backups), impl_->canOpenBackup());
+}
+
+FileTracking::TrackingSnapshot FileTrackingPanel::snapshot() const
+{
+    return impl_->store.snapshot();
+}
+
+void FileTrackingPanel::showSnapshot(FileTracking::TrackingSnapshot const& snapshot)
+{
+    impl_->store.showSnapshot(snapshot, impl_->canOpenBackup());
 }
 
 void FileTrackingPanel::onTabActivated()

@@ -103,7 +103,9 @@ target_sources(
         session_area.cpp
         close_tab_rules.cpp
         close_tab_shortcut.cpp
+        local_session.cpp
         session.cpp
+        server_options.cpp
         proto_session.cpp
         settings.cpp
         licenses.cpp
@@ -194,12 +196,12 @@ target_sources(
         session_components/file_explorer_panel.cpp
         session_components/connection_loss_overlay.cpp
         session_components/session_layout_initializer.cpp
-        session_components/session_snapshot_manager.cpp
         sync_dialog/sync_dialog.cpp
         sync_dialog/sync_progress_dialog.cpp
         sync_dialog/backend_sync_provider.cpp
         terminal/terminal_channel.cpp
         terminal/frontend_session_manager.cpp
+        terminal/disconnected_engine.cpp
         terminal/executing_engine.cpp
         terminal/executing_channel.cpp
         terminal/file_engine.cpp
@@ -226,6 +228,8 @@ target_sources(
         file_explorer/side_model.cpp
         file_explorer/remote_side_model.cpp
         file_explorer/local_side_model.cpp
+        file_explorer/unreachable_side_model.cpp
+        file_explorer/remote_places.cpp
         file_explorer/open_local_file.cpp
         file_explorer/file_explorer_texts.cpp
         file_explorer/place_names.cpp

@@ -6,6 +6,7 @@
 #include <frontend/dialog/archive_transfer_dialog.hpp>
 #include <frontend/file_explorer/name_rejection.hpp>
 #include <frontend/file_explorer/overwrite_decisions.hpp>
+#include <frontend/file_explorer/side_model_snapshot.hpp>
 #include <frontend/file_explorer/side_origin.hpp>
 #include <frontend/file_explorer/side_paths.hpp>
 #include <frontend/terminal/file_engine.hpp>
@@ -121,22 +122,21 @@ class SideModel
     }
 
     /**
-     * @brief Shows @p directory again on a side that replaces another one.
-     */
-    void restoreDirectory(std::filesystem::path const& directory)
-    {
-        restoredDirectory_ = directory;
-        openRestored(directory);
-    }
-
-    /**
-     * @brief The directory a side that replaces this one shows: the restored one until this side listed any, which
+     * @brief What a side that replaces this one shows. The restored directory counts until this side listed any, which
      *        fails when the connection is lost again at once.
      */
-    std::filesystem::path directoryToRestore() const
-    {
-        return restoredDirectory_.value_or(currentPath_.value());
-    }
+    virtual SideModelSnapshot snapshot() const;
+
+    /**
+     * @brief Shows the listing of the side this one replaces, see openRestored().
+     */
+    virtual void showSnapshot(SideModelSnapshot const& snapshot);
+
+    /**
+     * @brief Lists the directory of the snapshot shown last. Its old listing goes when that fails.
+     */
+    virtual void openRestored();
+
     Nui::Observed<std::filesystem::path> const& currentPath() const override
     {
         return currentPath_;
@@ -207,11 +207,11 @@ class SideModel
     }
 
     /**
-     * @brief Sets the flag that tells whether the session lost its connection. It has to outlive the model.
+     * @brief Marks a side of a session that lost its server: nothing goes there, the menu tells why.
      */
-    void setConnectionLost(Nui::Observed<bool> const* connectionLost)
+    void setDisconnected()
     {
-        connectionLost_ = connectionLost;
+        isDisconnected_ = true;
     }
 
     std::string transferRefusal() const override;
@@ -232,9 +232,9 @@ class SideModel
 
   protected:
     /**
-     * @brief Opens @p directory for restoreDirectory().
+     * @brief Opens @p directory for openRestored().
      */
-    virtual void openRestored(std::filesystem::path const& directory)
+    virtual void openRestoredDirectory(std::filesystem::path const& directory)
     {
         navigateTo(directory);
     }
@@ -264,7 +264,8 @@ class SideModel
     /**
      * @brief A separator and the context menu entry to synchronize the selected directory with the one selected on the
      *        other side. Disabled with a hint unless the other side is shown, of the other kind and each side has
-     *        exactly one selected. Empty when setOnSynchronize was not called.
+     *        exactly one selected. Disabled without a connection. Empty when neither
+     *        setOnSynchronize nor setDisconnected was called.
      */
     std::vector<NuiFileExplorer::ContextMenuItem> synchronizeMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
@@ -285,22 +286,25 @@ class SideModel
     using TargetCheck = std::function<bool()>;
 
     /**
+     * @brief @p mayTransfer, or a check that always lets the transfer go for an empty one.
+     */
+    static TargetCheck orAlways(TargetCheck mayTransfer)
+    {
+        if (mayTransfer)
+            return mayTransfer;
+        return []()
+        {
+            return true;
+        };
+    }
+
+    /**
      * @brief A check for transfers into the directory @p target is at or still opens. They may go there unless the side
      *        fails to open it, also when the user moves on to another one.
      *
      * @param headerText Header of the message for a directory that could not be opened.
      */
     TargetCheck checkOfEnteredDirectory(SideModel const& target, std::string headerText);
-
-    bool isConnectionLost() const
-    {
-        return connectionLost_ != nullptr && connectionLost_->value();
-    }
-
-    /**
-     * @brief A check that also refuses every transfer while the connection is lost.
-     */
-    TargetCheck whileConnected(TargetCheck mayTransfer);
 
     /**
      * @brief The item of @p items when it is a single directory with a path, nullptr otherwise. A directory whose name
@@ -350,6 +354,9 @@ class SideModel
      * @brief Tells the user an action was refused because of the path in @p error.
      */
     void showPathRefused(std::string const& headerText, Paths::PathError const& error);
+
+    /** @brief Tells the user why nothing goes to or comes from the server, see transferRefusal(). */
+    void showTransferRefused();
 
     /**
      * @brief Tells the user a transfer stopped because the destinations could not be checked, @p reason says why.
@@ -424,7 +431,7 @@ class SideModel
     /**
      * @brief Asks whether to transfer @p candidates, checks which destinations exist, asks about each existing one
      *        and hands the accepted entries to @p onAccepted. Nothing is transferred when the check fails, or when the
-     *        connection is lost or @p mayTransfer refuses before the first question or after any answer.
+     *        @p mayTransfer refuses before the first question or after any answer.
      */
     template <typename EntryT>
     void confirmTransfer(
@@ -434,7 +441,7 @@ class SideModel
         std::function<void(std::vector<EntryT>)> onAccepted
     )
     {
-        mayTransfer = whileConnected(std::move(mayTransfer));
+        mayTransfer = orAlways(std::move(mayTransfer));
         if (candidates.empty() || !mayTransfer())
             return;
         const auto text = candidates.size() > 1
@@ -780,7 +787,7 @@ class SideModel
     };
     std::function<void(std::vector<std::string>)> onFavoritesChanged_{};
     std::function<void()> onFilesChanged_{};
-    Nui::Observed<bool> const* connectionLost_{nullptr};
+    bool isDisconnected_{false};
     std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize_{};
     /** @brief Guards callbacks that can arrive after the side model is gone, like RPC replies and dialog closes. */
     Utility::LifetimeToken lifetime_{};

@@ -58,5 +58,13 @@ class TerminalEngine
         return nullptr;
     }
 
+    /**
+     * @brief Whether a shell runs in the channels, which takes the hook that reports its commands.
+     */
+    virtual bool runsShells() const
+    {
+        return true;
+    }
+
     virtual ~TerminalEngine() = default;
 };
