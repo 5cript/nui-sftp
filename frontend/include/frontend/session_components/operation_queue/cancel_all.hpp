@@ -47,6 +47,8 @@ namespace CancelAll
         bool interrupted{false};
         /** @brief Canceled keeping its partial files. */
         bool keptPartialFiles{false};
+        /** @brief The partial files it kept are to be deleted already, once a connection can. */
+        bool waitsToDiscard{false};
         /** @brief A cancel that is asked to keep the partial files keeps them, an archive never does. */
         bool keepsWhenAsked{false};
     };
@@ -83,6 +85,8 @@ namespace CancelAll
         std::vector<Ids::OperationId> removed{};
         /** @brief The cards of the operations it canceled, they stay. */
         std::vector<Canceled> canceled{};
+        /** @brief The cards of the operations it canceled that lost their connection, they stay too. */
+        std::vector<Ids::OperationId> interrupted{};
         /** @brief Removed cards whose kept partial files stay, nothing continues or discards them anymore. */
         std::vector<Ids::OperationId> forgotten{};
         /** @brief Cards whose kept partial files are to be deleted. Each goes once its files are gone, not before. */
@@ -120,7 +124,7 @@ namespace CancelAll
      */
     inline void takeAway(Outcome& result, Variant variant, Card const& card, bool kept)
     {
-        if (kept && variant == Variant::DeletingPartialFiles)
+        if (kept && (variant == Variant::DeletingPartialFiles || card.waitsToDiscard))
         {
             result.discarded.push_back(card.operationId);
             return;
@@ -133,21 +137,20 @@ namespace CancelAll
     /**
      * @brief What the reply to a Cancel All of @p variant does with the cards @p now, given the cards @p before it. A
      *        card counts as it is now: one that ended meanwhile was canceled by this and stays, and a continuation
-     *        that took the place of a kept card is no ended card anymore. An interrupted one is taken away.
+     *        that took the place of a kept card is no ended card anymore.
      */
     inline Outcome outcome(Variant variant, CardsBefore const& before, std::vector<Card> const& now)
     {
         Outcome result{};
         for (auto const& card : now)
         {
-            if (!card.ended && card.interrupted)
-            {
-                result.removed.push_back(card.operationId);
+            if (!card.ended && !before.active.contains(card.operationId))
                 continue;
-            }
             if (!card.ended)
             {
-                if (before.active.contains(card.operationId))
+                if (card.interrupted)
+                    result.interrupted.push_back(card.operationId);
+                else
                     result.canceled.push_back({card.operationId, keepsPartialFiles(variant, card)});
                 continue;
             }

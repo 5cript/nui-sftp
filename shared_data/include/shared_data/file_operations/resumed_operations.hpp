@@ -1,0 +1,35 @@
+#pragma once
+
+#include <ids/ids.hpp>
+#include <shared_data/file_operations/operation_error.hpp>
+#include <shared_data/shared_data.hpp>
+#include <utility/describe.hpp>
+
+#include <vector>
+
+namespace SharedData
+{
+    /**
+     * @brief An interrupted operation that a connection could not go on with.
+     */
+    struct RefusedResume
+    {
+        Ids::OperationId operationId{};
+        OperationError error{};
+    };
+    BOOST_DESCRIBE_STRUCT(RefusedResume, (), (operationId, error))
+
+    /**
+     * @brief What became of the interrupted operations that a new connection was to go on with. Those in no list still
+     *        wait, the connection could not take them now.
+     */
+    struct ResumedOperations
+    {
+        std::vector<Ids::OperationId> resumed{};
+        /** @brief They wait too, and can be tried again. */
+        std::vector<RefusedResume> refused{};
+        /** @brief Nothing can go on with them: a scan, an archive transfer, the save of a document. */
+        std::vector<Ids::OperationId> ended{};
+    };
+    BOOST_DESCRIBE_STRUCT(ResumedOperations, (), (resumed, refused, ended))
+}

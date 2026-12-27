@@ -72,6 +72,17 @@ class Operation
     {
         std::vector<std::filesystem::path> local{};
         std::vector<Paths::RemotePath> remote{};
+
+        bool empty() const
+        {
+            return local.empty() && remote.empty();
+        }
+
+        void append(KeptPartialFiles const& other)
+        {
+            local.insert(local.end(), other.local.begin(), other.local.end());
+            remote.insert(remote.end(), other.remote.begin(), other.remote.end());
+        }
     };
 
     /**
@@ -98,6 +109,25 @@ class Operation
     virtual std::optional<KeptPartialFiles> keptPartialFiles() const
     {
         return std::nullopt;
+    }
+
+    /**
+     * @brief The temporary files that stay behind when the connection is lost now: what this operation wrote on a
+     *        server, and what it wrote locally unless its options delete that. Empty for one that transfers no files.
+     */
+    virtual KeptPartialFiles partialFilesAfterLoss() const
+    {
+        return {};
+    }
+
+    /**
+     * @brief The operation goes on with the work of one whose connection was lost, which left @p partialFiles. They are
+     *        its own from now on: a cancel that deletes partial files deletes them, even before it opened them. Called
+     *        before the first work.
+     */
+    virtual void inheritPartialFiles([[maybe_unused]] KeptPartialFiles partialFiles)
+    {
+        /* noop */
     }
 
     template <typename FunctionT>

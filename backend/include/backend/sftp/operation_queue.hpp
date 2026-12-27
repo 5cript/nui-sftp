@@ -2,7 +2,7 @@
 
 #include <backend/sftp/all_operations.hpp>
 #include <backend/local_operation_queue.hpp>
-#include <backend/sftp/bulk_resume_registry.hpp>
+#include <backend/sftp/bulk_resume_entry.hpp>
 #include <backend/sftp/kept_transfer_registry.hpp>
 #include <backend/sftp/remote_delete_guard.hpp>
 #include <backend/sftp/unsafe_fast_mode.hpp>
@@ -101,9 +101,9 @@ class OperationQueue
     std::size_t operationsButSaves() const;
 
     /**
-     * @brief Drops every queued operation without completing any, for a session that goes: a reconnect may adopt
-     *        their backups, see dumpBulkResumes(), and the frontend keeps their cards until then. Waits for the batch
-     *        out first, which blocks the strand.
+     * @brief Drops every queued operation without completing any, for a session that goes: a reconnect may go on with
+     *        what is left of them, see rememberInterrupted(), and the frontend keeps their cards until then. Waits for
+     *        the batch out first, which blocks the strand.
      */
     void dropAll();
 
@@ -535,21 +535,30 @@ class OperationQueue
     bool hasPriorityWork() const;
 
     /**
-     * @brief Moves every resume backup into @p registry, keyed by the id of its card. Called by Session during
-     *        teardown so a seamless reconnect can adopt them.
+     * @brief Notes in @p interrupted what is left of each operation, keyed by the id of its card, for a session that
+     *        goes: how the next one goes on with it, and the temporary files it leaves.
      *
      *        A bulk transfer that has its entries already leaves only the entries it has not finished, as a flat
      *        list below its roots, and records how many entries and bytes it finished, which the resumed card counts
      *        as done; a running file in it starts over unless its partial file can be continued. A bulk that did not
      *        start yet or is still scanning keeps its request. Waits for the batch out first, which blocks the strand.
      */
-    void dumpBulkResumes(BulkResumeRegistry& registry);
+    void rememberInterrupted(KeptTransferRegistry& interrupted);
+
+    /**
+     * @brief Queues @p interrupted under its id @p id again, as the options say.
+     * @return Why it was not queued.
+     */
+    std::expected<void, Operation::Error> resumeInterrupted(
+        std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+        Ids::OperationId const& id,
+        KeptTransfer interrupted
+    );
 
     /**
      * @brief Re-enqueues the backup @p entry under @p operationId as the id of every part, so the frontend's card
      *        stays attached. Refuses a backup of more than one directory, or of a directory and other entries,
-     *        which would complete the card more than once. Called from Session::adoptBulkResumes after pulling
-     *        @p entry out of the registry.
+     *        which would complete the card more than once.
      * @return Whether it was queued.
      */
     bool adoptBulkResume(
@@ -773,10 +782,16 @@ class OperationQueue
     bool rememberKeptPartialFiles(Ids::OperationId const& id, Operation const& operation);
 
     /**
-     * @brief Queues @p continuation under @p id with tryContinue on, whatever the options say.
+     * @brief What a lost connection leaves of @p operation, nothing when no connection can go on with it and it leaves
+     *        no files.
+     */
+    std::optional<KeptTransfer> interruptedTransferOf(Ids::OperationId const& id, Operation const& operation);
+
+    /**
+     * @brief Queues @p continuation under @p id.
      * @return Why it was not queued.
      */
-    std::expected<void, std::string> queueContinuation(
+    std::expected<void, Operation::Error> queueContinuation(
         std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
         Ids::OperationId const& id,
         KeptContinuation continuation
@@ -859,7 +874,7 @@ class OperationQueue
 
     // Per-bulk backup snapshot, populated when a bulk-add path enqueues an
     // op and erased once the op completes (success or failure).  Keyed by
-    // the bulk's OperationId.  Read by dumpBulkResumes() during teardown.
+    // the bulk's OperationId.  Read by rememberInterrupted() during teardown.
     std::unordered_map<Ids::OperationId, BulkResumeEntry, Ids::IdHash> bulkResumeStash_{};
 
     /** @brief Shared with the queues of the other sessions, see KeptTransferRegistry. */

@@ -4,7 +4,6 @@
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/events/frontend_events.hpp>
 #include <frontend/file_explorer/side_origin.hpp>
-#include <frontend/resumable_op.hpp>
 #include <frontend/session_components/operation_queue/cancel_all.hpp>
 #include <frontend/session_components/operation_queue/server_operations.hpp>
 #include <frontend/session_components/operation_queue/transfer_limit.hpp>
@@ -94,27 +93,27 @@ class OperationQueue
      */
     void disconnect(ServerOperations const& server);
 
-    struct Interrupted
-    {
-        Ids::OperationId operationId{};
-        /** @brief How a new connection starts the operation again, nothing for one that cannot be repeated. */
-        std::optional<ResumableOp> resumable{};
-    };
+    /**
+     * @brief The operations that ended with the last connection and no new one resumed yet, in the order they run.
+     */
+    std::vector<Ids::OperationId> interruptedOperations() const;
 
     /**
-     * @brief The operations that ended with the last connection and no new one resumed yet.
+     * @brief Nothing goes on with the interrupted operation @p operationId. An archive transfer failed with that, the
+     *        card of another one goes.
      */
-    std::vector<Interrupted> interruptedOperations() const;
+    void endInterrupted(Ids::OperationId const& operationId);
 
     /**
-     * @brief Takes away the card of the interrupted operation @p operationId, another one goes on with its work.
+     * @brief The interrupted operation @p operationId failed with @p error when the new connection was to go on with it.
      */
-    void removeInterrupted(Ids::OperationId const& operationId);
+    void failInterrupted(Ids::OperationId const& operationId, SharedData::OperationError const& error);
 
     /**
-     * @brief Drops what the backend keeps to resume the interrupted bulks among @p operationIds.
+     * @brief Deletes the partial files of the cards whose deletion waited for a connection. The file system channel has
+     *        to be open.
      */
-    void discardResumes(std::vector<Ids::OperationId> const& operationIds);
+    void discardWaiting();
 
     void closeMenus();
 
@@ -209,13 +208,24 @@ class OperationQueue
     void setPaused(bool doPause);
 
     /**
-     * @brief Takes the interrupted operation @p operationId away for good, no connection resumes it.
+     * @brief Cancels the operations @p operationIds that lost their connection, their cards stay as canceled. Partial
+     *        files on the server that are to be deleted wait for the next connection, the card says so.
      */
-    void dropInterrupted(Ids::OperationId const& operationId);
+    void cancelInterrupted(std::vector<Ids::OperationId> operationIds, SharedData::PartialFilesOnCancel partialFiles);
+
+    /**
+     * @brief Shows the interrupted operations @p operationIds as canceled. The backend remembers those in @p kept with
+     *        their partial files.
+     */
+    void showInterruptedCanceled(
+        std::vector<Ids::OperationId> const& operationIds,
+        std::vector<Ids::OperationId> const& kept,
+        SharedData::PartialFilesOnCancel partialFiles
+    );
 
     /**
      * @brief Cancels every operation and removes the cards that ended before, see showCancelAll. What becomes of the
-     *        partial files is up to @p variant. The card of an interrupted operation goes.
+     *        partial files is up to @p variant.
      */
     void askBackendToCancelAll(CancelAll::Variant variant = CancelAll::Variant::Plain);
 
@@ -223,7 +233,7 @@ class OperationQueue
      * @brief Shows what a Cancel All did, see CancelAll::outcome: the operations it canceled stay as canceled cards,
      *        the cards it removes go. Those whose kept partial files it deletes go once the files are gone.
      */
-    void showCancelAll(CancelAll::Outcome const& outcome);
+    void showCancelAll(CancelAll::Variant variant, CancelAll::Outcome const& outcome);
 
     /**
      * @brief Makes the backend forget the kept transfers @p operationIds, their partial files stay. The queue of the
@@ -252,7 +262,7 @@ class OperationQueue
     /**
      * @brief Deletes the partial files the cards @p operationIds kept, then the cards. A card whose files could not
      *        be deleted stays. Without a session only local partial files can go, a card with partial files on the
-     *        server stays for the next session.
+     *        server waits for the next session, see discardWaiting().
      */
     void discardKept(std::vector<Ids::OperationId> operationIds);
 

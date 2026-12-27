@@ -158,7 +158,7 @@ namespace CancelAll::Test
         EXPECT_EQ(names(result.removed), (Names{}));
     }
 
-    TEST(CancelAllTests, InterruptedCardsGoWhileRunningOnesAreCanceled)
+    TEST(CancelAllTests, InterruptedCardsStayAsCanceledOnes)
     {
         using namespace CancelAllTestDetail;
         auto interrupted = running("i");
@@ -168,23 +168,36 @@ namespace CancelAll::Test
         {
             const auto result = outcome(variant, cardsBefore(cards), cards);
             EXPECT_EQ(names(result.canceled), (Names{"r"}));
-            EXPECT_EQ(names(result.removed), (Names{"i", "e", "k"}));
+            EXPECT_EQ(names(result.interrupted), (Names{"i"}));
+            EXPECT_EQ(names(result.removed), (Names{"e", "k"}));
             EXPECT_EQ(names(result.forgotten), (Names{"k"}));
             EXPECT_EQ(names(result.discarded), (Names{}));
         }
     }
 
-    TEST(CancelAllTests, InterruptedCardsGoWhenPartialFilesAreDeletedToo)
+    TEST(CancelAllTests, AnOperationInterruptedAfterTheCancelAllIsLeftAlone)
     {
         using namespace CancelAllTestDetail;
         auto interrupted = running("i");
         interrupted.interrupted = true;
-        const std::vector<Card> cards{interrupted, ended("e"), kept("k")};
-        const auto result = outcome(Variant::DeletingPartialFiles, cardsBefore(cards), cards);
+        const auto result = outcome(Variant::Plain, cardsBefore({}), {interrupted});
+        EXPECT_EQ(names(result.interrupted), (Names{}));
         EXPECT_EQ(names(result.canceled), (Names{}));
-        EXPECT_EQ(names(result.removed), (Names{"i", "e"})) << "the kept card stays until its partial files are gone";
-        EXPECT_EQ(names(result.forgotten), (Names{}));
-        EXPECT_EQ(names(result.discarded), (Names{"k"}));
+    }
+
+    TEST(CancelAllTests, ACardWhosePartialFilesWaitToBeDeletedStaysUntilTheyAre)
+    {
+        using namespace CancelAllTestDetail;
+        auto waiting = kept("w");
+        waiting.waitsToDiscard = true;
+        const std::vector<Card> cards{waiting};
+        for (const auto variant : {Variant::Plain, Variant::DeletingPartialFiles, Variant::KeepingPartialFiles})
+        {
+            const auto result = outcome(variant, cardsBefore(cards), cards);
+            EXPECT_EQ(names(result.removed), (Names{}));
+            EXPECT_EQ(names(result.forgotten), (Names{}));
+            EXPECT_EQ(names(result.discarded), (Names{"w"}));
+        }
     }
 
     TEST(CancelAllTests, AKeptCardThatWentBeforeTheReplyIsNeitherForgottenNorDiscarded)

@@ -140,8 +140,12 @@ struct DisplayedBulkOperation
                 span{
                     class_ = "opq-status-text opq-status-count"
                 }(
-                    observe(fileCurrentIndex, fileCount, state_, scanPhase_.scanning, scanPhase_.totalScanned),
+                    observe(
+                        fileCurrentIndex, fileCount, state_, scanPhase_.scanning, scanPhase_.totalScanned, interrupted_
+                    ),
                     [this](){
+                        if (isWaitingForConnection() && scanPhase_.scanning.value())
+                            return std::string{};
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
                         // On successful completion, pin the numerator to the
@@ -158,8 +162,10 @@ struct DisplayedBulkOperation
                 span{
                     class_ = "opq-status-text opq-status-speed"
                 }(
-                    observe(bytesPerSecond),
+                    observe(bytesPerSecond, state_, interrupted_),
                     [this](){
+                        if (isWaitingForConnection())
+                            return waitingText();
                         return fmt::format(
                             "{}/s",
                             Utility::formatBytes(
@@ -209,13 +215,6 @@ struct DisplayedBulkOperation
                 totalProgressBar_.setZeroAsComplete();
             inFlightRows_.clear();
         }
-    }
-
-    std::optional<ResumableOp> resumableDescriptor() const override
-    {
-        if (isCompletedState() || SharedData::isLocalOperation(type_))
-            return std::nullopt;
-        return Resumable::Bulk{.operationId = operationId()};
     }
 
   private:

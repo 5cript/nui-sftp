@@ -248,11 +248,8 @@ void Session::stop()
                 self->tracker_->shutDown();
             self->tracker_.reset();
 
-            // Backup any in-flight or queued bulk operations before
-            // teardown so a seamless reconnect can adopt them.  Always
-            // happens — the frontend's adopt/discard signals and the
-            // close of the workspace handle cleanup if no resume occurs.
-            self->operationQueue_->dumpBulkResumes(self->workspace_->interruptedBulks());
+            // Always, whether a reconnect follows is up to the frontend. What nobody resumes goes with the workspace.
+            self->operationQueue_->rememberInterrupted(self->workspace_->interrupted());
             self->operationQueue_->dropAll();
             self->operationQueue_.reset();
 
@@ -293,52 +290,47 @@ void Session::stop()
     waitForPostedWork.get_future().get();
 }
 
-void Session::adoptBulkResumes(
-    std::vector<Ids::OperationId> const& operationIds,
-    std::function<void(std::vector<Ids::OperationId> const& resumed)> onResumed
+void Session::resumeInterrupted(
+    std::vector<Ids::OperationId> operationIds,
+    std::function<void(SharedData::ResumedOperations)> onResumed
 )
 {
-    if (operationIds.empty())
-        return onResumed({});
-
     within_strand_do(
-        [weak = weak_from_this(), operationIds, onResumed = std::move(onResumed)]()
+        [weak = weak_from_this(), operationIds = std::move(operationIds), onResumed = std::move(onResumed)]()
         {
-            auto self = weak.lock();
-            if (!self || !self->operationQueue_)
-                return onResumed({});
-            // Resume needs a file system channel.  All currently-supported bulk
-            // kinds re-enter the same Session::sftp::addBulk* code paths,
-            // which expect a channel id.  We adopt against the most-recently
-            // opened channel by convention; if none exists, the resume
-            // is dropped back into the registry for a later attempt.
-            const auto fileSystem = self->anySftpChannel();
+            const auto self = weak.lock();
+            const auto fileSystem = self && self->operationQueue_ ? self->anySftpChannel() : nullptr;
             if (!fileSystem)
             {
-                Log::warn(
-                    "Session::adoptBulkResumes: no file system channel open yet, deferring {} resume(s)",
-                    operationIds.size()
-                );
+                Log::warn("No file system channel to resume {} operation(s) on, they wait", operationIds.size());
                 return onResumed({});
             }
             // Queueing asks the server with a timeout.
             waitForProcessingThread(*fileSystem);
 
-            std::vector<Ids::OperationId> resumed;
-            for (auto const& opId : operationIds)
+            SharedData::ResumedOperations answer{};
+            auto& interrupted = self->workspace_->interrupted();
+            for (auto const& operationId : operationIds)
             {
-                auto entry = self->workspace_->interruptedBulks().take(opId);
-                if (!entry)
+                auto left = interrupted.take(operationId);
+                if (!left || !left->continuation)
                 {
-                    Log::info(
-                        "Session::adoptBulkResumes: no backup for operation '{}' (already evicted?)", opId.value()
-                    );
+                    if (left)
+                        removeRemotePartialFiles(fileSystem, std::move(left->partialFiles.remote));
+                    answer.ended.push_back(operationId);
                     continue;
                 }
-                if (self->operationQueue_->adoptBulkResume(fileSystem, opId, std::move(*entry)))
-                    resumed.push_back(opId);
+                const auto queued = self->operationQueue_->resumeInterrupted(fileSystem, operationId, *left);
+                if (queued)
+                {
+                    answer.resumed.push_back(operationId);
+                    continue;
+                }
+                Log::warn("Cannot resume '{}': {}", operationId.value(), queued.error().toString());
+                answer.refused.push_back({.operationId = operationId, .error = queued.error()});
+                interrupted.store(operationId, *std::move(left));
             }
-            onResumed(resumed);
+            onResumed(std::move(answer));
         }
     );
 }

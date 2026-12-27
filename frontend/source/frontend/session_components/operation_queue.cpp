@@ -97,6 +97,8 @@ struct OperationQueue::Implementation
     Ids::WorkspaceId workspaceId;
     /** @brief The operations on the server, nullptr without a connection. */
     ServerOperations* server{nullptr};
+    /** @brief Whether there is a server, for the cards. */
+    std::shared_ptr<Nui::Observed<bool>> isConnected{std::make_shared<Nui::Observed<bool>>(false)};
     ConfirmDialog* confirmDialog;
     std::function<void(SideOrigin)> refreshSides;
 
@@ -299,6 +301,7 @@ struct OperationQueue::Implementation
                 .ended = operation.isCompletedState(),
                 .interrupted = operation.isInterrupted(),
                 .keptPartialFiles = operation.keptPartialFiles(),
+                .waitsToDiscard = operation.card().waitsToDiscard(),
                 .keepsWhenAsked = operation.card().keepsPartialFilesOnCancel(true),
             });
         };
@@ -523,6 +526,7 @@ void OperationQueue::livePageSize(Persistence::QueueOptions const& options)
 void OperationQueue::connect(ServerOperations& server)
 {
     impl_->server = &server;
+    *impl_->isConnected = true;
 }
 
 void OperationQueue::disconnect(ServerOperations const& server)
@@ -530,6 +534,7 @@ void OperationQueue::disconnect(ServerOperations const& server)
     if (impl_->server != &server)
         return;
     impl_->server = nullptr;
+    *impl_->isConnected = false;
     // The queue of the next connection starts without it.
     *impl_->unsafeFast = false;
     impl_->interruptServerOperations();
@@ -581,7 +586,12 @@ void OperationQueue::cancelOperation(OperationCard const& operation, bool keepPa
             return cancelLocalOperation(impl_->workspaceId, operationId, std::move(onCanceled));
         auto* const operation = impl_->findOperation(operationId);
         if (!impl_->server || (operation && operation->isInterrupted()))
-            return dropInterrupted(operationId);
+        {
+            using SharedData::PartialFilesOnCancel;
+            return cancelInterrupted(
+                {operationId}, keepPartialFiles ? PartialFilesOnCancel::Kept : PartialFilesOnCancel::Deleted
+            );
+        }
         impl_->server->cancel(operationId, keepPartialFiles, std::move(onCanceled));
     };
 
@@ -649,7 +659,6 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 impl_->autoClean,
                 localRefresh
             );
-            card->allowOverwrite(added.allowOverwrite.value_or(false));
             return card;
         }
         else if (added.type == SharedData::OperationType::Upload)
@@ -676,7 +685,6 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 impl_->autoClean,
                 remoteRefresh
             );
-            card->allowOverwrite(added.allowOverwrite.value_or(false));
             return card;
         }
         else if (added.type == SharedData::OperationType::Scan)
@@ -738,8 +746,6 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 *impl_->confirmDialog,
                 added.type,
                 added.remotePath ? added.remotePath->value() : std::string{},
-                added.type == SharedData::OperationType::Delete ? added.remotePath.value_or(Paths::RemotePath{})
-                                                                : Paths::RemotePath{},
                 [this](OperationCard<DisplayedDeleteOperation> const& operation)
                 {
                     cancelOperation(operation);
@@ -756,7 +762,6 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 *impl_->confirmDialog,
                 added.type,
                 added.localPath ? added.localPath->toUtf8() : std::string{},
-                Paths::RemotePath{},
                 [this](OperationCard<DisplayedDeleteOperation> const& operation)
                 {
                     cancelOperation(operation);
@@ -976,9 +981,10 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         {
             openRemoveKeptMenu(anchorId, opId);
         },
+        .isConnected = impl_->isConnected,
     });
     // A continuation comes back under the id of the card that kept its partial files and takes its place, and so does
-    // a bulk that a new connection resumes.
+    // an operation that a new connection goes on with.
     if (auto* before = impl_->findOperation(added.operationId);
         before && (before->keptPartialFiles() || before->isInterrupted()))
         impl_->eraseOperation(added.operationId);
@@ -1425,7 +1431,7 @@ void OperationQueue::askBackendToCancelAll(CancelAll::Variant variant)
     auto onCanceled = lifetime_.guarded(
         [this, variant, before = CancelAll::cardsBefore(impl_->cancelAllCards())]()
         {
-            showCancelAll(CancelAll::outcome(variant, before, impl_->cancelAllCards()));
+            showCancelAll(variant, CancelAll::outcome(variant, before, impl_->cancelAllCards()));
             Nui::globalEventContext.executeActiveEventsImmediately();
         }
     );
@@ -1434,9 +1440,8 @@ void OperationQueue::askBackendToCancelAll(CancelAll::Variant variant)
     impl_->server->cancelAll(variant, std::move(onCanceled));
 }
 
-void OperationQueue::showCancelAll(CancelAll::Outcome const& outcome)
+void OperationQueue::showCancelAll(CancelAll::Variant variant, CancelAll::Outcome const& outcome)
 {
-    discardResumes(outcome.removed);
     const CancelAll::OperationIds removed{outcome.removed.begin(), outcome.removed.end()};
     impl_->eraseOperationsIf(
         [&removed](DisplayedOperation& operation)
@@ -1456,6 +1461,7 @@ void OperationQueue::showCancelAll(CancelAll::Outcome const& outcome)
     // The local operations among them are not in the queue of the session, their cards hear of the end as well.
     LocalOperationRouter::instance().cancel(canceled);
 
+    cancelInterrupted(outcome.interrupted, CancelAll::partialFilesOnCancel(variant));
     forgetKeptInBackend(outcome.forgotten);
     discardKept(outcome.discarded);
 }
@@ -1524,7 +1530,8 @@ void OperationQueue::discardKept(std::vector<Ids::OperationId> operationIds)
     if (operationIds.empty())
         return;
     const auto count = operationIds.size();
-    std::function<void(std::vector<Ids::OperationId> const&)> removeCards = lifetime_.guarded([this](std::vector<Ids::OperationId> const& discarded)
+    std::function<void(std::vector<Ids::OperationId> const&)> removeCards =
+        lifetime_.guarded([this, operationIds](std::vector<Ids::OperationId> const& discarded)
     {
         const CancelAll::OperationIds gone{discarded.begin(), discarded.end()};
         impl_->eraseOperationsIf(
@@ -1533,6 +1540,12 @@ void OperationQueue::discardKept(std::vector<Ids::OperationId> operationIds)
                 return gone.contains(operation.key());
             }
         );
+        // The rest is on the server. A connection that could not delete it leaves that to the user.
+        for (auto const& operationId : operationIds)
+        {
+            if (auto* const operation = impl_->findOperation(operationId); operation && operation->keptPartialFiles())
+                operation->card().waitsToDiscard(impl_->server == nullptr);
+        }
         Nui::globalEventContext.executeActiveEventsImmediately();
     });
 
@@ -1687,15 +1700,15 @@ bool OperationQueue::shows(Ids::OperationId const& operationId) const
     return impl_->findOperation(operationId) != nullptr;
 }
 
-std::vector<OperationQueue::Interrupted> OperationQueue::interruptedOperations() const
+std::vector<Ids::OperationId> OperationQueue::interruptedOperations() const
 {
-    std::vector<Interrupted> interrupted{};
+    std::vector<Ids::OperationId> interrupted{};
     const auto add = [&interrupted](auto const& entries)
     {
         for (auto const& entry : entries)
         {
             if (entry->isInterrupted())
-                interrupted.push_back({.operationId = entry->key(), .resumable = entry->resumableDescriptor()});
+                interrupted.push_back(entry->key());
         }
     };
     add(impl_->priorityOperations.observedValues().value());
@@ -1704,50 +1717,119 @@ std::vector<OperationQueue::Interrupted> OperationQueue::interruptedOperations()
     return interrupted;
 }
 
-void OperationQueue::removeInterrupted(Ids::OperationId const& operationId)
+void OperationQueue::endInterrupted(Ids::OperationId const& operationId)
 {
-    if (auto* const operation = impl_->findOperation(operationId); !operation || !operation->isInterrupted())
+    auto* const operation = impl_->findOperation(operationId);
+    if (!operation || !operation->isInterrupted())
         return;
+    if (SharedData::isArchiveTransfer(operation->type()))
+    {
+        return failInterrupted(
+            operationId,
+            {
+                .type = SharedData::OperationErrorType::ChannelClosed,
+                .extraInfo = language->get("operationQueue", "archiveCannotGoOn"),
+            }
+        );
+    }
     impl_->eraseOperation(operationId);
     Nui::globalEventContext.executeActiveEventsImmediately();
 }
 
-void OperationQueue::dropInterrupted(Ids::OperationId const& operationId)
+void OperationQueue::failInterrupted(Ids::OperationId const& operationId, SharedData::OperationError const& error)
 {
-    discardResumes({operationId});
-    impl_->eraseOperation(operationId);
+    auto* const operation = impl_->findOperation(operationId);
+    if (!operation || !operation->isInterrupted())
+        return;
+    operation->setError(error);
+    operation->state(SharedData::OperationState::Failed);
+    impl_->recordFailed(operationId);
     Nui::globalEventContext.executeActiveEventsImmediately();
+    Nui::RpcClient::callWithBackChannel(
+        "Workspace::discardInterrupted",
+        [operationId](SharedData::ErrorOrSuccess<> const& result)
+        {
+            if (!result)
+                Log::warn("Cannot forget the interrupted operation '{}': {}", operationId.value(), *result.error);
+        },
+        impl_->workspaceId,
+        std::vector<Ids::OperationId>{operationId}
+    );
+}
+
+void OperationQueue::cancelInterrupted(
+    std::vector<Ids::OperationId> operationIds,
+    SharedData::PartialFilesOnCancel partialFiles
+)
+{
+    if (operationIds.empty())
+        return;
+    Nui::RpcClient::callWithBackChannel(
+        "Workspace::cancelInterrupted",
+        lifetime_.guarded(
+            [this, operationIds, partialFiles](Nui::val reply)
+            {
+                if (reply.hasOwnProperty("error"))
+                {
+                    return Log::error(
+                        "Cannot cancel {} interrupted operation(s): {}",
+                        operationIds.size(),
+                        reply["error"].as<std::string>()
+                    );
+                }
+                std::vector<Ids::OperationId> kept{};
+                Nui::convertFromVal(reply["kept"], kept);
+                showInterruptedCanceled(operationIds, kept, partialFiles);
+                Nui::globalEventContext.executeActiveEventsImmediately();
+            }
+        ),
+        impl_->workspaceId,
+        operationIds,
+        partialFiles
+    );
+}
+
+void OperationQueue::showInterruptedCanceled(
+    std::vector<Ids::OperationId> const& operationIds,
+    std::vector<Ids::OperationId> const& kept,
+    SharedData::PartialFilesOnCancel partialFiles
+)
+{
+    const bool keepRequested = partialFiles == SharedData::PartialFilesOnCancel::Kept;
+    for (auto const& operationId : operationIds)
+    {
+        auto* const operation = impl_->findOperation(operationId);
+        if (!operation || operation->isCompletedState())
+            continue;
+        // A new connection went on with it while the cancel was on its way.
+        if (!operation->isInterrupted())
+        {
+            cancelOperation(operation->card(), keepRequested);
+            continue;
+        }
+        const bool isKept = std::ranges::contains(kept, operationId);
+        const bool isToDiscard = isKept && !operation->card().keepsPartialFilesOnCancel(keepRequested);
+        showCanceled(*operation, isKept);
+        operation->card().waitsToDiscard(isToDiscard);
+        if (isToDiscard && impl_->server)
+            discardKept(operationId);
+    }
+}
+
+void OperationQueue::discardWaiting()
+{
+    std::vector<Ids::OperationId> waiting{};
+    for (auto const& card : impl_->cancelAllCards())
+    {
+        if (card.waitsToDiscard)
+            waiting.push_back(card.operationId);
+    }
+    discardKept(std::move(waiting));
 }
 
 void OperationQueue::closeMenus()
 {
     impl_->cancelMenu.close();
-}
-
-void OperationQueue::discardResumes(std::vector<Ids::OperationId> const& operationIds)
-{
-    std::vector<Ids::OperationId> bulks{};
-    for (auto const& operationId : operationIds)
-    {
-        auto* const operation = impl_->findOperation(operationId);
-        if (!operation || !operation->isInterrupted())
-            continue;
-        const auto resumable = operation->resumableDescriptor();
-        if (resumable && std::holds_alternative<Resumable::Bulk>(*resumable))
-            bulks.push_back(operationId);
-    }
-    if (bulks.empty())
-        return;
-    Nui::RpcClient::callWithBackChannel(
-        "Workspace::discardInterrupted",
-        [count = bulks.size()](SharedData::ErrorOrSuccess<> const& result)
-        {
-            if (!result)
-                Log::warn("Cannot discard {} interrupted bulk operation(s): {}", count, *result.error);
-        },
-        impl_->workspaceId,
-        bulks
-    );
 }
 
 Nui::ElementRenderer OperationQueue::makeRegularLiveList()

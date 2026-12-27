@@ -2,9 +2,9 @@
 
 #include <backend/local_operation_queue.hpp>
 #include <backend/rpc_helper.hpp>
-#include <backend/sftp/bulk_resume_registry.hpp>
 #include <backend/sftp/kept_transfer_registry.hpp>
 #include <ids/ids.hpp>
+#include <shared_data/file_operations/partial_files_on_cancel.hpp>
 
 #include <nui/rpc.hpp>
 #include <boost/asio/any_io_executor.hpp>
@@ -37,8 +37,19 @@ class Workspace
     Ids::WorkspaceId const& id() const;
     LocalOperationQueue& localOperations();
 
-    /** @brief The bulk operations that a connection did not finish. Thread-safe. */
-    BulkResumeRegistry& interruptedBulks();
+    /**
+     * @brief The operations that a connection did not finish. The next one takes them out to go on with them.
+     *        Thread-safe.
+     */
+    KeptTransferRegistry& interrupted();
+
+    /**
+     * @brief Cancels the operation @p operationId that lost its connection. A transfer goes over to keptTransfers()
+     *        with @p partialFiles Kept, or when partial files of it are on a server, which only a connection can
+     *        delete. The local ones are deleted at once. From any thread.
+     * @return Whether it went over.
+     */
+    bool cancelInterrupted(Ids::OperationId const& operationId, SharedData::PartialFilesOnCancel partialFiles);
 
     /** @brief The transfers that were canceled keeping their partial files. Thread-safe, never nullptr. */
     std::shared_ptr<KeptTransferRegistry> const& keptTransfers() const;
@@ -46,7 +57,7 @@ class Workspace
   private:
     Ids::WorkspaceId id_;
     std::shared_ptr<LocalOperationQueue> localOperations_;
-    BulkResumeRegistry interruptedBulks_{};
+    KeptTransferRegistry interrupted_{};
     std::shared_ptr<KeptTransferRegistry> keptTransfers_{std::make_shared<KeptTransferRegistry>()};
 };
 
@@ -79,7 +90,9 @@ class Workspaces
     /**
      * @brief Handles, each with the workspace id first:
      *        "Workspace::open" and "Workspace::close",
-     *        "Workspace::discardInterrupted" (operation ids), drops the backups of interrupted bulk operations,
+     *        "Workspace::discardInterrupted" (operation ids), forgets what is left of interrupted operations,
+     *        "Workspace::cancelInterrupted" (operation ids, SharedData::PartialFilesOnCancel), see
+     *        Workspace::cancelInterrupted(). Replies with {kept}, the ids that are kept transfers now,
      *        "Workspace::forgetKept" (operation ids), forgets kept transfers, whose partial files stay,
      *        "Workspace::discardKept" (operation ids), deletes the partial files of kept transfers that have none on a
      *        server and replies with {discarded}, the ids nothing is kept under anymore. The others stay for a session,

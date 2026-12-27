@@ -1,7 +1,7 @@
 #pragma once
 
 #include <backend/sftp/operation.hpp>
-#include <backend/sftp/bulk_resume_registry.hpp>
+#include <backend/sftp/bulk_resume_entry.hpp>
 #include <backend/sftp/scan_phase.hpp>
 #include <backend/sftp/transfer_rate.hpp>
 #include <log/toast.hpp>
@@ -89,6 +89,8 @@ class BulkTransferOperation : public Operation
     void pause(bool doPause) override;
     void keepPartialFiles() override;
     void deletePartialFiles() override;
+    KeptPartialFiles partialFilesAfterLoss() const override;
+    void inheritPartialFiles(KeptPartialFiles partialFiles) override;
     RemoteIo::ProcessingStrand* strand() const override;
 
     // The scan phase blocks on SFTP futures, so it runs off the strand like a standalone scan.
@@ -384,6 +386,12 @@ class BulkTransferOperation : public Operation
      */
     void finishSlot(Slot& slot, bool transferred);
     void cancelChildrenInStrand(bool adoptCancelState);
+
+    /**
+     * @brief Deletes the partial files of an earlier connection. Some of their entries did not start again, a cancel of
+     *        the children deletes only what those opened.
+     */
+    void deleteInheritedPartialFiles();
     Slot* slotFor(std::size_t entryIndex) noexcept;
     std::uint64_t fileCount() const noexcept;
     std::uint64_t bytesNow() const noexcept;
@@ -410,6 +418,10 @@ class BulkTransferOperation : public Operation
     // Index aligned with entries_ in prescanned mode, empty in tree mode.
     std::vector<EntryPaths> prescannedPaths_{};
     std::vector<Slot> slots_{};
+    /** @brief Those of an earlier connection, see inheritPartialFiles. */
+    KeptPartialFiles inheritedPartialFiles_{};
+    /** @brief What the children that failed left behind. */
+    KeptPartialFiles failedPartialFiles_{};
     // Entries whose child could not get a transfer buffer; retried once a slot frees up.
     std::deque<std::size_t> deferred_{};
     bool retryDeferred_{true};

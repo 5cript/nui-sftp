@@ -8,6 +8,7 @@
 #include <shared_data/file_operations/bulk_delete_request.hpp>
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/operation_mode.hpp>
+#include <shared_data/file_operations/resumed_operations.hpp>
 #include <shared_data/file_operations/scan_progress.hpp>
 #include <shared_data/sync/diff.hpp>
 #include <shared_data/sync/diff_snapshot.hpp>
@@ -57,8 +58,8 @@ class RemoteOperationQueue : public ServerOperations
     std::shared_ptr<FileEngine> fileEngine() const;
 
     /**
-     * @brief Starts the operations again that the last connection left behind, with what they transferred already. The
-     *        file system channel has to be open.
+     * @brief Goes on with the operations that the last connection left behind, with what they transferred already, and
+     *        deletes the partial files that waited for a server. Once the file system channel is open.
      */
     void resumeInterrupted();
 
@@ -253,7 +254,12 @@ class RemoteOperationQueue : public ServerOperations
   private:
     void listenToQueue();
     void listenToSyncSessions();
-    void resumeBulks(std::vector<Ids::OperationId> const& operationIds);
+    void askToResume();
+
+    /**
+     * @brief Fails the cards of @p refused, unless the connection turns out to be lost again.
+     */
+    void showRefused(std::vector<SharedData::RefusedResume> refused);
 
   private:
     struct Implementation;

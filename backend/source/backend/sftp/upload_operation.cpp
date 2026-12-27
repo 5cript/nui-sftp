@@ -1136,6 +1136,19 @@ std::optional<Operation::KeptPartialFiles> UploadOperation::keptPartialFiles() c
     return KeptPartialFiles{.remote = {tempPath_}};
 }
 
+Operation::KeptPartialFiles UploadOperation::partialFilesAfterLoss() const
+{
+    if (!openedTemporaryFile_)
+        return {};
+    return {.remote = {tempPath_}};
+}
+
+void UploadOperation::inheritPartialFiles(KeptPartialFiles partialFiles)
+{
+    // The suffix of temporary files may have changed since.
+    openedTemporaryFile_ = std::ranges::contains(partialFiles.remote, tempPath_);
+}
+
 void UploadOperation::removeRemoteFile(Paths::RemotePath const& path)
 {
     const auto fileSystem = openSession(fileSystem_);

@@ -18,6 +18,29 @@ void removeLocalPartialFiles(std::vector<std::filesystem::path> const& paths)
     }
 }
 
+void removeRemotePartialFiles(
+    std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+    std::vector<Paths::RemotePath> paths
+)
+{
+    if (paths.empty())
+        return;
+    fileSystem->perform(
+        [weak = std::weak_ptr<RemoteIo::IRemoteFileSystem>{fileSystem}, paths = std::move(paths)]()
+        {
+            const auto locked = weak.lock();
+            if (!locked)
+                return;
+            // Transfers that never started have none.
+            for (auto const& path : paths)
+            {
+                if (locked->inStrand(RemoteIo::RemoveFile{.path = path}).has_value())
+                    Log::info("Removed the partial upload '{}'.", path.value());
+            }
+        }
+    );
+}
+
 void KeptTransferRegistry::store(Ids::OperationId const& operationId, KeptTransfer transfer)
 {
     const std::lock_guard lock{mutex_};

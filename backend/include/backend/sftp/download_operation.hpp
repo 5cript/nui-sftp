@@ -138,6 +138,8 @@ class DownloadOperation : public Operation
     void keepPartialFiles() override;
     void deletePartialFiles() override;
     std::optional<KeptPartialFiles> keptPartialFiles() const override;
+    KeptPartialFiles partialFilesAfterLoss() const override;
+    void inheritPartialFiles(KeptPartialFiles partialFiles) override;
 
     std::expected<void, Error> prepare();
     std::expected<void, Error> finalize();
@@ -260,6 +262,8 @@ class DownloadOperation : public Operation
     bool transferComplete_{false};
     /** @brief The file is written in the unsafe fast mode, decided when it is opened. */
     bool unsafeFast_{false};
+    /** @brief The download opened tempNativePath_ to write to it, or inherited it. */
+    bool openedTemporaryFile_{false};
     /** @brief The unsafe fast mode opened the destination, which holds a partial file until the download completes. */
     bool openedDestination_{false};
 };
