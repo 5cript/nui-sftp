@@ -78,14 +78,15 @@ std::optional<UnfinishedOperation> UnfinishedOperations::find(Ids::OperationId c
     return found->second.operation;
 }
 
-std::optional<UnfinishedOperation> UnfinishedOperations::beginResume(Ids::OperationId const& operationId)
+std::optional<UnfinishedOperation>
+UnfinishedOperations::beginResume(Ids::OperationId const& operationId, State expected)
 {
     const std::lock_guard lock{mutex_};
     const auto found = operations_.find(operationId);
     if (found == operations_.end())
         return std::nullopt;
     auto& entry = found->second;
-    if (entry.state == State::Resuming || !entry.operation.continuation)
+    if (entry.state != expected || !entry.operation.continuation)
         return std::nullopt;
     entry.before = std::exchange(entry.state, State::Resuming);
     return entry.operation;
@@ -113,7 +114,7 @@ UnfinishedOperations::State UnfinishedOperations::refused(Ids::OperationId const
         auto& entry = found->second;
         entry.state = entry.before;
         if (const auto canceled = std::exchange(entry.canceled, std::nullopt); canceled)
-            localFiles = cancelEntry(entry, *canceled);
+            localFiles = cancelEntry(operationId, entry, *canceled, {});
         state = entry.state;
         if (state == State::None)
             operations_.erase(found);
@@ -122,8 +123,11 @@ UnfinishedOperations::State UnfinishedOperations::refused(Ids::OperationId const
     return state;
 }
 
-UnfinishedOperations::State
-UnfinishedOperations::cancel(Ids::OperationId const& operationId, PartialFilesOnCancel partialFiles)
+UnfinishedOperations::State UnfinishedOperations::cancel(
+    Ids::OperationId const& operationId,
+    PartialFilesOnCancel partialFiles,
+    Operation::KeptPartialFiles const& inUse
+)
 {
     std::vector<std::filesystem::path> localFiles{};
     auto state = State::None;
@@ -138,7 +142,7 @@ UnfinishedOperations::cancel(Ids::OperationId const& operationId, PartialFilesOn
             entry.canceled = partialFiles;
             return State::Resuming;
         }
-        localFiles = cancelEntry(entry, partialFiles);
+        localFiles = cancelEntry(operationId, entry, partialFiles, inUse);
         state = entry.state;
         if (state == State::None)
             operations_.erase(found);
@@ -147,14 +151,38 @@ UnfinishedOperations::cancel(Ids::OperationId const& operationId, PartialFilesOn
     return state;
 }
 
-std::vector<std::filesystem::path>
-UnfinishedOperations::cancelEntry(Entry& entry, PartialFilesOnCancel partialFiles)
+Operation::KeptPartialFiles UnfinishedOperations::ownFiles(
+    Ids::OperationId const& operationId,
+    Entry const& entry,
+    Operation::KeptPartialFiles const& inUse
+) const
+{
+    auto own = entry.operation.partialFiles;
+    if (own.empty())
+        return own;
+    auto needed = inUse;
+    for (auto const& [otherId, other] : operations_)
+    {
+        if (otherId != operationId && other.state != State::ToDelete)
+            needed.append(other.operation.partialFiles);
+    }
+    own.leaveOut(std::move(needed));
+    return own;
+}
+
+std::vector<std::filesystem::path> UnfinishedOperations::cancelEntry(
+    Ids::OperationId const& operationId,
+    Entry& entry,
+    PartialFilesOnCancel partialFiles,
+    Operation::KeptPartialFiles const& inUse
+) const
 {
     if (partialFiles == PartialFilesOnCancel::Kept && isTransfer(entry.operation))
     {
         entry.state = State::Kept;
         return {};
     }
+    entry.operation.partialFiles = ownFiles(operationId, entry, inUse);
     entry.state = entry.operation.partialFiles.remote.empty() ? State::None : State::ToDelete;
     return std::exchange(entry.operation.partialFiles.local, {});
 }
@@ -173,14 +201,15 @@ bool UnfinishedOperations::forget(Ids::OperationId const& operationId)
     return true;
 }
 
-std::vector<UnfinishedOperations::RemotePartialFiles> UnfinishedOperations::toDelete() const
+std::vector<UnfinishedOperations::RemotePartialFiles>
+UnfinishedOperations::toDelete(Operation::KeptPartialFiles const& inUse) const
 {
     std::vector<RemotePartialFiles> files{};
     const std::lock_guard lock{mutex_};
     for (auto const& [operationId, entry] : operations_)
     {
         if (entry.state == State::ToDelete)
-            files.push_back({.operationId = operationId, .paths = entry.operation.partialFiles.remote});
+            files.push_back({.operationId = operationId, .paths = ownFiles(operationId, entry, inUse).remote});
     }
     return files;
 }

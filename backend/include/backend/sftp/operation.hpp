@@ -83,7 +83,35 @@ class Operation
             local.insert(local.end(), other.local.begin(), other.local.end());
             remote.insert(remote.end(), other.remote.begin(), other.remote.end());
         }
+
+        /**
+         * @brief Removes the files that @p others has too.
+         */
+        void leaveOut(KeptPartialFiles others)
+        {
+            const auto leaveOutIn = [](auto& paths, auto& otherPaths)
+            {
+                std::ranges::sort(otherPaths);
+                std::erase_if(
+                    paths,
+                    [&otherPaths](auto const& path)
+                    {
+                        return std::ranges::binary_search(otherPaths, path);
+                    }
+                );
+            };
+            leaveOutIn(local, others.local);
+            leaveOutIn(remote, others.remote);
+        }
     };
+
+    /**
+     * @brief The temporary files this operation writes, or will write once it starts. Nobody else may delete them.
+     */
+    virtual KeptPartialFiles partialFilesInUse() const
+    {
+        return {};
+    }
 
     /**
      * @brief The next cancel keeps the partial files, whatever the options say. Called before cancel(true).
