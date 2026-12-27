@@ -78,6 +78,7 @@ namespace Test
             auto completed = std::make_shared<std::promise<bool>>();
             auto future = completed->get_future();
             manager_->addSession(
+                manager_->workspaces().open(Ids::generateWorkspaceId()),
                 manager_->noticingDeclinedPasswords(
                     [manager = manager_.get(),
                         prompts](std::function<void()>) -> std::expected<SessionConnection, std::string>

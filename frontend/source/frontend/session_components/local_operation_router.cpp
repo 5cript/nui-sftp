@@ -33,7 +33,7 @@ namespace
         }
     }
 
-    void cancelInBackend(Ids::OperationId const& operationId)
+    void cancelInBackend(Ids::WorkspaceId const& workspace, Ids::OperationId const& operationId)
     {
         Nui::RpcClient::callWithBackChannel(
             "LocalOperationQueue::cancel",
@@ -44,6 +44,7 @@ namespace
                         "Failed to cancel the local operation '{}': {}", operationId.value(), result.error.value()
                     );
             },
+            workspace,
             operationId
         );
     }
@@ -141,25 +142,25 @@ LocalOperationRouter::LocalOperationRouter()
     );
 }
 
-void LocalOperationRouter::attach(Ids::SessionTabId const& tab, OperationQueue& queue)
+void LocalOperationRouter::attach(Ids::WorkspaceId const& workspace, OperationQueue& queue)
 {
-    queues_[tab] = &queue;
+    queues_[workspace] = &queue;
     for (auto const& [operationId, routed] : routed_)
     {
-        if (routed.tab == tab && !queue.shows(operationId))
+        if (routed.workspace == workspace && !queue.shows(operationId))
             show(routed, queue);
     }
 }
 
-void LocalOperationRouter::detach(Ids::SessionTabId const& tab, OperationQueue const& queue)
+void LocalOperationRouter::detach(Ids::WorkspaceId const& workspace, OperationQueue const& queue)
 {
-    if (queueOf(tab) == &queue)
-        queues_.erase(tab);
+    if (queueOf(workspace) == &queue)
+        queues_.erase(workspace);
 }
 
-void LocalOperationRouter::expect(Ids::OperationId const& operationId, Ids::SessionTabId const& tab)
+void LocalOperationRouter::expect(Ids::OperationId const& operationId, Ids::WorkspaceId const& workspace)
 {
-    routed_[operationId].tab = tab;
+    routed_[operationId].workspace = workspace;
 }
 
 void LocalOperationRouter::forget(Ids::OperationId const& operationId)
@@ -171,8 +172,8 @@ void LocalOperationRouter::cancel(std::vector<Ids::OperationId> const& operation
 {
     for (auto const& operationId : operationIds)
     {
-        if (routed_.contains(operationId))
-            cancelInBackend(operationId);
+        if (const auto found = routed_.find(operationId); found != routed_.end())
+            cancelInBackend(found->second.workspace, operationId);
     }
 }
 
@@ -180,7 +181,7 @@ void LocalOperationRouter::onOperationAdded(SharedData::OperationAdded const& ad
 {
     auto& routed = routed_[added.operationId];
     routed.added = added;
-    if (auto* const queue = queueOf(routed.tab); queue)
+    if (auto* const queue = queueOf(routed.workspace); queue)
         queue->onOperationAdded(added);
 }
 
@@ -190,7 +191,7 @@ void LocalOperationRouter::onScanProgress(SharedData::ScanProgress const& progre
     if (found == routed_.end())
         return;
     found->second.scanProgress = progress;
-    if (auto* const queue = queueOf(found->second.tab); queue)
+    if (auto* const queue = queueOf(found->second.workspace); queue)
         queue->onScanProgress(progress);
 }
 
@@ -200,7 +201,7 @@ void LocalOperationRouter::onDeleteProgress(SharedData::BulkDeleteProgress const
     if (found == routed_.end())
         return;
     found->second.deleteProgress = progress;
-    if (auto* const queue = queueOf(found->second.tab); queue)
+    if (auto* const queue = queueOf(found->second.workspace); queue)
         queue->onDeleteProgress(progress);
 }
 
@@ -210,7 +211,7 @@ void LocalOperationRouter::onCopyProgress(SharedData::BulkProgress const& progre
     if (found == routed_.end())
         return;
     found->second.copyProgress = progress;
-    if (auto* const queue = queueOf(found->second.tab); queue)
+    if (auto* const queue = queueOf(found->second.workspace); queue)
         queue->onBulkProgress(progress);
 }
 
@@ -233,7 +234,7 @@ void LocalOperationRouter::onOperationCompleted(Nui::val val)
         Log::info("Local operation '{}' ended without a card.", completed.operationId.value());
         return;
     }
-    if (auto* const queue = queueOf(routed.mapped().tab); queue)
+    if (auto* const queue = queueOf(routed.mapped().workspace); queue)
         return queue->onOperationCompleted(std::move(completed));
 
     auto const& added = routed.mapped().added;
@@ -257,8 +258,8 @@ void LocalOperationRouter::show(Routed const& routed, OperationQueue& queue)
         queue.onBulkProgress(*routed.copyProgress);
 }
 
-OperationQueue* LocalOperationRouter::queueOf(Ids::SessionTabId const& tab) const
+OperationQueue* LocalOperationRouter::queueOf(Ids::WorkspaceId const& workspace) const
 {
-    const auto found = queues_.find(tab);
+    const auto found = queues_.find(workspace);
     return found == queues_.end() ? nullptr : found->second;
 }

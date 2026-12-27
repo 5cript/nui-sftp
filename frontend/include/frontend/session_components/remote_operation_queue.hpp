@@ -27,7 +27,7 @@ class FileEngine;
 class OperationQueue;
 
 /**
- * @brief The operations of a session on its server. It exists for as long as the connection does: a session without a
+ * @brief The operations of a session on its server. It works for as long as the connection does: a session without a
  *        connection has none and cannot queue anything on a server. Its operations show as cards in an OperationQueue.
  */
 class RemoteOperationQueue : public ServerOperations
@@ -39,7 +39,7 @@ class RemoteOperationQueue : public ServerOperations
         OperationQueue* cards = nullptr;
         std::shared_ptr<FileEngine> fileEngine{};
         Ids::SessionId sessionId{};
-        Ids::SessionTabId tab{};
+        Ids::WorkspaceId workspaceId{};
     };
 
     /**
@@ -47,6 +47,12 @@ class RemoteOperationQueue : public ServerOperations
      */
     explicit RemoteOperationQueue(Params params);
     ~RemoteOperationQueue() override;
+
+    /**
+     * @brief The connection is gone or the session ends: hears no more of the backend, and the cards show what did not
+     *        end as interrupted.
+     */
+    void disconnect();
 
     std::shared_ptr<FileEngine> fileEngine() const;
 

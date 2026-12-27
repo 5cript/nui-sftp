@@ -4,6 +4,7 @@
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/place_names.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
+#include <frontend/session_components/remote_operation_queue.hpp>
 #include <frontend/session_components/file_tracking.hpp>
 #include <frontend/session_components/document_tabs.hpp>
 #include <nui-file-explorer/preprocessor.hpp>
@@ -50,13 +51,11 @@ LocalSideModel::LocalSideModel(
           std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
       }
     , pathSuggestionCache_{
-          [this](
+          [](
               std::filesystem::path const& dirPath,
               std::function<void(std::vector<std::filesystem::path> const&)> onResultsAvailable
           )
           {
-              CHECK_COMPLETE();
-
               Nui::val args = Nui::val::object();
               args.set("path", dirPath.generic_string());
 
@@ -514,7 +513,8 @@ void LocalSideModel::onTransfer(
     std::optional<std::string> const& subDir
 )
 {
-    CHECK_COMPLETE();
+    if (!canUpload())
+        return;
 
     if (items.empty())
         return;
@@ -538,7 +538,8 @@ void LocalSideModel::uploadInto(
     TargetCheck mayTransfer
 )
 {
-    CHECK_COMPLETE();
+    if (!canUpload())
+        return;
 
     Log::info("Upload items requested: {}", items.size());
     confirmUploads(
@@ -564,7 +565,8 @@ void LocalSideModel::onUploadAndWatch(
     TargetCheck mayTransfer
 )
 {
-    CHECK_COMPLETE();
+    if (!canUpload())
+        return;
 
     if (fileTracking_ == nullptr)
     {
@@ -1050,7 +1052,7 @@ void LocalSideModel::enqueueUploads(std::vector<SharedData::BulkUploadEntry> acc
     // One file shows as a single transfer card with progress and resume, directories need the scan of a bulk.
     if (accepted.size() == 1 && !accepted.front().isDirectory)
         return enqueueSingleUpload(accepted.front(), accepted.front().mayOverwrite, true);
-    remoteOperations_->enqueueBulkUpload(
+    uploadQueue_->enqueueBulkUpload(
         std::move(accepted),
         /*allowOverwrite*/ false,
         /*insertRefresh*/ true,
@@ -1079,7 +1081,7 @@ void LocalSideModel::enqueueSingleUpload(
     bool insertRefresh
 )
 {
-    remoteOperations_->enqueueUpload(
+    uploadQueue_->enqueueUpload(
         entry.source,
         entry.destination,
         entry.sizeBytes,
@@ -1433,9 +1435,25 @@ std::expected<Paths::LocalPath, Paths::PathError> LocalSideModel::localPathOf(Nu
         );
 }
 
-bool LocalSideModel::isComplete() const
+void LocalSideModel::uploadQueue(RemoteOperationQueue* uploadQueue)
 {
-    return SideModel::isComplete();
+    // Replies of the server still under way would use it.
+    if (uploadQueue_ && !uploadQueue)
+        lifetime_.renew();
+    uploadQueue_ = uploadQueue;
+}
+
+FileEngine* LocalSideModel::serverFiles() const
+{
+    return uploadQueue_ ? uploadQueue_->fileEngine().get() : nullptr;
+}
+
+bool LocalSideModel::canUpload() const
+{
+    if (uploadQueue_)
+        return true;
+    Log::error("Something was to be uploaded without a server.");
+    return false;
 }
 
 void LocalSideModel::onTransferAsArchive(
@@ -1444,7 +1462,8 @@ void LocalSideModel::onTransferAsArchive(
     TargetCheck mayTransfer
 )
 {
-    CHECK_COMPLETE();
+    if (!canUpload())
+        return;
 
     if (items.empty())
     {
@@ -1499,7 +1518,7 @@ void LocalSideModel::onTransferAsArchive(
                     return showPathRefused(language->get("localSideModel", "archiveUploadFailed"), archivePath.error());
                 const auto remotePath = *std::move(archivePath);
 
-                remoteOperations_->enqueueArchiveUpload(
+                uploadQueue_->enqueueArchiveUpload(
                     std::move(paths),
                     remotePath,
                     backendCompressionCode(result->codec),
@@ -1538,7 +1557,6 @@ void LocalSideModel::generatePathBoxSuggestions(
     std::function<void(std::vector<std::filesystem::path> const&)> onResultsAvailable
 )
 {
-    CHECK_COMPLETE();
     pathSuggestionCache_.generateSuggestions(
         path,
         maxSuggestions,

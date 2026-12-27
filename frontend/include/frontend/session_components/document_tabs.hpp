@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace Documents
 {
@@ -33,6 +34,9 @@ class InputDialog;
 class DocumentTabs
 {
   public:
+    /** @brief See SessionParts. */
+    static constexpr std::string_view droppedBecause{"the DocumentStore keeps the documents, the layout their tabs"};
+
     struct Params
     {
         Documents::DocumentStore* store = nullptr;

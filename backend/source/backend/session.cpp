@@ -90,9 +90,7 @@ Session::Session(
     Nui::Window& wnd,
     Nui::RpcHub& hub,
     Persistence::SftpOptions const& sftpOptions,
-    BulkResumeRegistry* bulkResumeRegistry,
-    std::shared_ptr<KeptTransferRegistry> keptTransferRegistry,
-    std::shared_ptr<LocalOperationQueue> localOperationQueue,
+    std::shared_ptr<Workspace> workspace,
     std::shared_ptr<ConnectionCuts> connectionCuts,
     FileTracking::TrackerServices fileTracking
 )
@@ -107,14 +105,13 @@ Session::Session(
           hub,
           sftpOptions,
           id_,
-          std::move(keptTransferRegistry),
+          workspace->keptTransfers(),
           sftpOptions.concurrency.value_or(Persistence::defaultSftpConcurrency)
       )}
-    , bulkResumeRegistry_{bulkResumeRegistry}
+    , workspace_{std::move(workspace)}
     , remoteTempFileSuffix_{Persistence::effectiveTempFileSuffix(
           sftpOptions.uploadOptions ? sftpOptions.uploadOptions->tempFileSuffix : std::nullopt
       )}
-    , localOperationQueue_{std::move(localOperationQueue)}
     , connectionCuts_{std::move(connectionCuts)}
     , fileTrackingServices_{std::move(fileTracking)}
     , downloadTempFileSuffix_{Persistence::effectiveTempFileSuffix(
@@ -255,10 +252,9 @@ void Session::stop()
 
             // Backup any in-flight or queued bulk operations before
             // teardown so a seamless reconnect can adopt them.  Always
-            // happens — the frontend's adopt/discard signals (and the
-            // registry TTL) handle cleanup if no resume occurs.
-            if (self->bulkResumeRegistry_)
-                self->operationQueue_->dumpBulkResumes(*self->bulkResumeRegistry_);
+            // happens — the frontend's adopt/discard signals and the
+            // close of the workspace handle cleanup if no resume occurs.
+            self->operationQueue_->dumpBulkResumes(self->workspace_->interruptedBulks());
             self->operationQueue_->dropAll();
             self->operationQueue_.reset();
 
@@ -313,11 +309,6 @@ void Session::adoptBulkResumes(
             auto self = weak.lock();
             if (!self || !self->operationQueue_)
                 return onResumed({});
-            if (!self->bulkResumeRegistry_)
-            {
-                Log::warn("Session::adoptBulkResumes called without a registry, ignoring");
-                return onResumed({});
-            }
             // Resume needs a file system channel.  All currently-supported bulk
             // kinds re-enter the same Session::sftp::addBulk* code paths,
             // which expect a channel id.  We adopt against the most-recently
@@ -338,7 +329,7 @@ void Session::adoptBulkResumes(
             std::vector<Ids::OperationId> resumed;
             for (auto const& opId : operationIds)
             {
-                auto entry = self->bulkResumeRegistry_->take(opId);
+                auto entry = self->workspace_->interruptedBulks().take(opId);
                 if (!entry)
                 {
                     Log::info(
@@ -1631,7 +1622,7 @@ void Session::registerRpcSftpExecuteSyncSelection()
                                 // Its delete guard asks the server with a timeout.
                                 waitForProcessingThread(*channel);
                                 auto result = self.operationQueue_->executeSyncPlan(
-                                    channel, *session, std::move(plan), request, *self.localOperationQueue_
+                                    channel, *session, std::move(plan), request, self.workspace_->localOperations()
                                 );
                                 self.wakeOperationQueue();
                                 nlohmann::json json;

@@ -13,11 +13,11 @@ namespace FileTracking
      */
     struct TrackingSnapshot
     {
-        TrackingModel model{};
-        Selection selection{};
-        DetailTab detailTab{DetailTab::Conflicts};
-        std::string filter{};
+        TrackingModel model;
+        Selection selection;
+        DetailTab detailTab;
+        std::string filter;
         /** @brief Which groups are not folded, in the order of outlinerGroupOrder. */
-        std::array<bool, outlinerGroupOrder.size()> expanded{true, true, true, true, true, true};
+        std::array<bool, outlinerGroupOrder.size()> expanded;
     };
 }

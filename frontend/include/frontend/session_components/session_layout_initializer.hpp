@@ -68,6 +68,9 @@ enum class LayoutPurpose
 class SessionLayoutInitializer
 {
   public:
+    /** @brief For the session that replaces this one, see SessionParts. */
+    using Snapshot = LayoutSnapshot;
+
     /**
      * @brief Wiring for SessionLayoutInitializer.  Heaviest Params struct in
      *        the session_components family this class sits at the top of
@@ -107,10 +110,7 @@ class SessionLayoutInitializer
         RestoredTerminals* restoredTerminals = nullptr;
 
         /** @brief The layout of the session this one replaces, instead of the one named by layoutName. */
-        std::optional<nlohmann::json> restoredLayout{};
-
-        /** @brief What view() of that session returned. */
-        nlohmann::json restoredView{};
+        LayoutSnapshot restoredLayout{.layout = {}, .view = {}};
 
         /** @brief Called when `contentPanelManager.addPanel(...)` returns false. */
         std::function<void()> onLayoutCreationFailed;
@@ -138,10 +138,7 @@ class SessionLayoutInitializer
 
     void closeMenus();
 
-    /**
-     * @brief The titles of the terminals and where the focus is, which the layout leaves out.
-     */
-    nlohmann::json view() const;
+    LayoutSnapshot snapshot() const;
 
     /** @brief The channels of the terminals in the layout, in its order. A terminal without a channel has no id. */
     struct TerminalIds

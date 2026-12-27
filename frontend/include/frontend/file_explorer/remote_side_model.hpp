@@ -26,6 +26,7 @@
 
 class DocumentTabs;
 class FileTrackingPanel;
+class RemoteOperationQueue;
 class LocalSideModel;
 
 class RemoteSideModel
@@ -116,7 +117,12 @@ class RemoteSideModel
     std::expected<Paths::RemotePath, Paths::PathError> enteredRemotePath() const;
     void setFileTracking(FileTrackingPanel* fileTracking);
     void setDocumentTabs(DocumentTabs* documentTabs);
-    bool isComplete() const override;
+
+    /**
+     * @brief The operations on the server and its file system, nullptr once the connection is gone.
+     */
+    void remoteOperations(RemoteOperationQueue* remoteOperations);
+    std::shared_ptr<FileEngine> engine() const;
 
     void generatePathBoxSuggestions(
         std::filesystem::path const& path,
@@ -132,6 +138,16 @@ class RemoteSideModel
     std::expected<Paths::RemotePath, Paths::PathError> remotePathOf(NuiFileExplorer::Item const& item) const;
 
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override;
+
+    FileEngine* serverFiles() const override
+    {
+        return fileEngine_.get();
+    }
+
+    /**
+     * @brief Whether the side can ask its server.
+     */
+    bool isComplete() const;
 
     /**
      * @brief The context menu entries that download @p selectedItems to @p local, with the separator after them. None
@@ -199,6 +215,8 @@ class RemoteSideModel
      */
     std::vector<std::function<void(std::vector<PlaceEntry>)>> pendingPlacesRequests_;
     LocalSideModel* localModel_{nullptr};
+    RemoteOperationQueue* remoteOperations_{nullptr};
+    std::shared_ptr<FileEngine> fileEngine_{};
     FileTrackingPanel* fileTracking_{nullptr};
     DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;

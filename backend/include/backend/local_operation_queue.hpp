@@ -24,17 +24,15 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <variant>
 #include <vector>
 
 /**
- * @brief Runs local deletes, copies and moves apart from the connections, so losing or getting back a connection
- *        never stops or starts one.
+ * @brief Runs the local deletes, copies and moves of a Workspace apart from its connection, so losing or getting back
+ *        a connection never stops or starts one.
  *
- * The operations run one after another on the strand the queue shares with the sessions, a work step at a time, and
- * report to the frontend under "LocalOperationQueue::...". An operation belongs to the session tab that started it: it
- * waits while that tab is paused and is canceled when the tab closes.
+ * The operations run one after another, a work step at a time, on the strand of the workspaces, whose queues take
+ * turns. They report to the frontend under "LocalOperationQueue::...".
  */
 class LocalOperationQueue
     : public RpcHelper::StrandRpc
@@ -53,8 +51,6 @@ class LocalOperationQueue
         bool insertRefresh{false};
         /** @brief A priority delete runs before the others and is never held. */
         SharedData::OperationMode mode{SharedData::OperationMode::Queued};
-        /** @brief The tab that started the delete. */
-        Ids::SessionTabId owner{};
         /** @brief See LocalDeleteOperation::LocalDeleteOperationOptions::comparedStates. */
         std::vector<SharedData::ComparedState> comparedStates{};
     };
@@ -63,8 +59,6 @@ class LocalOperationQueue
     {
         Ids::OperationId operationId{};
         SharedData::LocalCopyRequest request{};
-        /** @brief The tab that started the copy. */
-        Ids::SessionTabId owner{};
     };
 
     LocalOperationQueue(
@@ -81,15 +75,9 @@ class LocalOperationQueue
     LocalOperationQueue& operator=(LocalOperationQueue&&) = delete;
 
     /**
-     * @brief Handles, under "LocalOperationQueue::": "addDelete" (tab id, operation id, local paths), the delete of
-     *        explorer items, "addCopy" (tab id, operation id, SharedData::LocalCopyRequest), their copy or move,
-     *        "cancel" (operation id), "pause" (tab id, whether to pause) and "cancelAllOf" (tab id).
-     */
-    void registerRpc();
-
-    /**
      * @brief Queues a delete with one card, labelled with the directory its targets lie in. Refused as a whole when
-     *        one target is a root directory or contains a home directory. Assumed in strand.
+     *        one target is a root directory or contains a home directory. From any thread. A closed queue ends it as
+     *        canceled.
      */
     std::expected<void, Operation::Error> addDelete(DeleteRequest request);
 
@@ -98,14 +86,10 @@ class LocalOperationQueue
      *        that refreshes the local listing. Refused when deletion is prevented in the settings or a path is not
      *        an item that may be deleted. Assumed in strand.
      *
-     * @param owner The tab whose explorer asks.
      * @return A message for Utility::localizedMessage or the language file saying why nothing was queued.
      */
-    std::expected<void, std::string> addExplorerDelete(
-        Ids::SessionTabId owner,
-        Ids::OperationId operationId,
-        std::vector<std::string> const& pathsUtf8
-    );
+    std::expected<void, std::string>
+    addExplorerDelete(Ids::OperationId operationId, std::vector<std::string> const& pathsUtf8);
 
     /**
      * @brief Queues a copy or move of explorer items with one card that refreshes the local listing. A move is
@@ -118,15 +102,14 @@ class LocalOperationQueue
     std::expected<void, std::string> addCopy(CopyRequest request);
 
     /**
-     * @brief Holds the operations of @p owner and those it still starts, or lets them run again. Assumed in strand.
+     * @brief Holds the operations but those with priority, also later ones, or lets them run again. Assumed in strand.
      */
-    void pause(Ids::SessionTabId const& owner, bool doPause);
+    void pause(bool doPause);
 
     /**
-     * @brief Ends every operation of @p owner as canceled and forgets that it was paused, for a tab that closes.
-     *        Assumed in strand.
+     * @brief Ends every operation as canceled and also later ones, for a workspace that closes. Assumed in strand.
      */
-    void cancelAllOf(Ids::SessionTabId const& owner);
+    void close();
 
     /**
      * @brief Ends the operation @p operationId as canceled and tells the frontend. Assumed in strand.
@@ -161,7 +144,6 @@ class LocalOperationQueue
     {
         Ids::OperationId operationId;
         std::variant<std::unique_ptr<LocalDeleteOperation>, std::unique_ptr<LocalCopyOperation>> operation;
-        Ids::SessionTabId owner;
         bool priority;
         /** @brief The rate of a copy, none for a delete. */
         std::shared_ptr<TransferRate> rate{};
@@ -176,14 +158,9 @@ class LocalOperationQueue
     void enqueue(QueuedOperation queued);
 
     /**
-     * @brief Whether @p queued waits because its tab is paused.
+     * @brief Whether @p queued waits because the queue is paused.
      */
     bool isHeld(QueuedOperation const& queued) const;
-
-    /**
-     * @brief Ends @p operations, which left the queue already, as canceled.
-     */
-    void cancelTaken(std::deque<QueuedOperation> const& operations);
 
     /**
      * @brief Posts the next work step unless one is posted already.
@@ -199,7 +176,8 @@ class LocalOperationQueue
 
     std::shared_ptr<std::atomic_bool const> localDeletionPrevented_;
     std::deque<QueuedOperation> operations_{};
-    std::unordered_set<Ids::SessionTabId, Ids::IdHash> pausedOwners_{};
+    bool paused_{false};
+    bool closed_{false};
     bool scheduled_{false};
     std::function<void(OperationCompleted const&)> completionObserver_{};
 };

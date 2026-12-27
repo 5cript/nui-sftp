@@ -1,7 +1,6 @@
 #pragma once
 
 #include <frontend/local_session.hpp>
-#include <frontend/session_snapshot.hpp>
 #include <frontend/toolbar.hpp>
 #include <frontend/dialog/input_dialog.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
@@ -219,71 +218,27 @@ class SessionArea
     void updateHasActiveSession();
 
     /**
-     * @brief The connection of @p session is gone: a LocalSession takes its place, with everything it showed.
+     * @brief Opens a tab with a workspace for @p sessionOptions and shows it.
      */
-    void onConnectionLost(LocalSession const* session);
-
-    /**
-     * @brief Lets the session at @p index hand over to the one @p makeNext makes, in the same place.
-     */
-    void replaceSession(
-        std::size_t index,
-        std::function<std::unique_ptr<LocalSession>(SessionSnapshot snapshot)> const& makeNext
+    void addWorkspace(
+        std::string const& name,
+        bool isDirectConnect,
+        Persistence::SessionOptions sessionOptions,
+        Persistence::UiOptions const& uiOptions,
+        std::function<void(bool success, std::string const& info)> onOpened
     );
 
     /**
-     * @brief Takes the session at @p index off the page. It stays alive until destroyRetired().
+     * @brief Takes the workspace of the closed tab @p tabId off the page and destroys it.
      */
-    void retireSession(std::size_t index);
+    void removeWorkspace(int tabId);
 
     /**
-     * @brief Destroys the retired @p session, once nothing of it runs any more.
+     * @brief Gives the tab @p tabId the title @p desired, with a number when another tab has it.
+     *
+     * @return The title it got.
      */
-    void destroyRetired(LocalSession const* session);
-
-    /**
-     * @brief Tries to reach the server of the lost session at @p tabId again, for the @p attempt th time.
-     */
-    void reconnectAtTabId(int tabId, int attempt);
-
-    /// Starts the per-second countdown tick + schedules the next retry's
-    /// reconnectAtTabId call after the appropriate exponential backoff.
-    void scheduleReconnectRetry(int tabId);
-
-    /// Clears any pending retry timer/countdown for @p tabId.
-    void cancelReconnectTimers(int tabId);
-
-    /// User-triggered "Now": drops the scheduled retry timer and fires the
-    /// next attempt synchronously so the backoff countdown doesn't waste
-    /// the user's time when they already know the network is back.
-    void fireReconnectRetryNow(int tabId);
-
-    /// User-triggered Cancel on the in-session reconnect overlay.  Destroys
-    /// any in-flight ProtoSession, clears retry timers and the per-tab
-    /// ReconnectState, then flips the session's reconnect dialog back to its
-    /// idle [Reconnect] state so the user can re-initiate when ready.
-    void abortReconnectCycle(int tabId);
-
-    /// Fires when a candidate ProtoSession's transport open has succeeded.
-    /// The lost session at @p tabId hands over to a Session with that connection.
-    void onProtoReady(int tabId);
-
-    /// Fires when a candidate ProtoSession's open has failed.  Drops the
-    /// proto and arms the next backoff via scheduleReconnectRetry.
-    void onProtoFailed(int tabId, std::string const& info);
-
-    /**
-     * @brief The parameters of a session of this area, with the callbacks into it.
-     */
-    LocalSession::Params makeSessionParams(
-        Persistence::SessionOptions engineOptions,
-        Persistence::UiOptions uiOptions,
-        std::string displayName,
-        std::optional<std::string> layoutName,
-        bool visible,
-        int tabId,
-        std::optional<SessionSnapshot> resumeFromSnapshot
-    );
+    std::string takeTitle(int tabId, std::string const& desired);
 
     struct Implementation;
     std::unique_ptr<Implementation> impl_;

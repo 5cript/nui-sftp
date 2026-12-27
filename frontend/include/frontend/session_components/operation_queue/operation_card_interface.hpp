@@ -42,16 +42,9 @@ class OperationCardInterface
     virtual SharedData::OperationType type() const = 0;
     virtual bool isCompletedState() const = 0;
     virtual std::chrono::steady_clock::time_point completionTime() const = 0;
-
-    /**
-     * @brief When the card it replaces ended, for the auto clean.
-     */
-    virtual void completionTime(std::chrono::steady_clock::time_point time) = 0;
     virtual Nui::ElementRenderer operator()() const = 0;
     virtual void setError(SharedData::OperationError const& error) = 0;
-    virtual std::optional<SharedData::OperationError> error() const = 0;
     virtual void failedEntries(std::vector<std::pair<std::string, SharedData::OperationError>> entries) = 0;
-    virtual std::vector<std::pair<std::string, SharedData::OperationError>> failedEntries() const = 0;
     virtual Ids::OperationId operationId() const = 0;
 
     /**
@@ -89,22 +82,6 @@ class OperationCardInterface
      */
     virtual void keptPartialFiles(bool kept) = 0;
     virtual bool keptPartialFiles() const = 0;
-
-    /**
-     * @brief The progress and the maximum of the bar of a transfer.
-     */
-    virtual std::pair<std::int64_t, std::int64_t> barPosition() const
-    {
-        return {0, 0};
-    }
-
-    /**
-     * @brief Puts the bar of a transfer where the card it replaces stopped.
-     */
-    virtual void barPosition(std::int64_t /*progress*/, std::int64_t /*maximum*/)
-    {
-        /* noop */
-    }
 
     /**
      * @brief Install a click handler for the kick-to-top affordance.  The

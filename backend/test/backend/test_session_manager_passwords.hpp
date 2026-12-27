@@ -96,6 +96,7 @@ namespace Test
             auto completed = std::make_shared<std::promise<void>>();
             auto future = completed->get_future();
             manager_->addSession(
+                manager_->workspaces().open(Ids::generateWorkspaceId()),
                 [manager = manager_.get(), result, whatFor = std::move(whatFor), prompt](
                     std::function<void()>
                 ) -> std::expected<SessionConnection, std::string>

@@ -6,7 +6,6 @@
 #include <frontend/file_explorer/side_origin.hpp>
 #include <frontend/resumable_op.hpp>
 #include <frontend/session_components/operation_queue/cancel_all.hpp>
-#include <frontend/session_components/operation_queue/operation_queue_snapshot.hpp>
 #include <frontend/session_components/operation_queue/server_operations.hpp>
 #include <frontend/session_components/operation_queue/transfer_limit.hpp>
 
@@ -47,7 +46,7 @@
 #include <unordered_set>
 
 /**
- * @brief The cards of the operations of a session tab, and its local operations, which need no connection. What runs on
+ * @brief The cards of the operations of a workspace, and its local operations, which need no connection. What runs on
  *        the server is up to the ServerOperations a connected session plugs in, see RemoteOperationQueue.
  */
 class OperationQueue
@@ -59,8 +58,8 @@ class OperationQueue
     {
         Persistence::StateHolder* stateHolder = nullptr;
         FrontendEvents* events = nullptr;
-        /** @brief The tab the local operations belong to, whatever session it shows. */
-        Ids::SessionTabId tab{};
+        /** @brief The workspace whose operations it shows, whatever connection that has. */
+        Ids::WorkspaceId workspaceId{};
         /**
          * @brief The name of the session in the settings, which keeps queue options changed in the queue. Nothing for
          *        direct connects, which are not in the settings.
@@ -75,32 +74,37 @@ class OperationQueue
         std::function<void(SideOrigin)> refreshSides{};
     };
 
-    /**
-     * @param snapshot The queue of the session this one replaces in its tab: its cards and settings show again. Those
-     *        of operations that ran on the server wait for a connection.
-     */
-    explicit OperationQueue(
-        Params const& params,
-        std::optional<OperationQueueSnapshot> const& snapshot = std::nullopt
-    );
+    explicit OperationQueue(Params const& params);
 
     ROAR_PIMPL_SPECIAL_FUNCTIONS_NO_MOVE(OperationQueue);
+
+    /**
+     * @brief Takes the page size of @p options, which the settings may have changed since the queue was made.
+     */
+    void livePageSize(Persistence::QueueOptions const& options);
 
     /**
      * @brief @p server takes what the cards and buttons ask of the operations on the server, until disconnect().
      */
     void connect(ServerOperations& server);
-    void disconnect();
 
     /**
-     * @brief The cards and settings for the queue of the session that replaces this one in its tab.
+     * @brief @p server ended with its connection. Its operations that did not end are interrupted, they wait for the
+     *        next connection. Does nothing when another one is connected already.
      */
-    OperationQueueSnapshot snapshot() const;
+    void disconnect(ServerOperations const& server);
+
+    struct Interrupted
+    {
+        Ids::OperationId operationId{};
+        /** @brief How a new connection starts the operation again, nothing for one that cannot be repeated. */
+        std::optional<ResumableOp> resumable{};
+    };
 
     /**
      * @brief The operations that ended with the last connection and no new one resumed yet.
      */
-    std::vector<OperationCardSnapshot> interruptedOperations() const;
+    std::vector<Interrupted> interruptedOperations() const;
 
     /**
      * @brief Takes away the card of the interrupted operation @p operationId, another one goes on with its work.
@@ -111,11 +115,6 @@ class OperationQueue
      * @brief Drops what the backend keeps to resume the interrupted bulks among @p operationIds.
      */
     void discardResumes(std::vector<Ids::OperationId> const& operationIds);
-
-    /**
-     * @brief Tells the backend that no connection will resume the interrupted operations, for a tab that closes.
-     */
-    void discardInterrupted();
 
     void closeMenus();
 
@@ -208,14 +207,11 @@ class OperationQueue
     template <typename OperationCard>
     void cancelOperation(OperationCard const& operation, bool keepPartialFiles = false);
     void setPaused(bool doPause);
-    void restore(OperationQueueSnapshot const& snapshot);
-    void restoreCard(OperationCardSnapshot const& card);
 
     /**
      * @brief Takes the interrupted operation @p operationId away for good, no connection resumes it.
      */
     void dropInterrupted(Ids::OperationId const& operationId);
-
 
     /**
      * @brief Cancels every operation and removes the cards that ended before, see showCancelAll. What becomes of the

@@ -66,8 +66,10 @@ class ReconnectCycle
 
     /**
      * @brief The attempt failed, the next one starts after a wait that doubles each time.
+     *
+     * @param limits By value, it may belong to the attempt that ends here.
      */
-    void failed(Limits const& limits)
+    void failed(Limits limits)
     {
         if (!isActive())
             return;

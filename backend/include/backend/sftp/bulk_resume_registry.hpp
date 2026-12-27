@@ -5,7 +5,6 @@
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/operation_mode.hpp>
 
-#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -41,28 +40,16 @@ struct BulkResumeEntry
     BulkResumeRequest request;
     /** @brief What the bulk finished before the backup, left out of @ref request. */
     BulkResumeProgress finished{};
-    std::chrono::steady_clock::time_point storedAt{std::chrono::steady_clock::now()};
 };
 
 /**
- * @brief Process-lifetime store for bulk-operation backups produced when a
- *        Session shuts down, keyed by the bulk's frontend-allocated
- *        OperationId.  A replacement Session reads entries back via take()
- *        and re-enqueues them; entries the user never adopts are removed
- *        either by an explicit discard() (e.g. on tab-close) or by the TTL
- *        eviction sweep performed lazily on each mutation.
- *
- *        Owned by SessionManager.  Thread-safe; the registry is touched
- *        from the SSH strand, the SessionManager strand, and RPC reply
- *        callbacks.
+ * @brief The bulk operations that the connections of a Workspace did not finish, keyed by the id of their card. The next
+ *        connection takes them out and queues them again, a card that goes discards its own. Thread-safe.
  */
 class BulkResumeRegistry
 {
   public:
-    static constexpr std::chrono::minutes defaultTtl{10};
-
     BulkResumeRegistry() = default;
-    explicit BulkResumeRegistry(std::chrono::seconds ttl) : ttl_{ttl} {}
 
     BulkResumeRegistry(BulkResumeRegistry const&) = delete;
     BulkResumeRegistry& operator=(BulkResumeRegistry const&) = delete;
@@ -85,10 +72,6 @@ class BulkResumeRegistry
     std::size_t size() const;
 
   private:
-    /** @brief Caller must hold @c mutex_. */
-    void evictExpiredAlreadyLocked();
-
     mutable std::mutex mutex_;
     std::unordered_map<Ids::OperationId, BulkResumeEntry, Ids::IdHash> entries_;
-    std::chrono::seconds ttl_{defaultTtl};
 };

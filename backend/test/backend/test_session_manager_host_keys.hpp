@@ -151,6 +151,7 @@ namespace Test
             auto completed = std::make_shared<std::promise<Connected>>();
             auto future = completed->get_future();
             manager_->addSession(
+                manager_->workspaces().open(Ids::generateWorkspaceId()),
                 manager_->noticingDeclinedPasswords(manager_->secureShellConnect(std::move(options)), declined),
                 {},
                 [completed, declined](std::optional<Ids::SessionId> const& id, std::optional<std::string> const& error)
@@ -213,6 +214,7 @@ namespace Test
             auto completed = std::make_shared<std::promise<Asked>>();
             auto asked = completed->get_future();
             manager_->addSession(
+                manager_->workspaces().open(Ids::generateWorkspaceId()),
                 manager_->noticingDeclinedPasswords(
                     [source = manager_->hostKeySource(), question = std::move(question), answer](std::function<void()>)
                         -> std::expected<SessionConnection, std::string>

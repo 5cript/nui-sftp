@@ -1979,6 +1979,7 @@ namespace Test
             auto completed = std::make_shared<std::promise<Connected>>();
             auto future = completed->get_future();
             manager_->addSession(
+                manager_->workspaces().open(Ids::generateWorkspaceId()),
                 std::move(connect),
                 std::move(transfers),
                 [completed](std::optional<Ids::SessionId> const& id, std::optional<std::string> const& error)
@@ -2178,6 +2179,7 @@ namespace Test
         auto completed = std::make_shared<std::promise<Connected>>();
         auto future = completed->get_future();
         manager_->addSession(
+            manager_->workspaces().open(Ids::generateWorkspaceId()),
             std::move(loseBeforeTheStart),
             {},
             [completed](std::optional<Ids::SessionId> const& id, std::optional<std::string> const& error)

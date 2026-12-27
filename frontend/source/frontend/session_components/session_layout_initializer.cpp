@@ -60,8 +60,7 @@ struct SessionLayoutInitializer::Implementation
     CommandSnippetsPanel* commandSnippetsPanel;
     DocumentTabs* documentTabs;
     RestoredTerminals* restoredTerminals;
-    std::optional<nlohmann::json> restoredLayout;
-    nlohmann::json restoredView;
+    LayoutSnapshot restored;
     std::function<void()> onLayoutCreationFailed;
     TEST_ONLY(std::function<void()> onLayoutAdded;)
 
@@ -102,8 +101,7 @@ struct SessionLayoutInitializer::Implementation
         , commandSnippetsPanel{params.commandSnippetsPanel}
         , documentTabs{params.documentTabs}
         , restoredTerminals{params.restoredTerminals}
-        , restoredLayout{std::move(params.restoredLayout)}
-        , restoredView(std::move(params.restoredView))
+        , restored{std::move(params.restoredLayout)}
         , onLayoutCreationFailed{std::move(params.onLayoutCreationFailed)}
         TEST_ONLY(, onLayoutAdded{std::move(params.onLayoutAdded)})
     {}
@@ -403,7 +401,7 @@ void SessionLayoutInitializer::initialize()
         return;
     }
 
-    auto layout = std::exchange(impl_->restoredLayout, std::nullopt);
+    auto layout = std::exchange(impl_->restored.layout, std::nullopt);
 
     if (!layout && impl_->layoutName != Constants::defaultLayoutName)
     {
@@ -836,7 +834,7 @@ void SessionLayoutInitializer::initialize()
         return;
     }
     Log::info("Panel added to content panel manager successfully");
-    if (const auto view = std::exchange(impl_->restoredView, nlohmann::json{}); !view.is_null())
+    if (const auto view = std::exchange(impl_->restored.view, nlohmann::json{}); !view.is_null())
     {
         Nui::val::global("contentPanelManager")
             .call<void>("restorePanelView", impl_->sessionLayoutId, Nui::JSON::parse(view.dump()));
@@ -851,10 +849,13 @@ void SessionLayoutInitializer::closeMenus()
     impl_->tabAddMenu.close();
 }
 
-nlohmann::json SessionLayoutInitializer::view() const
+LayoutSnapshot SessionLayoutInitializer::snapshot() const
 {
     const auto view = Nui::val::global("contentPanelManager").call<Nui::val>("panelView", impl_->sessionLayoutId);
-    return view.isUndefined() ? nlohmann::json{} : nlohmann::json::parse(Nui::JSON::stringify(view));
+    return {
+        .layout = getLayout(LayoutPurpose::Snapshot),
+        .view = view.isUndefined() ? nlohmann::json(nullptr) : nlohmann::json::parse(Nui::JSON::stringify(view)),
+    };
 }
 
 SessionLayoutInitializer::TerminalIds SessionLayoutInitializer::terminalIds() const

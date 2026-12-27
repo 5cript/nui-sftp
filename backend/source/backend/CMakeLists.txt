@@ -8,6 +8,7 @@ add_library(
         local_delete_guard.cpp
         local_removal.cpp
         local_operation_queue.cpp
+        workspace.cpp
         existence_check.cpp
         rpc_path_parameters.cpp
         rpc_system.cpp

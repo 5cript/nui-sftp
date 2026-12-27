@@ -36,6 +36,9 @@ class FrontendSessionManager;
 class TerminalPanel
 {
   public:
+    /** @brief For the session that replaces this one, see SessionParts. */
+    using Snapshot = TerminalsSnapshot;
+
     /**
      * @brief Per-local-shell metadata tracked from spawn through handoff.
      *        Populated by makeLocalShellChannelElement on open and by
