@@ -145,10 +145,10 @@ class TerminalPanel
     std::string textOf(Ids::TerminalId const& id) const;
 
     /**
-     * @brief Handles a user-initiated tab close: drops the terminal, closes the
-     *        FSM channel, and erases the channel's LocalShellMeta.
+     * @brief The tab of the terminal @p id was closed: drops the terminal and closes its channel. A channel that is
+     *        still being opened is closed once it is open, and nobody hears when that fails.
      */
-    void onChannelClosedByUser(Ids::ChannelId const& channelId);
+    void onTabClosed(Ids::TerminalId const& id);
 
     /** @brief Read access to a channel's LocalShellMeta, or nullptr if absent. */
     LocalShellMeta const* findLocalShellMeta(Ids::ChannelId const& channelId) const;
@@ -157,6 +157,8 @@ class TerminalPanel
     void clearLocalShellMeta();
 
   private:
+    void onOpened(Ids::TerminalId const& id, Ids::ChannelId const& channelId);
+    void closeChannel(Ids::ChannelId const& channelId);
     Nui::ElementRenderer makeChannelElement(Ids::TerminalId const& id, std::optional<std::string> restoredText);
     Nui::ElementRenderer makeLocalShellChannelElement(Ids::TerminalId const& id, std::string const& shellName);
     Nui::ElementRenderer makeAdoptedLocalShellChannelElement(Ids::TerminalId const& id, LocalShellAdoption adoption);

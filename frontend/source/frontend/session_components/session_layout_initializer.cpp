@@ -453,39 +453,17 @@ void SessionLayoutInitializer::initialize()
             }
         )
     );
-    addPanelArgument.set(
-        "terminalDelete",
-        Nui::bind(
-            [this](Nui::val channelIdVal) -> Nui::val
-            {
-                Nui::WebApi::Console::log(channelIdVal);
-
-                if (channelIdVal.isUndefined())
-                {
-                    Log::critical("Channel id is undefined");
-                    return Nui::val::undefined();
-                }
-
-                if (channelIdVal.isString())
-                {
-                    Ids::ChannelId channelId = Ids::makeChannelId(channelIdVal.as<std::string>());
-                    if (!channelId.isValid())
-                    {
-                        Log::critical("Channel id is not valid");
-                        return Nui::val::undefined();
-                    }
-
-                    impl_->terminalPanel->onChannelClosedByUser(channelId);
-                }
-                else
-                {
-                    Log::critical("Channel id is not a string");
-                }
-                return Nui::val::undefined();
-            },
-            std::placeholders::_1
-        )
+    const auto terminalDelete = Nui::bind(
+        [this](Nui::val const& terminalId)
+        {
+            if (!terminalId.isString())
+                return Log::error("The tab of a terminal without an id was closed");
+            impl_->terminalPanel->onTabClosed(Ids::makeTerminalId(terminalId.as<std::string>()));
+        },
+        std::placeholders::_1
     );
+    addPanelArgument.set("terminalDelete", terminalDelete);
+    addPanelArgument.set("localShellDelete", terminalDelete);
     addPanelArgument.set(
         "fileExplorerFactory",
         Nui::bind(
@@ -752,33 +730,6 @@ void SessionLayoutInitializer::initialize()
 
                 Log::info("localShellFactory: spawning local shell '{}'", shellName);
                 return impl_->terminalPanel->addLocalShell(shellName);
-            },
-            std::placeholders::_1
-        )
-    );
-    addPanelArgument.set(
-        "localShellDelete",
-        Nui::bind(
-            [this](Nui::val channelIdVal) -> Nui::val
-            {
-                if (channelIdVal.isUndefined())
-                {
-                    Log::warn("localShellDelete: channel id undefined (never spawned)");
-                    return Nui::val::undefined();
-                }
-                if (!channelIdVal.isString())
-                {
-                    Log::error("localShellDelete: channel id is not a string");
-                    return Nui::val::undefined();
-                }
-                Ids::ChannelId channelId = Ids::makeChannelId(channelIdVal.as<std::string>());
-                if (!channelId.isValid())
-                {
-                    Log::error("localShellDelete: channel id is invalid");
-                    return Nui::val::undefined();
-                }
-                impl_->terminalPanel->onChannelClosedByUser(channelId);
-                return Nui::val::undefined();
             },
             std::placeholders::_1
         )

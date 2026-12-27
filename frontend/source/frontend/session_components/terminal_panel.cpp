@@ -104,12 +104,6 @@ struct TerminalPanel::Implementation
         );
     }
 
-    void onCreated(Ids::TerminalId const& id, Ids::ChannelId const& channelId)
-    {
-        if (auto* const terminal = findTerminal(id))
-            terminal->channelId = channelId;
-    }
-
     /**
      * @brief Makes the element of a new terminal with @p makeRenderer, which gets its id. The creation of its channel
      *        may be refused within that.
@@ -399,7 +393,7 @@ TerminalPanel::makeChannelElement(Ids::TerminalId const& terminalId, std::option
                             if (!chId)
                                 return onCreationFailed(terminalId, info);
                             *channelIdCell = chId;
-                            impl_->onCreated(terminalId, *chId);
+                            onOpened(terminalId, *chId);
                             impl_->showRestored(*chId, restoredText.value_or(std::string{}));
                         };
 
@@ -500,7 +494,7 @@ TerminalPanel::makeLocalShellChannelElement(Ids::TerminalId const& terminalId, s
                             return;
 
                         // Rename only the Lumino tab (not the outer session title)
-                        // and keep LocalShellMeta.cmdline fresh for captureSnapshot.
+                        // and keep LocalShellMeta.cmdline fresh for the next session.
                         auto onProcessChange = [this](Ids::ChannelId const& channelId, std::string const& cmdline)
                         {
                             if (auto metaIter = impl_->localShellMeta.find(channelId);
@@ -512,8 +506,8 @@ TerminalPanel::makeLocalShellChannelElement(Ids::TerminalId const& terminalId, s
                             Nui::globalEventContext.executeActiveEventsImmediately();
                         };
 
-                        // Record shell metadata under the assigned ChannelId so
-                        // captureSnapshot can build a LocalShellAdoption.  The
+                        // Record shell metadata under the assigned ChannelId, for the
+                        // LocalShellAdoption of the next session.  The
                         // captured settings snapshot the spawn-time values.
                         auto onCreated = [this, terminalId, shellName, terminalOptions, termios, execOpts, channelIdCell](
                                              std::optional<Ids::ChannelId> const& channelId,
@@ -522,7 +516,7 @@ TerminalPanel::makeLocalShellChannelElement(Ids::TerminalId const& terminalId, s
                             if (channelId)
                             {
                                 *channelIdCell = channelId;
-                                impl_->onCreated(terminalId, *channelId);
+                                onOpened(terminalId, *channelId);
                                 LocalShellMeta meta{
                                     .shellConfigName = shellName,
                                     .cmdline = {},
@@ -633,7 +627,7 @@ TerminalPanel::makeAdoptedLocalShellChannelElement(Ids::TerminalId const& termin
                                              std::string const& info)
                         {
                             if (channelId)
-                                return impl_->onCreated(terminalId, *channelId);
+                                return onOpened(terminalId, *channelId);
                             impl_->localShellMeta.erase(processId);
                             onCreationFailed(terminalId, info);
                         };
@@ -785,14 +779,14 @@ void TerminalPanel::onCreationFailed(Ids::TerminalId const& id, std::string cons
         lifetime_.guarded(
             [this, id, info]()
             {
-                // The user may have closed the tab meanwhile.
-                if (auto const* const failed = impl_->findTerminal(id))
-                {
-                    const auto element = failed->element;
-                    impl_->removeTerminal(id);
-                    Nui::val::global("contentPanelManager")
-                        .call<void>("closeTerminalByNode", impl_->sessionLayoutId, element->val());
-                }
+                auto const* const failed = impl_->findTerminal(id);
+                // The user closed the tab meanwhile.
+                if (!failed)
+                    return;
+                const auto element = failed->element;
+                impl_->removeTerminal(id);
+                Nui::val::global("contentPanelManager")
+                    .call<void>("closeTerminalByNode", impl_->sessionLayoutId, element->val());
                 showCreationFailure(info);
                 Nui::globalEventContext.executeActiveEventsImmediately();
             }
@@ -849,17 +843,38 @@ std::string TerminalPanel::textOf(Ids::TerminalId const& id) const
     return channel ? channel->getAllTextContent() : terminal->restoredText;
 }
 
-void TerminalPanel::onChannelClosedByUser(Ids::ChannelId const& channelId)
+void TerminalPanel::onOpened(Ids::TerminalId const& id, Ids::ChannelId const& channelId)
 {
-    std::erase_if(
-        impl_->terminals,
-        [&channelId](Implementation::Terminal const& terminal)
-        {
-            return terminal.channelId == channelId;
-        }
+    if (auto* const terminal = impl_->findTerminal(id))
+    {
+        terminal->channelId = channelId;
+        return;
+    }
+    // Its tab was closed before. Delayed, the channel is still being opened here.
+    afterDelay(
+        std::chrono::milliseconds{0},
+        lifetime_.guarded(
+            [this, channelId]()
+            {
+                closeChannel(channelId);
+            }
+        )
     );
+}
 
-    // Removing channel in frontend:
+void TerminalPanel::onTabClosed(Ids::TerminalId const& id)
+{
+    auto const* const terminal = impl_->findTerminal(id);
+    if (!terminal)
+        return;
+    const auto channelId = terminal->channelId;
+    impl_->removeTerminal(id);
+    if (channelId)
+        closeChannel(*channelId);
+}
+
+void TerminalPanel::closeChannel(Ids::ChannelId const& channelId)
+{
     if (impl_->frontendSessionManager->value())
         impl_->frontendSessionManager->value()->closeChannel(channelId);
     impl_->localShellMeta.erase(channelId);
