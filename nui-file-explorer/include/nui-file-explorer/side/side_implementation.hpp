@@ -121,6 +121,37 @@ namespace NuiFileExplorer
         Nui::Observed<bool> isBlocked{false};
 
         /**
+         * @brief What the hint for a drag over this side depends on.
+         */
+        struct DragPoint
+        {
+            /** @brief Unset for a drag from the desktop. */
+            std::optional<SideId> source{};
+            /** @brief The item under the pointer, -1 for none. */
+            int itemIndex{-1};
+            DropAction suggested{DropAction::Move};
+
+            friend bool operator==(DragPoint const&, DragPoint const&) = default;
+        };
+
+        /**
+         * @brief Where the drag over this side was last, nothing while there is none.
+         */
+        std::optional<DragPoint> dragPoint{};
+        /**
+         * @brief The label of the drop hint, nothing hides the hint.
+         */
+        Nui::Observed<std::optional<Nui::ElementRenderer>> dropHint{};
+
+        void endDrag()
+        {
+            if (!dragPoint)
+                return;
+            dragPoint.reset();
+            dropHint = std::nullopt;
+        }
+
+        /**
          * @brief The directory of the listed items, a new listing of it keeps page and scroll position.
          */
         std::filesystem::path listedDirectory{};

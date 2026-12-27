@@ -13,6 +13,8 @@
 #include <utility/language.hpp>
 
 #include <ui5-sap-icons/icons/database.hpp>
+#include <ui5-sap-icons/icons/download.hpp>
+#include <ui5-sap-icons/icons/move.hpp>
 #include <ui5-sap-icons/icons/upload.hpp>
 #include <ui5-sap-icons/icons/open-folder.hpp>
 #include <ui5-sap-icons/icons/document-text.hpp>
@@ -686,6 +688,45 @@ std::expected<std::vector<SharedData::LocalCopyEntry>, Paths::PathError> LocalSi
         );
 }
 
+bool LocalSideModel::areInPlace(std::vector<SharedData::LocalCopyEntry> const& candidates)
+{
+    return std::ranges::all_of(
+        candidates,
+        [](SharedData::LocalCopyEntry const& candidate)
+        {
+            return candidate.source == candidate.destination;
+        }
+    );
+}
+
+std::optional<Nui::ElementRenderer> LocalSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
+{
+    using Origin = NuiFileExplorer::DraggedItems::Origin;
+
+    const auto directory = currentLocalPath().and_then(
+        [&dragged](Paths::LocalPath const& listed)
+        {
+            return FileExplorer::targetDirectoryOf(listed, dragged.subDir);
+        }
+    );
+    if (!directory)
+        return std::nullopt;
+    if (dragged.origin == Origin::OtherKind)
+    {
+        return dropHintLabel(
+            Ui5Icons::download(), language->get("fileExplorer", "contextMenu", "downloadTarget"), directory->toUtf8()
+        );
+    }
+    if (dragged.origin == Origin::SameKind && dragged.suggested == NuiFileExplorer::DropAction::Move)
+    {
+        // Such a drop does nothing, see onDropOnSide().
+        const auto candidates = localCopyCandidates(dragged.items, dragged.subDir);
+        if (candidates && areInPlace(*candidates))
+            return std::nullopt;
+    }
+    return dropHintLabel(Ui5Icons::move(), language->get("fileExplorer", "moveOrCopyTarget"), directory->toUtf8());
+}
+
 void LocalSideModel::onDropOnSide(
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir,
@@ -700,13 +741,7 @@ void LocalSideModel::onDropOnSide(
     if (candidates->empty())
         return;
     // Items let go where they already are were most likely dropped by accident, a move would not change anything.
-    const auto inPlace = std::ranges::all_of(
-        *candidates,
-        [](SharedData::LocalCopyEntry const& candidate)
-        {
-            return candidate.source == candidate.destination;
-        }
-    );
+    const auto inPlace = areInPlace(*candidates);
     if (inPlace && suggested == DropAction::Move)
         return;
 

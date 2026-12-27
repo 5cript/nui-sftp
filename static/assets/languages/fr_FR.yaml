@@ -110,6 +110,7 @@ fileExplorer:
     devices: "Périphériques"
     drives: "Lecteurs"
     root: "Racine"
+  moveOrCopyTarget: "Déplacer ou copier vers {}"
   origin:
     local: "Local"
     remote: "Distant"

@@ -8,6 +8,7 @@
 #include <nui-file-explorer/places_provider_interface.hpp>
 #include <nui-file-explorer/favorites_provider_interface.hpp>
 #include <nui/event_system/observed_value.hpp>
+#include <nui/frontend/element_renderer.hpp>
 #include <nui-file-explorer/context_menu_item.hpp>
 
 #include <functional>
@@ -30,6 +31,33 @@ namespace NuiFileExplorer
         {
             return move || copy;
         }
+    };
+
+    /**
+     * @brief Items that are dragged over a side.
+     */
+    struct DraggedItems
+    {
+        enum class Origin
+        {
+            SameKind,
+            OtherKind,
+            Desktop,
+        };
+
+        Origin origin{Origin::SameKind};
+        /**
+         * @brief Empty for items from the desktop, which are not known before the drop.
+         */
+        std::vector<Item> items{};
+        /**
+         * @brief Where they would go below the directory of the side, as for ISideModel::onTransfer().
+         */
+        std::optional<std::string> subDir{};
+        /**
+         * @brief What the held modifier keys ask for.
+         */
+        DropAction suggested{DropAction::Move};
     };
 
     class ISideModel;
@@ -213,6 +241,15 @@ namespace NuiFileExplorer
         )
         {
             onError(Error{.code = ErrorCode::DropOnSameSide});
+        }
+
+        /**
+         * @brief The label that says what a drop of @p dragged on this side does and where the items go. Shown during
+         *        the drag. Nothing when the drop has no effect.
+         */
+        virtual std::optional<Nui::ElementRenderer> dropHint(DraggedItems const& /*dragged*/) const
+        {
+            return std::nullopt;
         }
 
         /**

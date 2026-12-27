@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {confirmDialog, Fixture, skipOnboarding, sleep, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
+import {confirmDialog, Drag, Fixture, skipOnboarding, sleep, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
 import type {Application, FileGrid} from "../framework/index.ts";
 
 const localFile = "local.txt";
 const localDirectory = "local folder";
 const remoteFile = "remote.txt";
 const remoteDirectory = "remote folder";
+
+/** The places of the sides in the page, in the order they were made. */
+const local = 0;
+const remote = 1;
+const refreshButtonSelector = ".nui-file-grid-path-bar button";
 
 const desktopFileName = "desktop.txt";
 
@@ -28,11 +33,13 @@ class ConnectedToServer extends Fixture {
     application!: Application;
     fileGrid!: FileGrid;
     localHome!: string;
+    remoteHome!: string;
     /** A file below a directory no side lists. */
     desktopFile!: string;
 
     override async setup(): Promise<void> {
         const server = await this.startSshServer();
+        this.remoteHome = server.homeDirectory;
         await server.writeFile(`${server.homeDirectory}/${remoteFile}`, "remote\n");
         await server.run(["mkdir", `${server.homeDirectory}/${remoteDirectory}`]);
         const home = await this.createConfiguredHome((configuration, home) => {
@@ -60,6 +67,17 @@ class ConnectedToServer extends Fixture {
         await fileGrid.waitForRemoteListing();
         await fileGrid.localItem(localFile).waitForCount(1);
         return fileGrid;
+    }
+
+    /** Waits until the side of the drop says what a drop does, and checks that the other one says nothing. */
+    async waitForDropHint(side: number, text: string): Promise<void> {
+        await this.fileGrid.dropHint(side, text).waitForCount(1);
+        await this.fileGrid.dropHint(side === local ? remote : local).waitForCount(0);
+    }
+
+    async waitForNoDropHint(): Promise<void> {
+        await this.fileGrid.dropHint(local).waitForCount(0);
+        await this.fileGrid.dropHint(remote).waitForCount(0);
     }
 }
 
@@ -192,6 +210,91 @@ new Suite("Drag and drop, cut and paste in the file explorer").define((suite) =>
         await other.session.selectDuringDrag();
         assert.equal(await drag.over(other.localItem(localDirectory)), "none");
         assert.equal(await drag.over(other.remoteItem(remoteDirectory)), "none");
+        await other.dropHint(local).waitForCount(0);
+        await other.dropHint(remote).waitForCount(0);
         await drag.drop();
+    });
+
+    suite.test(ConnectedToServer, "a drag names what a drop does and the directory it goes to", async (fixture) => {
+        const {application, fileGrid, localHome, remoteHome} = fixture;
+        await fileGrid.localItem(localFile).click();
+        const drag = await fileGrid.localItem(localFile).startDrag();
+
+        await drag.over(fileGrid.remoteItem(remoteFile));
+        await fixture.waitForDropHint(remote, `Upload to ${remoteHome}`);
+        await drag.over(fileGrid.remoteItem(remoteDirectory));
+        await fixture.waitForDropHint(remote, `Upload to ${remoteHome}/${remoteDirectory}`);
+        await drag.over(fileGrid.localItem(localDirectory));
+        await fixture.waitForDropHint(local, `Move or copy to ${localHome}/${localDirectory}`);
+
+        await drag.drop();
+        await fixture.waitForNoDropHint();
+        await confirmDialog(application).press("cancel");
+    });
+
+    suite.test(ConnectedToServer, "a drag of a remote file names the local directory it is downloaded to", async (fixture) => {
+        const {application, fileGrid, localHome} = fixture;
+        await fileGrid.remoteItem(remoteFile).click();
+        const drag = await fileGrid.remoteItem(remoteFile).startDrag();
+
+        await drag.over(fileGrid.localItem(localDirectory));
+        await fixture.waitForDropHint(local, `Download to ${localHome}/${localDirectory}`);
+        // The server cannot move files within itself yet.
+        await drag.over(fileGrid.remoteItem(remoteDirectory));
+        await fixture.waitForNoDropHint();
+
+        await drag.over(fileGrid.localItem(localFile));
+        await drag.drop();
+        await fixture.waitForNoDropHint();
+        await confirmDialog(application).press("no");
+    });
+
+    suite.test(ConnectedToServer, "a drag shows no hint where a drop does nothing", async (fixture) => {
+        const {fileGrid, localHome} = fixture;
+        await fileGrid.localItem(localDirectory).click();
+        const drag = await fileGrid.localItem(localDirectory).startDrag();
+
+        await drag.over(fileGrid.remoteItem(remoteFile));
+        await fileGrid.dropHint(remote).waitForCount(1);
+        await drag.over(fileGrid.localItem(localFile));
+        await fixture.waitForNoDropHint();
+        await drag.over(fileGrid.localItem(localFile), ["Control"]);
+        await fixture.waitForDropHint(local, `Move or copy to ${localHome}`);
+        await drag.over(fileGrid.localItem(localDirectory), ["Control"]);
+        await fixture.waitForNoDropHint();
+
+        await drag.drop();
+    });
+
+    suite.test(ConnectedToServer, "a drag of a file from the desktop names what each side does with it", async (fixture) => {
+        const {application, fileGrid, localHome, remoteHome} = fixture;
+        const drag = new Drag(application.page, {items: [], files: [fixture.desktopFile], dragOperationsMask: 1}, {x: 0, y: 0});
+
+        await drag.over(fileGrid.localItem(localFile));
+        await fixture.waitForDropHint(local, `Move or copy to ${localHome}`);
+        await drag.over(fileGrid.remoteItem(remoteDirectory));
+        await fixture.waitForDropHint(remote, `Upload to ${remoteHome}/${remoteDirectory}`);
+        await drag.over(fileGrid.element.element(refreshButtonSelector).at(0));
+        await fixture.waitForNoDropHint();
+    });
+
+    suite.test(ConnectedToServer, "a listing that changes during a drag takes its hint away until the drag moves on", async (fixture) => {
+        const {application, fileGrid, remoteHome} = fixture;
+        await fileGrid.localItem(localFile).click();
+        const drag = await fileGrid.localItem(localFile).startDrag();
+        await drag.over(fileGrid.remoteItem(remoteFile));
+        await fileGrid.dropHint(remote).waitForCount(1);
+
+        // An event that bubbled would clear the selection, as a click elsewhere does.
+        await application.page.evaluate(
+            `document.querySelectorAll(".nui-file-grid-side")[${remote}].querySelector(${JSON.stringify(refreshButtonSelector)})
+                .dispatchEvent(new MouseEvent("click"))`,
+        );
+        await fixture.waitForNoDropHint();
+
+        await drag.over(fileGrid.remoteItem(remoteFile));
+        await fixture.waitForDropHint(remote, `Upload to ${remoteHome}`);
+        await drag.drop();
+        await confirmDialog(application).press("no");
     });
 });

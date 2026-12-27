@@ -89,6 +89,7 @@ class RemoteSideModel
         NuiFileExplorer::DropAction suggested,
         bool mayBeIncomplete
     ) override;
+    std::optional<Nui::ElementRenderer> dropHint(NuiFileExplorer::DraggedItems const& dragged) const override;
     void onRename(NuiFileExplorer::Item const& item) override;
     void onProperties(NuiFileExplorer::Item const& item) override;
     void onError(NuiFileExplorer::Error const& error) override;
