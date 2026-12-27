@@ -9,6 +9,7 @@
 
 #include <ui5-sap-icons/icons/document-text.hpp>
 #include <ui5-sap-icons/icons/download.hpp>
+#include <ui5-sap-icons/icons/upload.hpp>
 #include <ui5-sap-icons/icons/open-folder.hpp>
 #include <ui5-sap-icons/icons/open-command-field.hpp>
 #include <ui5-sap-icons/icons/synchronize.hpp>
@@ -750,6 +751,23 @@ void RemoteSideModel::onDropExternal(
             }
         ),
     });
+}
+
+std::optional<Nui::ElementRenderer> RemoteSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
+{
+    if (dragged.origin == NuiFileExplorer::DraggedItems::Origin::SameKind)
+        return std::nullopt;
+    const auto directory = currentRemotePath().and_then(
+        [&dragged](Paths::RemotePath const& listed)
+        {
+            return FileExplorer::targetDirectoryOf(listed, dragged.subDir);
+        }
+    );
+    if (!directory)
+        return std::nullopt;
+    return dropHintLabel(
+        Ui5Icons::upload(), language->get("fileExplorer", "contextMenu", "uploadTarget"), directory->value()
+    );
 }
 
 void RemoteSideModel::onTransfer(

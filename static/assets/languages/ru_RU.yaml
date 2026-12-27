@@ -110,6 +110,7 @@ fileExplorer:
     devices: "Устройства"
     drives: "Диски"
     root: "Корень"
+  moveOrCopyTarget: "Переместить или копировать в {}"
   origin:
     local: "Локально"
     remote: "Сервер"

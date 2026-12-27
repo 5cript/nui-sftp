@@ -4,6 +4,7 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,5 +37,20 @@ namespace NuiFileExplorer
                 return SideId{type.substr(Detail::sideDragTypePrefix.size())};
         }
         return std::nullopt;
+    }
+
+    /**
+     * @brief Whether a drag from elsewhere with the data types @p types brings files, as far as the types tell. A
+     *        dragged text may still turn out to be a path.
+     */
+    inline bool bringsFiles(std::vector<std::string> const& types)
+    {
+        return std::ranges::any_of(
+            types,
+            [](std::string const& type)
+            {
+                return type == "Files" || type == "text/uri-list";
+            }
+        );
     }
 }

@@ -129,6 +129,35 @@ void SideModel::setOnSynchronize(std::function<void(std::filesystem::path, std::
     onSynchronize_ = std::move(callback);
 }
 
+Nui::ElementRenderer SideModel::targetText(std::string const& text, std::string const& directory)
+{
+    using namespace Nui::Attributes;
+    using Nui::Elements::span;
+
+    constexpr std::string_view placeholder{"{}"};
+    const auto place = std::min(text.find(placeholder), text.size());
+    const auto after = std::min(place + placeholder.size(), text.size());
+    const auto words = [](std::string value) -> Nui::ElementRenderer
+    {
+        if (value.empty())
+            return Nui::nil();
+        return span{class_ = "file-explorer-target-words"}(std::move(value));
+    };
+    // clang-format off
+    return Nui::Elements::fragment(
+        words(text.substr(0, place)),
+        span{class_ = "file-explorer-target-path"}(
+            Nui::range(FileExplorer::pathPieces(directory)),
+            [](auto, std::string const& piece) -> Nui::ElementRenderer
+            {
+                return span{}(piece);
+            }
+        ),
+        words(text.substr(after))
+    );
+    // clang-format on
+}
+
 NuiFileExplorer::ContextMenuItem SideModel::transferTargetMenuItem(char const* textKey, std::string const& directory)
 {
     return ScriptNuiComponents::PopupMenu::custom(
@@ -136,35 +165,36 @@ NuiFileExplorer::ContextMenuItem SideModel::transferTargetMenuItem(char const* t
         {
             using namespace Nui::Attributes;
             using Nui::Elements::div;
-            using Nui::Elements::span;
 
-            constexpr std::string_view placeholder{"{}"};
-            const auto place = std::min(text.find(placeholder), text.size());
-            const auto after = std::min(place + placeholder.size(), text.size());
-            const auto words = [](std::string value) -> Nui::ElementRenderer
-            {
-                if (value.empty())
-                    return Nui::nil();
-                return span{class_ = "file-explorer-menu-target-words"}(std::move(value));
-            };
             // clang-format off
             return div{
                 TEST_ID("transfer-target")
-                class_ = "file-explorer-menu-target",
+                class_ = "file-explorer-target file-explorer-menu-target",
             }(
-                words(text.substr(0, place)),
-                span{class_ = "file-explorer-menu-target-path"}(
-                    Nui::range(FileExplorer::pathPieces(directory)),
-                    [](auto, std::string const& piece) -> Nui::ElementRenderer
-                    {
-                        return span{}(piece);
-                    }
-                ),
-                words(text.substr(after))
+                targetText(text, directory)
             );
             // clang-format on
         }
     );
+}
+
+Nui::ElementRenderer
+SideModel::dropHintLabel(Nui::ElementRenderer icon, std::string const& text, std::string const& directory)
+{
+    using namespace Nui::Attributes;
+    using Nui::Elements::div;
+
+    // clang-format off
+    return Nui::Elements::fragment(
+        std::move(icon),
+        div{
+            TEST_ID("drop-hint")
+            class_ = "file-explorer-target",
+        }(
+            targetText(text, directory)
+        )
+    );
+    // clang-format on
 }
 
 SideModel::TargetCheck SideModel::checkOfEnteredDirectory(SideModel const& target, std::string headerText)

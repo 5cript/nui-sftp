@@ -110,6 +110,7 @@ fileExplorer:
     devices: "设备"
     drives: "驱动器"
     root: "根目录"
+  moveOrCopyTarget: "移动或复制到 {}"
   origin:
     local: "本地"
     remote: "远程"

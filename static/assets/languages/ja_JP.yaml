@@ -110,6 +110,7 @@ fileExplorer:
     devices: "デバイス"
     drives: "ドライブ"
     root: "ルート"
+  moveOrCopyTarget: "{} に移動またはコピー"
   origin:
     local: "ローカル"
     remote: "リモート"

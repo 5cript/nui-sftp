@@ -110,6 +110,7 @@ fileExplorer:
     devices: "Dispositivos"
     drives: "Unidades"
     root: "Raiz"
+  moveOrCopyTarget: "Mover ou copiar para {}"
   origin:
     local: "Local"
     remote: "Remoto"
