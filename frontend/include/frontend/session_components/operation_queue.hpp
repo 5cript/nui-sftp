@@ -117,6 +117,8 @@ class OperationQueue
      */
     void discardInterrupted();
 
+    void closeMenus();
+
     bool shows(Ids::OperationId const& operationId) const;
     TransferLimit::Limits transferLimit() const;
 

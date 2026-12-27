@@ -870,6 +870,11 @@ void FileExplorerPanel::closeQuestions()
         Implementation::modelOf(*side).closeQuestions();
 }
 
+void FileExplorerPanel::closeMenus()
+{
+    impl_->fileGrid.closeMenus();
+}
+
 FileExplorerSnapshot FileExplorerPanel::captureSnapshot()
 {
     FileExplorerSnapshot snapshot{

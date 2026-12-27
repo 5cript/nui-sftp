@@ -846,6 +846,11 @@ void SessionLayoutInitializer::initialize()
     TEST_ONLY(Nui::globalEventContext.executeActiveEventsImmediately();)
 }
 
+void SessionLayoutInitializer::closeMenus()
+{
+    impl_->tabAddMenu.close();
+}
+
 nlohmann::json SessionLayoutInitializer::view() const
 {
     const auto view = Nui::val::global("contentPanelManager").call<Nui::val>("panelView", impl_->sessionLayoutId);

@@ -303,6 +303,13 @@ LocalSession::Implementation::terminalTexts(std::vector<std::optional<Ids::Chann
     return texts;
 }
 
+void LocalSession::Implementation::closeMenus()
+{
+    fileExplorerPanel.closeMenus();
+    operationQueue.closeMenus();
+    layoutInitializer->closeMenus();
+}
+
 std::vector<LocalShellAdoption>
 LocalSession::Implementation::ejectLocalShells(std::vector<std::optional<Ids::ChannelId>> const& channels)
 {
@@ -627,6 +634,7 @@ SessionSnapshot LocalSession::handOver(std::function<void()> onEnded)
     releaseServer();
     // The answers would go to this session.
     impl_->fileExplorerPanel.closeQuestions();
+    impl_->closeMenus();
 
     const auto terminals = impl_->layoutInitializer->terminalIds();
     SessionSnapshot snapshot{
@@ -658,6 +666,7 @@ void LocalSession::shutdown(std::function<void()> onShutdown)
 {
     Log::info("Session shutdown started.");
     impl_->inertEverything = true;
+    impl_->closeMenus();
     Nui::globalEventContext.executeActiveEventsImmediately();
 
     releaseServer();

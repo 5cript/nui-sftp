@@ -175,6 +175,8 @@ class FileExplorerPanel
      */
     void closeQuestions();
 
+    void closeMenus();
+
     /**
      * @brief Shows the columns and sides of @p snapshot, for a session that replaces the one it was taken from.
      */
