@@ -1808,6 +1808,11 @@ void OperationQueue::dropInterrupted(Ids::OperationId const& operationId)
     Nui::globalEventContext.executeActiveEventsImmediately();
 }
 
+void OperationQueue::closeMenus()
+{
+    impl_->cancelMenu.close();
+}
+
 void OperationQueue::discardInterrupted()
 {
     std::vector<Ids::OperationId> operationIds{};

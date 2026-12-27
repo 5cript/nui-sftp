@@ -113,6 +113,11 @@ struct LocalSession::Implementation
     std::vector<std::string> terminalTexts(std::vector<std::optional<Ids::ChannelId>> const& channels);
 
     /**
+     * @brief For a session that leaves: a menu destroyed while it is open still listens for clicks on the page.
+     */
+    void closeMenus();
+
+    /**
      * @brief Takes the local shells out of the session, their processes go on without it.
      *
      * @param channels Their order in the layout.

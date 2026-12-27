@@ -136,6 +136,8 @@ class SessionLayoutInitializer
      */
     void initialize();
 
+    void closeMenus();
+
     /**
      * @brief The titles of the terminals and where the focus is, which the layout leaves out.
      */
