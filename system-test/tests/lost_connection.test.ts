@@ -223,6 +223,13 @@ class ConnectedBehindRelay extends Fixture {
         await dialog.press("ok");
     }
 
+    /** Cancels the running upload and keeps its partial file. */
+    async cancelKeepingPart(): Promise<void> {
+        await this.queue.element.element(moreCancelButtonSelector).click();
+        await this.chooseInMenu("Cancel and keep partial files");
+        await this.waitForCards(keptCardSelector, 1);
+    }
+
     /** Opens another local shell from the menu of the first tab bar. */
     async openLocalShell(name: string): Promise<void> {
         await this.session.element.element(addTabButtonSelector).at(0).click();
@@ -497,6 +504,105 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.waitForCards(".opq-card.opq-completed", 1);
         const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${uploadName}`);
         assert.ok(uploaded.equals(variedContent(uploadSize)), "the content differs");
+    });
+
+    suite.test(ConnectedBehindRelay, "a delete canceled just before the loss is noticed does not run after the reconnect", async (fixture) => {
+        await fixture.togglePause();
+        await fixture.waitForPaused(true);
+        await fixture.fileGrid.openRemoteMenu(downloadName);
+        await fixture.fileGrid.chooseMenuEntry("Delete");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.waitForCards(".opq-card", 1);
+        const cancels = await fixture.application.page.holdFutureBackendCalls("::cancel");
+        await fixture.queue.element.element(cancelButtonSelector).click();
+        await cancels.waitForHeld(1);
+
+        await fixture.loseConnection();
+        await cancels.release();
+
+        await fixture.waitForCards(canceledCardSelector, 1);
+        await fixture.reconnect();
+        await fixture.togglePause();
+        await fixture.waitForPaused(false);
+        // Runs behind the delete, had it been queued again.
+        await fixture.startUpload(uploadName);
+        await fixture.waitForCards(".opq-card.opq-running", 1);
+        await fixture.waitForCards(canceledCardSelector, 1);
+        assert.ok((await fixture.namesOnServer()).includes(downloadName));
+    });
+
+    suite.test(ConnectedBehindRelay, "a Cancel All just before the loss is noticed cancels the upload", async (fixture) => {
+        await fixture.startUpload(uploadName);
+        const cancels = await fixture.application.page.holdFutureBackendCalls("::cancelAll");
+        await fixture.pressInQueue("Cancel All");
+        await cancels.waitForHeld(1);
+
+        await fixture.loseConnection();
+        await cancels.release();
+
+        await fixture.waitForCards(canceledCardSelector, 1);
+        await fixture.reconnect();
+        await fixture.waitForCards(".opq-card", 0);
+        await fixture.waitUntilPartIsGone();
+        assert.ok(!(await fixture.namesOnServer()).includes(uploadName));
+    });
+
+    suite.test(ConnectedBehindRelay, "a canceled upload does not claim that the server deleted its partial file", async (fixture) => {
+        await fixture.startUpload(uploadName);
+        await fixture.queue.element.element(cancelButtonSelector).click();
+        await fixture.waitForCards(canceledCardSelector, 1);
+
+        const [note] = await fixture.queue.element.element(cancelNoteSelector).texts();
+        assert.ok(note!.includes("Cancelled"), note);
+        assert.ok(!note!.includes("deleted"), note);
+        await fixture.waitUntilPartIsGone();
+    });
+
+    suite.test(ConnectedBehindRelay, "discarding a canceled upload leaves the partial file to an upload that uses it", async (fixture) => {
+        await fixture.startUpload(uploadName);
+        await fixture.cancelKeepingPart();
+        await fixture.startUpload(uploadName);
+
+        await fixture.queue.element.element(discardButtonSelector).click();
+        await fixture.waitForCards(keptCardSelector, 0);
+
+        await fixture.waitForCards(".opq-card.opq-completed", 1);
+        const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${uploadName}`);
+        assert.ok(uploaded.equals(variedContent(uploadSize)), "the content differs");
+    });
+
+    suite.test(ConnectedBehindRelay, "an upload discarded right after it was continued does not run", async (fixture) => {
+        await fixture.startUpload(uploadName);
+        await fixture.cancelKeepingPart();
+        const button = (selector: string) => fixture.queue.element.element(selector);
+        await button(continueButtonSelector).clickTogetherWith(button(discardButtonSelector));
+
+        await fixture.waitForCards(keptCardSelector, 0);
+        await fixture.waitForCards(canceledCardSelector, 1);
+        await fixture.waitUntilPartIsGone();
+        assert.ok(!(await fixture.namesOnServer()).includes(uploadName));
+    });
+
+    suite.test(ConnectedBehindRelay, "a card whose partial file is gone goes even when the loss swallowed the report", async (fixture) => {
+        await fixture.startUpload(uploadName);
+        await fixture.cancelKeepingPart();
+        await fixture.loseConnection();
+        await fixture.queue.element.element(discardButtonSelector).click();
+        await fixture.application.page.evaluate(`(() => {
+            const functions = globalThis.nui_rpc.frontend;
+            globalThis.nui_rpc.frontend = new Proxy(functions, {
+                get: (target, name) => String(name).endsWith("::onUnfinishedOperations") ? () => {} : target[name],
+            });
+            globalThis.__hearReportsAgain = () => { globalThis.nui_rpc.frontend = functions; };
+        })()`);
+        await fixture.reconnect();
+        await fixture.waitUntilPartIsGone();
+        await fixture.loseConnection();
+        await fixture.application.page.evaluate("globalThis.__hearReportsAgain()");
+
+        await fixture.reconnect();
+
+        await fixture.waitForCards(".opq-card", 0);
     });
 
     suite.test(ConnectedBehindRelay, "a refused upload can be canceled and its partial file goes with the next connection", async (fixture) => {

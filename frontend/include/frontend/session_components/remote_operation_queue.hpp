@@ -239,8 +239,17 @@ class RemoteOperationQueue : public ServerOperations
     void cancelSyncDiff(Ids::SyncSessionId syncSessionId);
     void closeSyncSession(Ids::SyncSessionId syncSessionId);
 
-    void cancel(Ids::OperationId const& operationId, bool keepPartialFiles, std::function<void()> onCanceled) override;
-    void cancelAll(CancelAll::Variant variant, std::function<void()> onCanceled) override;
+    void cancel(
+        Ids::OperationId const& operationId,
+        bool keepPartialFiles,
+        std::function<void()> onCanceled,
+        std::function<void()> onLost
+    ) override;
+    void cancelAll(
+        CancelAll::Variant variant,
+        std::function<void()> onCanceled,
+        std::function<void()> onLost
+    ) override;
     void pause(bool doPause) override;
     void move(Ids::OperationId const& operationId, std::size_t newIndex) override;
     void limitTransfers(TransferLimit::Limits const& limits) override;

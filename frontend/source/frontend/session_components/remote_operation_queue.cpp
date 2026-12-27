@@ -25,6 +25,7 @@
 #include <chrono>
 #include <exception>
 #include <iterator>
+#include <map>
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
@@ -90,10 +91,45 @@ struct RemoteOperationQueue::Implementation
             channel(name),
             [name, alive = lifetime.watch(), onDone = std::move(onDone)](SharedData::ErrorOrSuccess<> const& result)
             {
+                if (alive.expired())
+                    return Log::info("The connection ended before the operation queue answered '{}'", name);
                 if (!result)
                     return Log::error("The operation queue refused '{}': {}", name, result.error.value_or("unknown"));
-                if (onDone && !alive.expired())
+                if (onDone)
                     onDone();
+            },
+            std::forward<ArgumentsT>(arguments)...
+        );
+    }
+
+    /**
+     * @brief What to do about the cancels the backend did not confirm once the connection is gone, in the order they
+     *        were asked for.
+     */
+    std::map<std::size_t, std::function<void()>> unconfirmedCancels{};
+    std::size_t nextCancel{0u};
+
+    /**
+     * @brief Calls the queue in the backend to cancel, see ServerOperations::cancel().
+     */
+    template <typename... ArgumentsT>
+    void callCancel(
+        std::string const& name,
+        std::function<void()> onCanceled,
+        std::function<void()> onLost,
+        ArgumentsT&&... arguments
+    )
+    {
+        const auto number = nextCancel++;
+        unconfirmedCancels.emplace(number, std::move(onLost));
+        // A refusal means that the queue is gone. The cancel stays unconfirmed, disconnect() follows.
+        call(
+            name,
+            [this, number, onCanceled = std::move(onCanceled)]()
+            {
+                unconfirmedCancels.erase(number);
+                if (onCanceled)
+                    onCanceled();
             },
             std::forward<ArgumentsT>(arguments)...
         );
@@ -150,6 +186,8 @@ void RemoteOperationQueue::disconnect()
     impl_->registrations.clear();
     impl_->lifetime.renew();
     impl_->cards->disconnect(*this);
+    for (auto const& [number, onLost] : std::exchange(impl_->unconfirmedCancels, {}))
+        onLost();
 }
 
 std::shared_ptr<FileEngine> RemoteOperationQueue::fileEngine() const
@@ -492,7 +530,7 @@ void RemoteOperationQueue::resumeInterrupted()
     impl_->fileEngine->whenOpen(impl_->lifetime.guarded(
         [this](bool opened)
         {
-            const auto operationIds = impl_->cards->interruptedOperations();
+            const auto operationIds = impl_->cards->operationsToResume();
             if (opened)
                 return askToResume(operationIds);
             SharedData::ResumedOperations answer{};
@@ -657,15 +695,25 @@ void RemoteOperationQueue::executeSyncSelection(
 void RemoteOperationQueue::cancel(
     Ids::OperationId const& operationId,
     bool keepPartialFiles,
-    std::function<void()> onCanceled
+    std::function<void()> onCanceled,
+    std::function<void()> onLost
 )
 {
-    impl_->call("cancel", std::move(onCanceled), operationId, keepPartialFiles);
+    impl_->callCancel("cancel", std::move(onCanceled), std::move(onLost), operationId, keepPartialFiles);
 }
 
-void RemoteOperationQueue::cancelAll(CancelAll::Variant variant, std::function<void()> onCanceled)
+void RemoteOperationQueue::cancelAll(
+    CancelAll::Variant variant,
+    std::function<void()> onCanceled,
+    std::function<void()> onLost
+)
 {
-    impl_->call("cancelAll", std::move(onCanceled), Utility::enumToString(CancelAll::partialFilesOnCancel(variant)));
+    impl_->callCancel(
+        "cancelAll",
+        std::move(onCanceled),
+        std::move(onLost),
+        Utility::enumToString(CancelAll::partialFilesOnCancel(variant))
+    );
 }
 
 void RemoteOperationQueue::pause(bool doPause)
