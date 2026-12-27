@@ -10,9 +10,11 @@
 #include <nui/event_system/observed_value.hpp>
 #include <nui/frontend/element_renderer.hpp>
 #include <nui/frontend/dom/element.hpp>
+#include <nui/frontend/val.hpp>
 
 #include <roar/detail/pimpl_special_functions.hpp>
 
+#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -28,19 +30,22 @@ class FrontendSessionManager;
 
 /**
  * @brief Owns the per-terminal-tab factories (SSH channel, local-shell, and
- *        adopted local-shell) along with the toolbar action handlers, the
- *        locked-mode keyboard handler, and the per-channel metadata needed to
+ *        adopted local-shell) along with the toolbar action handlers, the keys of
+ *        a terminal without a connection, and the per-channel metadata needed to
  *        snapshot local shells across a reconnect.  Extracted from Session as
  *        part of the session.cpp refactor (Step 3).
  */
 class TerminalPanel
 {
   public:
+    /** @brief For the session that replaces this one, see SessionParts. */
+    using Snapshot = TerminalsSnapshot;
+
     /**
      * @brief Per-local-shell metadata tracked from spawn through handoff.
      *        Populated by makeLocalShellChannelElement on open and by
      *        makeAdoptedLocalShellChannelElement on reconnect; consumed by
-     *        Session::ejectLocalShellsForHandoff when building the new
+     *        LocalSession::handOver() for the new
      *        snapshot's adoption list.
      */
     struct LocalShellMeta
@@ -79,39 +84,35 @@ class TerminalPanel
         /** @brief Lumino container id; used by the *:renameTerminalById JS calls. */
         std::string sessionLayoutId;
 
-        /**
-         * @brief Predicate: is the owning Session in the lost-connection
-         *        state?  Used by onChannelLoss to decide whether to suppress
-         *        the Lumino tab close (so the user can still save contents).
-         */
-        std::function<bool()> isInLostConnectionState;
+        /** @brief Written into every terminal of a session without a connection: that it is lost and which keys help. */
+        std::string lostConnectionText{};
 
-        /** @brief Fires when the user presses R in a locked-mode terminal. */
-        std::function<void()> onReconnectRequested;
+        /** @brief What the terminals of a session without a connection show, for the user to save. */
+        std::vector<std::string> savedContents{};
 
-        /** @brief Fires when the user presses Enter in a locked-mode terminal. */
-        std::function<void()> onCloseSelfRequested;
+        /** @brief Fires when the user presses R in a terminal without a connection. */
+        std::function<void()> onReconnectRequested{};
 
-        /**
-         * @brief Fires after each channel-creation callback (success or
-         *        failure).  Session uses it to drain pendingScrollbackReplay
-         *        into newly-opened primary channels.  The creation-failure
-         *        branch is handled internally before this fires.
-         */
-        std::function<void(std::optional<Ids::ChannelId>, std::string const&)> onChannelOpened;
+        /** @brief Fires when the user presses Enter in a terminal without a connection. */
+        std::function<void()> onCloseSelfRequested{};
     };
 
     explicit TerminalPanel(Params params);
     ROAR_PIMPL_SPECIAL_FUNCTIONS(TerminalPanel);
 
-    /** @brief Factory for an SSH / executing-engine terminal tab. */
-    Nui::ElementRenderer makeChannelElement();
+    /**
+     * @brief Makes the element of an SSH / executing-engine terminal tab, undefined when the terminal was refused at
+     *        once.
+     *
+     * @param restoredText What the terminal showed in the session this one replaced, nothing for a new terminal.
+     */
+    Nui::val addTerminal(std::optional<std::string> restoredText = std::nullopt);
 
-    /** @brief Factory for a freshly-spawned local-shell terminal tab. */
-    Nui::ElementRenderer makeLocalShellChannelElement(std::string const& shellName);
+    /** @brief Makes the element of a freshly-spawned local-shell terminal tab, undefined like addTerminal(). */
+    Nui::val addLocalShell(std::string const& shellName);
 
-    /** @brief Factory for a local-shell terminal tab that adopts a backend process. */
-    Nui::ElementRenderer makeAdoptedLocalShellChannelElement(LocalShellAdoption adoption);
+    /** @brief Makes the element of a local-shell tab that adopts a backend process, undefined like addTerminal(). */
+    Nui::val adoptLocalShell(LocalShellAdoption adoption);
 
     /** @brief Save the channel's scrollback to a user-picked file. */
     void saveChannelToFile(Ids::ChannelId const& channelId);
@@ -121,48 +122,33 @@ class TerminalPanel
     void copyChannelToClipboardPlain(Ids::ChannelId const& channelId);
 
     /**
-     * @brief Handler for terminal keyboard input while the session is in
-     *        locked mode: R = reconnect, S = save-all, Enter = close.
-     *        The R / Enter branches forward through Params callbacks.
+     * @brief The user typed into a terminal without a connection: R reconnects, S saves the contents of the terminals,
+     *        Enter closes the session.
      */
-    void onLockedModeUserInput(Ids::ChannelId channelId, std::string const& input);
+    void onInputWithoutConnection(std::string const& input);
 
     /**
-     * @brief Dumps every primary channel's scrollback into the locked-mode
-     *        buffer so a subsequent S-key press can save it.  Called by
-     *        Session::onConnectionLoss.
-     */
-    void captureChannelContentsForLockedMode();
-
-    /**
-     * @brief Handles a failed channel-creation callback: pops the last
-     *        tracked channel element, closes its Lumino tab, and opens the
-     *        failure confirm dialog.
-     */
-    void onChannelCreationFailed(std::string const& info);
-
-    /**
-     * @brief Handles channel loss (process death or SSH transport drop).
-     *        Erases the channel's LocalShellMeta and, unless the owning
-     *        Session is in lost-connection state (for primary channels),
-     *        closes the Lumino tab after a short debounce delay.
+     * @brief The process of a channel ended or its connection is gone: closes its tab after a short delay. The session
+     *        is replaced meanwhile when the connection is lost, and this panel with it.
      */
     void onChannelLoss(Ids::ChannelId const& id);
 
     /**
-     * @brief Handles a user-initiated tab close: drops the channel's DOM
-     *        element from the tracking vector, closes the FSM channel, and
-     *        erases the channel's LocalShellMeta.
+     * @brief Closes the tabs of the local shells that ended and wait for the delay of onChannelLoss(). The next session
+     *        would start new shells in them.
      */
-    void onChannelClosedByUser(Ids::ChannelId const& channelId);
+    void closeEndedLocalShells();
 
     /**
-     * @brief The vector the layout initializer pushes each terminal element
-     *        into (keeps them alive while the Lumino tab exists).  Exposed
-     *        by reference so SessionLayoutInitializer can append, and so
-     *        onChannelCreationFailed / onChannelClosedByUser can prune.
+     * @brief What the terminal @p id shows. One whose channel is not open yet shows what it was restored with later.
      */
-    std::vector<std::shared_ptr<Nui::Dom::Element>>& channelElements();
+    std::string textOf(Ids::TerminalId const& id) const;
+
+    /**
+     * @brief The tab of the terminal @p id was closed: drops the terminal and closes its channel. A channel that is
+     *        still being opened is closed once it is open, and nobody hears when that fails.
+     */
+    void onTabClosed(Ids::TerminalId const& id);
 
     /** @brief Read access to a channel's LocalShellMeta, or nullptr if absent. */
     LocalShellMeta const* findLocalShellMeta(Ids::ChannelId const& channelId) const;
@@ -171,10 +157,26 @@ class TerminalPanel
     void clearLocalShellMeta();
 
   private:
+    void onOpened(Ids::TerminalId const& id, Ids::ChannelId const& channelId);
+    void closeChannel(Ids::ChannelId const& channelId);
+    Nui::ElementRenderer makeChannelElement(Ids::TerminalId const& id, std::optional<std::string> restoredText);
+    Nui::ElementRenderer makeLocalShellChannelElement(Ids::TerminalId const& id, std::string const& shellName);
+    Nui::ElementRenderer makeAdoptedLocalShellChannelElement(Ids::TerminalId const& id, LocalShellAdoption adoption);
+
+    /**
+     * @brief The terminal @p id got no channel. Its tab closes after a delay and a dialog tells why: the connection may
+     *        have ended just now, then the session is replaced meanwhile and keeps the tab.
+     */
+    void onCreationFailed(Ids::TerminalId const& id, std::string const& info);
+    void showCreationFailure(std::string const& info);
+    /** @brief The element of a terminal that was made, or undefined after telling why there is none. */
+    Nui::val elementOrUndefined(std::expected<Nui::val, std::string> const& made);
+
+  private:
     struct Implementation;
     std::unique_ptr<Implementation> impl_;
     /**
-     * @brief Tells the timer of a channel loss that this panel is gone.
+     * @brief Tells the timers of a channel loss and of a failed creation that this panel is gone.
      */
     Utility::LifetimeToken lifetime_{};
 };

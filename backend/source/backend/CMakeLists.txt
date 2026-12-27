@@ -8,6 +8,7 @@ add_library(
         local_delete_guard.cpp
         local_removal.cpp
         local_operation_queue.cpp
+        workspace.cpp
         existence_check.cpp
         rpc_path_parameters.cpp
         rpc_system.cpp
@@ -71,8 +72,7 @@ add_library(
         sftp/transfer_rate.cpp
         sftp/bulk_download_operation.cpp
         sftp/bulk_upload_operation.cpp
-        sftp/bulk_resume_registry.cpp
-        sftp/kept_transfer_registry.cpp
+        sftp/unfinished_operations.cpp
         sftp/compared_state_check.cpp
         sftp/delete_operation.cpp
         sftp/local_file_problem.cpp

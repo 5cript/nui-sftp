@@ -57,6 +57,7 @@ void SshTerminalEngine::open(std::function<void(EngineOpenResult, std::string co
     }
 
     Nui::val obj = Nui::val::object();
+    obj.set("workspaceId", impl_->settings.workspaceId.value());
     obj.set("engineOptions", asVal(std::get<Persistence::SshSessionOptions>(impl_->settings.sessionOptions.engine)));
     obj.set("showFailureToast", failureToast == Log::Toast::Show);
 

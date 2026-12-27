@@ -140,8 +140,13 @@ struct DisplayedBulkOperation
                 span{
                     class_ = "opq-status-text opq-status-count"
                 }(
-                    observe(fileCurrentIndex, fileCount, state_, scanPhase_.scanning, scanPhase_.totalScanned),
+                    observe(
+                        fileCurrentIndex, fileCount, state_, scanPhase_.scanning, scanPhase_.totalScanned, unfinished_,
+                        error_
+                    ),
                     [this](){
+                        if (isInterrupted() && scanPhase_.scanning.value())
+                            return std::string{};
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
                         // On successful completion, pin the numerator to the
@@ -158,8 +163,10 @@ struct DisplayedBulkOperation
                 span{
                     class_ = "opq-status-text opq-status-speed"
                 }(
-                    observe(bytesPerSecond),
+                    observe(bytesPerSecond, state_, unfinished_, error_),
                     [this](){
+                        if (isInterrupted())
+                            return interruptedText();
                         return fmt::format(
                             "{}/s",
                             Utility::formatBytes(
@@ -209,26 +216,6 @@ struct DisplayedBulkOperation
                 totalProgressBar_.setZeroAsComplete();
             inFlightRows_.clear();
         }
-    }
-
-    std::pair<std::int64_t, std::int64_t> barPosition() const override
-    {
-        return {totalProgressBar_.progress(), totalProgressBar_.maximum()};
-    }
-
-    void barPosition(std::int64_t progress, std::int64_t maximum) override
-    {
-        scanPhase_.end();
-        totalProgressBar_.setTextMode(ScriptNuiComponents::ProgressBarTextMode::Bytes);
-        totalProgressBar_.setMaximum(maximum);
-        totalProgressBar_.setProgress(progress);
-    }
-
-    std::optional<ResumableOp> resumableDescriptor() const override
-    {
-        if (isCompletedState() || SharedData::isLocalOperation(type_))
-            return std::nullopt;
-        return Resumable::Bulk{.operationId = operationId()};
     }
 
   private:

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <utility>
 
 namespace
@@ -49,13 +50,6 @@ namespace
         }
         return bulk;
     }
-}
-
-void LocalOperationQueue::QueuedOperation::hold(bool doHold)
-{
-    if (held && !doHold && rate)
-        rate->restart();
-    held = doHold;
 }
 
 Operation& LocalOperationQueue::QueuedOperation::base() const
@@ -94,57 +88,6 @@ LocalOperationQueue::LocalOperationQueue(
 std::string LocalOperationQueue::rpcName(std::string_view event) const
 {
     return fmt::format("LocalOperationQueue::{}", event);
-}
-
-void LocalOperationQueue::registerRpc()
-{
-    on(rpcName("addDelete"))
-        .perform(
-            [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, std::vector<std::string> const& paths
-            )
-            {
-                auto self = weak.lock();
-                if (!self)
-                    return reply.error("The local operation queue no longer exists");
-                const auto added =
-                    self->addExplorerDelete(Ids::makeOperationId(operationIdString), paths, std::nullopt, false);
-                if (!added)
-                    return reply.error(added.error());
-                reply(SharedData::success());
-            }
-        );
-
-    on(rpcName("addCopy"))
-        .perform(
-            [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, SharedData::LocalCopyRequest request
-            )
-            {
-                auto self = weak.lock();
-                if (!self)
-                    return reply.error("The local operation queue no longer exists");
-                const auto added = self->addCopy({
-                    .operationId = Ids::makeOperationId(operationIdString),
-                    .request = std::move(request),
-                });
-                if (!added)
-                    return reply.error(added.error());
-                reply(SharedData::success());
-            }
-        );
-
-    on(rpcName("cancel"))
-        .perform(
-            [weak = weak_from_this()](RpcHelper::RpcOnce&& reply, Ids::OperationId operationId)
-            {
-                auto self = weak.lock();
-                if (!self)
-                    return reply.error("The local operation queue no longer exists");
-                self->cancel(operationId);
-                reply(SharedData::success());
-            }
-        );
 }
 
 std::expected<void, Operation::Error> LocalOperationQueue::addDelete(DeleteRequest request)
@@ -207,24 +150,26 @@ std::expected<void, Operation::Error> LocalOperationQueue::addDelete(DeleteReque
         .comparedStates = std::move(request.comparedStates),
     });
 
-    enqueue(QueuedOperation{
+    SharedData::OperationAdded added{
         .operationId = request.operationId,
-        .operation = std::move(operation),
-        .owner = std::move(request.owner),
-        .held = request.held && !priority,
-        .priority = priority,
-    });
-
-    RpcHelper::callRemoteSafely(
-        *hub_,
-        rpcName("onOperationAdded"),
-        SharedData::OperationAdded{
-            .operationId = request.operationId,
-            .type = SharedData::OperationType::LocalDelete,
-            .mode = request.mode,
-            .insertRefresh = request.insertRefresh,
-            .localPath = std::move(parent),
-            .scanPhase = request.recursive,
+        .type = SharedData::OperationType::LocalDelete,
+        .mode = request.mode,
+        .insertRefresh = request.insertRefresh,
+        .localPath = std::move(parent),
+        .scanPhase = request.recursive,
+    };
+    within_strand_do(
+        [weak = weak_from_this(), added = std::move(added), operation = std::move(operation), priority]() mutable
+        {
+            auto self = weak.lock();
+            if (!self)
+                return;
+            RpcHelper::callRemoteSafely(*self->hub_, self->rpcName("onOperationAdded"), added);
+            self->enqueue(QueuedOperation{
+                .operationId = added.operationId,
+                .operation = std::move(operation),
+                .priority = priority,
+            });
         }
     );
     return {};
@@ -308,8 +253,6 @@ std::expected<void, std::string> LocalOperationQueue::addCopy(CopyRequest reques
     enqueue(QueuedOperation{
         .operationId = request.operationId,
         .operation = std::move(operation),
-        .owner = std::move(request.owner),
-        .held = request.held,
         .priority = false,
         .rate = std::move(rate),
     });
@@ -332,6 +275,11 @@ std::expected<void, std::string> LocalOperationQueue::addCopy(CopyRequest reques
 
 void LocalOperationQueue::enqueue(QueuedOperation queued)
 {
+    if (closed_)
+    {
+        std::ignore = queued.base().cancel(true);
+        return complete(queued, SharedData::OperationCompletionReason::Canceled, std::nullopt);
+    }
     const auto position = queued.priority ? std::ranges::find_if(
                                                 operations_,
                                                 [](QueuedOperation const& other)
@@ -346,9 +294,7 @@ void LocalOperationQueue::enqueue(QueuedOperation queued)
 
 std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
     Ids::OperationId operationId,
-    std::vector<std::string> const& pathsUtf8,
-    std::optional<Ids::SessionId> owner,
-    bool held
+    std::vector<std::string> const& pathsUtf8
 )
 {
     if (!localDeletionPrevented_ || localDeletionPrevented_->load())
@@ -376,8 +322,6 @@ std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
                          .targets = std::move(targets),
                          .recursive = true,
                          .insertRefresh = true,
-                         .owner = std::move(owner),
-                         .held = held,
                      })
         .transform_error(
             [](Operation::Error const& error)
@@ -387,27 +331,22 @@ std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
         );
 }
 
-void LocalOperationQueue::hold(Ids::SessionId const& owner, bool held)
+void LocalOperationQueue::pause(bool doPause)
 {
+    if (std::exchange(paused_, doPause) == doPause || doPause)
+        return;
+    // A held copy was not worked on, its rate starts anew.
     for (auto& queued : operations_)
     {
-        if (queued.owner == owner && !queued.priority)
-            queued.hold(held);
-    }
-    if (!held)
-        schedule();
-}
-
-void LocalOperationQueue::release(Ids::SessionId const& owner)
-{
-    for (auto& queued : operations_)
-    {
-        if (queued.owner != owner)
-            continue;
-        queued.owner.reset();
-        queued.hold(false);
+        if (queued.rate)
+            queued.rate->restart();
     }
     schedule();
+}
+
+bool LocalOperationQueue::isHeld(QueuedOperation const& queued) const
+{
+    return paused_ && !queued.priority;
 }
 
 void LocalOperationQueue::cancel(Ids::OperationId const& operationId)
@@ -425,13 +364,18 @@ void LocalOperationQueue::cancel(Ids::OperationId const& operationId)
 
 void LocalOperationQueue::cancelAll()
 {
-    // Taken out first: an owner hearing of its cancel may queue anew.
-    auto cancelled = std::exchange(operations_, {});
-    for (auto const& queued : cancelled)
+    // Taken out first: who hears of the cancel may queue anew.
+    for (auto const& queued : std::exchange(operations_, {}))
     {
         std::ignore = queued.base().cancel(true);
         complete(queued, SharedData::OperationCompletionReason::Canceled, std::nullopt);
     }
+}
+
+void LocalOperationQueue::close()
+{
+    closed_ = true;
+    cancelAll();
 }
 
 std::size_t LocalOperationQueue::operationCount() const
@@ -441,9 +385,9 @@ std::size_t LocalOperationQueue::operationCount() const
 
 bool LocalOperationQueue::work()
 {
-    const auto runnable = [](QueuedOperation const& queued)
+    const auto runnable = [this](QueuedOperation const& queued)
     {
-        return !queued.held;
+        return !isHeld(queued);
     };
     const auto next = std::ranges::find_if(operations_, runnable);
     if (next == operations_.end())

@@ -28,6 +28,8 @@ struct InputDialog::Implementation
     /** @brief Shown in the empty input, such as the server a password is for. */
     Nui::Observed<std::string> prompt{};
     bool confirmOnClose{false};
+    /** @brief Who asked the question on screen, nobody once it is closed. */
+    void const* askedBy{nullptr};
 
     Implementation(std::string id)
         : id{std::move(id)}
@@ -117,6 +119,7 @@ void InputDialog::open(OpenOptions const& options)
     impl_->isPassword = options.isPassword;
     impl_->showPassword = false;
     impl_->confirmOnClose = false;
+    impl_->askedBy = options.askedBy;
     impl_->whatFor = options.whatFor;
     impl_->prompt = options.prompt;
     impl_->inputText = options.initialValue;
@@ -130,6 +133,7 @@ void InputDialog::open(OpenOptions const& options)
         .onClose =
             [this](std::optional<Snc::Dialog::Button> button)
         {
+            impl_->askedBy = nullptr;
             if (!impl_->onConfirm)
                 return;
 
@@ -151,6 +155,12 @@ void InputDialog::open(OpenOptions const& options)
         .modal = true,
         .mayCloseWithoutButton = false,
     });
+}
+
+void InputDialog::closeQuestionOf(void const* asker)
+{
+    if (impl_->askedBy == asker)
+        impl_->dialog->close();
 }
 
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(InputDialog);

@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "이쪽에 표시"
     swapSides: "양쪽 바꾸기"
     remoteOnlyOnce: "서버는 한쪽에만 표시할 수 있습니다."
+    notWhileConnectionLost: "연결이 끊긴 동안에는 사용할 수 없습니다."
   errors:
     dropOnSameSide: "같은 쪽 안에서 끌어서 놓아 항목을 이동하는 기능은 지원하지 않습니다."
     dropDataUnreadable: "끌어서 놓기 데이터를 읽지 못했습니다: {}"
@@ -169,6 +170,10 @@ operationQueue:
   transferLimitUploadUnit: "업로드 제한 단위"
   cancelledAt: "{:.0f} %에서 취소됨"
   cancelledAtDeleted: "{:.0f} %에서 취소됨, 부분 파일 삭제됨"
+  cancelledAtDeletedLater: "{:.0f} %에서 취소됨, 서버의 부분 파일은 다음 연결 시 삭제됨"
+  waitsForConnection: "연결을 기다리는 중"
+  couldNotGoOn: "이어서 할 수 없었습니다"
+  archiveCannotGoOn: "연결이 끊어진 압축 파일 전송은 이어서 할 수 없습니다"
   cancelledAtKept: "{:.0f} %에서 취소됨, 부분 파일 유지됨"
   continueKept: "계속"
   continueKeptTitle: "부분 파일에서 전송 이어서 하기"

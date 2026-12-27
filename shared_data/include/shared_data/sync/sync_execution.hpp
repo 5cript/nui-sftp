@@ -35,7 +35,15 @@ namespace SharedData::Sync
     BOOST_DESCRIBE_STRUCT(
         SyncExecutionRequest,
         (),
-        (syncSessionId, generation, section, relKeys, mode, uploadId, downloadId, remoteDeleteId, localDeleteId)
+        (syncSessionId,
+         generation,
+         section,
+         relKeys,
+         mode,
+         uploadId,
+         downloadId,
+         remoteDeleteId,
+         localDeleteId)
     )
 
     /**

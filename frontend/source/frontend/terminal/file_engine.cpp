@@ -137,6 +137,16 @@ void FileEngine::whenOpen(std::function<void(bool opened)> onOpen)
     if (impl_->sftpChannelId)
         return onOpen(true);
     impl_->openListeners.push_back(std::move(onOpen));
+    open();
+}
+
+bool FileEngine::isOpen() const
+{
+    return impl_->sftpChannelId.has_value();
+}
+
+void FileEngine::open()
+{
     lazyOpen([](std::optional<Ids::ChannelId> const&, std::string const&) {});
 }
 

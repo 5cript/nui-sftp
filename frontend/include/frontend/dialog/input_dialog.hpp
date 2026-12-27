@@ -20,9 +20,17 @@ class InputDialog
         std::string headerText{};
         std::string initialValue{};
         bool isPassword{false};
+        /** @brief Who asks, see closeQuestionOf(). */
+        void const* askedBy{nullptr};
         std::function<void(std::optional<std::string> const&)> onConfirm;
     };
     void open(OpenOptions const& options);
+
+    /**
+     * @brief Takes the question @p asker asked off the screen like a cancel, for an asker that goes away. Leaves the
+     *        question of anyone else alone.
+     */
+    void closeQuestionOf(void const* asker);
 
   private:
     Nui::ElementRenderer dialogBody();

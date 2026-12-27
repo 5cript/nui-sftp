@@ -135,6 +135,9 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     unusualLineTerminators: "off",
 });
 
+/** The cursor and the scroll position a model had in its last editor. */
+const viewStates = new WeakMap<monaco.editor.ITextModel, monaco.editor.ICodeEditorViewState | null>();
+
 (globalThis as any).codeEditor = {
     /**
      * Creates an editor inside host, with a model of its own.
@@ -295,11 +298,13 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
     },
 
     /**
-     * Creates an editor inside host that shows model.
+     * Creates an editor inside host that shows model, with the cursor and the scroll position of its last editor.
      */
     attach(host: HTMLElement, model: monaco.editor.ITextModel, options: { readOnly?: boolean; settings?: EditorSettings }) {
         ensureTheme();
-        return monaco.editor.create(host, { ...editorOptions(options.readOnly ?? false), ...options.settings, model });
+        const editor = monaco.editor.create(host, { ...editorOptions(options.readOnly ?? false), ...options.settings, model });
+        editor.restoreViewState(viewStates.get(model) ?? null);
+        return editor;
     },
 
     /**
@@ -350,6 +355,9 @@ const editorOptions = (readOnly: boolean): monaco.editor.IStandaloneEditorConstr
      * Disposes the editor; its model stays.
      */
     dispose(editor: monaco.editor.IStandaloneCodeEditor) {
+        const model = editor.getModel();
+        if (model)
+            viewStates.set(model, editor.saveViewState());
         editor.dispose();
     },
 

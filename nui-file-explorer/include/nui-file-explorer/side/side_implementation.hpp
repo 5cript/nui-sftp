@@ -118,10 +118,17 @@ namespace NuiFileExplorer
          */
         Nui::Observed<std::optional<Column>> column{Column::Left};
 
+        Nui::Observed<bool> isBlocked{false};
+
         /**
          * @brief The directory of the listed items, a new listing of it keeps page and scroll position.
          */
         std::filesystem::path listedDirectory{};
+
+        /**
+         * @brief Where the items of a restored side go once it is laid out, which scrolling needs.
+         */
+        std::vector<double> restoredScrollPositions{};
 
         /**
          * @brief The kind of the side in the other column, nothing while there is no other column.

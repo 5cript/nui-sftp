@@ -72,6 +72,13 @@
     /*position: relative;*/
 }
 
+/* A blocked side. An overlay would leave the part bright that a narrow side scrolls to. The filter does not reach the
+   background of the grid behind the side, the color darkens that as much */
+.nui-file-grid-side[inert] {
+    background-color: rgba(0, 0, 0, 0.55);
+    filter: brightness(45%) blur(1px);
+}
+
 .nui-file-grid-side-content {
     display: flex;
     flex-direction: column;

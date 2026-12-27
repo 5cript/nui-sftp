@@ -26,6 +26,7 @@
 
 class DocumentTabs;
 class FileTrackingPanel;
+class RemoteOperationQueue;
 class LocalSideModel;
 
 class RemoteSideModel
@@ -56,6 +57,9 @@ class RemoteSideModel
      * @param readUserDirectories Whether the places come from the user-dirs.dirs file of the server when it has one.
      */
     void setRemoteHome(std::filesystem::path home, bool readUserDirectories);
+
+    SideModelSnapshot snapshot() const override;
+    void showSnapshot(SideModelSnapshot const& snapshot) override;
 
     void onActivateItem(NuiFileExplorer::Item const& item) override;
     void onNewItem(NuiFileExplorer::Item::Type type) override;
@@ -113,7 +117,12 @@ class RemoteSideModel
     std::expected<Paths::RemotePath, Paths::PathError> enteredRemotePath() const;
     void setFileTracking(FileTrackingPanel* fileTracking);
     void setDocumentTabs(DocumentTabs* documentTabs);
-    bool isComplete() const override;
+
+    /**
+     * @brief The operations on the server and its file system, nullptr once the connection is gone.
+     */
+    void remoteOperations(RemoteOperationQueue* remoteOperations);
+    std::shared_ptr<FileEngine> engine() const;
 
     void generatePathBoxSuggestions(
         std::filesystem::path const& path,
@@ -129,6 +138,16 @@ class RemoteSideModel
     std::expected<Paths::RemotePath, Paths::PathError> remotePathOf(NuiFileExplorer::Item const& item) const;
 
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override;
+
+    FileEngine* serverFiles() const override
+    {
+        return fileEngine_.get();
+    }
+
+    /**
+     * @brief Whether the side can ask its server.
+     */
+    bool isComplete() const;
 
     /**
      * @brief The context menu entries that download @p selectedItems to @p local, with the separator after them. None
@@ -188,20 +207,16 @@ class RemoteSideModel
      * @brief Requests the places again for pending requests that were made for a previous home.
      */
     void retryPlacesRequests();
-    std::vector<PlaceEntry> defaultPlaceEntries() const;
 
   private:
-    std::filesystem::path remoteHome_;
-    bool readUserDirectories_{true};
-    /**
-     * @brief Kind and path of the default places besides home, determined once per home.
-     */
-    std::optional<std::vector<std::pair<std::string, std::filesystem::path>>> remotePlaces_;
+    RemotePlaces places_{};
     /**
      * @brief Requests waiting for the places request in flight.
      */
     std::vector<std::function<void(std::vector<PlaceEntry>)>> pendingPlacesRequests_;
     LocalSideModel* localModel_{nullptr};
+    RemoteOperationQueue* remoteOperations_{nullptr};
+    std::shared_ptr<FileEngine> fileEngine_{};
     FileTrackingPanel* fileTracking_{nullptr};
     DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;

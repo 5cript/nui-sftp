@@ -1,4 +1,5 @@
 #include <backend/sftp/bulk_transfer_operation.hpp>
+#include <backend/sftp/unfinished_operations.hpp>
 #include <backend/sftp/transfer_path.hpp>
 #include <log/log.hpp>
 #include <utility/directory_traversal.hpp>
@@ -420,6 +421,8 @@ void BulkTransferOperation::finishSlot(Slot& slot, bool transferred)
     // summed from the same reported sizes, so the two converge exactly.
     completedBytes_ += entries_[slot.entryIndex].size;
     ++completedEntries_;
+    if (!transferred)
+        failedPartialFiles_.append(slot.child->partialFilesAfterLoss());
     slot.child.reset();
     slot.finished = true;
     retryDeferred_ = true;
@@ -733,6 +736,31 @@ void BulkTransferOperation::deletePartialFiles()
     childrenKeepPartialFiles_ = false;
 }
 
+Operation::KeptPartialFiles BulkTransferOperation::partialFilesAfterLoss() const
+{
+    auto left = inheritedPartialFiles_;
+    left.append(failedPartialFiles_);
+    for (auto const& slot : slots_)
+    {
+        if (slot.child)
+            left.append(slot.child->partialFilesAfterLoss());
+    }
+    return left;
+}
+
+void BulkTransferOperation::inheritPartialFiles(KeptPartialFiles partialFiles)
+{
+    inheritedPartialFiles_ = std::move(partialFiles);
+}
+
+void BulkTransferOperation::deleteInheritedPartialFiles()
+{
+    const auto inherited = std::exchange(inheritedPartialFiles_, {});
+    removeLocalPartialFiles(inherited.local);
+    if (const auto fileSystem = openSession(fileSystem_); fileSystem)
+        removeRemotePartialFiles(fileSystem, inherited.remote);
+}
+
 bool BulkTransferOperation::keepsPartialFiles() const
 {
     return childrenKeepPartialFiles_ == true;
@@ -769,7 +797,11 @@ std::expected<void, BulkTransferOperation::Error> BulkTransferOperation::cancel(
         cancelChildrenInStrand(adoptCancelState);
     }
     if (adoptCancelState)
+    {
+        if (childrenKeepPartialFiles_ == false)
+            deleteInheritedPartialFiles();
         enterState(OperationState::Canceled);
+    }
     return {};
 }
 

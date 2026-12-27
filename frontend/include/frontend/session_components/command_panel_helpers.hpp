@@ -47,14 +47,10 @@ namespace CommandPanels
     highlightedText(std::string const& text, std::string const& loweredQuery, std::string const& cssClass);
 
     /**
-     * @brief Disables a button that acts on the terminal while the session's connection is lost.
+     * @brief The tooltip of a button that acts on the terminal, or why it is disabled in a session that lost its
+     *        server.
      */
-    Nui::Attribute disabledWhileDisconnected(Nui::Observed<bool>& connectionLost);
-
-    /**
-     * @brief The button's tooltip, replaced by the reason it is disabled while the connection is lost.
-     */
-    Nui::Attribute connectionTooltip(Nui::Observed<bool>& connectionLost, std::string tooltip);
+    std::string connectionTooltip(bool isDisconnected, std::string tooltip);
 
     /**
      * @brief Brings an observed list to @p target touching only the elements that differ, so a range

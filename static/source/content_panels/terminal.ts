@@ -1,7 +1,6 @@
 import {
     NuiWidget
 } from './nui_widget';
-import { ChannelId } from '../ids.tsx';
 import { Message } from '@lumino/messaging';
 
 /// Dispatched on a terminal's channel element when its tab is clicked; marks it as last interacted.
@@ -15,18 +14,10 @@ function announceTerminalTabActivation(node: HTMLElement) {
 }
 
 class Terminal extends NuiWidget {
-    constructor(name: string, factory: () => HTMLElement | undefined, deleter: (_: ChannelId | undefined) => any) {
+    constructor(name: string, factory: () => HTMLElement | undefined, deleter: (terminalId: string | undefined) => any) {
         super(name, factory, () => {}, 'terminal', 'terminal');
         this.deleter = () => {
-            const channelElement = this.node.querySelector('.terminal-channel');
-            if (channelElement) {
-                const channelId = (channelElement as HTMLElement).dataset.channelid;
-                if (channelId !== undefined) {
-                    return deleter(channelId as ChannelId);
-                }
-                return; // No channel ID: channel was never successfully created, nothing to delete
-            }
-            deleter("INVALID_ID" as ChannelId);
+            deleter(this.node.querySelector<HTMLElement>('.terminal-channel')?.dataset.terminalid);
         };
 
         this.title.closable = true;

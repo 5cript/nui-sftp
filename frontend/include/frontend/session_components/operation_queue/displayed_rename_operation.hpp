@@ -32,13 +32,6 @@ class DisplayedRenameOperation : public OperationCard<DisplayedRenameOperation>
         return false;
     }
 
-    std::optional<ResumableOp> resumableDescriptor() const override
-    {
-        if (isCompletedState())
-            return std::nullopt;
-        return Resumable::Rename{.source = sourcePath_, .destination = destinationPath_};
-    }
-
     Nui::ElementRenderer body() const override
     {
         using namespace Nui::Elements;
@@ -55,7 +48,14 @@ class DisplayedRenameOperation : public OperationCard<DisplayedRenameOperation>
                     nameOf(destinationPath_)
                 )
             ),
-            div{}()
+            div{
+                class_ = "opq-status-text"
+            }(
+                observe(state_, unfinished_, error_),
+                [this]() -> std::string {
+                    return isInterrupted() ? interruptedText() : std::string{};
+                }
+            )
         );
         // clang-format on
     }

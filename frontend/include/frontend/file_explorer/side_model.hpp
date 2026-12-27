@@ -6,6 +6,7 @@
 #include <frontend/dialog/archive_transfer_dialog.hpp>
 #include <frontend/file_explorer/name_rejection.hpp>
 #include <frontend/file_explorer/overwrite_decisions.hpp>
+#include <frontend/file_explorer/side_model_snapshot.hpp>
 #include <frontend/file_explorer/side_origin.hpp>
 #include <frontend/file_explorer/side_paths.hpp>
 #include <frontend/terminal/file_engine.hpp>
@@ -30,33 +31,10 @@
 #include <iterator>
 #include <memory>
 #include <optional>
-#include <source_location>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
-
-// This should be an assertion, but assert failures are hard to debug in the frontend,
-// log messages and noop is much easier to deal with.
-#define CHECK_COMPLETE_RET(RETX) \
-    do \
-    { \
-        if (!isComplete()) \
-        { \
-            auto loc = std::source_location::current(); \
-            Log::error( \
-                "SideModel is used before the setup is complete. ({}:{} {})", \
-                loc.file_name(), \
-                loc.line(), \
-                loc.function_name() \
-            ); \
-            return RETX; \
-        } \
-    } while (false)
-
-// This should be an assertion, but assert failures are hard to debug in the frontend,
-// log messages and noop is much easier to deal with.
-#define CHECK_COMPLETE() CHECK_COMPLETE_RET()
 
 // Incomplete class, provides base functionality
 class SideModel
@@ -93,9 +71,6 @@ class SideModel
         return sideKindOf(origin());
     }
 
-    void engine(std::shared_ptr<FileEngine> fileEngine);
-    std::shared_ptr<FileEngine> engine();
-
     void operationQueue(OperationQueue* operationQueue);
     OperationQueue* operationQueue();
 
@@ -115,6 +90,23 @@ class SideModel
         reapplySelectionOnce_ = true;
         navigateTo(currentPath_.value());
     }
+
+    /**
+     * @brief What a side that replaces this one shows. The restored directory counts until this side listed any, which
+     *        fails when the connection is lost again at once.
+     */
+    virtual SideModelSnapshot snapshot() const;
+
+    /**
+     * @brief Shows the listing of the side this one replaces, see openRestored().
+     */
+    virtual void showSnapshot(SideModelSnapshot const& snapshot);
+
+    /**
+     * @brief Lists the directory of the snapshot shown last. Its old listing goes when that fails.
+     */
+    virtual void openRestored();
+
     Nui::Observed<std::filesystem::path> const& currentPath() const override
     {
         return currentPath_;
@@ -184,6 +176,23 @@ class SideModel
         onFilesChanged_ = std::move(callback);
     }
 
+    /**
+     * @brief Marks a side of a session that lost its server: nothing goes there, the menu tells why.
+     */
+    void setDisconnected()
+    {
+        isDisconnected_ = true;
+    }
+
+    std::string transferRefusal() const override;
+    void showTransferRefused() override;
+
+    /**
+     * @brief Takes the questions of this side off the screen as if the user cancelled them, for a side that is
+     *        replaced.
+     */
+    void closeQuestions();
+
     NuiFileExplorer::IFavoritesProvider* favoritesProvider() override
     {
         return this;
@@ -193,8 +202,21 @@ class SideModel
     void removeFavorite(std::filesystem::path const& path) override;
 
   protected:
-    // Design smell:
-    virtual bool isComplete() const;
+    /**
+     * @brief Opens @p directory for openRestored().
+     */
+    virtual void openRestoredDirectory(std::filesystem::path const& directory)
+    {
+        navigateTo(directory);
+    }
+
+    /**
+     * @brief Answers the questions about paths on the server, nullptr for a side that reaches none.
+     */
+    virtual FileEngine* serverFiles() const
+    {
+        return nullptr;
+    }
 
     /**
      * @brief Replaces the favorites without telling the callback, for the list the side starts with.
@@ -218,7 +240,8 @@ class SideModel
     /**
      * @brief A separator and the context menu entry to synchronize the selected directory with the one selected on the
      *        other side. Disabled with a hint unless the other side is shown, of the other kind and each side has
-     *        exactly one selected. Empty when setOnSynchronize was not called.
+     *        exactly one selected. Disabled without a connection. Empty when neither
+     *        setOnSynchronize nor setDisconnected was called.
      */
     std::vector<NuiFileExplorer::ContextMenuItem> synchronizeMenuItems(
         std::vector<NuiFileExplorer::Item> const& selectedItems,
@@ -237,6 +260,19 @@ class SideModel
      * @brief Whether a transfer may go to its directory, tells the user when it may not. An empty one always may.
      */
     using TargetCheck = std::function<bool()>;
+
+    /**
+     * @brief @p mayTransfer, or a check that always lets the transfer go for an empty one.
+     */
+    static TargetCheck orAlways(TargetCheck mayTransfer)
+    {
+        if (mayTransfer)
+            return mayTransfer;
+        return []()
+        {
+            return true;
+        };
+    }
 
     /**
      * @brief A check for transfers into the directory @p target is at or still opens. They may go there unless the side
@@ -367,8 +403,8 @@ class SideModel
 
     /**
      * @brief Asks whether to transfer @p candidates, checks which destinations exist, asks about each existing one
-     *        and hands the accepted entries to @p onAccepted. Nothing is transferred when the check fails, or when
-     *        @p mayTransfer refuses before the first question or after the check.
+     *        and hands the accepted entries to @p onAccepted. Nothing is transferred when the check fails, or when the
+     *        @p mayTransfer refuses before the first question or after any answer.
      */
     template <typename EntryT>
     void confirmTransfer(
@@ -378,7 +414,8 @@ class SideModel
         std::function<void(std::vector<EntryT>)> onAccepted
     )
     {
-        if (candidates.empty() || (mayTransfer && !mayTransfer()))
+        mayTransfer = orAlways(std::move(mayTransfer));
+        if (candidates.empty() || !mayTransfer())
             return;
         const auto text = candidates.size() > 1
             ? fmt::format(fmt::runtime(prompt.multipleText), candidates.size(), prompt.destinationDirectory)
@@ -405,6 +442,7 @@ class SideModel
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
             .focusButton = ConfirmDialog::Button::Yes,
             .listItems = std::move(listItems),
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this,
                     candidates = std::move(candidates),
@@ -417,13 +455,15 @@ class SideModel
                         Log::info("Transfer cancelled");
                         return;
                     }
+                    if (!mayTransfer())
+                        return;
                     checkDestinations<EntryT>(
                         std::move(candidates),
                         std::move(prompt),
-                        std::move(mayTransfer),
-                        [onAccepted = std::move(onAccepted)](std::vector<EntryT> accepted)
+                        mayTransfer,
+                        [mayTransfer, onAccepted = std::move(onAccepted)](std::vector<EntryT> accepted)
                         {
-                            if (!accepted.empty())
+                            if (!accepted.empty() && mayTransfer())
                                 onAccepted(std::move(accepted));
                         }
                     );
@@ -456,6 +496,7 @@ class SideModel
             .headerText = fmt::format(fmt::runtime(language->get(languageGroup(), "renameWithItem")), item.name),
             .initialValue = item.name,
             .isPassword = false,
+            .askedBy = this,
             .onConfirm = lifetime_.guarded(
                 [this, from = *from, currentName = item.name](std::optional<std::string> const& name)
                 {
@@ -496,6 +537,7 @@ class SideModel
             .prompt = language->get(languageGroup(), isDirectory ? "enterNewDirectoryName" : "enterNewFileName"),
             .headerText = language->get(languageGroup(), isDirectory ? "createNewDirectory" : "createNewFile"),
             .isPassword = false,
+            .askedBy = this,
             .onConfirm = lifetime_.guarded(
                 [this, create = std::move(create)](std::optional<std::string> const& name)
                 {
@@ -562,8 +604,8 @@ class SideModel
         );
         if constexpr (std::is_same_v<PathT, Paths::LocalPath>)
             FileEngine::renameLocal(from, to, overwrite, std::move(onRenamed));
-        else
-            fileEngine_->rename(from, to, overwrite, std::move(onRenamed));
+        else if (auto* const server = serverFiles())
+            server->rename(from, to, overwrite, std::move(onRenamed));
     }
 
     /**
@@ -609,8 +651,8 @@ class SideModel
         );
         if constexpr (std::is_same_v<DestinationT, Paths::LocalPath>)
             FileEngine::existsBatchLocal(destinations, std::move(onExists));
-        else
-            fileEngine_->existsBatchRemote(destinations, std::move(onExists));
+        else if (auto* const server = serverFiles())
+            server->existsBatchRemote(destinations, std::move(onExists));
     }
 
   private:
@@ -640,6 +682,7 @@ class SideModel
                 ConfirmDialog::Button::None | ConfirmDialog::Button::Cancel,
             .focusButton = ConfirmDialog::Button::No,
             .listItems = {{.text = destination}},
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this, decisions, prompt, onAccepted](std::optional<ConfirmDialog::Button> button)
                 {
@@ -691,7 +734,6 @@ class SideModel
     );
 
   protected:
-    std::shared_ptr<FileEngine> fileEngine_{nullptr};
     Persistence::UiOptions uiOptions_;
     ConfirmDialog* confirmDialog_;
     InputDialog* inputDialog_;
@@ -704,6 +746,8 @@ class SideModel
     std::filesystem::path listedPath_{};
     /** @brief The directory the side could not open last, until it goes there again. */
     std::optional<std::filesystem::path> unopenedPath_{};
+    /** @brief The directory of the side this one replaces, until this side listed one. */
+    std::optional<std::filesystem::path> restoredDirectory_{};
     TEST_ONLY(Nui::Observed<bool> hasListing_{false};)
     std::filesystem::path preNavigatePath_{};
     std::function<void(bool, bool)> refreshCallback_{nullptr};
@@ -714,6 +758,7 @@ class SideModel
     };
     std::function<void(std::vector<std::string>)> onFavoritesChanged_{};
     std::function<void()> onFilesChanged_{};
+    bool isDisconnected_{false};
     std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize_{};
     /** @brief Guards callbacks that can arrive after the side model is gone, like RPC replies and dialog closes. */
     Utility::LifetimeToken lifetime_{};

@@ -18,6 +18,11 @@ const remoteListedAttribute = "data-test-remote-listed";
 const sideSelector = ".nui-file-grid-side";
 const favoriteSelector = ".nui-file-grid-places-item-label";
 const viewMenuButtonSelector = "[id^=nfe-view-]";
+const sortMenuButtonSelector = "[id^=nfe-sort-]";
+const placesSelector = ".nui-file-grid-places";
+/** Shows and hides Places, the first button of the toolbar. */
+const placesButtonSelector = ".nui-file-grid-head-tools > button";
+const columnGrabberSelector = ".nui-file-grid-grabber";
 const tilesSelector = ".nui-file-grid-tiles";
 const iconsSelector = ".nui-file-grid-icons";
 const otherColumnButtonSelector = ".nui-file-grid-head-end button";
@@ -149,6 +154,43 @@ export class FileGrid extends SessionComponent {
         await this.chooseMenuEntry(label, options);
     }
 
+    /** Picks an order by its label in the Sort menu of a side. */
+    async chooseOrder(side: number, label: string, options: WaitOptions = {}): Promise<void> {
+        await this.element.element(sideSelector).at(side).element(sortMenuButtonSelector).click(options);
+        await this.chooseMenuEntry(label, options);
+    }
+
+    /** The names of the items a side lists in its tiles view, in the order it shows them. */
+    tileNames(side: number): Promise<string[]> {
+        return this.element.element(sideSelector).at(side).element(tileNameSelector).texts();
+    }
+
+    /** Shows the Places of a side, or hides them. */
+    async togglePlaces(side: number, options: WaitOptions = {}): Promise<void> {
+        await this.element.element(sideSelector).at(side).element(placesButtonSelector).at(0).click(options);
+    }
+
+    async showsPlaces(side: number): Promise<boolean> {
+        const [style] = await this.element.element(sideSelector).at(side).element(placesSelector).attributes("style");
+        return !hiddenStyle.test(style ?? "");
+    }
+
+    /** The width of each side in pixels, in the order the sides were made. */
+    widths(): Promise<number[]> {
+        return this.session.owner.page.evaluate<number[]>(
+            `[...document.querySelectorAll(${JSON.stringify(sideSelector)})]
+                .filter((side) => side.closest('${byTestId("session", {"session-id": this.session.id})}') !== null)
+                .map((side) => Math.round(side.getBoundingClientRect().width))`,
+        );
+    }
+
+    /** Drags the divider between the columns by that many pixels to the right. */
+    async moveDivider(pixels: number, options: WaitOptions = {}): Promise<void> {
+        const {page} = this.session.owner;
+        const {x, y} = await this.element.element(columnGrabberSelector).actionPoint("drag", options);
+        await page.drag(x, y, x + pixels, y);
+    }
+
     /** How far a side in the icons view is scrolled down, in pixels. */
     scrollPosition(side: number): Promise<number> {
         return this.session.owner.page.evaluate<number>(`${this.iconsExpression(side)}.scrollTop`);
@@ -163,6 +205,16 @@ export class FileGrid extends SessionComponent {
     async shownSides(): Promise<boolean[]> {
         const styles = await this.element.element(sideSelector).attributes("style");
         return styles.map((style) => !hiddenStyle.test(style ?? ""));
+    }
+
+    /** Whether a side is dimmed and takes no input, sides in the order they were made. */
+    isBlocked(side: number): Promise<boolean> {
+        return this.element.element(sideSelector).at(side).hasAttribute("inert");
+    }
+
+    /** Waits until a side is blocked, or no longer. */
+    waitForBlocked(side: number, expected: boolean, options: WaitOptions = {}): Promise<void> {
+        return this.element.element(sideSelector).at(side).waitForAttribute("inert", expected, options);
     }
 
     /** Opens the context menu of a local item, after bringing the file explorer's tab to the front. */

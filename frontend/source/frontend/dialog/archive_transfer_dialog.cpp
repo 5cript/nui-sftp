@@ -265,6 +265,8 @@ struct ArchiveTransferDialog::Implementation
     std::vector<std::string> codecLabelOptions{};
     std::function<void(std::optional<ArchiveTransferResult> const&)> onConfirm;
     bool confirmOnClose{false};
+    /** @brief Who asked the question on screen, nobody once it is closed. */
+    void const* askedBy{nullptr};
 
     Implementation(std::string dialogId)
         : id{std::move(dialogId)}
@@ -428,6 +430,7 @@ void ArchiveTransferDialog::open(OpenOptions const& options)
         level = levelScale(codec).defaultLevel;
     impl_->xzExtreme = false;
     impl_->confirmOnClose = false;
+    impl_->askedBy = options.askedBy;
     Nui::globalEventContext.executeActiveEventsImmediately();
 
     impl_->dialog->setButtonLabels(localizedButtonLabels());
@@ -438,6 +441,7 @@ void ArchiveTransferDialog::open(OpenOptions const& options)
         .onClose =
             [this](std::optional<Snc::Dialog::Button> button)
         {
+            impl_->askedBy = nullptr;
             if (!impl_->onConfirm)
                 return;
 
@@ -463,6 +467,12 @@ void ArchiveTransferDialog::open(OpenOptions const& options)
         .modal = true,
         .mayCloseWithoutButton = false,
     });
+}
+
+void ArchiveTransferDialog::closeQuestionOf(void const* asker)
+{
+    if (impl_->askedBy == asker)
+        impl_->dialog->close();
 }
 
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(ArchiveTransferDialog);

@@ -163,6 +163,21 @@ namespace NuiFileExplorer
         onTransfer(ISideModel& target, std::vector<Item> const& items, std::optional<std::string> const& subDir) = 0;
 
         /**
+         * @brief Why items cannot go between this side and one of another kind at the moment, empty while they can. The
+         *        context menu shows it on the disabled Paste entry.
+         */
+        virtual std::string transferRefusal() const
+        {
+            return {};
+        }
+
+        /**
+         * @brief The user pasted with the keyboard while transferRefusal() gives a reason. Tells it.
+         */
+        virtual void showTransferRefused()
+        {}
+
+        /**
          * @brief Items from the desktop were dropped on this side.
          *
          * @param items Known by their absolute path on this machine only, see Item::dropped.

@@ -42,9 +42,18 @@ tab. The operations a Cancel All cancels stay as cancelled cards, a second Cance
 A card whose kept partial file is deleted (ER from KS) goes once the file is gone. When the file cannot be deleted
 the card stays, to try again.
 
-Without a connected session nothing runs, so all three take every card away, the running and queued ones too. Kept
-partial files stay (KR). "Cancel all and delete partial files" deletes the local ones (ER). A card that kept a partial
-file on the server stays until a session is connected, the file cannot be deleted before.
+## While the connection is lost
+
+A running or queued operation waits for the next connection, its card says so. Cancelling it gives the same results as
+above. A partial file on the server cannot be deleted before a session is connected: the card stays, says that it is
+deleted on the next connection, and goes once that happened. The same holds for a card that kept its partial file and
+is removed with it. Nothing takes such a card away before, a Cancel All neither. When the next connection cannot
+delete the file either, the card stays: its trashcan tries again, and so does every connection after that.
+
+An operation the next connection cannot go on with stays too. Its card says why and offers Continue and Cancel, and the
+connection after that tries again.
+
+Continue is not available until a session is connected.
 
 With "Auto Remove Completed operations" on, a card without kept partial files (ES) goes by itself 5 seconds after it
 ended. A card that kept its partial file (KS) stays until it is continued or removed.

@@ -585,6 +585,7 @@ DownloadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream)
                 Log::error("DownloadOperation: Failed to open file for appending: {}", Paths::nativeToUtf8(tempPath));
                 return std::unexpected(Error{.type = ErrorType::OpenFailure});
             }
+            openedTemporaryFile_ = true;
             resumeOffset_ = existingSize;
             bytesInFile_ = existingSize;
             auto seekResult = stream.seekInStrand(resumeOffset_);
@@ -668,6 +669,7 @@ std::expected<void, DownloadOperation::Error> DownloadOperation::openEmptyWritte
     if (const auto restricted = restrictWrittenFile(); !restricted)
         return restricted;
 
+    openedTemporaryFile_ = !unsafeFast_;
     auto const& writtenPath = writtenNativePath();
 
     // Opening with trunc truncates the file restrictWrittenFile just created, and on ext4 a truncated file is written
@@ -938,6 +940,20 @@ std::optional<Operation::KeptPartialFiles> DownloadOperation::keptPartialFiles()
     if (unsafeFast_ || tempNativePath_.empty())
         return KeptPartialFiles{};
     return KeptPartialFiles{.local = {tempNativePath_}};
+}
+
+Operation::KeptPartialFiles DownloadOperation::partialFilesAfterLoss() const
+{
+    // The cleanup deletes it.
+    if (options_.doCleanup || !openedTemporaryFile_)
+        return {};
+    return {.local = {tempNativePath_}};
+}
+
+void DownloadOperation::inheritPartialFiles(KeptPartialFiles partialFiles)
+{
+    // The suffix of temporary files may have changed since.
+    openedTemporaryFile_ = std::ranges::contains(partialFiles.local, tempNativePath_);
 }
 
 void DownloadOperation::pause(bool doPause)

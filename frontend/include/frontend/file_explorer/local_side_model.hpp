@@ -26,6 +26,7 @@
 #include <vector>
 
 class FileTrackingPanel;
+class RemoteOperationQueue;
 class DocumentTabs;
 
 class LocalSideModel
@@ -170,8 +171,16 @@ class LocalSideModel
      *        it. An error before the first one, and the listed directory again once it could not be opened.
      */
     std::expected<Paths::LocalPath, Paths::PathError> enteredLocalPath() const;
-    bool isComplete() const override;
+
+    /**
+     * @brief Takes the uploads, nullptr without a connection.
+     */
+    void uploadQueue(RemoteOperationQueue* uploadQueue);
     void navigateTo(std::filesystem::path const& path) override;
+    /**
+     * @brief Shows the next parent that still exists when @p directory is gone.
+     */
+    void openRestoredDirectory(std::filesystem::path const& directory) override;
     std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const override;
 
     void generatePathBoxSuggestions(
@@ -188,6 +197,18 @@ class LocalSideModel
     std::expected<Paths::LocalPath, Paths::PathError> localPathOf(NuiFileExplorer::Item const& item) const;
 
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override;
+
+    FileEngine* serverFiles() const override;
+
+    /**
+     * @brief Whether there is a server to upload to. Says so in the log when there is none.
+     */
+    bool canUpload() const;
+
+    /**
+     * @brief The entries that upload to a server the session lost, all disabled and with the reason.
+     */
+    std::vector<NuiFileExplorer::ContextMenuItem> refusedUploadMenuItems() const;
 
     /**
      * @brief The context menu entries that upload @p selectedItems to @p remote, with the separator after them. None
@@ -287,6 +308,7 @@ class LocalSideModel
      */
     void probeOpenerCapabilities();
 
+    RemoteOperationQueue* uploadQueue_{nullptr};
     FileTrackingPanel* fileTracking_{nullptr};
     DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;

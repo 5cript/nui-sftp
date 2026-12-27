@@ -166,7 +166,7 @@ SessionManager::SessionManager(
     : RpcHelper::StrandRpc{executor, wnd, hub}
     , stateHolder_{&stateHolder}
     , ftpEngine_{&ftpEngine}
-    , localOperationQueue_{std::make_shared<LocalOperationQueue>(executor_, strand_, wnd, hub, localDeletionPrevented_)}
+    , workspaces_{std::make_shared<Workspaces>(executor_, wnd, hub, localDeletionPrevented_)}
     , remoteDocuments_{std::make_shared<Documents::RemoteDocuments>(
           *strand_,
           Persistence::editorSizeLimitOf(Persistence::EditorOptions{}),
@@ -290,6 +290,12 @@ void SessionManager::shutdown()
         }
     );
     strandDrained.get_future().wait();
+    workspaces_->shutdown();
+}
+
+Workspaces& SessionManager::workspaces()
+{
+    return *workspaces_;
 }
 
 void SessionManager::closeAllSessions()
@@ -662,13 +668,18 @@ SessionManager::Connect SessionManager::ftpConnect(Persistence::FtpSessionOption
 }
 
 void SessionManager::addSession(
+    std::shared_ptr<Workspace> workspace,
     Connect connect,
     Persistence::SftpOptions sftpOptions,
     std::function<void(std::optional<Ids::SessionId> const&, std::optional<std::string> const& errorMessage)> onComplete
 )
 {
     within_strand_do(
-        [this, connect = std::move(connect), sftpOptions = std::move(sftpOptions), onComplete = std::move(onComplete)]()
+        [this,
+            workspace = std::move(workspace),
+            connect = std::move(connect),
+            sftpOptions = std::move(sftpOptions),
+            onComplete = std::move(onComplete)]()
         {
             if (sessionsClosed_)
                 return onComplete(std::nullopt, "The application is closing, no session is connected any more.");
@@ -701,9 +712,7 @@ void SessionManager::addSession(
                     *wnd_,
                     *hub_,
                     sftpOptions,
-                    &bulkResumeRegistry_,
-                    keptTransferRegistry_,
-                    localOperationQueue_,
+                    workspace,
                     connectionCuts_,
                     FileTracking::TrackerServices{
                         .instances = temporaryInstances_.get(),
@@ -797,15 +806,12 @@ void SessionManager::registerRpc()
 {
     registerRpcSessionConnect();
     registerRpcSessionDisconnect();
-    registerRpcAdoptBulkResume();
-    registerRpcDiscardBulkResume();
-    registerRpcForgetKeptTransfers();
-    registerRpcDiscardKeptTransfers();
+    registerRpcResumeInterrupted();
     registerRpcOperationsAtClose();
     registerRpcAbortOperationsAtClose();
     registerRpcStopFileTracking();
     Documents::registerDocumentStoreRpc(*this, documents_, *remoteDocuments_, documentBackups_);
-    localOperationQueue_->registerRpc();
+    workspaces_->registerRpc();
 }
 
 void SessionManager::registerRpcStopFileTracking()
@@ -881,6 +887,14 @@ void SessionManager::registerRpcSessionConnect()
         .perform(
             [this](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
             {
+                const auto workspaceId = parameters.value("workspaceId", std::string{});
+                const auto workspace = workspaces_->find(Ids::makeWorkspaceId(workspaceId));
+                if (!workspace)
+                {
+                    Log::error("Cannot connect: there is no open workspace '{}'", workspaceId);
+                    return reply.error("The workspace of the session is not open");
+                }
+
                 auto passwordDeclined = std::make_shared<bool>(false);
                 auto request = connectRequestOf(parameters, passwordDeclined);
                 if (!request)
@@ -920,7 +934,9 @@ void SessionManager::registerRpcSessionConnect()
                     }
                 );
 
-                addSession(std::move(request->connect), std::move(request->sftpOptions), std::move(onComplete));
+                addSession(
+                    workspace, std::move(request->connect), std::move(request->sftpOptions), std::move(onComplete)
+                );
             }
         );
 }
@@ -944,103 +960,25 @@ void SessionManager::registerRpcSessionDisconnect()
         );
 }
 
-void SessionManager::registerRpcAdoptBulkResume()
+void SessionManager::registerRpcResumeInterrupted()
 {
-    on("SessionManager::adoptBulkResume")
+    on("SessionManager::resumeInterrupted")
         .perform(
-            [this](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
+            [this](
+                RpcHelper::RpcOnce&& reply, Ids::SessionId const& sessionId, std::vector<Ids::OperationId> operationIds
+            )
             {
-                if (!RpcHelper::ParameterVerifyView{reply, "SessionManager::adoptBulkResume", parameters}.hasValueDeep(
-                        "sessionId"
-                    ))
-                    return;
-                if (!RpcHelper::ParameterVerifyView{reply, "SessionManager::adoptBulkResume", parameters}.hasValueDeep(
-                        "operationIds"
-                    ))
-                    return;
-
-                try
+                auto answer = [reply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply))](
+                                  SharedData::ResumedOperations operations
+                              )
                 {
-                    const auto sessionId = Ids::makeSessionId(parameters["sessionId"].get<std::string>());
-                    std::vector<Ids::OperationId> ids;
-                    for (auto const& raw : parameters["operationIds"])
-                        ids.push_back(Ids::makeOperationId(raw.get<std::string>()));
-
-                    within_strand_do(
-                        [weak = weak_from_this(), sessionId, ids = std::move(ids)]()
-                        {
-                            auto self = weak.lock();
-                            if (!self)
-                                return;
-                            const auto iter = self->sessions_.find(sessionId);
-                            if (iter == self->sessions_.end())
-                            {
-                                Log::warn(
-                                    "adoptBulkResume: no session '{}' found — leaving registry untouched",
-                                    sessionId.value()
-                                );
-                                return;
-                            }
-                            iter->second->adoptBulkResumes(ids);
-                        }
-                    );
-                    return reply({{"success", true}});
-                }
-                catch (std::exception const& e)
-                {
-                    Log::error("Error in adoptBulkResume: {}", Utility::errorMessage(e));
-                    return reply({{"error", Utility::errorMessage(e)}});
-                }
-            }
-        );
-}
-
-void SessionManager::registerRpcDiscardBulkResume()
-{
-    on("SessionManager::discardBulkResume")
-        .perform(
-            [this](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
-            {
-                if (!RpcHelper::ParameterVerifyView{reply, "SessionManager::discardBulkResume", parameters}
-                         .hasValueDeep("operationIds"))
-                    return;
-
-                try
-                {
-                    for (auto const& raw : parameters["operationIds"])
-                        bulkResumeRegistry_.discard(Ids::makeOperationId(raw.get<std::string>()));
-                    return reply({{"success", true}});
-                }
-                catch (std::exception const& e)
-                {
-                    Log::error("Error in discardBulkResume: {}", Utility::errorMessage(e));
-                    return reply({{"error", Utility::errorMessage(e)}});
-                }
-            }
-        );
-}
-
-void SessionManager::registerRpcForgetKeptTransfers()
-{
-    on("SessionManager::forgetKeptTransfers")
-        .perform(
-            [this](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
-            {
-                if (!RpcHelper::ParameterVerifyView{reply, "SessionManager::forgetKeptTransfers", parameters}
-                        .hasValueDeep("operationIds"))
-                    return;
-
-                try
-                {
-                    for (auto const& raw : parameters["operationIds"])
-                        std::ignore = keptTransferRegistry_->take(Ids::makeOperationId(raw.get<std::string>()));
-                    return reply({{"success", true}});
-                }
-                catch (std::exception const& e)
-                {
-                    Log::error("Error in forgetKeptTransfers: {}", Utility::errorMessage(e));
-                    return reply({{"error", Utility::errorMessage(e)}});
-                }
+                    (*reply)(SharedData::ErrorOrSuccess{std::move(operations)});
+                };
+                const auto session = sessions_.find(sessionId);
+                // It lost its connection meanwhile, the operations wait for the next one.
+                if (session == sessions_.end())
+                    return answer({});
+                session->second->resumeInterrupted(std::move(operationIds), std::move(answer));
             }
         );
 }
@@ -1051,9 +989,7 @@ void SessionManager::registerRpcOperationsAtClose()
         .perform(
             [this](RpcHelper::RpcOnce&& reply)
             {
-                SharedData::OperationsAtClose operations{
-                    .local = static_cast<std::uint32_t>(localOperationQueue_->operationCount()),
-                };
+                SharedData::OperationsAtClose operations{};
                 for (auto const& [sessionId, session] : sessions_)
                 {
                     if (const auto count = session->operationsButSaves(); count > 0u)
@@ -1064,7 +1000,14 @@ void SessionManager::registerRpcOperationsAtClose()
                         });
                     }
                 }
-                reply(SharedData::ErrorOrSuccess{std::move(operations)});
+                workspaces_->countLocalOperations(
+                    [reply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply)),
+                        operations = std::move(operations)](std::size_t count) mutable
+                    {
+                        operations.local = static_cast<std::uint32_t>(count);
+                        (*reply)(SharedData::ErrorOrSuccess{std::move(operations)});
+                    }
+                );
             }
         );
 }
@@ -1080,7 +1023,8 @@ void SessionManager::registerRpcAbortOperationsAtClose()
                 // The limit runs on the thread pool, off the strand: a cancel waiting for a stalled channel blocks it.
                 const auto waiting = CancelsAtClose::start(
                     executor_,
-                    sessions.size(),
+                    // The local operations report as one more.
+                    sessions.size() + 1u,
                     CancelsAtClose::limit,
                     [reply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply))](bool allReported)
                     {
@@ -1089,7 +1033,12 @@ void SessionManager::registerRpcAbortOperationsAtClose()
                         (*reply)(SharedData::success());
                     }
                 );
-                localOperationQueue_->cancelAll();
+                workspaces_->cancelLocalOperations(
+                    [waiting]()
+                    {
+                        waiting->reported();
+                    }
+                );
                 for (auto const& session : sessions)
                 {
                     session->cancelAllButSaves(
@@ -1099,36 +1048,6 @@ void SessionManager::registerRpcAbortOperationsAtClose()
                             waiting->reported();
                         }
                     );
-                }
-            }
-        );
-}
-
-void SessionManager::registerRpcDiscardKeptTransfers()
-{
-    on("SessionManager::discardKeptTransfers")
-        .perform(
-            [this](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
-            {
-                if (!RpcHelper::ParameterVerifyView{reply, "SessionManager::discardKeptTransfers", parameters}
-                         .hasValueDeep("operationIds"))
-                    return;
-
-                try
-                {
-                    auto discarded = nlohmann::json::array();
-                    for (auto const& raw : parameters["operationIds"])
-                    {
-                        auto operationId = raw.get<std::string>();
-                        if (keptTransferRegistry_->discardWithoutSession(Ids::makeOperationId(operationId)))
-                            discarded.push_back(std::move(operationId));
-                    }
-                    return reply({{"success", true}, {"discarded", std::move(discarded)}});
-                }
-                catch (std::exception const& error)
-                {
-                    Log::error("Error in discardKeptTransfers: {}", Utility::errorMessage(error));
-                    return reply({{"error", Utility::errorMessage(error)}});
                 }
             }
         );

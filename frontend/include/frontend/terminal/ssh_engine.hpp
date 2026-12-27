@@ -21,6 +21,8 @@ class SshTerminalEngine
     struct Settings
     {
         Persistence::SessionOptions sessionOptions;
+        /** @brief The workspace the session is a connection of. */
+        Ids::WorkspaceId workspaceId;
         std::function<void()> onConnectionLoss;
     };
 
@@ -73,12 +75,8 @@ class SshTerminalEngine
     Ids::SessionId sessionId() const override;
 
     /**
-     * @brief Swap in a new onConnectionLoss callback.  Used when a ProtoSession
-     *        is adopted into a Session — ProtoSession binds a minimal handler
-     *        while the engine is being opened, and the adopting Session
-     *        replaces it with its own onTerminalConnectionLoss so the full UI
-     *        (lost-connection overlay, in-session reconnect widget) reacts to
-     *        a later transport drop.
+     * @brief Replaces what runs when the connection is lost. A ProtoSession has a handler of its own while it opens the
+     *        engine, the Session that takes the engine over sets its own.
      */
     void setOnConnectionLoss(std::function<void()> onConnectionLoss) override;
 

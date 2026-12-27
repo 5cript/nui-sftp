@@ -28,12 +28,11 @@
 #include <vector>
 
 /**
- * @brief Runs local deletes, copies and moves apart from the SSH sessions, so closing a tab or losing a connection
- *        never stops one.
+ * @brief Runs the local deletes, copies and moves of a Workspace apart from its connection, so losing or getting back
+ *        a connection never stops or starts one.
  *
- * The operations run one after another on the strand the queue shares with the sessions, a work step at a time, and
- * report to the frontend under "LocalOperationQueue::...". An operation a session started waits while the queue of
- * that session is paused, for as long as the session exists.
+ * The operations run one after another, a work step at a time, on the strand of the workspaces, whose queues take
+ * turns. They report to the frontend under "LocalOperationQueue::...".
  */
 class LocalOperationQueue
     : public RpcHelper::StrandRpc
@@ -52,10 +51,6 @@ class LocalOperationQueue
         bool insertRefresh{false};
         /** @brief A priority delete runs before the others and is never held. */
         SharedData::OperationMode mode{SharedData::OperationMode::Queued};
-        /** @brief The session whose paused queue holds the delete, none for a delete without a session. */
-        std::optional<Ids::SessionId> owner{};
-        /** @brief The queue of @ref owner is paused, so the delete starts held. */
-        bool held{false};
         /** @brief See LocalDeleteOperation::LocalDeleteOperationOptions::comparedStates. */
         std::vector<SharedData::ComparedState> comparedStates{};
     };
@@ -64,10 +59,6 @@ class LocalOperationQueue
     {
         Ids::OperationId operationId{};
         SharedData::LocalCopyRequest request{};
-        /** @brief The session whose paused queue holds the copy, none for a copy without a session. */
-        std::optional<Ids::SessionId> owner{};
-        /** @brief The queue of @ref owner is paused, so the copy starts held. */
-        bool held{false};
     };
 
     LocalOperationQueue(
@@ -84,15 +75,9 @@ class LocalOperationQueue
     LocalOperationQueue& operator=(LocalOperationQueue&&) = delete;
 
     /**
-     * @brief Handles "LocalOperationQueue::addDelete" (operation id, local paths), the delete of explorer items
-     *        without a session, "LocalOperationQueue::addCopy" (operation id, SharedData::LocalCopyRequest), their
-     *        copy or move, and "LocalOperationQueue::cancel" (operation id).
-     */
-    void registerRpc();
-
-    /**
      * @brief Queues a delete with one card, labelled with the directory its targets lie in. Refused as a whole when
-     *        one target is a root directory or contains a home directory. Assumed in strand.
+     *        one target is a root directory or contains a home directory. From any thread. A closed queue ends it as
+     *        canceled.
      */
     std::expected<void, Operation::Error> addDelete(DeleteRequest request);
 
@@ -101,16 +86,10 @@ class LocalOperationQueue
      *        that refreshes the local listing. Refused when deletion is prevented in the settings or a path is not
      *        an item that may be deleted. Assumed in strand.
      *
-     * @param owner The session whose explorer asks, none without one.
-     * @param held The queue of @p owner is paused.
      * @return A message for Utility::localizedMessage or the language file saying why nothing was queued.
      */
-    std::expected<void, std::string> addExplorerDelete(
-        Ids::OperationId operationId,
-        std::vector<std::string> const& pathsUtf8,
-        std::optional<Ids::SessionId> owner,
-        bool held
-    );
+    std::expected<void, std::string>
+    addExplorerDelete(Ids::OperationId operationId, std::vector<std::string> const& pathsUtf8);
 
     /**
      * @brief Queues a copy or move of explorer items with one card that refreshes the local listing. A move is
@@ -123,14 +102,14 @@ class LocalOperationQueue
     std::expected<void, std::string> addCopy(CopyRequest request);
 
     /**
-     * @brief Holds the operations of @p owner, or lets them run again. Assumed in strand.
+     * @brief Holds the operations but those with priority, also later ones, or lets them run again. Assumed in strand.
      */
-    void hold(Ids::SessionId const& owner, bool held);
+    void pause(bool doPause);
 
     /**
-     * @brief The operations of @p owner run on their own from now on, never held again. Assumed in strand.
+     * @brief Ends every operation as canceled and also later ones, for a workspace that closes. Assumed in strand.
      */
-    void release(Ids::SessionId const& owner);
+    void close();
 
     /**
      * @brief Ends the operation @p operationId as canceled and tells the frontend. Assumed in strand.
@@ -165,18 +144,11 @@ class LocalOperationQueue
     {
         Ids::OperationId operationId;
         std::variant<std::unique_ptr<LocalDeleteOperation>, std::unique_ptr<LocalCopyOperation>> operation;
-        std::optional<Ids::SessionId> owner;
-        bool held;
         bool priority;
         /** @brief The rate of a copy, none for a delete. */
         std::shared_ptr<TransferRate> rate{};
 
         Operation& base() const;
-        /**
-         * @brief Holds or lets go of the operation. A copy let go of restarts its rate sample, it was not worked on
-         *        while held.
-         */
-        void hold(bool doHold);
         std::vector<std::pair<std::string, Operation::Error>> const& failed() const;
     };
 
@@ -184,6 +156,11 @@ class LocalOperationQueue
      * @brief Inserts @p queued, a priority operation before every other one, and starts working.
      */
     void enqueue(QueuedOperation queued);
+
+    /**
+     * @brief Whether @p queued waits because the queue is paused.
+     */
+    bool isHeld(QueuedOperation const& queued) const;
 
     /**
      * @brief Posts the next work step unless one is posted already.
@@ -199,6 +176,8 @@ class LocalOperationQueue
 
     std::shared_ptr<std::atomic_bool const> localDeletionPrevented_;
     std::deque<QueuedOperation> operations_{};
+    bool paused_{false};
+    bool closed_{false};
     bool scheduled_{false};
     std::function<void(OperationCompleted const&)> completionObserver_{};
 };

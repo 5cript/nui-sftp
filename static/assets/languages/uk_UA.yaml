@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "Показати з цього боку"
     swapSides: "Поміняти боки місцями"
     remoteOnlyOnce: "Сервер може показувати лише один бік."
+    notWhileConnectionLost: "Недоступно, доки з'єднання не відновлено."
   errors:
     dropOnSameSide: "Переміщення елементів перетягуванням у межах одного боку не підтримується."
     dropDataUnreadable: "Не вдалося прочитати дані перетягування: {}"
@@ -169,6 +170,10 @@ operationQueue:
   transferLimitUploadUnit: "Одиниця обмеження вивантаження"
   cancelledAt: "Скасовано на {:.0f} %"
   cancelledAtDeleted: "Скасовано на {:.0f} %, часткові файли видалено"
+  cancelledAtDeletedLater: "Скасовано на {:.0f} %, часткові файли на сервері буде видалено під час наступного підключення"
+  waitsForConnection: "Очікує на з'єднання"
+  couldNotGoOn: "Не вдалося продовжити"
+  archiveCannotGoOn: "Передавання архіву не можна продовжити після втрати з'єднання"
   cancelledAtKept: "Скасовано на {:.0f} %, часткові файли залишено"
   continueKept: "Продовжити"
   continueKeptTitle: "Продовжити передавання з часткових файлів"

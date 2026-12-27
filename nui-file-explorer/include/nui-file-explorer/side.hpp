@@ -4,6 +4,7 @@
 #include <nui-file-explorer/flavor.hpp>
 #include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/side_model_interface.hpp>
+#include <nui-file-explorer/side_view.hpp>
 #include <nui-file-explorer/item_with_internals.hpp>
 #include <nui-file-explorer/side/side_settings.hpp>
 #include <nui-file-explorer/side/side_implementation.hpp>
@@ -116,13 +117,6 @@ namespace NuiFileExplorer
         void placesOpen(std::optional<bool> value);
 
         /**
-         * @brief Whether the hosting element is currently wide enough for the
-         *        inline (always-open) places-panel layout.  Derived from
-         *        ResizeObserver; not writable by callers.
-         */
-        bool placesWide() const;
-
-        /**
          * @brief Returns all selected items.
          */
         std::vector<Item> selectedItems() const;
@@ -156,6 +150,21 @@ namespace NuiFileExplorer
          * @param kindNextTo The kind of the side in the other column, nothing without one.
          */
         void showInColumn(std::optional<Column> column, std::optional<SideKind> kindNextTo);
+
+        /**
+         * @brief Dims the side and takes no mouse and keyboard input for it, or ends that. The caller syncs the change.
+         */
+        void blocked(bool value);
+
+        /**
+         * @brief What the user selected and which of the items are on the screen.
+         */
+        SideView view();
+
+        /**
+         * @brief Shows the items of the model with @p view, on a side that replaces the one it was taken from.
+         */
+        void restoreView(SideView const& view);
 
         /**
          * @brief Gives the side the keyboard focus. It has to be displayed.
@@ -254,6 +263,11 @@ namespace NuiFileExplorer
         std::vector<double> scrollerPositions();
 
         /**
+         * @brief The scroll positions of the shown items, those still to be restored on a side that is not laid out.
+         */
+        std::vector<double> scrollPositionsToKeep();
+
+        /**
          * @brief Scrolls each scroller to its position in @p positions, to the top without one.
          */
         void scrollTo(std::vector<double> const& positions);
@@ -272,6 +286,11 @@ namespace NuiFileExplorer
          *        side that can move items within itself can cut.
          */
         void copyToClipboard(std::vector<Item> items, bool cut);
+
+        /**
+         * @brief Why this side cannot paste at the moment what comes from a side of another kind, empty otherwise.
+         */
+        std::string pasteRefusal() const;
 
         /**
          * @brief The clipboard if this side can paste what is on it, nullptr otherwise.

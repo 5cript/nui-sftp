@@ -29,16 +29,6 @@ OperationQueue* SideModel::operationQueue()
     return operationQueue_;
 }
 
-void SideModel::engine(std::shared_ptr<FileEngine> fileEngine)
-{
-    fileEngine_ = std::move(fileEngine);
-}
-
-std::shared_ptr<FileEngine> SideModel::engine()
-{
-    return fileEngine_;
-}
-
 void SideModel::setOnFavoritesChanged(std::function<void(std::vector<std::string>)> callback)
 {
     onFavoritesChanged_ = std::move(callback);
@@ -195,6 +185,54 @@ SideModel::TargetCheck SideModel::checkOfEnteredDirectory(SideModel const& targe
     };
 }
 
+std::string SideModel::transferRefusal() const
+{
+    return isDisconnected_ ? language->get("fileExplorer", "origin", "notWhileConnectionLost") : std::string{};
+}
+
+void SideModel::showTransferRefused()
+{
+    confirmDialog_->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+        .headerText = language->get("sessionFrontend", "connectionLost"),
+        .text = transferRefusal(),
+        .buttons = ConfirmDialog::Button::Ok,
+    });
+}
+
+SideModelSnapshot SideModel::snapshot() const
+{
+    return {
+        .directory = restoredDirectory_.value_or(currentPath_.value()),
+        .listedDirectory = listedPath_,
+        .items = items_,
+        .previousDirectory = preNavigatePath_,
+        .favorites = favorites_->value(),
+        .places = std::nullopt,
+    };
+}
+
+void SideModel::showSnapshot(SideModelSnapshot const& snapshot)
+{
+    *favorites_ = snapshot.favorites;
+    items_ = snapshot.items;
+    listedPath_ = snapshot.listedDirectory;
+    currentPath_ = snapshot.listedDirectory;
+    preNavigatePath_ = snapshot.previousDirectory;
+    if (!snapshot.directory.empty())
+        restoredDirectory_ = snapshot.directory;
+}
+
+void SideModel::openRestored()
+{
+    if (!restoredDirectory_)
+        return;
+    reapplySelectionOnce_ = true;
+    const auto previous = preNavigatePath_;
+    openRestoredDirectory(*restoredDirectory_);
+    preNavigatePath_ = previous;
+}
+
 std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
     std::optional<NuiFileExplorer::OtherSide> const& otherSide
@@ -202,7 +240,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
 {
     namespace Snc = ScriptNuiComponents;
 
-    if (!onSynchronize_)
+    if (!onSynchronize_ && !isDisconnected_)
         return {};
 
     const auto label = language->get("fileExplorer", "contextMenu", "synchronize");
@@ -211,11 +249,17 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
     auto const* const other = isOtherKind ? onlyDirectoryOf(otherSide->selectedItems) : nullptr;
     const auto hint = [&]()
     {
+        const auto text = [](char const* key)
+        {
+            return language->get("fileExplorer", "contextMenu", key);
+        };
+        if (isDisconnected_)
+            return transferRefusal();
         if (!otherSide || !otherSide->isShown)
-            return "synchronizeOneSideHint";
-        return isOtherKind ? "synchronizeHint" : "synchronizeSameKindHint";
-    }();
-    if (!own || !other)
+            return text("synchronizeOneSideHint");
+        return text(isOtherKind ? "synchronizeHint" : "synchronizeSameKindHint");
+    };
+    if (!own || !other || isDisconnected_)
         return {
             Snc::PopupMenu::separator(),
             Snc::PopupMenu::item(
@@ -224,7 +268,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
                 {},
                 /*disabled=*/true,
                 /*shortcut=*/{},
-                language->get("fileExplorer", "contextMenu", hint)
+                hint()
             ),
         };
 
@@ -346,6 +390,7 @@ void SideModel::confirmReplaceOnRename(std::string const& name, std::function<vo
         .text = fmt::format(fmt::runtime(language->get("fileExplorer", "renameTargetExists")), name),
         .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
         .focusButton = ConfirmDialog::Button::No,
+        .askedBy = this,
         .onClose =
             [onReplace = std::move(onReplace)](std::optional<ConfirmDialog::Button> button)
         {
@@ -353,6 +398,13 @@ void SideModel::confirmReplaceOnRename(std::string const& name, std::function<vo
                 onReplace();
         },
     });
+}
+
+void SideModel::closeQuestions()
+{
+    confirmDialog_->closeQuestionOf(this);
+    inputDialog_->closeQuestionOf(this);
+    archiveTransferDialog_->closeQuestionOf(this);
 }
 
 FileExplorer::OverwriteAnswer SideModel::overwriteAnswerOf(std::optional<ConfirmDialog::Button> button)
@@ -366,11 +418,6 @@ FileExplorer::OverwriteAnswer SideModel::overwriteAnswerOf(std::optional<Confirm
     if (button == ConfirmDialog::Button::None)
         return FileExplorer::OverwriteAnswer::None;
     return FileExplorer::OverwriteAnswer::Cancel;
-}
-
-bool SideModel::isComplete() const
-{
-    return operationQueue_ != nullptr && fileEngine_ != nullptr;
 }
 
 void SideModel::setItemUpdateFunction(std::function<void(bool, bool)> doUpdate)
@@ -429,6 +476,12 @@ void SideModel::enter(std::filesystem::path directory)
 
 void SideModel::revertNavigation()
 {
+    // What the side before this one showed is not kept in place of a directory that is gone.
+    if (restoredDirectory_)
+    {
+        items_.clear();
+        listedPath_.clear();
+    }
     if (currentPath_.value() != listedPath_)
     {
         unopenedPath_ = currentPath_.value();
@@ -477,6 +530,7 @@ void SideModel::onDirectoryListing(
         }
     );
     listedPath_ = directory;
+    restoredDirectory_.reset();
 
     std::vector<NuiFileExplorer::Item> items{};
     items.reserve(directoryEntries->size() + 1);

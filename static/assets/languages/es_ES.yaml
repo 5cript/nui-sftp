@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "Mostrar en este lado"
     swapSides: "Intercambiar lados"
     remoteOnlyOnce: "Solo un lado puede mostrar el servidor."
+    notWhileConnectionLost: "No disponible mientras no haya conexión."
   errors:
     dropOnSameSide: "No se admite mover elementos arrastrando y soltando dentro del mismo lado."
     dropDataUnreadable: "No se pudieron leer los datos de arrastrar y soltar: {}"
@@ -169,6 +170,10 @@ operationQueue:
   transferLimitUploadUnit: "Unidad del límite de subida"
   cancelledAt: "Cancelado al {:.0f} %"
   cancelledAtDeleted: "Cancelado al {:.0f} %, archivos parciales eliminados"
+  cancelledAtDeletedLater: "Cancelado al {:.0f} %, los archivos parciales del servidor se eliminarán en la próxima conexión"
+  waitsForConnection: "Esperando la conexión"
+  couldNotGoOn: "No se pudo continuar"
+  archiveCannotGoOn: "Una transferencia de archivo comprimido no puede continuar tras perderse la conexión"
   cancelledAtKept: "Cancelado al {:.0f} %, archivos parciales conservados"
   continueKept: "Continuar"
   continueKeptTitle: "Continuar la transferencia a partir de sus archivos parciales"

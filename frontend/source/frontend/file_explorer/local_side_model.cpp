@@ -4,6 +4,7 @@
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/place_names.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
+#include <frontend/session_components/remote_operation_queue.hpp>
 #include <frontend/session_components/file_tracking.hpp>
 #include <frontend/session_components/document_tabs.hpp>
 #include <nui-file-explorer/preprocessor.hpp>
@@ -47,13 +48,11 @@ LocalSideModel::LocalSideModel(
           std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
       }
     , pathSuggestionCache_{
-          [this](
+          [](
               std::filesystem::path const& dirPath,
               std::function<void(std::vector<std::filesystem::path> const&)> onResultsAvailable
           )
           {
-              CHECK_COMPLETE();
-
               Nui::val args = Nui::val::object();
               args.set("path", dirPath.generic_string());
 
@@ -401,6 +400,7 @@ void LocalSideModel::onDelete(std::vector<NuiFileExplorer::Item> const& items)
         .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
         .focusButton = ConfirmDialog::Button::No,
         .listItems = pathList(items),
+        .askedBy = this,
         .onClose = lifetime_.guarded(
             [this, items, anyDirectory](std::optional<ConfirmDialog::Button> button)
             {
@@ -510,7 +510,8 @@ void LocalSideModel::onTransfer(
     std::optional<std::string> const& subDir
 )
 {
-    CHECK_COMPLETE();
+    if (!canUpload())
+        return;
 
     if (items.empty())
         return;
@@ -534,7 +535,8 @@ void LocalSideModel::uploadInto(
     TargetCheck mayTransfer
 )
 {
-    CHECK_COMPLETE();
+    if (!canUpload())
+        return;
 
     Log::info("Upload items requested: {}", items.size());
     confirmUploads(
@@ -560,7 +562,8 @@ void LocalSideModel::onUploadAndWatch(
     TargetCheck mayTransfer
 )
 {
-    CHECK_COMPLETE();
+    if (!canUpload())
+        return;
 
     if (fileTracking_ == nullptr)
     {
@@ -731,6 +734,7 @@ void LocalSideModel::onDropOnSide(
         .focusButton = suggested == DropAction::Copy ? ConfirmDialog::Button::No : ConfirmDialog::Button::Yes,
         .buttonLabels = std::move(buttonLabels),
         .listItems = pathList(items),
+        .askedBy = this,
         .onClose = lifetime_.guarded(
             [this, candidates = *std::move(candidates)](std::optional<ConfirmDialog::Button> button) mutable
             {
@@ -985,6 +989,11 @@ void LocalSideModel::onOutdated()
     listDirectory(currentPath_.value(), whenGone);
 }
 
+void LocalSideModel::openRestoredDirectory(std::filesystem::path const& directory)
+{
+    listDirectory(directory, WhenGone::ShowParent);
+}
+
 void LocalSideModel::navigateTo(std::filesystem::path const& path)
 {
     listDirectory(path, WhenGone::ShowError);
@@ -1040,7 +1049,7 @@ void LocalSideModel::enqueueUploads(std::vector<SharedData::BulkUploadEntry> acc
     // One file shows as a single transfer card with progress and resume, directories need the scan of a bulk.
     if (accepted.size() == 1 && !accepted.front().isDirectory)
         return enqueueSingleUpload(accepted.front(), accepted.front().mayOverwrite, true);
-    operationQueue_->enqueueBulkUpload(
+    uploadQueue_->enqueueBulkUpload(
         std::move(accepted),
         /*allowOverwrite*/ false,
         /*insertRefresh*/ true,
@@ -1069,7 +1078,7 @@ void LocalSideModel::enqueueSingleUpload(
     bool insertRefresh
 )
 {
-    operationQueue_->enqueueUpload(
+    uploadQueue_->enqueueUpload(
         entry.source,
         entry.destination,
         entry.sizeBytes,
@@ -1099,6 +1108,29 @@ void LocalSideModel::enqueueSingleUpload(
     );
 }
 
+std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::refusedUploadMenuItems() const
+{
+    namespace Snc = ScriptNuiComponents;
+
+    const auto refused = [this](char const* key, Nui::ElementRenderer icon)
+    {
+        return Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", key),
+            std::move(icon),
+            {},
+            /*disabled=*/true,
+            /*shortcut=*/{},
+            transferRefusal()
+        );
+    };
+    return {
+        refused("upload", Ui5Icons::upload()),
+        refused("uploadAsArchive", Ui5Icons::upload()),
+        refused("uploadAndWatch", Ui5Icons::show()),
+        Snc::PopupMenu::separator(),
+    };
+}
+
 std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
     NuiFileExplorer::OtherSide const& remote
@@ -1108,10 +1140,11 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
 
     auto* const target = dynamic_cast<RemoteSideModel*>(remote.model);
     if (!target)
-        return {};
+        return remote.kind == sideKindOf(SideOrigin::Remote) ? refusedUploadMenuItems()
+                                                             : std::vector<NuiFileExplorer::ContextMenuItem>{};
     const auto directory = target->enteredRemotePath();
     const bool canUpload = !selectedItems.empty() && directory;
-    const auto noDirectoryHint =
+    const auto refusedHint =
         directory ? std::string{} : language->get("fileExplorer", "contextMenu", "noTransferTargetHint");
     // A single directory selected on the remote side receives a watched upload, any other selection is ignored.
     auto const* const selectedDirectory = onlyDirectoryOf(remote.selectedItems);
@@ -1148,7 +1181,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
             },
             !canUpload,
             /*shortcut=*/{},
-            noDirectoryHint
+            refusedHint
         )
     );
     items.push_back(
@@ -1165,7 +1198,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
             },
             !canUpload || archiveTransferDialog_ == nullptr,
             /*shortcut=*/{},
-            noDirectoryHint
+            refusedHint
         )
     );
     items.push_back(
@@ -1187,7 +1220,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
                 ? fmt::format(
                       fmt::runtime(language->get("fileExplorer", "contextMenu", watchHint)), watchDirectory->value()
                   )
-                : noDirectoryHint
+                : refusedHint
         )
     );
     items.push_back(Snc::PopupMenu::separator());
@@ -1398,9 +1431,25 @@ std::expected<Paths::LocalPath, Paths::PathError> LocalSideModel::localPathOf(Nu
         );
 }
 
-bool LocalSideModel::isComplete() const
+void LocalSideModel::uploadQueue(RemoteOperationQueue* uploadQueue)
 {
-    return SideModel::isComplete();
+    // Replies of the server still under way would use it.
+    if (uploadQueue_ && !uploadQueue)
+        lifetime_.renew();
+    uploadQueue_ = uploadQueue;
+}
+
+FileEngine* LocalSideModel::serverFiles() const
+{
+    return uploadQueue_ ? uploadQueue_->fileEngine().get() : nullptr;
+}
+
+bool LocalSideModel::canUpload() const
+{
+    if (uploadQueue_)
+        return true;
+    Log::error("Something was to be uploaded without a server.");
+    return false;
 }
 
 void LocalSideModel::onTransferAsArchive(
@@ -1409,7 +1458,8 @@ void LocalSideModel::onTransferAsArchive(
     TargetCheck mayTransfer
 )
 {
-    CHECK_COMPLETE();
+    if (!canUpload())
+        return;
 
     if (items.empty())
     {
@@ -1438,6 +1488,7 @@ void LocalSideModel::onTransferAsArchive(
         .headerText = language->get("fileExplorer", "contextMenu", "uploadAsArchive"),
         .initialFileStem = defaultStem,
         .initialCodec = ArchiveCodec::Gzip,
+        .askedBy = this,
         .onConfirm = lifetime_.guarded(
             [this, directory, mayTransfer = std::move(mayTransfer), paths = std::move(localPaths)](
                 std::optional<ArchiveTransferResult> const& result
@@ -1463,7 +1514,7 @@ void LocalSideModel::onTransferAsArchive(
                     return showPathRefused(language->get("localSideModel", "archiveUploadFailed"), archivePath.error());
                 const auto remotePath = *std::move(archivePath);
 
-                operationQueue_->enqueueArchiveUpload(
+                uploadQueue_->enqueueArchiveUpload(
                     std::move(paths),
                     remotePath,
                     backendCompressionCode(result->codec),
@@ -1502,7 +1553,6 @@ void LocalSideModel::generatePathBoxSuggestions(
     std::function<void(std::vector<std::filesystem::path> const&)> onResultsAvailable
 )
 {
-    CHECK_COMPLETE();
     pathSuggestionCache_.generateSuggestions(
         path,
         maxSuggestions,

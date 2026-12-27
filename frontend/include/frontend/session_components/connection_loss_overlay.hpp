@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 /**
  * @brief Per-session overlay shown when the SSH transport is lost.  Swaps
@@ -19,10 +20,11 @@
 class ConnectionLossOverlay
 {
   public:
+    /** @brief See SessionParts. */
+    static constexpr std::string_view droppedBecause{"only the session that lost its server has it"};
+
     /**
-     * @brief Wiring for ConnectionLossOverlay.  The three callbacks forward
-     *        user intent to Session; Session still owns the business logic
-     *        (snapshot capture, SessionArea plumbing, timers).
+     * @brief What the user asks for. The Workspace does it, the overlay only shows it.
      */
     struct Params
     {
@@ -47,13 +49,6 @@ class ConnectionLossOverlay
 
     /** @brief Opens the dialog called by Session::onConnectionLoss. */
     void show();
-
-    /**
-     * @brief True while the retry cycle UI (spinner + attempt + countdown) is
-     *        displayed.  Session's reconnect() guards against re-entry using
-     *        this flag.
-     */
-    bool isReconnectCycleActive() const;
 
     /** @brief Flip the overlay from idle [Reconnect] to the cycle UI. */
     void startReconnectUi();

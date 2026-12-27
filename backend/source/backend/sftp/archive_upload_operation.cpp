@@ -751,6 +751,13 @@ void ArchiveUploadOperation::setScanResultForRoot(
     );
 }
 
+Operation::KeptPartialFiles ArchiveUploadOperation::partialFilesAfterLoss() const
+{
+    if (!tempCreated_)
+        return {};
+    return {.remote = {tempPath_}};
+}
+
 void ArchiveUploadOperation::cleanup()
 {
     // The temp file goes anyway: padding the open entry would compress and send its whole remainder.

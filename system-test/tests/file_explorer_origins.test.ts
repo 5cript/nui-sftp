@@ -32,6 +32,7 @@ const longRemoteDirectory = "a directory with a name that is too long for a sing
 const desktopFileName = "desktop.txt";
 const relayedServer = "test server through a relay";
 const remoteOnlyOnce = "Only one side can show the server.";
+const notWhileConnectionLost = "Not available while the connection is lost.";
 const uploadEntries = ["Upload", "Upload as Archive", "Upload and Watch"];
 const synchronize = "Synchronize...";
 const uploadAndWatch = "Upload and Watch";
@@ -46,6 +47,8 @@ const localListing = "RpcFilesystem::listFiles";
 const noDirectoryYet = "The other side has not opened a directory yet.";
 
 const openDialogButtonSelector = "dialog[open] button";
+const contextMenuEntrySelector = ".script-nui-popup-menu__item";
+const nameDescending = "Name Descending";
 
 /** An application with a session on an SSH server. Each side lists a file with a name of its own. */
 class ConnectedToServer extends Fixture {
@@ -74,7 +77,7 @@ class ConnectedToServer extends Fixture {
             this.configure(configuration);
             configuration.sessions[testServer] = {...sessionOf(home), queueOptions: {startInPausedState: false}};
             for (const [name, otherSessionOf] of Object.entries(otherSessions))
-                configuration.sessions[name] = otherSessionOf(home);
+                configuration.sessions[name] = {...otherSessionOf(home), queueOptions: {startInPausedState: false}};
         });
         fs.writeFileSync(this.inHome(localFile), "local\n");
         fs.mkdirSync(this.inHome(localDirectory));
@@ -233,23 +236,44 @@ class ConnectedThroughRelay extends ConnectedToServer {
 
     /** Takes the server away from the session and begins its reconnect, which waits at the relay. */
     async beginReconnect(session: Session): Promise<void> {
-        this.relay.hold();
-        this.relay.drop();
-        await session.waitForConnectionLoss();
+        await this.loseConnection(session);
         const connections = this.relay.connectionCount;
         await session.reconnect();
         await this.relay.waitForConnections(connections + 1);
     }
 
-    /** Lets the reconnect through, resolves with the file explorer of the session that replaces the lost one. */
+    /** Lets the reconnect through, resolves with the file explorer of the session that has its server back. */
     async finishReconnect(lost: Session): Promise<FileGrid> {
+        const fileGrid = await this.letReconnectThrough(lost);
+        await fileGrid.waitForRemoteListing();
+        return fileGrid;
+    }
+
+    /** The same, without waiting for the directory of the server. */
+    async letReconnectThrough(lost: Session): Promise<FileGrid> {
         this.relay.release();
-        await lost.waitUntilGone();
-        const sessions = await this.application.sessions.list();
-        const reconnected = sessions.find((session) => session.id !== this.fileGrid.session.id);
-        assert.ok(reconnected !== undefined, "a session replaces the lost one");
-        await reconnected.waitUntilOpen();
-        return this.listedFileGrid(reconnected);
+        await lost.waitUntilReconnected();
+        const fileGrid = await lost.fileGrid();
+        assert.ok(fileGrid !== null);
+        return fileGrid;
+    }
+
+    /** Takes the server away from a session and begins no reconnect. */
+    async loseConnection(session: Session): Promise<void> {
+        this.relay.hold();
+        this.relay.drop();
+        await session.waitForConnectionLoss();
+    }
+
+    async reconnect(session: Session): Promise<FileGrid> {
+        await this.beginReconnect(session);
+        return this.finishReconnect(session);
+    }
+
+    /** Opens the local directory in a side of the file explorer. */
+    async openLocalDirectory(fileGrid: FileGrid, side: number): Promise<void> {
+        await fileGrid.item(side, localDirectory).doubleClick();
+        await fileGrid.item(side, nestedFile).waitForCount(1);
     }
 }
 
@@ -918,4 +942,297 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
             assert.deepEqual(await fileGrid.shownSides(), expected);
         });
     }
+});
+
+new Suite("The file explorer of a session that loses its server").define((suite) => {
+    suite.test(ConnectedThroughRelay, "a reconnect brings back a single column and the directory of the hidden side", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        await fixture.openLocalDirectory(lost, local);
+        await lost.otherColumnButton(remote).click();
+
+        const reconnected = await fixture.reconnect(lost.session);
+
+        assert.deepEqual(await reconnected.sidesByColumn(), [remote]);
+        await reconnected.item(remote, remoteFile).waitForCount(1);
+        await reconnected.otherColumnButton(remote).click();
+        assert.deepEqual(await reconnected.sidesByColumn(), [local, remote]);
+        await reconnected.item(local, nestedFile).waitForCount(1);
+    });
+
+    suite.test(ConnectedThroughRelay, "a reconnect brings back two local sides and the directory of each side", async (fixture) => {
+        await fixture.server.writeFile(fixture.remotePath(remoteDirectory, "inside.txt"), "inside\n");
+        const lost = await fixture.connectThroughRelay();
+        await lost.item(remote, remoteDirectory).doubleClick();
+        await lost.item(remote, "inside.txt").waitForCount(1);
+        await lost.showOrigin(1, "local");
+        await fixture.openLocalDirectory(lost, secondLocal);
+
+        const reconnected = await fixture.reconnect(lost.session);
+
+        assert.deepEqual(await reconnected.sidesByColumn(), [local, secondLocal]);
+        await reconnected.item(local, localFile).waitForCount(1);
+        await reconnected.item(secondLocal, nestedFile).waitForCount(1);
+        await reconnected.showOrigin(0, "remote");
+        await reconnected.item(remote, "inside.txt").waitForCount(1);
+    });
+
+    suite.test(ConnectedThroughRelay, "a local directory that is gone after a reconnect gives way to its parent", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        await fixture.openLocalDirectory(lost, local);
+        await fixture.beginReconnect(lost.session);
+        fs.rmSync(fixture.inHome(localDirectory), {recursive: true});
+
+        const reconnected = await fixture.finishReconnect(lost.session);
+
+        await reconnected.item(local, localFile).waitForCount(1);
+        assert.equal(await confirmDialog(fixture.application).question(), null);
+    });
+
+    suite.test(ConnectedThroughRelay, "a reconnect saves no setting for a side it brings back", async (fixture) => {
+        const {application} = fixture;
+        const lost = await fixture.connectThroughRelay();
+        await lost.showOrigin(1, "local");
+        await lost.item(secondLocal, localFile).waitForCount(1);
+        await lost.item(local, localFile).click();
+        await application.page.press("Control+h");
+
+        const reconnected = await fixture.reconnect(lost.session);
+
+        await reconnected.item(secondLocal, localFile).waitForCount(1);
+        // This is saved after anything the reconnect would have saved.
+        await fixture.saveAnotherSetting();
+        assert.equal(fixture.home.readConfiguration().uiOptions.showHiddenFilesOnSecondLocalSide ?? null, null);
+    });
+
+    suite.test(ConnectedThroughRelay, "what the local side does while the session reconnects is kept", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        await fixture.beginReconnect(lost.session);
+        await fixture.openLocalDirectory(lost, local);
+        await lost.otherColumnButton(local).click();
+
+        const reconnected = await fixture.finishReconnect(lost.session);
+
+        assert.deepEqual(await reconnected.sidesByColumn(), [local]);
+        await reconnected.item(local, nestedFile).waitForCount(1);
+    });
+
+    suite.test(ConnectedThroughRelay, "a reconnect brings back how each side shows its files and the width of the columns", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const hiddenFile = ".settings";
+        fs.writeFileSync(fixture.inHome(hiddenFile), "hidden\n");
+        const earlierFile = "earlier.txt";
+        await fixture.server.writeFile(fixture.remotePath(earlierFile), "earlier\n");
+        const lost = await fixture.connectThroughRelay();
+        await lost.item(local, localFile).click();
+        await application.page.press("Control+h");
+        await lost.item(local, hiddenFile).waitForCount(1);
+        await lost.chooseOrder(remote, nameDescending);
+        await lost.chooseView(remote, "Tiles");
+        await lost.tileName(remote, remoteFile).waitForCount(1);
+        const names = await lost.tileNames(remote);
+        assert.ok(names.indexOf(remoteFile) < names.indexOf(earlierFile), `sorted from Z to A: ${names}`);
+        const placesBefore = [await lost.showsPlaces(local), await lost.showsPlaces(remote)];
+        await lost.togglePlaces(local);
+        assert.equal(await lost.showsPlaces(local), !placesBefore[0]);
+        const evenWidths = await lost.widths();
+        await lost.moveDivider(-150);
+        const widths = await lost.widths();
+        assert.notDeepEqual(widths, evenWidths);
+
+        // Another session has its own setting and leaves it saved: nothing hidden is shown.
+        await fileGrid.session.select();
+        await fileGrid.item(local, localFile).click();
+        await application.page.press("F5");
+        await application.page.press("Control+h");
+        await fileGrid.item(local, hiddenFile).waitForCount(1);
+        await application.page.press("Control+h");
+        await fileGrid.item(local, hiddenFile).waitForCount(0);
+        await lost.session.select();
+
+        const reconnected = await fixture.reconnect(lost.session);
+
+        await reconnected.tileName(remote, remoteFile).waitForCount(1);
+        assert.deepEqual(await reconnected.tileNames(remote), names);
+        await reconnected.item(local, hiddenFile).waitForCount(1);
+        assert.deepEqual(
+            [await reconnected.showsPlaces(local), await reconnected.showsPlaces(remote)],
+            [!placesBefore[0], placesBefore[1]],
+        );
+        assert.deepEqual(await reconnected.widths(), widths);
+    });
+
+    suite.test(ConnectedThroughRelay, "the directory of the server survives a second loss before it was listed", async (fixture) => {
+        const {application} = fixture;
+        await fixture.server.writeFile(fixture.remotePath(remoteDirectory, "inside.txt"), "inside\n");
+        const lost = await fixture.connectThroughRelay();
+        await lost.item(remote, remoteDirectory).doubleClick();
+        await lost.item(remote, "inside.txt").waitForCount(1);
+        await fixture.beginReconnect(lost.session);
+        const listings = await application.page.holdFutureBackendCalls("::sftp::listDirectory");
+        const lostAgain = await fixture.letReconnectThrough(lost.session);
+        await listings.waitForHeld(1);
+        // The server gets the question and goes away before it answers.
+        fixture.relay.hold();
+        await listings.release();
+        await fixture.loseConnection(lostAgain.session);
+        await confirmDialog(application).press("ok");
+
+        const reconnected = await fixture.reconnect(lostAgain.session);
+
+        await reconnected.item(remote, "inside.txt").waitForCount(1);
+    });
+
+    for (const [entry, dialog] of [["Delete", "a question"], ["Rename", "a prompt"]] as const) {
+        suite.test(ConnectedThroughRelay, `${dialog} of the local side ends with the session it belongs to`, async (fixture) => {
+            const {page} = fixture.application;
+            const lost = await fixture.connectThroughRelay();
+            await fixture.beginReconnect(lost.session);
+            await lost.openLocalMenu(localFile);
+            await lost.chooseMenuEntry(entry);
+            const buttons = page.element(openDialogButtonSelector);
+            await page.waitFor(`document.querySelector("dialog[open]") !== null`, dialog);
+            assert.ok((await buttons.count()) > 0);
+
+            const reconnected = await fixture.finishReconnect(lost.session);
+
+            await buttons.waitForCount(0);
+            await reconnected.item(local, localFile).waitForCount(1);
+            assert.ok(fs.existsSync(fixture.inHome(localFile)));
+        });
+    }
+
+    suite.test(ConnectedThroughRelay, "the question of another session stays open over a reconnect", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const lost = await fixture.connectThroughRelay();
+        await fixture.beginReconnect(lost.session);
+        await fileGrid.session.select();
+        await fileGrid.item(local, localFile).click();
+        await application.page.press("Delete");
+        await confirmDialog(application).waitUntilOpen();
+
+        await fixture.finishReconnect(lost.session);
+
+        await confirmDialog(application).press("yes");
+        await fileGrid.item(local, localFile).waitForCount(0);
+        assert.ok(!fs.existsSync(fixture.inHome(localFile)));
+    });
+
+    suite.test(ConnectedThroughRelay, "an open menu closes when the connection is lost", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        await lost.openLocalMenu(localFile);
+        assert.ok((await lost.menuLabels()).includes("Upload"));
+
+        await fixture.loseConnection(lost.session);
+
+        await fixture.application.page.element(contextMenuEntrySelector).waitForCount(0);
+    });
+
+    suite.test(ConnectedThroughRelay, "the question about an archive closes when the connection is lost", async (fixture) => {
+        const {application} = fixture;
+        const lost = await fixture.connectThroughRelay();
+        await lost.openLocalMenu(localFile);
+        await lost.chooseMenuEntry("Upload as Archive");
+        const ok = application.page.element(openDialogButtonSelector, "Ok");
+        await ok.waitForCount(1);
+
+        await fixture.loseConnection(lost.session);
+
+        await ok.waitForCount(0);
+    });
+
+    suite.test(ConnectedThroughRelay, "a side of the server that is shown again asks nothing while the connection is lost", async (fixture) => {
+        const {application} = fixture;
+        const lost = await fixture.connectThroughRelay();
+        await lost.otherColumnButton(local).click();
+        await fixture.loseConnection(lost.session);
+        const listings = await application.page.holdFutureBackendCalls("::sftp::listDirectory");
+
+        await lost.otherColumnButton(local).click();
+        assert.deepEqual(await lost.sidesByColumn(), [local, remote]);
+
+        // This is listed after anything the server would have been asked for.
+        await fixture.openLocalDirectory(lost, local);
+        assert.equal(await listings.heldCount(), 0);
+        assert.equal(await confirmDialog(application).question(), null);
+    });
+
+    suite.test(ConnectedThroughRelay, "a lost connection blocks the side of the server until the reconnect", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        await fixture.loseConnection(lost.session);
+
+        await lost.waitForBlocked(remote, true);
+        assert.equal(await lost.isBlocked(local), false);
+        await lost.session.reconnect();
+
+        const reconnected = await fixture.finishReconnect(lost.session);
+        assert.equal(await reconnected.isBlocked(remote), false);
+        await reconnected.openLocalMenu(localFile);
+        await reconnected.chooseMenuEntry("Upload");
+        await confirmDialog(fixture.application).press("yes");
+        await reconnected.item(remote, localFile).waitForCount(1);
+    });
+
+    suite.test(ConnectedThroughRelay, "no column can start to show a server that is lost", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        await lost.showOrigin(1, "local");
+
+        await fixture.loseConnection(lost.session);
+
+        assert.equal(await lost.originRefusal(0, "remote"), notWhileConnectionLost);
+        assert.equal(await lost.originRefusal(1, "remote"), notWhileConnectionLost);
+    });
+
+    suite.test(ConnectedThroughRelay, "the local menu refuses what needs the server while the connection is lost", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        await lost.item(remote, remoteFile).click();
+        await fixture.application.page.press("Control+c");
+        await fixture.loseConnection(lost.session);
+
+        await lost.openLocalMenu(localDirectory);
+
+        for (const entry of [...uploadEntries, synchronize, "Paste"])
+            assert.equal(await lost.disabledMenuEntryHint(entry), notWhileConnectionLost, entry);
+    });
+
+    suite.test(ConnectedThroughRelay, "a file from the desktop is not uploaded while the connection is lost", async (fixture) => {
+        const {application} = fixture;
+        const lost = await fixture.connectThroughRelay();
+        await fixture.loseConnection(lost.session);
+
+        await lost.dropFromDesktop("remote", fixture.inHome(localFile));
+
+        await confirmDialog(application).waitUntilOpen();
+        assert.ok((await confirmDialog(application).text()).includes(notWhileConnectionLost));
+    });
+
+    suite.test(ConnectedThroughRelay, "the question about an upload closes when the connection is lost", async (fixture) => {
+        const {application} = fixture;
+        const lost = await fixture.connectThroughRelay();
+        await lost.openLocalMenu(localFile);
+        await lost.chooseMenuEntry("Upload");
+        await confirmDialog(application).waitUntilOpen();
+
+        await fixture.loseConnection(lost.session);
+
+        await application.page.waitFor(`document.querySelector("dialog[open] [data-test-question]") === null`, "no question");
+    });
+
+    suite.test(ConnectedThroughRelay, "local files are copied and deleted while the connection is lost", async (fixture) => {
+        const {application} = fixture;
+        const lost = await fixture.connectThroughRelay();
+        await lost.showOrigin(1, "local");
+        await fixture.openLocalDirectory(lost, secondLocal);
+        await fixture.loseConnection(lost.session);
+
+        await lost.openLocalMenu(localFile);
+        await lost.chooseMenuEntry("Copy to Other Side");
+        await lost.item(secondLocal, localFile).waitForCount(1);
+        assert.equal(fs.readFileSync(fixture.inHome(localDirectory, localFile), "utf8"), "local\n");
+
+        await lost.openLocalMenu(localDirectory);
+        await lost.chooseMenuEntry("Delete");
+        await confirmDialog(application).press("yes");
+        await lost.item(local, localDirectory).waitForCount(0);
+        assert.equal(fs.existsSync(fixture.inHome(localDirectory)), false);
+    });
 });

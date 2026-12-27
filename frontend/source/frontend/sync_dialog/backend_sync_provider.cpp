@@ -1,11 +1,11 @@
 #include <frontend/sync_dialog/backend_sync_provider.hpp>
-#include <frontend/session_components/operation_queue.hpp>
+#include <frontend/session_components/remote_operation_queue.hpp>
 
 #include <log/log.hpp>
 
 #include <utility>
 
-BackendSyncProvider::BackendSyncProvider(OperationQueue* queue)
+BackendSyncProvider::BackendSyncProvider(RemoteOperationQueue* queue)
     : queue_{queue}
     , sessionId_{Ids::generateSyncSessionId()}
 {}
@@ -30,7 +30,7 @@ void BackendSyncProvider::open(
 {
     if (!queue_)
     {
-        Log::error("BackendSyncProvider::open called with no OperationQueue");
+        Log::error("BackendSyncProvider::open called with no RemoteOperationQueue");
         return;
     }
 

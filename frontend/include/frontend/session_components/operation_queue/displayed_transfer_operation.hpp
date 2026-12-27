@@ -92,9 +92,11 @@ class DisplayedTransferOperation
                 div{
                     class_ = "opq-bytes-per-second"
                 }(
-                    observe(bytesPerSecond_, scanPhase_.scanning, scanPhase_.totalScanned),
+                    observe(bytesPerSecond_, scanPhase_.scanning, scanPhase_.totalScanned, state_, unfinished_, error_),
                     [this]()
                     {
+                        if (isInterrupted())
+                            return interruptedText();
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
                         const auto bytesPerSecond = bytesPerSecond_.value();
@@ -118,19 +120,6 @@ class DisplayedTransferOperation
         Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
-    std::pair<std::int64_t, std::int64_t> barPosition() const override
-    {
-        return {progressBar_.progress(), progressBar_.maximum()};
-    }
-
-    void barPosition(std::int64_t progress, std::int64_t maximum) override
-    {
-        scanPhase_.end();
-        progressBar_.setTextMode(ScriptNuiComponents::ProgressBarTextMode::Bytes);
-        progressBar_.setMaximum(maximum);
-        progressBar_.setProgress(progress);
-    }
-
     bool warrantsCancelConfirm() const override
     {
         return !isCompletedState() && progressBar_.maximum() > 10'000'000; // 10 MB
@@ -148,36 +137,12 @@ class DisplayedTransferOperation
         }
     }
 
-    /**
-     * @brief Whether the transfer may replace its destination, so a resume asks for no more.
-     */
-    void allowOverwrite(bool allow)
-    {
-        allowOverwrite_ = allow;
-    }
-
-    std::optional<ResumableOp> resumableDescriptor() const override
-    {
-        if (isCompletedState())
-            return std::nullopt;
-        if (type_ == SharedData::OperationType::Download)
-            return Resumable::Download{
-                .source = remotePath_, .destination = localPath_, .allowOverwrite = allowOverwrite_
-            };
-        // An editor's save has no local file to send again.
-        if (type_ == SharedData::OperationType::Upload && !localPath_.empty())
-            return Resumable::Upload{.source = localPath_, .destination = remotePath_, .allowOverwrite = allowOverwrite_};
-        // An archive card does not know the entries it packs, so it cannot be redone.
-        return std::nullopt;
-    }
-
   private:
     /** @brief Shows "0%" until the first progress or the end, then bytes. */
     ScriptNuiComponents::ProgressBar progressBar_;
     Nui::Observed<std::make_signed_t<std::size_t>> bytesPerSecond_{0};
     /** @brief Empty for an archive upload and an editor's save. */
     Paths::LocalPath localPath_;
-    bool allowOverwrite_{false};
     /** @brief Unset for an archive download. */
     Paths::RemotePath remotePath_;
 };

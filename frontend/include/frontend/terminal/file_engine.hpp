@@ -50,6 +50,12 @@ class FileEngine
      *        that fails, this one or a later one, and with true once it is open.
      */
     void whenOpen(std::function<void(bool opened)> onOpen);
+    bool isOpen() const;
+
+    /**
+     * @brief Tries to open the file system channel unless it is open, whenOpen() hears whether it worked.
+     */
+    void open();
 
     /**
      * @brief Asks the backend what the server of the session can do.

@@ -78,7 +78,7 @@ namespace Test
                 *env.hub,
                 std::move(options),
                 sessionId_,
-                keptTransfers_,
+                unfinishedOperations_,
                 2
             );
             const auto observe = [this](SharedData::OperationCompleted const& completed)
@@ -138,13 +138,13 @@ namespace Test
         }
 
         /**
-         * @brief Pauses the queue and holds its local deletes, as the session does.
+         * @brief Pauses the queue and the local operations of its workspace, as the frontend does.
          */
         void setPaused(bool pause)
         {
             queue_->paused(pause);
             runOnStrand([this, pause]() {
-                localQueue_->hold(sessionId_, pause);
+                localQueue_->pause(pause);
             });
         }
 
@@ -455,14 +455,14 @@ namespace Test
         }
 
         /**
-         * @brief Hands the queue's backups to @p registry and drops its operations, as a session teardown does.
+         * @brief Notes what is left of the queue's operations and drops them, as a session teardown does.
          */
-        void tearDownInto(BulkResumeRegistry& registry)
+        void tearDownQueue()
         {
             runOnStrand(
-                [this, &registry]()
+                [this]()
                 {
-                    queue_->dumpBulkResumes(registry);
+                    queue_->rememberInterrupted();
                     queue_->dropAll();
                 }
             );
@@ -470,12 +470,21 @@ namespace Test
             completions_.clear();
         }
 
+        /** @brief The bulk that @p registry has under @p operationId. */
+        static std::optional<BulkResumeEntry>
+        bulkOf(UnfinishedOperations const& registry, Ids::OperationId const& operationId)
+        {
+            const auto left = registry.find(operationId);
+            if (!left || !left->continuation || !std::holds_alternative<BulkResumeEntry>(*left->continuation))
+                return std::nullopt;
+            return std::get<BulkResumeEntry>(*left->continuation);
+        }
+
         /**
          * @brief A running replacement queue that adopted the backups of @p operationIds.
          */
         std::shared_ptr<OperationQueue> adoptInto(
             std::shared_ptr<RemoteIo::IRemoteFileSystem> const& sftp,
-            BulkResumeRegistry& registry,
             std::vector<Ids::OperationId> const& operationIds
         )
         {
@@ -486,10 +495,8 @@ namespace Test
                 {
                     for (auto const& operationId : operationIds)
                     {
-                        auto backup = registry.take(operationId);
-                        EXPECT_TRUE(backup.has_value()) << operationId.value();
-                        if (backup)
-                            replacement->adoptBulkResume(sftp, operationId, *std::move(backup));
+                        const auto queued = replacement->resumeInterrupted(sftp, operationId);
+                        EXPECT_TRUE(queued.has_value()) << operationId.value() << ": " << queued.error().toString();
                     }
                 }
             );
@@ -691,7 +698,7 @@ namespace Test
         Ids::SessionId sessionId_{Ids::makeSessionId("operation-queue-test")};
         std::shared_ptr<OperationQueue> queue_{};
         /** @brief Outlives the queues, as the one of the session manager outlives the sessions. */
-        std::shared_ptr<KeptTransferRegistry> keptTransfers_{std::make_shared<KeptTransferRegistry>()};
+        std::shared_ptr<UnfinishedOperations> unfinishedOperations_{std::make_shared<UnfinishedOperations>()};
         /** @brief Runs the local deletes of sync plans, on the strand of the queue. */
         std::shared_ptr<LocalOperationQueue> localQueue_{};
         std::mutex completionsMutex_{};
@@ -840,11 +847,11 @@ namespace Test
         runOnStrand([&]() {
             queue->cancelAll();
         });
-        EXPECT_EQ(keptTransfers_->size(), 1u);
+        EXPECT_EQ(unfinishedOperations_->size(), 1u);
         runOnStrand([&]() {
             queue->forgetKept(operationId);
         });
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
         EXPECT_FALSE(runOnStrand([&]() {
             return queue->continueKept(sftp, operationId);
         }).has_value());
@@ -871,7 +878,7 @@ namespace Test
         const auto keptWhileBatchOut = runOnStrand([&]() {
             queue->work();
             queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
-            const auto kept = keptTransfers_->size();
+            const auto kept = unfinishedOperations_->size();
             queue->forgetKept(operationId);
             return kept;
         });
@@ -880,7 +887,7 @@ namespace Test
 
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_TRUE(completions().front().keptPartialFiles);
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
     }
 
     TEST_F(OperationQueueTests, DiscardingAKeptDownloadWaitsForItsCancelBehindTheBatchOut)
@@ -900,7 +907,7 @@ namespace Test
         const auto keptWhileBatchOut = runOnStrand([&]() {
             queue->work();
             queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
-            const auto kept = keptTransfers_->size();
+            const auto kept = unfinishedOperations_->size();
             queue->discardKept(sftp, operationId);
             return kept;
         });
@@ -909,7 +916,7 @@ namespace Test
 
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_TRUE(completions().front().keptPartialFiles);
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
         EXPECT_FALSE(std::filesystem::exists(partial));
     }
 
@@ -930,12 +937,12 @@ namespace Test
         const auto continued = runOnStrand([&]() {
             queue->work();
             queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
-            keptWhileBatchOut = keptTransfers_->size();
+            keptWhileBatchOut = unfinishedOperations_->size();
             return queue->continueKept(sftp, operationId);
         });
         ASSERT_EQ(keptWhileBatchOut, 0u) << "The cancel did not wait for a batch out";
         EXPECT_TRUE(continued.has_value()) << continued.error();
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
 
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
@@ -975,7 +982,7 @@ namespace Test
         EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
         EXPECT_FALSE(completions().front().keptPartialFiles);
         EXPECT_FALSE(std::filesystem::exists(partial));
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
     }
 
     TEST_F(OperationQueueTests, ACanceledDownloadDeletesItsPartialFile)
@@ -1027,7 +1034,7 @@ namespace Test
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_FALSE(completions().front().keptPartialFiles);
         EXPECT_FALSE(std::filesystem::exists(partial));
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
     }
 
     TEST_F(OperationQueueTests, AnUploadCanceledKeepingItsPartialFileLeavesItOnTheServerUntilItIsDiscarded)
@@ -1292,7 +1299,7 @@ namespace Test
         EXPECT_FALSE(completions().front().keptPartialFiles);
         // Queued behind the removal on the processing thread.
         EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
     }
 
     TEST_F(OperationQueueTests, ACanceledDirectoryUploadDeletesThePartialFilesOfItsFiles)
@@ -1314,7 +1321,7 @@ namespace Test
         EXPECT_FALSE(completions().front().keptPartialFiles);
         // Queued behind the removal on the processing thread.
         EXPECT_FALSE(remoteNames(*sftp, "/home/test/uploaded").contains("big.bin.filepart"));
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
     }
 
     TEST_F(OperationQueueTests, ADirectoryUploadCanceledKeepingItsPartialFilesLeavesThemUntilTheyAreDiscarded)
@@ -1334,14 +1341,14 @@ namespace Test
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_TRUE(completions().front().keptPartialFiles);
         EXPECT_TRUE(remoteNames(*sftp, "/home/test/uploaded").contains("big.bin.filepart"));
-        EXPECT_EQ(keptTransfers_->size(), 1u);
+        EXPECT_EQ(unfinishedOperations_->size(), 1u);
 
         runOnStrand([&]() {
             queue->discardKept(sftp, operationId);
         });
         // Queued behind the removal on the processing thread.
         EXPECT_FALSE(remoteNames(*sftp, "/home/test/uploaded").contains("big.bin.filepart"));
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
     }
 
     TEST_F(OperationQueueTests, ADirectoryDownloadCanceledKeepingItsPartialFilesContinuesWithoutWhatItFinished)
@@ -1472,7 +1479,114 @@ namespace Test
             reconnected->discardKept(sftp, operationId);
         });
         EXPECT_FALSE(std::filesystem::exists(partial));
-        EXPECT_EQ(keptTransfers_->size(), 0u);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
+    }
+
+    TEST_F(OperationQueueTests, AnInterruptedUploadThatGoesOnTakesItsPartialFileWithItWhenItIsCanceled)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        setPaused(false);
+        const auto operationId = Ids::generateOperationId();
+        ASSERT_NO_FATAL_FAILURE(startBigUpload(sftp, operationId));
+
+        auto& registry = *unfinishedOperations_;
+        const auto loseConnectionOf = [&](OperationQueue& lost)
+        {
+            runOnStrand(
+                [&]()
+                {
+                    lost.rememberInterrupted();
+                    lost.dropAll();
+                }
+            );
+        };
+        loseConnectionOf(*queue);
+        ASSERT_TRUE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
+
+        // The second connection is lost before the upload went on.
+        setPaused(true);
+        loseConnectionOf(*adoptInto(sftp, {operationId}));
+        const auto replacement = adoptInto(sftp, {operationId});
+        setPaused(true);
+        EXPECT_EQ(registry.size(), 0u);
+        ASSERT_TRUE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
+
+        runOnStrand([&]() {
+            replacement->cancel(operationId, OperationQueue::PartialFilesOnCancel::Deleted);
+        });
+        EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
+    }
+
+    TEST_F(OperationQueueTests, AnInterruptedDownloadNamesItsPartialFileUnlessItDeletesItItself)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(
+            serverStartResult->command("createFile", {{"path", "/home/test/big.bin"}, {"size", 8 * 1024 * 1024}})
+        );
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        const auto partial = localDirectory_.path() / "big.bin.filepart";
+        for (const bool deletesIt : {true, false})
+        {
+            Persistence::SftpOptions options{};
+            options.downloadOptions = Persistence::DownloadOptions{};
+            options.downloadOptions->doCleanup = deletesIt;
+            auto queue = makeQueue(options);
+            setPaused(false);
+            const auto operationId = Ids::generateOperationId();
+            ASSERT_NO_FATAL_FAILURE(startBigDownload(sftp, operationId));
+
+            auto& registry = *unfinishedOperations_;
+            runOnStrand(
+                [&]()
+                {
+                    queue->rememberInterrupted();
+                    queue->dropAll();
+                }
+            );
+            const auto left = registry.find(operationId);
+            ASSERT_TRUE(left.has_value());
+            EXPECT_TRUE(left->continuation.has_value());
+            EXPECT_EQ(left->partialFiles.local.empty(), deletesIt);
+            EXPECT_EQ(std::filesystem::exists(partial), !deletesIt);
+        }
+    }
+
+    TEST_F(OperationQueueTests, AnInterruptedRenameAndDeleteGoOn)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/old.txt"}, {"size", 1}}));
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/gone.txt"}, {"size", 1}}));
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        setPaused(true);
+        const auto rename = Ids::generateOperationId();
+        const auto remove = Ids::generateOperationId();
+        auto& registry = *unfinishedOperations_;
+        runOnStrand(
+            [&]()
+            {
+                EXPECT_TRUE(
+                    queue->addRenameOperation(sftp, rename, remote("/home/test/old.txt"), remote("/home/test/new.txt"))
+                );
+                EXPECT_TRUE(queue->addDeleteOperation(sftp, remove, remote("/home/test/gone.txt"), false, true));
+                queue->rememberInterrupted();
+                queue->dropAll();
+            }
+        );
+        {
+            const std::scoped_lock lock{completionsMutex_};
+            completions_.clear();
+        }
+
+        const auto replacement = adoptInto(sftp, {rename, remove});
+        workUntilCompletions(2);
+
+        const auto names = remoteNames(*sftp, "/home/test");
+        EXPECT_TRUE(names.contains("new.txt"));
+        EXPECT_FALSE(names.contains("old.txt"));
+        EXPECT_FALSE(names.contains("gone.txt"));
     }
 
     TEST_F(OperationQueueTests, ContinuingWhatWasNotKeptFails)
@@ -1484,42 +1598,6 @@ namespace Test
         EXPECT_FALSE(runOnStrand([&]() {
             return queue->continueKept(sftp, Ids::generateOperationId());
         }).has_value());
-    }
-
-    TEST_F(OperationQueueTests, AKeptTransferWithOnlyLocalPartialFilesIsDiscardedWithoutASession)
-    {
-        const auto partial = localDirectory_.path() / "big.bin.filepart";
-        std::ofstream{partial} << "partial";
-        const auto operationId = Ids::generateOperationId();
-        keptTransfers_->store(
-            operationId, KeptTransfer{.partialFiles = Operation::KeptPartialFiles{.local = {partial}}}
-        );
-
-        EXPECT_TRUE(keptTransfers_->discardWithoutSession(operationId));
-        EXPECT_FALSE(std::filesystem::exists(partial));
-        EXPECT_EQ(keptTransfers_->size(), 0u);
-        EXPECT_TRUE(keptTransfers_->discardWithoutSession(operationId)) << "nothing is kept under it anymore";
-    }
-
-    TEST_F(OperationQueueTests, AKeptTransferWithPartialFilesOnTheServerStaysWithoutASession)
-    {
-        const auto partial = localDirectory_.path() / "other.bin.filepart";
-        std::ofstream{partial} << "partial";
-        const auto operationId = Ids::generateOperationId();
-        keptTransfers_->store(
-            operationId,
-            KeptTransfer{
-                .partialFiles =
-                    Operation::KeptPartialFiles{
-                        .local = {partial},
-                        .remote = {remote("/home/test/big.bin.filepart")},
-                    },
-            }
-        );
-
-        EXPECT_FALSE(keptTransfers_->discardWithoutSession(operationId));
-        EXPECT_TRUE(std::filesystem::exists(partial));
-        EXPECT_EQ(keptTransfers_->size(), 1u);
     }
 
     TEST_F(OperationQueueTests, DirectoryDownloadIsOneUnit)
@@ -2345,15 +2423,15 @@ namespace Test
         );
 
         // The session goes away before the bulk ran, a replacement session adopts its backup.
-        BulkResumeRegistry registry;
+        auto& registry = *unfinishedOperations_;
         runOnStrand(
             [&]()
             {
-                queue->dumpBulkResumes(registry);
+                queue->rememberInterrupted();
                 queue->dropAll();
             }
         );
-        auto backup = registry.take(card);
+        auto backup = bulkOf(registry, card);
         ASSERT_TRUE(backup.has_value());
         ASSERT_TRUE(std::holds_alternative<SharedData::BulkUploadRequest>(backup->request));
         {
@@ -2415,11 +2493,11 @@ namespace Test
             }
         );
 
-        BulkResumeRegistry registry;
-        tearDownInto(registry);
+        auto& registry = *unfinishedOperations_;
+        tearDownQueue();
 
-        EXPECT_TRUE(registry.take(kept).has_value());
-        EXPECT_FALSE(registry.take(discarded).has_value());
+        EXPECT_TRUE(registry.find(kept).has_value());
+        EXPECT_FALSE(registry.find(discarded).has_value());
     }
 
     TEST_F(OperationQueueTests, AResumedBulkUploadLeavesOutTheFilesItFinished)
@@ -2467,9 +2545,9 @@ namespace Test
         ASSERT_TRUE(remoteNames(*sftp, "/home/test").contains("partly_a.txt"));
         ASSERT_FALSE(remoteNames(*sftp, "/home/test").contains("partly_c.txt")) << "the bulk ran to its end";
 
-        BulkResumeRegistry registry;
-        tearDownInto(registry);
-        auto backup = registry.take(card);
+        auto& registry = *unfinishedOperations_;
+        tearDownQueue();
+        auto backup = bulkOf(registry, card);
         ASSERT_TRUE(backup.has_value());
         auto const& resumed = std::get<SharedData::BulkUploadRequest>(backup->request);
         ASSERT_FALSE(resumed.entries.empty());
@@ -2478,9 +2556,8 @@ namespace Test
             EXPECT_NE(entry.destination.value(), "/home/test/partly_a.txt");
         EXPECT_EQ(backup->finished.entries, 3u - resumed.entries.size()) << "the card counts them as done";
         EXPECT_GE(backup->finished.bytes, std::string_view{"partly_a.txt"}.size());
-        registry.store(card, *std::move(backup));
 
-        adoptInto(sftp, registry, {card});
+        adoptInto(sftp, {card});
         workUntilCompletions(1);
         const auto finished = completions();
         ASSERT_EQ(finished.size(), 1u);
@@ -2537,9 +2614,9 @@ namespace Test
             );
         ASSERT_TRUE(remoteNames(*sftp, "/home/test").contains("compared_a.txt"));
 
-        BulkResumeRegistry registry;
-        tearDownInto(registry);
-        auto backup = registry.take(card);
+        auto& registry = *unfinishedOperations_;
+        tearDownQueue();
+        auto backup = bulkOf(registry, card);
         ASSERT_TRUE(backup.has_value());
         auto const& resumed = std::get<SharedData::BulkUploadRequest>(backup->request);
         ASSERT_FALSE(resumed.entries.empty());
@@ -2551,9 +2628,8 @@ namespace Test
             ));
         }
         const auto appeared = resumed.entries.size();
-        registry.store(card, *std::move(backup));
 
-        adoptInto(sftp, registry, {card});
+        adoptInto(sftp, {card});
         workUntilCompletions(1);
         const auto finished = completions();
         ASSERT_EQ(finished.size(), 1u);
@@ -2588,9 +2664,9 @@ namespace Test
             );
         ASSERT_EQ(localNames(localPath).size(), 1u);
 
-        BulkResumeRegistry registry;
-        tearDownInto(registry);
-        auto backup = registry.take(operationId);
+        auto& registry = *unfinishedOperations_;
+        tearDownQueue();
+        auto backup = bulkOf(registry, operationId);
         ASSERT_TRUE(backup.has_value());
         auto const& resumed = std::get<SharedData::BulkDownloadRequest>(backup->request);
         ASSERT_EQ(resumed.entries.size(), 1u) << "only the file that is not there yet, as a flat list";
@@ -2601,9 +2677,8 @@ namespace Test
         ASSERT_TRUE(resumed.localRoot.has_value());
         EXPECT_EQ(resumed.localRoot->native(), localPath);
         EXPECT_EQ(backup->finished.entries, 1u);
-        registry.store(operationId, *std::move(backup));
 
-        adoptInto(sftp, registry, {operationId});
+        adoptInto(sftp, {operationId});
         workUntilCompletions(1);
         const auto finished = completions();
         ASSERT_EQ(finished.size(), 1u);
@@ -2987,9 +3062,9 @@ namespace Test
             }
         ).has_value());
 
-        BulkResumeRegistry registry;
-        tearDownInto(registry);
-        adoptInto(sftp, registry, {operationId});
+        auto& registry = *unfinishedOperations_;
+        tearDownQueue();
+        adoptInto(sftp, {operationId});
 
         workUntilCompletions(1);
         EXPECT_EQ(completedIdsAfterSettling(), (std::multiset<std::string>{operationId.value()}));
@@ -3035,10 +3110,10 @@ namespace Test
         );
 
         // One backup per card: the files under the bulk card, the folder under its own id.
-        BulkResumeRegistry registry;
-        tearDownInto(registry);
+        auto& registry = *unfinishedOperations_;
+        tearDownQueue();
         EXPECT_EQ(registry.size(), 2u);
-        adoptInto(sftp, registry, {card, entryIds[1]});
+        adoptInto(sftp, {card, entryIds[1]});
 
         workUntilCompletions(2);
         EXPECT_EQ(completedIdsAfterSettling(), (std::multiset<std::string>{card.value(), entryIds[1].value()}));
@@ -3478,6 +3553,7 @@ namespace Test
         ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/syncRemote/gone.txt"}, {"content", "gone"}}));
         auto [_, sftp] = createSftpSession(serverStartResult->port);
         auto queue = makeQueue();
+        setPaused(true);
 
         const auto localRoot = localDirectory_.path() / "syncExecution";
         std::filesystem::create_directories(localRoot);

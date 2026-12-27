@@ -143,6 +143,9 @@ namespace NuiFileExplorer
                                                     // A hidden side keeps its Places as they are.
                                                     if (!impl_->column.value())
                                                         return;
+                                                    // Laid out for the first time, before it is painted.
+                                                    if (!impl_->restoredScrollPositions.empty())
+                                                        scrollTo(std::exchange(impl_->restoredScrollPositions, {}));
                                                     const bool wide = width >= 400.0;
                                                     if (wide != impl_->isPlacesWide.value())
                                                     {
@@ -280,6 +283,16 @@ namespace NuiFileExplorer
         };
     }
 
+    std::string Side::pasteRefusal() const
+    {
+        auto const& clipboard = impl_->host->clipboard();
+        auto const* const source = impl_->host->findSide(clipboard.source);
+        if (!source || clipboard.items.empty() ||
+            dropHandlerOf(source->identity().kind, identity().kind) != DropHandler::SourceSide)
+            return {};
+        return impl_->model->transferRefusal();
+    }
+
     Clipboard* Side::pasteableClipboard()
     {
         auto& clipboard = impl_->host->clipboard();
@@ -287,7 +300,7 @@ namespace NuiFileExplorer
         if (!source || clipboard.items.empty())
             return nullptr;
         if (dropHandlerOf(source->identity().kind, identity().kind) == DropHandler::SourceSide)
-            return &clipboard;
+            return pasteRefusal().empty() ? &clipboard : nullptr;
         const auto actions = impl_->model->actionsOnSide();
         return (clipboard.cut ? actions.move : actions.copy) ? &clipboard : nullptr;
     }
@@ -296,7 +309,11 @@ namespace NuiFileExplorer
     {
         auto* const clipboardPointer = pasteableClipboard();
         if (clipboardPointer == nullptr)
+        {
+            if (!pasteRefusal().empty())
+                impl_->model->showTransferRefused();
             return;
+        }
         auto const& clipboard = *clipboardPointer;
         Side& source = *impl_->host->findSide(clipboard.source);
 
@@ -355,6 +372,9 @@ namespace NuiFileExplorer
                 if (impl_->column.value() == Column::Left)
                     return "order: 0; border-right: 1px solid var(--nui-file-grid-border-color);";
                 return "order: 1;";
+            }),
+            "inert"_attr = observe(impl_->isBlocked).generate([this]() -> std::optional<std::string> {
+                return impl_->isBlocked.value() ? std::optional{"true"s} : std::nullopt;
             }),
             "keydown"_event = [this](Nui::WebApi::KeyboardEvent event) {
                 processKeyboardEvent(event);
@@ -490,6 +510,31 @@ namespace NuiFileExplorer
         return positions;
     }
 
+    std::vector<double> Side::scrollPositionsToKeep()
+    {
+        return impl_->restoredScrollPositions.empty() ? scrollerPositions() : impl_->restoredScrollPositions;
+    }
+
+    SideView Side::view()
+    {
+        const auto selected = impl_->selectionManager.selectedPaths();
+        return {
+            .selectedPaths = {selected.begin(), selected.end()},
+            .page = impl_->currentPage.value(),
+            .scrollPositions = scrollPositionsToKeep(),
+        };
+    }
+
+    void Side::restoreView(SideView const& view)
+    {
+        impl_->listedDirectory = impl_->model->currentPath().value();
+        impl_->currentPage = view.page;
+        impl_->restoredScrollPositions = view.scrollPositions;
+        updateItems(true, true);
+        for (auto const& path : view.selectedPaths)
+            impl_->selectionManager.select(path);
+    }
+
     void Side::scrollTo(std::vector<double> const& positions)
     {
         forEachScroller(
@@ -506,7 +551,9 @@ namespace NuiFileExplorer
 
         const auto directory = impl_->model->currentPath().value();
         const bool isSameListing = reapplySelection && directory == impl_->listedDirectory;
-        const auto scrollPositions = isSameListing ? scrollerPositions() : std::vector<double>{};
+        if (!isSameListing)
+            impl_->restoredScrollPositions.clear();
+        const auto scrollPositions = isSameListing ? scrollPositionsToKeep() : std::vector<double>{};
         impl_->listedDirectory = directory;
 
         const auto selectedPaths = impl_->selectionManager.selectedPaths();
@@ -604,7 +651,9 @@ namespace NuiFileExplorer
 
         impl_->loadingHintTimerHandle = Nui::val::global("setTimeout")(
             Nui::bind(
-                [this]() {
+                [this, alive = std::weak_ptr<bool>{impl_->alive}]() {
+                    if (alive.expired())
+                        return;
                     impl_->loadingHintTimerHandle = Nui::val::undefined();
                     if (impl_->isLoading.value())
                     {
@@ -682,11 +731,6 @@ namespace NuiFileExplorer
     void Side::placesOpen(std::optional<bool> value)
     {
         impl_->isPlacesOpen = value;
-    }
-
-    bool Side::placesWide() const
-    {
-        return impl_->isPlacesWide.value();
     }
 
     void Side::onItemClicked(ItemWithInternals const& item, Nui::WebApi::MouseEvent event)
@@ -841,7 +885,9 @@ namespace NuiFileExplorer
                         {
                             pasteClipboard(pasteInto);
                         },
-                        pasteableClipboard() == nullptr
+                        pasteableClipboard() == nullptr,
+                        /*shortcut=*/{},
+                        pasteRefusal()
                     ),
                     Snc::PopupMenu::separator(),
                 }
@@ -947,6 +993,11 @@ namespace NuiFileExplorer
     {
         impl_->column = column;
         impl_->kindNextTo = std::move(kindNextTo);
+    }
+
+    void Side::blocked(bool value)
+    {
+        impl_->isBlocked = value;
     }
 
     std::vector<std::filesystem::path> Side::selectedPaths() const
@@ -1241,7 +1292,11 @@ namespace NuiFileExplorer
         const bool isCurrent = shown.kind == impl_->model->kind();
         const auto reason = [impl = impl_.get(), isCurrent, shown]()
         {
-            return !isCurrent && impl->kindNextTo.value() == shown.kind ? shown.onlyOnceReason : std::string{};
+            if (isCurrent)
+                return std::string{};
+            if (!shown.unavailableReason.empty())
+                return shown.unavailableReason;
+            return impl->kindNextTo.value() == shown.kind ? shown.onlyOnceReason : std::string{};
         };
         auto* const first = impl_->host->firstOf(shown.kind);
         const auto hostLine = [&]() -> Nui::ElementRenderer

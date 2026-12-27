@@ -116,6 +116,7 @@ fileExplorer:
     showOnThisSide: "Mostra su questo lato"
     swapSides: "Scambia i lati"
     remoteOnlyOnce: "Solo un lato può mostrare il server."
+    notWhileConnectionLost: "Non disponibile finché la connessione non viene ripristinata."
   errors:
     dropOnSameSide: "Lo spostamento di elementi tramite trascinamento all'interno dello stesso lato non è supportato."
     dropDataUnreadable: "Impossibile leggere i dati del trascinamento: {}"
@@ -169,6 +170,10 @@ operationQueue:
   transferLimitUploadUnit: "Unità del limite di upload"
   cancelledAt: "Annullato: {:.0f} %"
   cancelledAtDeleted: "Annullato: {:.0f} %, file parziali eliminati"
+  cancelledAtDeletedLater: "Annullato: {:.0f} %, i file parziali sul server verranno eliminati alla prossima connessione"
+  waitsForConnection: "In attesa della connessione"
+  couldNotGoOn: "Non è stato possibile continuare"
+  archiveCannotGoOn: "Il trasferimento di un archivio non può continuare dopo la perdita della connessione"
   cancelledAtKept: "Annullato: {:.0f} %, file parziali conservati"
   continueKept: "Continua"
   continueKeptTitle: "Continua il trasferimento dai file parziali"

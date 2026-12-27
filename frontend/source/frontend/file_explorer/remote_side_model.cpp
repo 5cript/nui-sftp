@@ -3,6 +3,7 @@
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/place_names.hpp>
+#include <frontend/session_components/remote_operation_queue.hpp>
 #include <frontend/session_components/document_tabs.hpp>
 #include <frontend/session_components/file_tracking.hpp>
 
@@ -26,9 +27,32 @@
 
 #include <algorithm>
 #include <iterator>
+#include <source_location>
 #include <utility>
 
 using namespace std::string_literals;
+
+// This should be an assertion, but assert failures are hard to debug in the frontend,
+// log messages and noop is much easier to deal with.
+#define CHECK_COMPLETE_RET(RETX) \
+    do \
+    { \
+        if (!isComplete()) \
+        { \
+            auto loc = std::source_location::current(); \
+            Log::error( \
+                "SideModel is used before the setup is complete. ({}:{} {})", \
+                loc.file_name(), \
+                loc.line(), \
+                loc.function_name() \
+            ); \
+            return RETX; \
+        } \
+    } while (false)
+
+// This should be an assertion, but assert failures are hard to debug in the frontend,
+// log messages and noop is much easier to deal with.
+#define CHECK_COMPLETE() CHECK_COMPLETE_RET()
 
 RemoteSideModel::RemoteSideModel(
     Persistence::UiOptions uiOptions,
@@ -314,7 +338,21 @@ std::expected<std::string, Paths::PathError> RemoteSideModel::itemPathText(NuiFi
 
 bool RemoteSideModel::isComplete() const
 {
-    return localModel_ != nullptr && SideModel::isComplete();
+    return localModel_ != nullptr && remoteOperations_ != nullptr;
+}
+
+void RemoteSideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
+{
+    // Replies of the server still under way would use it.
+    if (remoteOperations_ && !remoteOperations)
+        lifetime_.renew();
+    remoteOperations_ = remoteOperations;
+    fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
+}
+
+std::shared_ptr<FileEngine> RemoteSideModel::engine() const
+{
+    return fileEngine_;
 }
 
 void RemoteSideModel::onActivateItem(NuiFileExplorer::Item const& item)
@@ -404,6 +442,7 @@ void RemoteSideModel::askNonEmptyDirectoryDeletions(
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No | ConfirmDialog::Button::None |
                 ConfirmDialog::Button::All | ConfirmDialog::Button::Cancel,
             .focusButton = ConfirmDialog::Button::No,
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this,
                     confirmedToDelete = std::move(confirmedToDelete),
@@ -494,7 +533,7 @@ void RemoteSideModel::enqueueDeletes(
         }
     );
 
-    operationQueue_->enqueueBulkDelete(
+    remoteOperations_->enqueueBulkDelete(
         std::move(entries),
         /*insertRefresh*/ true,
         SharedData::OperationMode::Queued,
@@ -545,6 +584,7 @@ void RemoteSideModel::onDelete(std::vector<NuiFileExplorer::Item> const& items)
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
             .focusButton = ConfirmDialog::Button::No,
             .listItems = pathList(items),
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this, items](std::optional<ConfirmDialog::Button> button)
                 {
@@ -626,7 +666,7 @@ void RemoteSideModel::enqueueSingleDownload(
     bool insertRefresh
 )
 {
-    operationQueue_->enqueueDownload(
+    remoteOperations_->enqueueDownload(
         entry.source,
         entry.destination,
         entry.sizeBytes,
@@ -659,7 +699,7 @@ void RemoteSideModel::enqueueDownloads(std::vector<SharedData::BulkDownloadEntry
     // One file shows as a single transfer card with progress and resume, directories need the scan of a bulk.
     if (accepted.size() == 1 && !accepted.front().isDirectory)
         return enqueueSingleDownload(accepted.front(), accepted.front().mayOverwrite, true);
-    operationQueue_->enqueueBulkDownload(
+    remoteOperations_->enqueueBulkDownload(
         std::move(accepted),
         /*allowOverwrite*/ false,
         /*insertRefresh*/ true,
@@ -823,6 +863,7 @@ void RemoteSideModel::onTransferAsArchive(
         .headerText = language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
         .initialFileStem = defaultStem,
         .initialCodec = ArchiveCodec::Gzip,
+        .askedBy = this,
         .onConfirm = lifetime_.guarded(
             [this, directory, mayTransfer = std::move(mayTransfer), roots = std::move(roots)](
                 std::optional<ArchiveTransferResult> const& result
@@ -850,7 +891,7 @@ void RemoteSideModel::onTransferAsArchive(
                     );
                 const auto localPath = *std::move(archivePath);
 
-                operationQueue_->enqueueArchiveDownload(
+                remoteOperations_->enqueueArchiveDownload(
                     std::move(roots),
                     localPath,
                     backendCompressionCode(result->codec),
@@ -909,7 +950,6 @@ void RemoteSideModel::onProperties(NuiFileExplorer::Item const& item)
 void RemoteSideModel::navigateTo(std::filesystem::path const& path)
 {
     CHECK_COMPLETE();
-
     const auto target = FileExplorer::navigationTarget<Paths::RemotePath>(path.generic_string());
     Log::info("Navigating to: {}", target);
     preNavigatePath_ = currentPath_.value();
@@ -1004,40 +1044,50 @@ RemoteSideModel::discardWhenDeclined(Ids::InstanceId const& instanceId, Paths::L
 
 // --- IPlacesProvider ---
 
+SideModelSnapshot RemoteSideModel::snapshot() const
+{
+    auto snapshot = SideModel::snapshot();
+    snapshot.places = places_;
+    return snapshot;
+}
+
+void RemoteSideModel::showSnapshot(SideModelSnapshot const& snapshot)
+{
+    SideModel::showSnapshot(snapshot);
+    places_ = snapshot.places.value_or(RemotePlaces{});
+}
+
 void RemoteSideModel::setRemoteHome(std::filesystem::path home, bool readUserDirectories)
 {
-    remoteHome_ = std::move(home);
-    readUserDirectories_ = readUserDirectories;
-    remotePlaces_.reset();
+    places_ = {.home = std::move(home), .readUserDirectories = readUserDirectories};
 }
 
 void RemoteSideModel::requestDefaultPlaces(std::function<void(std::vector<PlaceEntry>)> callback)
 {
-    if (remoteHome_.empty())
-        return callback({});
-    if (remotePlaces_)
-        return callback(defaultPlaceEntries());
+    // Without the server only what is known already can be told.
+    if (places_.home.empty() || places_.known || !isComplete())
+        return callback(places_.entries());
 
     pendingPlacesRequests_.push_back(std::move(callback));
     if (pendingPlacesRequests_.size() > 1)
         return;
-    if (!readUserDirectories_)
+    if (!places_.readUserDirectories)
         return placesFromHomeListing();
 
     fileEngine_->userDirectories(
-        remoteHome_,
+        places_.home,
         lifetime_.guarded(
-            [this, home = remoteHome_](
+            [this, home = places_.home](
                 std::optional<std::vector<std::pair<std::string, std::filesystem::path>>> const& directories,
                 std::string const&
             )
             {
-                if (home != remoteHome_)
+                if (home != places_.home)
                     return retryPlacesRequests();
                 if (!directories || directories->empty())
                     return placesFromHomeListing();
 
-                remotePlaces_.emplace();
+                places_.known.emplace();
                 for (auto const& place : Utility::defaultPlaces)
                 {
                     if (place.userDirectoryName.empty())
@@ -1046,7 +1096,7 @@ void RemoteSideModel::requestDefaultPlaces(std::function<void(std::vector<PlaceE
                         *directories, place.userDirectoryName, &std::pair<std::string, std::filesystem::path>::first
                     );
                     if (directory != directories->end())
-                        remotePlaces_->emplace_back(std::string{place.kind}, directory->second);
+                        places_.known->emplace_back(std::string{place.kind}, directory->second);
                 }
                 finishPlacesRequests();
             }
@@ -1057,13 +1107,13 @@ void RemoteSideModel::requestDefaultPlaces(std::function<void(std::vector<PlaceE
 void RemoteSideModel::placesFromHomeListing()
 {
     fileEngine_->listDirectory(
-        remoteHome_,
+        places_.home,
         lifetime_.guarded(
-            [this, home = remoteHome_](
+            [this, home = places_.home](
                 std::optional<std::vector<SharedData::DirectoryEntry>> const& entries, std::string const& info
             )
             {
-                if (home != remoteHome_)
+                if (home != places_.home)
                     return retryPlacesRequests();
                 if (!entries)
                 {
@@ -1071,7 +1121,7 @@ void RemoteSideModel::placesFromHomeListing()
                     return finishPlacesRequests();
                 }
 
-                remotePlaces_.emplace();
+                places_.known.emplace();
                 for (auto const& place : Utility::defaultPlaces)
                 {
                     const auto exists = std::ranges::any_of(
@@ -1084,7 +1134,7 @@ void RemoteSideModel::placesFromHomeListing()
                         }
                     );
                     if (exists)
-                        remotePlaces_->emplace_back(std::string{place.kind}, remoteHome_ / place.directoryName);
+                        places_.known->emplace_back(std::string{place.kind}, places_.home / place.directoryName);
                 }
                 finishPlacesRequests();
             }
@@ -1094,7 +1144,7 @@ void RemoteSideModel::placesFromHomeListing()
 
 void RemoteSideModel::finishPlacesRequests()
 {
-    const auto entries = defaultPlaceEntries();
+    const auto entries = places_.entries();
     for (auto const& pending : std::exchange(pendingPlacesRequests_, {}))
         pending(entries);
 }
@@ -1103,29 +1153,4 @@ void RemoteSideModel::retryPlacesRequests()
 {
     for (auto& pending : std::exchange(pendingPlacesRequests_, {}))
         requestDefaultPlaces(std::move(pending));
-}
-
-std::vector<RemoteSideModel::PlaceEntry> RemoteSideModel::defaultPlaceEntries() const
-{
-    std::vector<PlaceEntry> entries{
-        {.icon = iconForPlaceKind("home"),
-            .name = placeDisplayName("home", "home"),
-            .path = remoteHome_.generic_string()}
-    };
-    if (!remotePlaces_)
-        return entries;
-
-    std::ranges::transform(
-        *remotePlaces_,
-        std::back_inserter(entries),
-        [](std::pair<std::string, std::filesystem::path> const& place)
-        {
-            return PlaceEntry{
-                .icon = iconForPlaceKind(place.first),
-                .name = placeDisplayName(place.first, place.first),
-                .path = place.second.generic_string(),
-            };
-        }
-    );
-    return entries;
 }

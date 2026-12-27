@@ -2,6 +2,7 @@
 
 #include <ids/ids.hpp>
 #include <shared_data/file_operations/partial_files_on_cancel.hpp>
+#include <shared_data/file_operations/unfinished_operations.hpp>
 
 #include <unordered_set>
 #include <vector>
@@ -43,8 +44,7 @@ namespace CancelAll
         Ids::OperationId operationId{};
         /** @brief Completed, failed or canceled. */
         bool ended{false};
-        /** @brief Canceled keeping its partial files. */
-        bool keptPartialFiles{false};
+        SharedData::UnfinishedState unfinished{SharedData::UnfinishedState::None};
         /** @brief A cancel that is asked to keep the partial files keeps them, an archive never does. */
         bool keepsWhenAsked{false};
     };
@@ -59,7 +59,7 @@ namespace CancelAll
         OperationIds active{};
         /** @brief Ended, the ones that kept their partial files included. */
         OperationIds ended{};
-        /** @brief Canceled keeping their partial files. */
+        /** @brief Canceled, with partial files that are left. */
         OperationIds kept{};
     };
 
@@ -81,6 +81,8 @@ namespace CancelAll
         std::vector<Ids::OperationId> removed{};
         /** @brief The cards of the operations it canceled, they stay. */
         std::vector<Canceled> canceled{};
+        /** @brief The cards of the operations it canceled that lost their connection, they stay too. */
+        std::vector<Ids::OperationId> interrupted{};
         /** @brief Removed cards whose kept partial files stay, nothing continues or discards them anymore. */
         std::vector<Ids::OperationId> forgotten{};
         /** @brief Cards whose kept partial files are to be deleted. Each goes once its files are gone, not before. */
@@ -98,7 +100,7 @@ namespace CancelAll
                 continue;
             }
             before.ended.insert(card.operationId);
-            if (card.keptPartialFiles)
+            if (card.unfinished != SharedData::UnfinishedState::None)
                 before.kept.insert(card.operationId);
         }
         return before;
@@ -118,7 +120,8 @@ namespace CancelAll
      */
     inline void takeAway(Outcome& result, Variant variant, Card const& card, bool kept)
     {
-        if (kept && variant == Variant::DeletingPartialFiles)
+        const auto isToDelete = card.unfinished == SharedData::UnfinishedState::ToDelete;
+        if (kept && (variant == Variant::DeletingPartialFiles || isToDelete))
         {
             result.discarded.push_back(card.operationId);
             return;
@@ -138,28 +141,21 @@ namespace CancelAll
         Outcome result{};
         for (auto const& card : now)
         {
+            if (!card.ended && !before.active.contains(card.operationId))
+                continue;
             if (!card.ended)
             {
-                if (before.active.contains(card.operationId))
+                if (card.unfinished == SharedData::UnfinishedState::Interrupted)
+                    result.interrupted.push_back(card.operationId);
+                else
                     result.canceled.push_back({card.operationId, keepsPartialFiles(variant, card)});
                 continue;
             }
             if (!before.ended.contains(card.operationId))
                 continue;
-            takeAway(result, variant, card, card.keptPartialFiles && before.kept.contains(card.operationId));
+            const auto hasPartialFiles = card.unfinished != SharedData::UnfinishedState::None;
+            takeAway(result, variant, card, hasPartialFiles && before.kept.contains(card.operationId));
         }
-        return result;
-    }
-
-    /**
-     * @brief What a Cancel All of @p variant does with the cards @p now of a queue without a session: no operation
-     *        of it runs, so every card is taken away and none is canceled.
-     */
-    inline Outcome outcomeWithoutSession(Variant variant, std::vector<Card> const& now)
-    {
-        Outcome result{};
-        for (auto const& card : now)
-            takeAway(result, variant, card, card.keptPartialFiles);
         return result;
     }
 }
