@@ -77,10 +77,7 @@ Nui::ElementRenderer ConnectionLossOverlay::makeBody(Implementation& impl)
                 }
 
                 // Cycle UI: spinner + attempt + countdown + [Now] + [Cancel].
-                // Wired to Params::onReconnectNow / onReconnectCancel the
-                // retry timers and the candidate ProtoSession live in
-                // SessionArea, so this widget's only job is to hand user
-                // intent upward.
+                // The timers and the attempts are in the Workspace, see ReconnectCycle.
                 return div{class_ = "session-reconnect-cycle"}(
                     div{class_ = "session-reconnect-cycle-row"}(
                         Snc::spinner({.size = "22px", .thickness = "3px", .color = std::nullopt}),
@@ -182,11 +179,6 @@ void ConnectionLossOverlay::show()
         .mayCloseWithoutButton = true,
         .draggable = true,
     });
-}
-
-bool ConnectionLossOverlay::isReconnectCycleActive() const
-{
-    return impl_->reconnectCycleActive.value();
 }
 
 void ConnectionLossOverlay::startReconnectUi()

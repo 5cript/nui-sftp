@@ -102,6 +102,11 @@ class DocumentTabs
     void bindRemote(RemoteBinding binding);
 
     /**
+     * @brief Opens no more remote files. The documents that are open stay as they are, see showConnection().
+     */
+    void unbindRemote();
+
+    /**
      * @brief The session's server is no longer connected, or the session tries to get it back: the slot's remote
      *        documents show @p connection.
      */
