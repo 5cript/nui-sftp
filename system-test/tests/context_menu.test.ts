@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {Fixture, shellSession, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
-import type {FileGrid} from "../framework/index.ts";
+import type {FileGrid, Page} from "../framework/index.ts";
 
 const fileName = "notes.txt";
 const directoryName = "photos";
@@ -11,6 +11,18 @@ const remoteDirectoryName = "backup";
 const synchronize = "Synchronize...";
 const synchronizeHint = "Select exactly one directory on each side to synchronize.";
 const addToFavorites = "Add to Favorites";
+const properties = "Properties";
+const propertiesDialogSelector = ".file-property-dialog-content";
+const menuSelector = ".script-nui-popup-menu:not(.script-nui-popup-menu--measuring)";
+const menuEntrySelector = `${menuSelector} .script-nui-popup-menu__item`;
+const viewMenuButtonSelector = "[id^=nfe-view-]";
+/** The context menu of a side does not fit into the first, the shorter menus of its buttons not into the second. */
+const lowPage = 420;
+const veryLowPage = 160;
+const pageWidth = 1600;
+/** More than any menu is high. */
+const scrolledPixels = 2_000;
+const local = 0;
 
 const localEntries = [
     "Cut",
@@ -66,6 +78,40 @@ class ConnectedToServer extends Fixture {
         assert.ok(fileGrid !== null);
         this.fileGrid = fileGrid;
         await this.fileGrid.waitForRemoteListing();
+    }
+}
+
+interface Box {
+    top: number;
+    bottom: number;
+    left: number;
+}
+
+class ConnectedInLowWindow extends ConnectedToServer {
+    get page(): Page {
+        return this.fileGrid.session.owner.page;
+    }
+
+    /** Where the only shown element with this selector, and with this text in it, is. */
+    async boxOf(selector: string, text = ""): Promise<Box> {
+        await this.page.element(selector, text === "" ? undefined : text).waitForCount(1);
+        return this.page.evaluate<Box>(`(() => {
+            const {top, bottom, left} = [...document.querySelectorAll(${JSON.stringify(selector)})]
+                .find((element) => element.textContent.includes(${JSON.stringify(text)})).getBoundingClientRect();
+            return {top, bottom, left};
+        })()`);
+    }
+
+    /** Checks that the open menu is within a page of that height, and turns the mouse wheel over it until its end. */
+    async scrollMenuToEnd(pageHeight: number): Promise<void> {
+        const {top, bottom, left} = await this.boxOf(menuSelector);
+        assert.ok(top >= 0 && bottom <= pageHeight, `the menu goes from ${top} to ${bottom}`);
+        await this.page.turnWheelAt(left + 20, top + 20, scrolledPixels);
+        await this.page.waitFor(
+            `(({scrollTop, scrollHeight, clientHeight}) => scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 1 || null)(
+                document.querySelector(${JSON.stringify(menuSelector)}))`,
+            "the menu to be at its end",
+        );
     }
 }
 
@@ -133,6 +179,23 @@ new Suite("Context menu of the file explorer").define((suite) => {
     suite.test(ConnectedToServer, "a remote directory can also be added to the favorites", async ({fileGrid}) => {
         await fileGrid.openRemoteMenu(directoryName);
         await assertMenuLists(fileGrid, [...remoteEntries, addToFavorites]);
+    });
+
+    suite.test(ConnectedInLowWindow, "a menu that is taller than the window scrolls to all of its entries", async (fixture) => {
+        await fixture.page.resize(pageWidth, lowPage);
+        await fixture.fileGrid.openLocalMenu(directoryName);
+        assert.ok((await fixture.boxOf(menuEntrySelector, properties)).top > lowPage);
+
+        await fixture.scrollMenuToEnd(lowPage);
+        assert.ok((await fixture.boxOf(menuEntrySelector, properties)).bottom <= lowPage);
+        await fixture.fileGrid.chooseMenuEntry(properties);
+        await fixture.page.element(propertiesDialogSelector).waitForCount(1);
+    });
+
+    suite.test(ConnectedInLowWindow, "a menu of a button that is taller than the window scrolls", async (fixture) => {
+        await fixture.page.resize(pageWidth, veryLowPage);
+        await fixture.fileGrid.element.element(viewMenuButtonSelector).at(local).click();
+        await fixture.scrollMenuToEnd(veryLowPage);
     });
 
     suite.test(OpenLocalShell, "a local item in a local shell session has its entries", async ({fileGrid}) => {
