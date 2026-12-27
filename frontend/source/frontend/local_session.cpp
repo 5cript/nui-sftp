@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <ranges>
 #include <unordered_map>
 #include <utility>
 
@@ -162,7 +163,8 @@ LocalSession::Implementation::Implementation(Params params, Kind kind)
 
 void LocalSession::Implementation::takeOver(SessionSnapshot snapshot)
 {
-    auto& [fileExplorer, terminals, fileTracking, layout] = snapshot;
+    auto& [documentTabs, fileExplorer, terminals, fileTracking, layout] = snapshot;
+    parts.documentTabs.showSnapshot(std::move(documentTabs));
     restoredExplorer = std::move(fileExplorer);
     restoredTerminals = {
         .texts = {terminals.serverTexts.begin(), terminals.serverTexts.end()},
@@ -176,7 +178,8 @@ void LocalSession::Implementation::checkDecisions(Parts& parts, SessionSnapshot&
 {
     using namespace SessionParts;
     [[maybe_unused]] auto& [documentTabs, fileExplorer, options, fileTracking, terminals, layout, lossOverlay] = parts;
-    [[maybe_unused]] auto& [explorerSaved, terminalsSaved, trackingSaved, layoutSaved] = snapshot;
+    [[maybe_unused]] auto& [documentsSaved, explorerSaved, terminalsSaved, trackingSaved, layoutSaved] =
+        snapshot;
     static_assert(
         everyPartDecides(
             List<
@@ -187,7 +190,12 @@ void LocalSession::Implementation::checkDecisions(Parts& parts, SessionSnapshot&
                 UnwrappedType<decltype(terminals)>,
                 UnwrappedType<decltype(layout)>,
                 UnwrappedType<decltype(lossOverlay)>>{},
-            List<decltype(explorerSaved), decltype(terminalsSaved), decltype(trackingSaved), decltype(layoutSaved)>{}
+            List<
+                decltype(documentsSaved),
+                decltype(explorerSaved),
+                decltype(terminalsSaved),
+                decltype(trackingSaved),
+                decltype(layoutSaved)>{}
         ),
         "SessionSnapshot needs one field for each part that names a Snapshot."
     );
@@ -275,18 +283,6 @@ void LocalSession::Implementation::captureCommandsOf(FrontendSessionManager& man
             commandStoreClient->recordExecution(localShell.value_or(host), command);
         }
     );
-}
-
-std::vector<std::string>
-LocalSession::Implementation::terminalTexts(std::vector<std::optional<Ids::ChannelId>> const& channels)
-{
-    std::vector<std::string> texts{};
-    for (auto const& channelId : channels)
-    {
-        auto* const channel = channelId ? frontendSessionManager.value()->channel(*channelId) : nullptr;
-        texts.push_back(channel ? channel->getAllTextContent() : std::string{});
-    }
-    return texts;
 }
 
 void LocalSession::Implementation::closeMenus()
@@ -634,13 +630,22 @@ SessionSnapshot LocalSession::handOver(std::function<void()> onEnded)
 {
     Log::info("The session '{}' hands over to the next one", workspace().name());
     closePopups();
+    impl_->parts.terminalPanel->closeEndedLocalShells();
 
     const auto terminals = impl_->parts.layoutInitializer->terminalIds();
     SessionSnapshot snapshot{
+        .documentTabs = impl_->parts.documentTabs.snapshot(),
         .fileExplorer = impl_->parts.fileExplorerPanel.captureSnapshot(),
         .terminals =
             {
-                .serverTexts = impl_->terminalTexts(terminals.server),
+                .serverTexts = terminals.server |
+                    std::views::transform(
+                        [this](Ids::TerminalId const& id)
+                        {
+                            return impl_->parts.terminalPanel->textOf(id);
+                        }
+                    ) |
+                    std::ranges::to<std::vector>(),
                 .localShells = impl_->ejectLocalShells(terminals.localShells),
             },
         .fileTracking = impl_->parts.fileTrackingPanel.snapshot(),

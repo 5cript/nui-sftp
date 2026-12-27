@@ -87,6 +87,16 @@ struct TerminalsSnapshot
     std::vector<LocalShellAdoption> localShells;
 };
 
+struct DocumentOpens;
+
+/**
+ * @brief The documents that are being opened. Their answers go to the session that has them.
+ */
+struct DocumentTabsSnapshot
+{
+    std::shared_ptr<DocumentOpens> opens;
+};
+
 struct LayoutSnapshot
 {
     /** @brief The arrangement of the panels, nothing for a session that had none yet. */
@@ -104,6 +114,7 @@ struct LayoutSnapshot
  */
 struct SessionSnapshot
 {
+    DocumentTabsSnapshot documentTabs;
     FileExplorerSnapshot fileExplorer;
     TerminalsSnapshot terminals;
     FileTracking::TrackingSnapshot fileTracking;

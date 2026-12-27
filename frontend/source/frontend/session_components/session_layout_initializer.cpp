@@ -34,6 +34,8 @@
 #include <nui/frontend/utility/functions.hpp>
 #include <nui/frontend/val.hpp>
 
+#include <emscripten/val.h>
+
 #include <algorithm>
 #include <ranges>
 #include <utility>
@@ -155,6 +157,14 @@ namespace
         // clang-format on
     }
 
+    std::vector<Ids::TerminalId> terminalIdsOf(Nui::val const& ids)
+    {
+        std::vector<Ids::TerminalId> terminalIds{};
+        for (auto const& id : emscripten::vecFromJSArray<std::string>(ids))
+            terminalIds.push_back(Ids::makeTerminalId(id));
+        return terminalIds;
+    }
+
     std::vector<std::optional<Ids::ChannelId>> channelIdsOf(Nui::val const& ids)
     {
         std::vector<std::optional<Ids::ChannelId>> channelIds{};
@@ -256,7 +266,10 @@ void SessionLayoutInitializer::rebuildTabAddMenuInto(Implementation& impl)
                 {
                     Nui::val::global("contentPanelManager").call<void>("fullfillLastAddRequest", "terminal"s);
                     impl.tabAddMenu.close();
-                }
+                },
+                impl.isDisconnected,
+                std::string{},
+                impl.isDisconnected ? language->get("fileExplorer", "origin", "notWhileConnectionLost") : std::string{}
             ));
         }
 
@@ -436,15 +449,7 @@ void SessionLayoutInitializer::initialize()
         Nui::bind(
             [this]() -> Nui::val
             {
-                Log::info(
-                    "terminalFactory invoked (channelElements size before: {}).",
-                    impl_->terminalPanel->channelElements().size()
-                );
-                auto elem = Nui::Dom::makeStandaloneElement(
-                    impl_->terminalPanel->makeChannelElement(impl_->takeRestoredText())
-                );
-                impl_->terminalPanel->channelElements().push_back(elem);
-                return elem->val();
+                return impl_->terminalPanel->addTerminal(impl_->takeRestoredText());
             }
         )
     );
@@ -732,11 +737,7 @@ void SessionLayoutInitializer::initialize()
                 if (auto adoption = impl_->takeRestoredShell(shellName))
                 {
                     Log::info("localShellFactory: adopting local shell '{}'", shellName);
-                    auto elem = Nui::Dom::makeStandaloneElement(
-                        impl_->terminalPanel->makeAdoptedLocalShellChannelElement(*std::move(adoption))
-                    );
-                    impl_->terminalPanel->channelElements().push_back(elem);
-                    return elem->val();
+                    return impl_->terminalPanel->adoptLocalShell(*std::move(adoption));
                 }
 
                 // Drop the widget if the shell config was deleted since save.
@@ -750,11 +751,7 @@ void SessionLayoutInitializer::initialize()
                 }
 
                 Log::info("localShellFactory: spawning local shell '{}'", shellName);
-                auto elem = Nui::Dom::makeStandaloneElement(
-                    impl_->terminalPanel->makeLocalShellChannelElement(shellName)
-                );
-                impl_->terminalPanel->channelElements().push_back(elem);
-                return elem->val();
+                return impl_->terminalPanel->addLocalShell(shellName);
             },
             std::placeholders::_1
         )
@@ -839,6 +836,7 @@ void SessionLayoutInitializer::initialize()
         Nui::val::global("contentPanelManager")
             .call<void>("restorePanelView", impl_->sessionLayoutId, Nui::JSON::parse(view.dump()));
     }
+    impl_->documentTabs->onLayoutAdded();
     // addPanel made every panel of the layout before it returned, the tests rely on that for an open session.
     TEST_ONLY(if (impl_->onLayoutAdded) impl_->onLayoutAdded();)
     TEST_ONLY(Nui::globalEventContext.executeActiveEventsImmediately();)
@@ -863,7 +861,7 @@ SessionLayoutInitializer::TerminalIds SessionLayoutInitializer::terminalIds() co
     const auto ids = Nui::val::global("contentPanelManager").call<Nui::val>("terminalIds", impl_->sessionLayoutId);
     if (ids.isUndefined())
         return {};
-    return {.server = channelIdsOf(ids["server"]), .localShells = channelIdsOf(ids["localShells"])};
+    return {.server = terminalIdsOf(ids["server"]), .localShells = channelIdsOf(ids["localShells"])};
 }
 
 std::optional<nlohmann::json> SessionLayoutInitializer::getLayout(LayoutPurpose purpose) const

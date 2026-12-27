@@ -140,10 +140,12 @@ class SessionLayoutInitializer
 
     LayoutSnapshot snapshot() const;
 
-    /** @brief The channels of the terminals in the layout, in its order. A terminal without a channel has no id. */
+    /** @brief The terminals in the layout, in its order. */
     struct TerminalIds
     {
-        std::vector<std::optional<Ids::ChannelId>> server{};
+        /** @brief See TerminalPanel. */
+        std::vector<Ids::TerminalId> server{};
+        /** @brief Their channels, nothing for a shell that has none yet. */
         std::vector<std::optional<Ids::ChannelId>> localShells{};
     };
     TerminalIds terminalIds() const;
