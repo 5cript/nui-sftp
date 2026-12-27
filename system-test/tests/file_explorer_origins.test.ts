@@ -242,7 +242,7 @@ class ConnectedThroughRelay extends ConnectedToServer {
         await this.relay.waitForConnections(connections + 1);
     }
 
-    /** Lets the reconnect through, resolves with the file explorer of the session that replaces the lost one. */
+    /** Lets the reconnect through, resolves with the file explorer of the session that has its server back. */
     async finishReconnect(lost: Session): Promise<FileGrid> {
         const fileGrid = await this.letReconnectThrough(lost);
         await fileGrid.waitForRemoteListing();
@@ -252,12 +252,8 @@ class ConnectedThroughRelay extends ConnectedToServer {
     /** The same, without waiting for the directory of the server. */
     async letReconnectThrough(lost: Session): Promise<FileGrid> {
         this.relay.release();
-        await lost.waitUntilGone();
-        const sessions = await this.application.sessions.list();
-        const reconnected = sessions.find((session) => session.id !== this.fileGrid.session.id);
-        assert.ok(reconnected !== undefined, "a session replaces the lost one");
-        await reconnected.waitUntilOpen();
-        const fileGrid = await reconnected.fileGrid();
+        await lost.waitUntilReconnected();
+        const fileGrid = await lost.fileGrid();
         assert.ok(fileGrid !== null);
         return fileGrid;
     }
@@ -1131,19 +1127,17 @@ new Suite("The file explorer of a session that loses its server").define((suite)
         await fixture.application.page.element(contextMenuEntrySelector).waitForCount(0);
     });
 
-    suite.test(ConnectedThroughRelay, "an archive from before the connection was lost is not uploaded", async (fixture) => {
+    suite.test(ConnectedThroughRelay, "the question about an archive closes when the connection is lost", async (fixture) => {
         const {application} = fixture;
         const lost = await fixture.connectThroughRelay();
         await lost.openLocalMenu(localFile);
         await lost.chooseMenuEntry("Upload as Archive");
         const ok = application.page.element(openDialogButtonSelector, "Ok");
         await ok.waitForCount(1);
+
         await fixture.loseConnection(lost.session);
 
-        await ok.click();
-
-        await confirmDialog(application).waitUntilOpen();
-        assert.ok((await confirmDialog(application).text()).includes(notWhileConnectionLost));
+        await ok.waitForCount(0);
     });
 
     suite.test(ConnectedThroughRelay, "a side of the server that is shown again asks nothing while the connection is lost", async (fixture) => {
@@ -1211,22 +1205,16 @@ new Suite("The file explorer of a session that loses its server").define((suite)
         assert.ok((await confirmDialog(application).text()).includes(notWhileConnectionLost));
     });
 
-    suite.test(ConnectedThroughRelay, "a question from before the connection was lost transfers nothing", async (fixture) => {
+    suite.test(ConnectedThroughRelay, "the question about an upload closes when the connection is lost", async (fixture) => {
         const {application} = fixture;
         const lost = await fixture.connectThroughRelay();
         await lost.openLocalMenu(localFile);
         await lost.chooseMenuEntry("Upload");
         await confirmDialog(application).waitUntilOpen();
-        const question = await confirmDialog(application).question();
+
         await fixture.loseConnection(lost.session);
 
-        await confirmDialog(application).press("yes");
-
-        await application.page.waitFor(
-            `document.querySelector("dialog[open] [data-test-question]")?.getAttribute("data-test-question") !== ${JSON.stringify(question)}`,
-            "the next question",
-        );
-        assert.ok((await confirmDialog(application).text()).includes(notWhileConnectionLost));
+        await application.page.waitFor(`document.querySelector("dialog[open] [data-test-question]") === null`, "no question");
     });
 
     suite.test(ConnectedThroughRelay, "local files are copied and deleted while the connection is lost", async (fixture) => {
