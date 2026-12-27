@@ -120,7 +120,8 @@ namespace CancelAll
      */
     inline void takeAway(Outcome& result, Variant variant, Card const& card, bool kept)
     {
-        if (kept && (variant == Variant::DeletingPartialFiles || card.unfinished == SharedData::UnfinishedState::ToDelete))
+        const auto isToDelete = card.unfinished == SharedData::UnfinishedState::ToDelete;
+        if (kept && (variant == Variant::DeletingPartialFiles || isToDelete))
         {
             result.discarded.push_back(card.operationId);
             return;

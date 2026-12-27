@@ -244,9 +244,9 @@ class OperationQueue
     void openCancelMenu(std::string const& anchorId, bool forAll, std::function<void(bool keepPartialFiles)> onChoice);
 
     /**
-     * @brief Goes on with the operation of the card @p operationId: a transfer that a cancel stopped keeping its partial
-     *        files, or an interrupted one that was refused before. The backend queues it again under its id, which
-     *        replaces the card.
+     * @brief Goes on with the operation of the card @p operationId: a transfer that a cancel stopped keeping its
+     *        partial files, or an interrupted one that was refused before. The backend queues it again under its id,
+     *        which replaces the card.
      */
     void continueUnfinished(Ids::OperationId const& operationId);
 
