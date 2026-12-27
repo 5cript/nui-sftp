@@ -104,9 +104,6 @@ struct LocalSession::Implementation
     /** @brief Records what the user runs in the terminals of @p manager in the command store. */
     void captureCommandsOf(FrontendSessionManager& manager);
 
-    /** @brief The text of each terminal in @p channels, empty for one without a channel. */
-    std::vector<std::string> terminalTexts(std::vector<std::optional<Ids::ChannelId>> const& channels);
-
     /**
      * @brief For a session that leaves: a menu destroyed while it is open still listens for clicks on the page.
      */

@@ -2,6 +2,7 @@
 
 #include <frontend/documents/document_origin.hpp>
 #include <frontend/session_components/editor_opening.hpp>
+#include <frontend/session_snapshot.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
@@ -13,7 +14,6 @@
 #include <functional>
 #include <memory>
 #include <string>
-#include <string_view>
 
 namespace Documents
 {
@@ -34,8 +34,8 @@ class InputDialog;
 class DocumentTabs
 {
   public:
-    /** @brief See SessionParts. */
-    static constexpr std::string_view droppedBecause{"the DocumentStore keeps the documents, the layout their tabs"};
+    /** @brief See SessionParts. The DocumentStore keeps the documents that are open, the layout their tabs. */
+    using Snapshot = DocumentTabsSnapshot;
 
     struct Params
     {
@@ -67,6 +67,22 @@ class DocumentTabs
 
     explicit DocumentTabs(Params params);
     ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentTabs);
+
+    /**
+     * @brief Hands the opens without an answer over, for a session that leaves. Those of remote files end with the
+     *        connection, the user is told.
+     */
+    Snapshot snapshot();
+
+    /**
+     * @brief Goes on with the opens of the session before this one.
+     */
+    void showSnapshot(Snapshot snapshot);
+
+    /**
+     * @brief The layout can take tabs from now on: shows the documents of the slot that have none yet.
+     */
+    void onLayoutAdded();
 
     /**
      * @brief Opens the local file at @p path in a tab, or brings its tab to the front when the session shows it

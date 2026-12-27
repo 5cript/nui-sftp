@@ -29,7 +29,10 @@
 #include <nui/frontend/val.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <expected>
 #include <filesystem>
+#include <functional>
 #include <ranges>
 #include <string>
 #include <unordered_map>
@@ -52,9 +55,24 @@ struct TerminalPanel::Implementation
     std::function<void()> onReconnectRequested;
     std::function<void()> onCloseSelfRequested;
 
+    /** @brief A terminal and the element its tab shows. */
+    struct Terminal
+    {
+        Ids::TerminalId id;
+        /** @brief What it shows once its channel is open. */
+        std::string restoredText{};
+        /** @brief nullptr while the element is made. */
+        std::shared_ptr<Nui::Dom::Element> element{};
+        std::optional<Ids::ChannelId> channelId{};
+        /** @brief Why the terminal was refused while its element was made. */
+        std::optional<std::string> refusal{};
+    };
+
     Nui::Observed<Persistence::TerminalOptions> options;
-    std::vector<std::shared_ptr<Nui::Dom::Element>> channelElements;
+    std::vector<Terminal> terminals{};
     std::unordered_map<Ids::ChannelId, LocalShellMeta, Ids::IdHash> localShellMeta;
+    /** @brief The local shells that ended and whose tabs are still there. */
+    std::vector<Ids::ChannelId> endedLocalShells{};
 
     explicit Implementation(Params&& params)
         : stateHolder{params.stateHolder}
@@ -68,6 +86,53 @@ struct TerminalPanel::Implementation
         , onCloseSelfRequested{std::move(params.onCloseSelfRequested)}
         , options{engineOptions->terminalOptions.value()}
     {}
+
+    Terminal* findTerminal(Ids::TerminalId const& id)
+    {
+        const auto found = std::ranges::find(terminals, id, &Terminal::id);
+        return found == terminals.end() ? nullptr : &*found;
+    }
+
+    void removeTerminal(Ids::TerminalId const& id)
+    {
+        std::erase_if(
+            terminals,
+            [&id](Terminal const& terminal)
+            {
+                return terminal.id == id;
+            }
+        );
+    }
+
+    void onCreated(Ids::TerminalId const& id, Ids::ChannelId const& channelId)
+    {
+        if (auto* const terminal = findTerminal(id))
+            terminal->channelId = channelId;
+    }
+
+    /**
+     * @brief Makes the element of a new terminal with @p makeRenderer, which gets its id. The creation of its channel
+     *        may be refused within that.
+     * @return The element, or why the terminal was refused.
+     */
+    std::expected<Nui::val, std::string>
+    add(std::string restoredText, std::function<Nui::ElementRenderer(Ids::TerminalId const&)> const& makeRenderer)
+    {
+        const auto id = Ids::generateTerminalId();
+        terminals.push_back({.id = id, .restoredText = std::move(restoredText)});
+        auto element = Nui::Dom::makeStandaloneElement(makeRenderer(id));
+        auto* const terminal = findTerminal(id);
+        if (!terminal)
+            return std::unexpected{std::string{"The terminal closed while it was made"}};
+        if (terminal->refusal)
+        {
+            auto refusal = *std::move(terminal->refusal);
+            removeTerminal(id);
+            return std::unexpected{std::move(refusal)};
+        }
+        terminal->element = element;
+        return element->val();
+    }
 
     /**
      * @brief Writes what the terminal showed in the session before this one, and that the connection is lost if it is.
@@ -86,6 +151,16 @@ struct TerminalPanel::Implementation
 
 namespace
 {
+    /** @brief A lost connection ends its channels before it is reported itself. */
+    constexpr std::chrono::milliseconds closeDelay{100};
+    /** @brief The same for a channel that could not be opened, nobody waits for its tab to go. */
+    constexpr std::chrono::milliseconds creationFailureDelay{1000};
+
+    void afterDelay(std::chrono::milliseconds delay, std::function<void()> callback)
+    {
+        Nui::val::global("setTimeout")(Nui::bind(std::move(callback)), Nui::val{static_cast<int>(delay.count())});
+    }
+
     /**
      * @brief Renders the per-terminal toolbar row (identity icon on the left,
      *        save / copy / copy-plain action buttons on the right).  Shared by
@@ -232,14 +307,56 @@ TerminalPanel::~TerminalPanel() = default;
 TerminalPanel::TerminalPanel(TerminalPanel&&) = default;
 TerminalPanel& TerminalPanel::operator=(TerminalPanel&&) = default;
 
-Nui::ElementRenderer TerminalPanel::makeChannelElement(std::optional<std::string> restoredText)
+Nui::val TerminalPanel::addTerminal(std::optional<std::string> restoredText)
+{
+    return elementOrUndefined(impl_->add(
+        restoredText.value_or(std::string{}),
+        [this, &restoredText](Ids::TerminalId const& id)
+        {
+            return makeChannelElement(id, restoredText);
+        }
+    ));
+}
+
+Nui::val TerminalPanel::addLocalShell(std::string const& shellName)
+{
+    return elementOrUndefined(impl_->add(
+        {},
+        [this, &shellName](Ids::TerminalId const& id)
+        {
+            return makeLocalShellChannelElement(id, shellName);
+        }
+    ));
+}
+
+Nui::val TerminalPanel::adoptLocalShell(LocalShellAdoption adoption)
+{
+    return elementOrUndefined(impl_->add(
+        {},
+        [this, &adoption](Ids::TerminalId const& id)
+        {
+            return makeAdoptedLocalShellChannelElement(id, std::move(adoption));
+        }
+    ));
+}
+
+Nui::val TerminalPanel::elementOrUndefined(std::expected<Nui::val, std::string> const& made)
+{
+    if (made)
+        return *made;
+    showCreationFailure(made.error());
+    return Nui::val::undefined();
+}
+
+Nui::ElementRenderer
+TerminalPanel::makeChannelElement(Ids::TerminalId const& terminalId, std::optional<std::string> restoredText)
 {
     using Nui::Elements::div;
 
     // clang-format off
     return div{}(
         observe(*impl_->frontendSessionManager),
-        [this, restoredText = std::move(restoredText)]() -> Nui::ElementRenderer {
+        [this, terminalId, restoredText = std::move(restoredText)]() -> Nui::ElementRenderer {
             const bool isLocalShellEngine =
                 std::holds_alternative<Persistence::ExecutingSessionOptions>(impl_->engineOptions->engine);
             const std::string terminalBackgroundColor =
@@ -270,17 +387,19 @@ Nui::ElementRenderer TerminalPanel::makeChannelElement(std::optional<std::string
                     }),
                     TEST_ID("terminal")
                     class_ = "terminal-channel",
-                    reference.onMaterialize([this, channelIdCell, restoredText](Nui::val element) {
+                    "data-terminalid"_attr = terminalId.value(),
+                    reference.onMaterialize([this, terminalId, channelIdCell, restoredText](Nui::val element) {
                         Log::info("Channel terminal materialized");
                         if (!impl_->frontendSessionManager->value())
                             return;
 
-                        auto onCreated = [this, channelIdCell, restoredText](
+                        auto onCreated = [this, terminalId, channelIdCell, restoredText](
                             std::optional<Ids::ChannelId> chId, std::string const& info
                         ) {
                             if (!chId)
-                                return onChannelCreationFailed(info);
+                                return onCreationFailed(terminalId, info);
                             *channelIdCell = chId;
+                            impl_->onCreated(terminalId, *chId);
                             impl_->showRestored(*chId, restoredText.value_or(std::string{}));
                         };
 
@@ -320,7 +439,8 @@ Nui::ElementRenderer TerminalPanel::makeChannelElement(std::optional<std::string
     // clang-format on
 }
 
-Nui::ElementRenderer TerminalPanel::makeLocalShellChannelElement(std::string const& shellName)
+Nui::ElementRenderer
+TerminalPanel::makeLocalShellChannelElement(Ids::TerminalId const& terminalId, std::string const& shellName)
 {
     using Nui::Elements::div;
 
@@ -358,7 +478,7 @@ Nui::ElementRenderer TerminalPanel::makeLocalShellChannelElement(std::string con
     // clang-format off
     return div{}(
         observe(*impl_->frontendSessionManager),
-        [this, shellName, terminalOptions, termios, execOpts, backgroundColor, identityIconName]() -> Nui::ElementRenderer {
+        [this, terminalId, shellName, terminalOptions, termios, execOpts, backgroundColor, identityIconName]() -> Nui::ElementRenderer {
             auto channelIdCell = std::make_shared<std::optional<Ids::ChannelId>>(std::nullopt);
             return div{
                 style = "height: 100%; width: 100%; display: flex; flex-direction: column;",
@@ -373,7 +493,8 @@ Nui::ElementRenderer TerminalPanel::makeLocalShellChannelElement(std::string con
                     style = fmt::format("flex: 1 1 auto; min-height: 0; width: 100%; background-color: {};", backgroundColor),
                     TEST_ID("terminal")
                     class_ = "terminal-channel",
-                    reference.onMaterialize([this, shellName, terminalOptions, termios, execOpts, channelIdCell](Nui::val element) {
+                    "data-terminalid"_attr = terminalId.value(),
+                    reference.onMaterialize([this, terminalId, shellName, terminalOptions, termios, execOpts, channelIdCell](Nui::val element) {
                         Log::info("Local-shell channel terminal materialized");
                         if (!impl_->frontendSessionManager->value())
                             return;
@@ -394,13 +515,14 @@ Nui::ElementRenderer TerminalPanel::makeLocalShellChannelElement(std::string con
                         // Record shell metadata under the assigned ChannelId so
                         // captureSnapshot can build a LocalShellAdoption.  The
                         // captured settings snapshot the spawn-time values.
-                        auto onCreated = [this, shellName, terminalOptions, termios, execOpts, channelIdCell](
+                        auto onCreated = [this, terminalId, shellName, terminalOptions, termios, execOpts, channelIdCell](
                                              std::optional<Ids::ChannelId> const& channelId,
                                              std::string const& info)
                         {
                             if (channelId)
                             {
                                 *channelIdCell = channelId;
+                                impl_->onCreated(terminalId, *channelId);
                                 LocalShellMeta meta{
                                     .shellConfigName = shellName,
                                     .cmdline = {},
@@ -411,7 +533,7 @@ Nui::ElementRenderer TerminalPanel::makeLocalShellChannelElement(std::string con
                                 impl_->localShellMeta.emplace(*channelId, std::move(meta));
                                 return;
                             }
-                            onChannelCreationFailed(info);
+                            onCreationFailed(terminalId, info);
                         };
 
                         // Shell-specific terminalOptions its colour theme, font,
@@ -434,7 +556,8 @@ Nui::ElementRenderer TerminalPanel::makeLocalShellChannelElement(std::string con
     // clang-format on
 }
 
-Nui::ElementRenderer TerminalPanel::makeAdoptedLocalShellChannelElement(LocalShellAdoption adoption)
+Nui::ElementRenderer
+TerminalPanel::makeAdoptedLocalShellChannelElement(Ids::TerminalId const& terminalId, LocalShellAdoption adoption)
 {
     using Nui::Elements::div;
 
@@ -459,7 +582,7 @@ Nui::ElementRenderer TerminalPanel::makeAdoptedLocalShellChannelElement(LocalShe
     // clang-format off
     return div{}(
         observe(*impl_->frontendSessionManager),
-        [this, adoption = std::move(adoption), backgroundColor, identityIconName]() -> Nui::ElementRenderer {
+        [this, terminalId, adoption = std::move(adoption), backgroundColor, identityIconName]() -> Nui::ElementRenderer {
             // Process id is known up-front seed the cell so toolbar clicks
             // work the instant the element materializes.
             auto channelIdCell = std::make_shared<std::optional<Ids::ChannelId>>(adoption.processId);
@@ -476,7 +599,8 @@ Nui::ElementRenderer TerminalPanel::makeAdoptedLocalShellChannelElement(LocalShe
                     style = fmt::format("flex: 1 1 auto; min-height: 0; width: 100%; background-color: {};", backgroundColor),
                     TEST_ID("terminal")
                     class_ = "terminal-channel",
-                    reference.onMaterialize([this, adoption](Nui::val element) {
+                    "data-terminalid"_attr = terminalId.value(),
+                    reference.onMaterialize([this, terminalId, adoption](Nui::val element) {
                         Log::info("Adopted local-shell channel terminal materialized");
                         if (!impl_->frontendSessionManager->value())
                             return;
@@ -492,27 +616,26 @@ Nui::ElementRenderer TerminalPanel::makeAdoptedLocalShellChannelElement(LocalShe
                             Nui::globalEventContext.executeActiveEventsImmediately();
                         };
 
-                        // Re-register the meta for this process id so captureSnapshot
-                        // works on a subsequent reconnect.  cmdline is carried over
-                        // from the snapshot; the process hasn't forked anything new
-                        // during the disconnect window.
-                        auto onCreated = [this, adoption](
+                        // Before the channel opens: a loss until then hands the process to the next session too.
+                        // cmdline is carried over, the process did not change during the disconnect.
+                        impl_->localShellMeta.insert_or_assign(
+                            adoption.processId,
+                            LocalShellMeta{
+                                .shellConfigName = adoption.shellConfigName,
+                                .cmdline = adoption.cmdline,
+                                .terminalOptions = adoption.terminalOptions,
+                                .termios = adoption.termios,
+                                .execOpts = adoption.execOpts,
+                            }
+                        );
+                        auto onCreated = [this, terminalId, processId = adoption.processId](
                                              std::optional<Ids::ChannelId> const& channelId,
                                              std::string const& info)
                         {
                             if (channelId)
-                            {
-                                LocalShellMeta meta{
-                                    .shellConfigName = adoption.shellConfigName,
-                                    .cmdline = adoption.cmdline,
-                                    .terminalOptions = adoption.terminalOptions,
-                                    .termios = adoption.termios,
-                                    .execOpts = adoption.execOpts,
-                                };
-                                impl_->localShellMeta.emplace(*channelId, std::move(meta));
-                                return;
-                            }
-                            onChannelCreationFailed(info);
+                                return impl_->onCreated(terminalId, *channelId);
+                            impl_->localShellMeta.erase(processId);
+                            onCreationFailed(terminalId, info);
                         };
 
                         impl_->frontendSessionManager->value()->adoptLocalShellChannel(
@@ -646,17 +769,39 @@ void TerminalPanel::onInputWithoutConnection(std::string const& input)
     }
 }
 
-void TerminalPanel::onChannelCreationFailed(std::string const& info)
+void TerminalPanel::onCreationFailed(Ids::TerminalId const& id, std::string const& info)
 {
-    Log::error("Failed to open channel: {}", info);
-
-    if (!impl_->channelElements.empty())
+    Log::error(Log::Toast::Skip, "Failed to open the channel of a terminal: {}", info);
+    auto* const terminal = impl_->findTerminal(id);
+    if (!terminal)
+        return;
+    if (!terminal->element)
     {
-        Nui::val::global("contentPanelManager")
-            .call<void>("closeTerminalByNode", impl_->sessionLayoutId, impl_->channelElements.back()->val());
-        impl_->channelElements.pop_back();
+        terminal->refusal = info;
+        return;
     }
+    afterDelay(
+        creationFailureDelay,
+        lifetime_.guarded(
+            [this, id, info]()
+            {
+                // The user may have closed the tab meanwhile.
+                if (auto const* const failed = impl_->findTerminal(id))
+                {
+                    const auto element = failed->element;
+                    impl_->removeTerminal(id);
+                    Nui::val::global("contentPanelManager")
+                        .call<void>("closeTerminalByNode", impl_->sessionLayoutId, element->val());
+                }
+                showCreationFailure(info);
+                Nui::globalEventContext.executeActiveEventsImmediately();
+            }
+        )
+    );
+}
 
+void TerminalPanel::showCreationFailure(std::string const& info)
+{
     impl_->confirmDialog->open({
         .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
         .headerText = language->get("sessionFrontend", "channelCreationFailedHeader"),
@@ -670,37 +815,47 @@ void TerminalPanel::onChannelLoss(Ids::ChannelId const& id)
 {
     Log::warn("Channel loss detected for channel '{}'", id.value());
 
-    impl_->localShellMeta.erase(id);
+    if (impl_->localShellMeta.erase(id) > 0u)
+        impl_->endedLocalShells.push_back(id);
 
     // The channels of a connection may report their loss before the connection does. Its session needs the terminals
     // with their text then.
-    Nui::val::global("setTimeout")(
-        Nui::bind(lifetime_.guarded(
-            [sessionLayoutId = impl_->sessionLayoutId, channelId = id.value()]()
+    afterDelay(
+        closeDelay,
+        lifetime_.guarded(
+            [this, id]()
             {
-                Nui::val::global("contentPanelManager").call<void>("closeTerminalById", sessionLayoutId, channelId);
+                std::erase(impl_->endedLocalShells, id);
+                Nui::val::global("contentPanelManager")
+                    .call<void>("closeTerminalById", impl_->sessionLayoutId, id.value());
             }
-        )),
-        Nui::val{100}
+        )
     );
+}
+
+void TerminalPanel::closeEndedLocalShells()
+{
+    for (auto const& id : std::exchange(impl_->endedLocalShells, {}))
+        Nui::val::global("contentPanelManager").call<void>("closeTerminalById", impl_->sessionLayoutId, id.value());
+}
+
+std::string TerminalPanel::textOf(Ids::TerminalId const& id) const
+{
+    auto const* const terminal = impl_->findTerminal(id);
+    if (!terminal)
+        return {};
+    auto* const manager = impl_->frontendSessionManager->value().get();
+    auto* const channel = manager && terminal->channelId ? manager->channel(*terminal->channelId) : nullptr;
+    return channel ? channel->getAllTextContent() : terminal->restoredText;
 }
 
 void TerminalPanel::onChannelClosedByUser(Ids::ChannelId const& channelId)
 {
-    using namespace std::string_literals;
-
-    // Removing element from vector:
     std::erase_if(
-        impl_->channelElements,
-        [channelId](auto elem) -> bool
+        impl_->terminals,
+        [&channelId](Implementation::Terminal const& terminal)
         {
-            const auto outerVal = elem->val();
-            const auto channelEl = outerVal.template call<Nui::val>("querySelector", ".terminal-channel"s);
-            if (channelEl.isNull() || channelEl.isUndefined())
-                return false;
-            if (!channelEl.template call<bool>("hasAttribute", "data-channelid"s))
-                return false;
-            return channelEl.template call<std::string>("getAttribute", "data-channelid"s) == channelId.value();
+            return terminal.channelId == channelId;
         }
     );
 
@@ -708,11 +863,6 @@ void TerminalPanel::onChannelClosedByUser(Ids::ChannelId const& channelId)
     if (impl_->frontendSessionManager->value())
         impl_->frontendSessionManager->value()->closeChannel(channelId);
     impl_->localShellMeta.erase(channelId);
-}
-
-std::vector<std::shared_ptr<Nui::Dom::Element>>& TerminalPanel::channelElements()
-{
-    return impl_->channelElements;
 }
 
 TerminalPanel::LocalShellMeta const*

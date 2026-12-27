@@ -86,9 +86,11 @@ export interface PanelView {
     lastUsed?: number;
 }
 
-/** The channel of each terminal of a panel in the order of its layout, null for one that has no channel. */
+/** The terminals of a panel in the order of its layout. */
 export interface TerminalIds {
-    server: (ChannelId | null)[];
+    /** Of C++'s TerminalPanel. */
+    server: string[];
+    /** The channel of each one, null for one that has none yet. */
     localShells: (ChannelId | null)[];
 }
 
@@ -287,7 +289,7 @@ export class ContentPanel {
                 // FTP sessions have no terminals, a layout saved elsewhere loses them.
                 if (this.engineType === 'ftp')
                     return undefined;
-                return new Terminal('Terminal', this.factories.terminalFactory, this.factories.terminalDelete);
+                return this.makeTerminal();
             case 'file-explorer':
                 return new FileExplorer('FileExplorer', this.factories.fileExplorerFactory, this.factories.fileExplorerDelete);
             case 'operation-queue':
@@ -303,6 +305,12 @@ export class ContentPanel {
             default:
                 return undefined;
         }
+    }
+
+    /** Undefined when C++ refused the terminal. */
+    private makeTerminal(): Terminal | undefined {
+        const node = this.factories.terminalFactory();
+        return node ? new Terminal('Terminal', () => node, this.factories.terminalDelete) : undefined;
     }
 
     /** Updates a channel's tab title by channelId. Returns false if not found. */
@@ -527,11 +535,11 @@ export class ContentPanel {
     }
 
     terminalIds(): TerminalIds {
-        const channelOf = (widget: NuiWidget) =>
-            (widget.node.querySelector<HTMLElement>('.terminal-channel')?.dataset.channelid ?? null) as ChannelId | null;
+        const dataOf = (widget: NuiWidget) => widget.node.querySelector<HTMLElement>('.terminal-channel')?.dataset;
+        const channelOf = (widget: NuiWidget) => (dataOf(widget)?.channelid ?? null) as ChannelId | null;
         const widgets = this.nuiWidgets();
         return {
-            server: widgets.filter(widget => widget instanceof Terminal).map(channelOf),
+            server: widgets.filter(widget => widget instanceof Terminal).map(widget => dataOf(widget)?.terminalid ?? ''),
             localShells: widgets.filter(widget => widget instanceof LocalShellTerminal).map(channelOf),
         };
     }
