@@ -32,11 +32,13 @@ namespace NuiFileExplorer::Test
         EXPECT_EQ(sideOfDragTypes({"Files", "text/uri-list", "application/json"}), std::nullopt);
     }
 
-    TEST(SideDragTypeTests, OnlyFilesFromElsewhereCountAsFiles)
+    TEST(SideDragTypeTests, ADraggedLinkIsNoFileWhereFilesHaveATypeOfTheirOwn)
     {
-        EXPECT_TRUE(bringsFiles({"Files"}));
-        EXPECT_TRUE(bringsFiles({"text/plain", "text/uri-list"}));
-        EXPECT_FALSE(bringsFiles({"text/plain", "text/html"}));
-        EXPECT_FALSE(bringsFiles({}));
+        const std::vector<std::string> link{"text/uri-list", "text/plain", "text/html"};
+        EXPECT_EQ(foreignDragOf({"Files", "text/uri-list"}, true), ForeignDrag::Files);
+        EXPECT_EQ(foreignDragOf(link, true), ForeignDrag::Link);
+        EXPECT_EQ(foreignDragOf(link, false), ForeignDrag::Files);
+        EXPECT_EQ(foreignDragOf({"text/plain", "text/html"}, true), ForeignDrag::Unknown);
+        EXPECT_EQ(foreignDragOf({}, true), ForeignDrag::Unknown);
     }
 }

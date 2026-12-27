@@ -111,6 +111,7 @@ fileExplorer:
     drives: "ドライブ"
     root: "ルート"
   moveOrCopyTarget: "{} に移動またはコピー"
+  dropNotSupported: "ここにはドロップできません"
   origin:
     local: "ローカル"
     remote: "リモート"

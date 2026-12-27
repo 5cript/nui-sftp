@@ -124,13 +124,14 @@ namespace NuiFileExplorer
         {
             next = -1;
         }
-        if (next == currentHoverIndex_)
+        auto& current = impl().dropHoverIndex;
+        if (next == current)
             return;
-        if (currentHoverIndex_ >= 0 && static_cast<std::size_t>(currentHoverIndex_) < items.size())
-            items[currentHoverIndex_].isDropHovered(false);
+        if (current >= 0 && static_cast<std::size_t>(current) < items.size())
+            items[current].isDropHovered(false);
         if (next >= 0)
             items[next].isDropHovered(true);
-        currentHoverIndex_ = next;
+        current = next;
     }
 
     void FlavorImplementation::showDropHint(SideImplementation::DragPoint const& point)
@@ -141,10 +142,13 @@ namespace NuiFileExplorer
         impl().dropHint = dropHintAt(point);
     }
 
-    std::optional<Nui::ElementRenderer>
+    std::optional<DropHint>
     FlavorImplementation::dropHintAt(SideImplementation::DragPoint const& point)
     {
         using Origin = DraggedItems::Origin;
+
+        if (!point.bringsItems)
+            return side_->model().dropHint({.origin = Origin::NoItem});
 
         auto const& items = impl().items.value();
         auto const* const item = point.itemIndex >= 0 && static_cast<std::size_t>(point.itemIndex) < items.size()
@@ -201,7 +205,6 @@ namespace NuiFileExplorer
     {
         event.val().call<void>("preventDefault");
         const int index = resolveItemIndex(event.val()["target"]);
-        setHoverItem(index);
 
         // The cursor tells what a drop does: a side moves or copies items of its own kind, if it can, anything else is
         // transferred or taken from the desktop as a copy. The desktop never sees a move, it must not remove what it
@@ -211,10 +214,23 @@ namespace NuiFileExplorer
             return;
         const auto types = dataTransfer->types();
         const auto sourceId = sideOfDragTypes(types);
-        if (sourceId || bringsFiles(types))
-            showDropHint({.source = sourceId, .itemIndex = index, .suggested = suggestedDropAction(event, !sourceId)});
+        const auto foreign = foreignDragOf(types, STRINGIZE_EXPANDED(BROWSER_ENGINE) != "webkitgtk"s);
+        if (sourceId || foreign != ForeignDrag::Unknown)
+        {
+            showDropHint({
+                .source = sourceId,
+                .itemIndex = index,
+                .suggested = suggestedDropAction(event, !sourceId),
+                .bringsItems = sourceId || foreign == ForeignDrag::Files,
+            });
+        }
+        auto const& hint = impl().dropHint.value();
+        const auto isRefused = hint && hint->refused;
+        setHoverItem(isRefused ? -1 : index);
         const auto effect = [&]() -> std::string
         {
+            if (isRefused)
+                return "none";
             if (!sourceId)
                 return "copy";
             auto* const source = impl().host->findSide(*sourceId);

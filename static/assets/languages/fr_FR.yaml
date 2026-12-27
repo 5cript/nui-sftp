@@ -111,6 +111,7 @@ fileExplorer:
     drives: "Lecteurs"
     root: "Racine"
   moveOrCopyTarget: "Déplacer ou copier vers {}"
+  dropNotSupported: "Impossible de déposer ceci ici"
   origin:
     local: "Local"
     remote: "Distant"

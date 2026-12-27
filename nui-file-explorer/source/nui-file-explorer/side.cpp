@@ -484,17 +484,21 @@ namespace NuiFileExplorer
 
         // clang-format off
         return div{
-            class_ = "nui-file-grid-drop-hint",
+            class_ = observe(impl_->dropHint).generate([this]() -> std::string {
+                auto const& hint = impl_->dropHint.value();
+                return hint && hint->refused ? "nui-file-grid-drop-hint nui-file-grid-drop-hint-refused"
+                                             : "nui-file-grid-drop-hint";
+            }),
             style = observe(impl_->dropHint).generate([this]() -> std::string {
                 return impl_->dropHint.value() ? "" : "display: none;";
             }),
         }(
             observe(impl_->dropHint),
             [this]() -> Nui::ElementRenderer {
-                auto const& label = impl_->dropHint.value();
-                if (!label)
+                auto const& hint = impl_->dropHint.value();
+                if (!hint)
                     return Nui::nil();
-                return div{class_ = "nui-file-grid-drop-hint-label"}(*label);
+                return div{class_ = "nui-file-grid-drop-hint-label"}(hint->label);
             }
         );
         // clang-format on

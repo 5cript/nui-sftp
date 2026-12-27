@@ -43,6 +43,8 @@ namespace NuiFileExplorer
             SameKind,
             OtherKind,
             Desktop,
+            /** @brief Something from elsewhere that is no item, such as a link to a web page. */
+            NoItem,
         };
 
         Origin origin{Origin::SameKind};
@@ -58,6 +60,16 @@ namespace NuiFileExplorer
          * @brief What the held modifier keys ask for.
          */
         DropAction suggested{DropAction::Move};
+    };
+
+    /**
+     * @brief What a side shows while something is dragged over it.
+     */
+    struct DropHint
+    {
+        Nui::ElementRenderer label{};
+        /** @brief The side does not take the drop, the label says so. */
+        bool refused{false};
     };
 
     class ISideModel;
@@ -244,10 +256,10 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief The label that says what a drop of @p dragged on this side does and where the items go. Shown during
-         *        the drag. Nothing when the drop has no effect.
+         * @brief Says what a drop of @p dragged on this side does and where the items go, or that the side does not
+         *        take it. Shown during the drag. Nothing when the drop has no effect.
          */
-        virtual std::optional<Nui::ElementRenderer> dropHint(DraggedItems const& /*dragged*/) const
+        virtual std::optional<DropHint> dropHint(DraggedItems const& /*dragged*/) const
         {
             return std::nullopt;
         }
