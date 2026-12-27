@@ -4,6 +4,7 @@
 #include <nui-file-explorer/flavor.hpp>
 #include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/side_model_interface.hpp>
+#include <nui-file-explorer/side_view.hpp>
 #include <nui-file-explorer/item_with_internals.hpp>
 #include <nui-file-explorer/side/side_settings.hpp>
 #include <nui-file-explorer/side/side_implementation.hpp>
@@ -156,6 +157,16 @@ namespace NuiFileExplorer
         void blocked(bool value);
 
         /**
+         * @brief What the user selected and which of the items are on the screen.
+         */
+        SideView view();
+
+        /**
+         * @brief Shows the items of the model with @p view, on a side that replaces the one it was taken from.
+         */
+        void restoreView(SideView const& view);
+
+        /**
          * @brief Gives the side the keyboard focus. It has to be displayed.
          */
         void focus();
@@ -250,6 +261,11 @@ namespace NuiFileExplorer
          */
         void forEachScroller(std::function<void(std::size_t, Nui::val)> const& callback);
         std::vector<double> scrollerPositions();
+
+        /**
+         * @brief The scroll positions of the shown items, those still to be restored on a side that is not laid out.
+         */
+        std::vector<double> scrollPositionsToKeep();
 
         /**
          * @brief Scrolls each scroller to its position in @p positions, to the top without one.

@@ -350,6 +350,33 @@ namespace NuiFileExplorer
         return impl_->restore(layout);
     }
 
+    std::optional<CopiedItems> FileGrid::copiedItems() const
+    {
+        auto const& clipboard = impl_->lastClipboard;
+        const auto all = sides();
+        const auto source = std::ranges::find(all, impl_->findSide(clipboard.source));
+        if (clipboard.items.empty() || source == all.end())
+            return std::nullopt;
+        return CopiedItems{
+            .side = static_cast<std::size_t>(std::ranges::distance(all.begin(), source)),
+            .items = clipboard.items,
+            .cut = clipboard.cut,
+        };
+    }
+
+    void FileGrid::copiedItems(CopiedItems copied)
+    {
+        const auto all = sides();
+        if (copied.side >= all.size())
+            return;
+        impl_->lastClipboard = {
+            .source = all[copied.side]->identity().id,
+            .items = std::move(copied.items),
+            .cut = copied.cut,
+            .sequence = impl_->lastClipboard.sequence + 1,
+        };
+    }
+
     void FileGrid::kinds(std::vector<SideKindSettings> value)
     {
         impl_->kindSettings = std::move(value);
