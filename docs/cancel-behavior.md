@@ -47,7 +47,11 @@ the card stays, to try again.
 A running or queued operation waits for the next connection, its card says so. Cancelling it gives the same results as
 above. A partial file on the server cannot be deleted before a session is connected: the card stays, says that it is
 deleted on the next connection, and goes once that happened. The same holds for a card that kept its partial file and
-is removed with it. Nothing takes such a card away before, a Cancel All neither.
+is removed with it. Nothing takes such a card away before, a Cancel All neither. When the next connection cannot
+delete the file either, the card stays: its trashcan tries again, and so does every connection after that.
+
+An operation the next connection cannot go on with stays too. Its card says why and offers Continue and Cancel, and the
+connection after that tries again.
 
 Continue is not available until a session is connected.
 

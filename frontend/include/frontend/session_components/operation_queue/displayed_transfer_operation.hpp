@@ -92,11 +92,11 @@ class DisplayedTransferOperation
                 div{
                     class_ = "opq-bytes-per-second"
                 }(
-                    observe(bytesPerSecond_, scanPhase_.scanning, scanPhase_.totalScanned, state_, interrupted_),
+                    observe(bytesPerSecond_, scanPhase_.scanning, scanPhase_.totalScanned, state_, unfinished_, error_),
                     [this]()
                     {
-                        if (isWaitingForConnection())
-                            return waitingText();
+                        if (isInterrupted())
+                            return interruptedText();
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
                         const auto bytesPerSecond = bytesPerSecond_.value();

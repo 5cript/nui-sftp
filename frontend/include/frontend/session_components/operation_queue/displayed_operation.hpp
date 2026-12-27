@@ -6,6 +6,7 @@
 #include <shared_data/file_operations/operation_added.hpp>
 
 #include <memory>
+#include <optional>
 #include <utility>
 
 struct DisplayedOperation
@@ -59,9 +60,9 @@ struct DisplayedOperation
         return type_;
     }
 
-    void setError(SharedData::OperationError const& error)
+    void setError(std::optional<SharedData::OperationError> error)
     {
-        card_->setError(error);
+        card_->setError(std::move(error));
     }
 
     template <typename T>
@@ -83,9 +84,12 @@ struct DisplayedOperation
         return added_.queuedFirst;
     }
 
-    bool keptPartialFiles() const
+    /**
+     * @brief Whether the canceled transfer still has partial files, to continue or to delete.
+     */
+    bool hasPartialFiles() const
     {
-        return card_->keptPartialFiles();
+        return isCompletedState() && card_->unfinished() != SharedData::UnfinishedState::None;
     }
 
     /**
@@ -93,12 +97,7 @@ struct DisplayedOperation
      */
     bool isInterrupted() const
     {
-        return card_->interrupted() && !isCompletedState();
-    }
-
-    void isInterrupted(bool interrupted)
-    {
-        card_->interrupted(interrupted);
+        return card_->unfinished() == SharedData::UnfinishedState::Interrupted;
     }
 
     OperationCardInterface& card()

@@ -172,6 +172,7 @@ operationQueue:
   cancelledAtDeleted: "Отменено на {:.0f} %, частичные файлы удалены"
   cancelledAtDeletedLater: "Отменено на {:.0f} %, частичные файлы на сервере будут удалены при следующем подключении"
   waitsForConnection: "Ожидает подключения"
+  couldNotGoOn: "Не удалось продолжить"
   archiveCannotGoOn: "Передачу архива нельзя продолжить после потери соединения"
   cancelledAtKept: "Отменено на {:.0f} %, частичные файлы сохранены"
   continueKept: "Продолжить"

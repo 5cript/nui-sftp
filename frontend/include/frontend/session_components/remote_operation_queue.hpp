@@ -59,7 +59,8 @@ class RemoteOperationQueue : public ServerOperations
 
     /**
      * @brief Goes on with the operations that the last connection left behind, with what they transferred already, and
-     *        deletes the partial files that waited for a server. Once the file system channel is open.
+     *        deletes the partial files that waited for a server. Once the file system channel is open, until then the
+     *        cards say that it is not.
      */
     void resumeInterrupted();
 
@@ -244,22 +245,20 @@ class RemoteOperationQueue : public ServerOperations
     void move(Ids::OperationId const& operationId, std::size_t newIndex) override;
     void limitTransfers(TransferLimit::Limits const& limits) override;
     void unsafeFast(bool enable, std::function<void()> onChanged) override;
+    void resume(Ids::OperationId const& operationId) override;
     void continueKept(Ids::OperationId const& operationId) override;
     void forgetKept(std::vector<Ids::OperationId> operationIds) override;
-    void discardKept(
-        std::vector<Ids::OperationId> operationIds,
-        std::function<void(std::vector<Ids::OperationId> const& discarded)> onDiscarded
-    ) override;
+    void discardKept(std::vector<Ids::OperationId> operationIds) override;
 
   private:
     void listenToQueue();
     void listenToSyncSessions();
-    void askToResume();
 
     /**
-     * @brief Fails the cards of @p refused, unless the connection turns out to be lost again.
+     * @brief Asks the backend to go on with the interrupted operations @p operationIds and to delete the partial files
+     *        that waited for a connection.
      */
-    void showRefused(std::vector<SharedData::RefusedResume> refused);
+    void askToResume(std::vector<Ids::OperationId> const& operationIds);
 
   private:
     struct Implementation;

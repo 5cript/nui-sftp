@@ -172,6 +172,7 @@ operationQueue:
   cancelledAtDeleted: "Cancelado em {:.0f} %, arquivos parciais excluídos"
   cancelledAtDeletedLater: "Cancelado em {:.0f} %, os arquivos parciais no servidor serão excluídos na próxima conexão"
   waitsForConnection: "Aguardando a conexão"
+  couldNotGoOn: "Não foi possível continuar"
   archiveCannotGoOn: "Uma transferência de arquivo compactado não pode continuar após a perda da conexão"
   cancelledAtKept: "Cancelado em {:.0f} %, arquivos parciais mantidos"
   continueKept: "Continuar"

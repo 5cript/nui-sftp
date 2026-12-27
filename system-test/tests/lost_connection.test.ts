@@ -40,6 +40,8 @@ const pausedAttribute = "data-paused";
 /** The first button of the operation queue: Pause, or Continue while it is paused. */
 const pauseButtonSelector = ".opq-controls button";
 const interruptedCardSelector = ".opq-card.opq-interrupted";
+const refusedCardSelector = ".opq-card.opq-refused";
+const continueRefusedSelector = `${refusedCardSelector} .opq-actions .script-nui-button`;
 const canceledCardSelector = ".opq-card.opq-canceled";
 const keptCardSelector = ".opq-card.opq-kept";
 const cancelNoteSelector = ".opq-cancel-note";
@@ -53,6 +55,10 @@ const deletedLater = "deleted on the next connection";
 const notWhileLost = "Not available while the connection is lost.";
 const dockTabSelector = ".lm-TabBar-tab";
 const dockTabCloseSelector = ".lm-TabBar-tabCloseIcon";
+/** The server has no file transfer while this file is in the home of the user. */
+const noFileTransferFile = "no-file-transfer";
+/** The options of the key that logs in: every command goes through this one, a terminal asks for none. */
+const switchableFileTransfer = `command="if [ -e ${noFileTransferFile} ] && [ -n \\"$SSH_ORIGINAL_COMMAND\\" ]; then exit 1; fi; \${SSH_ORIGINAL_COMMAND:-sh -l}"`;
 const addTabButtonSelector = ".lm-TabBar-addButton";
 const pathInputSelector = ".nui-file-grid-path-bar input";
 const suggestionSelector = ".nui-file-explorer-suggestions-item";
@@ -195,6 +201,26 @@ class ConnectedBehindRelay extends Fixture {
         await this.session.element.waitForAttribute("data-test-connection-lost", false);
         await this.loseConnection();
         await this.dismissFailedListing();
+    }
+
+    /** Lets reconnectWithoutFileTransfer() switch the file transfer of the server off, for logins from now on. */
+    async makeFileTransferSwitchable(): Promise<void> {
+        const file = `${this.server.homeDirectory}/.ssh/authorized_keys`;
+        await this.server.writeFile(file, `${switchableFileTransfer} ${await this.server.readFile(file)}`);
+        await this.loseConnection();
+        await this.reconnect();
+    }
+
+    /** Reconnects to the server while it offers no file transfer, and closes the dialog about that. */
+    async reconnectWithoutFileTransfer(): Promise<void> {
+        await this.server.run(["touch", `${this.server.homeDirectory}/${noFileTransferFile}`]);
+        this.relay.release();
+        await this.session.reconnect();
+        await this.session.waitUntilReconnected();
+        await this.look();
+        const dialog = confirmDialog(this.application);
+        await dialog.waitUntilOpen();
+        await dialog.press("ok");
     }
 
     /** Opens another local shell from the menu of the first tab bar. */
@@ -439,6 +465,57 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.waitForCards(".opq-card.opq-completed", 1);
         const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${localDirectory}/${uploadName}`);
         assert.ok(uploaded.equals(variedContent(uploadSize)), "the content differs");
+    });
+
+    suite.test(ConnectedBehindRelay, "an upload canceled before the new connection heard of it does not go on", async (fixture) => {
+        await fixture.startUpload(uploadName);
+        await fixture.loseConnection();
+        const resume = await fixture.application.page.holdBackendCalls("SessionManager::resumeInterrupted");
+        fixture.relay.release();
+        await fixture.session.reconnect();
+        await resume.waitForHeld(1);
+
+        await fixture.queue.element.element(cancelButtonSelector).click();
+        await fixture.waitForCards(interruptedCardSelector, 0);
+        await resume.release();
+
+        await fixture.waitForCards(".opq-card", 0);
+        await fixture.waitUntilPartIsGone();
+        assert.ok(!(await fixture.namesOnServer()).includes(uploadName));
+    });
+
+    suite.test(ConnectedBehindRelay, "an upload the new connection cannot go on with says so and can be continued", async (fixture) => {
+        await fixture.makeFileTransferSwitchable();
+        await fixture.startUpload(uploadName);
+        await fixture.loseConnection();
+
+        await fixture.reconnectWithoutFileTransfer();
+        await fixture.waitForCards(refusedCardSelector, 1);
+
+        await fixture.server.run(["rm", `${fixture.server.homeDirectory}/${noFileTransferFile}`]);
+        await fixture.queue.element.element(continueRefusedSelector).click();
+        await fixture.waitForCards(".opq-card.opq-completed", 1);
+        const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${uploadName}`);
+        assert.ok(uploaded.equals(variedContent(uploadSize)), "the content differs");
+    });
+
+    suite.test(ConnectedBehindRelay, "a refused upload can be canceled and its partial file goes with the next connection", async (fixture) => {
+        await fixture.makeFileTransferSwitchable();
+        await fixture.startUpload(uploadName);
+        await fixture.loseConnection();
+        await fixture.reconnectWithoutFileTransfer();
+        await fixture.waitForCards(refusedCardSelector, 1);
+
+        await fixture.queue.element.element(cancelButtonSelector).click();
+        await fixture.waitForCards(canceledCardSelector, 1);
+        assert.ok((await fixture.namesOnServer()).includes(uploadName + partialFileSuffix));
+
+        await fixture.loseConnection();
+        await fixture.dismissFailedListing();
+        await fixture.server.run(["rm", `${fixture.server.homeDirectory}/${noFileTransferFile}`]);
+        await fixture.reconnect();
+        await fixture.waitForCards(".opq-card", 0);
+        await fixture.waitUntilPartIsGone();
     });
 
     suite.test(ConnectedBehindRelay, "a download the loss interrupted goes on after the reconnect", async (fixture) => {

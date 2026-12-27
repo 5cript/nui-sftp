@@ -172,6 +172,7 @@ operationQueue:
   cancelledAtDeleted: "Cancelled at {:.0f} %, partial files deleted"
   cancelledAtDeletedLater: "Cancelled at {:.0f} %, partial files on the server are deleted on the next connection"
   waitsForConnection: "Waits for the connection"
+  couldNotGoOn: "Could not be continued"
   archiveCannotGoOn: "An archive transfer cannot go on after the connection was lost"
   cancelledAtKept: "Cancelled at {:.0f} %, partial files kept"
   continueKept: "Continue"

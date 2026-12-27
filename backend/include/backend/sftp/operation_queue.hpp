@@ -3,7 +3,7 @@
 #include <backend/sftp/all_operations.hpp>
 #include <backend/local_operation_queue.hpp>
 #include <backend/sftp/bulk_resume_entry.hpp>
-#include <backend/sftp/kept_transfer_registry.hpp>
+#include <backend/sftp/unfinished_operations.hpp>
 #include <backend/sftp/remote_delete_guard.hpp>
 #include <backend/sftp/unsafe_fast_mode.hpp>
 #include <backend/sync/sync_session.hpp>
@@ -62,6 +62,7 @@ class OperationQueue
     /** @brief What the frontend hears of a running transfer: a single file's, or a bulk's or directory's. */
     using OperationProgress = std::variant<SharedData::TransferProgress, SharedData::BulkProgress>;
     using ProgressObserver = std::function<void(OperationProgress const&)>;
+    using RefusalObserver = std::function<void(Operation::Error const&)>;
 
   public:
     OperationQueue(
@@ -71,7 +72,7 @@ class OperationQueue
         Nui::RpcHub& hub,
         Persistence::SftpOptions sftpOpts,
         Ids::SessionId sessionId,
-        std::shared_ptr<KeptTransferRegistry> keptTransfers,
+        std::shared_ptr<UnfinishedOperations> unfinishedOperations,
         int parallelism = 1
     );
 
@@ -125,11 +126,18 @@ class OperationQueue
     continueKept(std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem, Ids::OperationId const& id);
 
     /**
-     * @brief Deletes the partial files the transfer @p id kept when it was canceled, remote ones on @p fileSystem.
-     *        Behind a cancel of @p id that still waits for the batch out, which stores what it kept only then. On
-     *        the strand.
+     * @brief Deletes the partial files the transfer @p id kept when it was canceled, remote ones on @p fileSystem, see
+     *        deleteDuePartialFiles(). The frontend hears what became of it with "onUnfinishedOperations". Behind a
+     *        cancel of @p id that still waits for the batch out, which stores what it kept only then. On the strand.
      */
     void discardKept(std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem, Ids::OperationId const& id);
+
+    /**
+     * @brief Deletes the partial files of every unfinished operation that are due, on @p fileSystem and without waiting
+     *        for it. One whose files are not gone stays due, for the next connection. The frontend hears of each with
+     *        "onUnfinishedOperations" (SharedData::UnfinishedOperationStates). On the strand.
+     */
+    void deleteDuePartialFiles(std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem);
 
     /**
      * @brief Forgets the transfer @p id that kept its partial files when it was canceled. The files stay, nothing
@@ -352,6 +360,7 @@ class OperationQueue
      * @param operationIdFor The id of the entry at an index, reserved by the frontend so it can register callbacks
      *        before the reply.
      * @param bulkCardId The id of the card of the files, reserved by the frontend apart from the entry ids.
+     * @param onRefused Gets why an entry was not queued.
      * @return Number of entries queued: the files and directories of the card and the directories queued on their
      *         own. A request without any entry still queues the card, which then completes at once.
      */
@@ -359,7 +368,8 @@ class OperationQueue
         std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
         SharedData::BulkDownloadRequest request,
         std::function<Ids::OperationId(std::size_t)> const& operationIdFor,
-        Ids::OperationId const& bulkCardId
+        Ids::OperationId const& bulkCardId,
+        RefusalObserver const& onRefused = {}
     );
 
     /**
@@ -376,7 +386,8 @@ class OperationQueue
         Ids::OperationId const& bulkCardId,
         bool sourceMayVanish = false,
         UploadOperation::OnSent const& onSent = {},
-        Log::Toast failureToast = Log::Toast::Show
+        Log::Toast failureToast = Log::Toast::Show,
+        RefusalObserver const& onRefused = {}
     );
 
     /**
@@ -398,13 +409,14 @@ class OperationQueue
 
     /**
      * @brief @ref addBulkDeleteOperation checking with @p guard, so a caller that checked the targets with it
-     *        already costs no further round trip.
+     *        already costs no further round trip. @p onRefused gets why an entry cannot be deleted.
      */
     std::size_t addBulkDeleteOperation(
         RemoteDeleteGuard& guard,
         std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
         SharedData::BulkDeleteRequest const& request,
-        Ids::OperationId bulkOperationId
+        Ids::OperationId bulkOperationId,
+        RefusalObserver const& onRefused = {}
     );
 
     /**
@@ -535,33 +547,31 @@ class OperationQueue
     bool hasPriorityWork() const;
 
     /**
-     * @brief Notes in @p interrupted what is left of each operation, keyed by the id of its card, for a session that
-     *        goes: how the next one goes on with it, and the temporary files it leaves.
+     * @brief Notes what is left of each operation as interrupted, keyed by the id of its card, for a session that goes:
+     *        how the next one goes on with it, and the temporary files it leaves.
      *
      *        A bulk transfer that has its entries already leaves only the entries it has not finished, as a flat
      *        list below its roots, and records how many entries and bytes it finished, which the resumed card counts
      *        as done; a running file in it starts over unless its partial file can be continued. A bulk that did not
      *        start yet or is still scanning keeps its request. Waits for the batch out first, which blocks the strand.
      */
-    void rememberInterrupted(KeptTransferRegistry& interrupted);
+    void rememberInterrupted();
 
     /**
-     * @brief Queues @p interrupted under its id @p id again, as the options say.
-     * @return Why it was not queued.
+     * @brief Queues the interrupted operation @p id again under its id, as the options say. One the user canceled while
+     *        it was being queued is canceled like any other then.
+     * @return Why it was not queued. UnfinishedOperations::state() tells what it is then.
      */
-    std::expected<void, Operation::Error> resumeInterrupted(
-        std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
-        Ids::OperationId const& id,
-        KeptTransfer interrupted
-    );
+    std::expected<void, Operation::Error>
+    resumeInterrupted(std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem, Ids::OperationId const& id);
 
     /**
      * @brief Re-enqueues the backup @p entry under @p operationId as the id of every part, so the frontend's card
      *        stays attached. Refuses a backup of more than one directory, or of a directory and other entries,
      *        which would complete the card more than once.
-     * @return Whether it was queued.
+     * @return Why it was not queued.
      */
-    bool adoptBulkResume(
+    std::expected<void, Operation::Error> adoptBulkResume(
         std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
         Ids::OperationId const& operationId,
         BulkResumeEntry entry
@@ -769,10 +779,8 @@ class OperationQueue
      */
     void completeCancelledByUser(Ids::OperationId const& id, Operation& operation, PartialFilesOnCancel partialFiles);
 
-    /**
-     * @brief Deletes what the transfer @p id kept, see discardKept.
-     */
-    void discardKeptNow(std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem, Ids::OperationId const& id);
+    /** @brief Tells the frontend what became of unfinished operations. From any thread. */
+    void reportUnfinished(std::vector<SharedData::UnfinishedOperationState> operations) const;
 
     /**
      * @brief Remembers the partial files the canceled @p operation kept, with how to continue it: what is left of its
@@ -785,7 +793,18 @@ class OperationQueue
      * @brief What a lost connection leaves of @p operation, nothing when no connection can go on with it and it leaves
      *        no files.
      */
-    std::optional<KeptTransfer> interruptedTransferOf(Ids::OperationId const& id, Operation const& operation);
+    std::optional<UnfinishedOperation> whatIsLeftOf(Ids::OperationId const& id, Operation const& operation);
+
+    /**
+     * @brief Queues the unfinished operation @p id again, for which @p unfinished came from
+     *        UnfinishedOperations::beginResume(), and ends that.
+     * @return Why it was not queued.
+     */
+    std::expected<void, Operation::Error> queueAgain(
+        std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+        Ids::OperationId const& id,
+        UnfinishedOperation unfinished
+    );
 
     /**
      * @brief Queues @p continuation under @p id.
@@ -877,8 +896,8 @@ class OperationQueue
     // the bulk's OperationId.  Read by rememberInterrupted() during teardown.
     std::unordered_map<Ids::OperationId, BulkResumeEntry, Ids::IdHash> bulkResumeStash_{};
 
-    /** @brief Shared with the queues of the other sessions, see KeptTransferRegistry. */
-    std::shared_ptr<KeptTransferRegistry> keptTransfers_;
+    /** @brief Shared with the queues of the other sessions of the workspace. */
+    std::shared_ptr<UnfinishedOperations> unfinishedOperations_;
     /** @brief Wakes the queue for an operation that waits for its turn at the transfer rate limit. On the strand. */
     boost::asio::steady_timer turnTimer_;
     /** @brief When turnTimer_ wakes the queue, nothing while it is not set. */

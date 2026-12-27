@@ -44,7 +44,7 @@ namespace CancelAll::Test
             return Card{
                 .operationId = Ids::makeOperationId(name),
                 .ended = true,
-                .keptPartialFiles = true,
+                .unfinished = SharedData::UnfinishedState::Kept,
                 .keepsWhenAsked = true,
             };
         }
@@ -162,7 +162,7 @@ namespace CancelAll::Test
     {
         using namespace CancelAllTestDetail;
         auto interrupted = running("i");
-        interrupted.interrupted = true;
+        interrupted.unfinished = SharedData::UnfinishedState::Interrupted;
         const std::vector<Card> cards{runningArchive("r"), interrupted, ended("e"), kept("k")};
         for (const auto variant : {Variant::Plain, Variant::KeepingPartialFiles})
         {
@@ -179,7 +179,7 @@ namespace CancelAll::Test
     {
         using namespace CancelAllTestDetail;
         auto interrupted = running("i");
-        interrupted.interrupted = true;
+        interrupted.unfinished = SharedData::UnfinishedState::Interrupted;
         const auto result = outcome(Variant::Plain, cardsBefore({}), {interrupted});
         EXPECT_EQ(names(result.interrupted), (Names{}));
         EXPECT_EQ(names(result.canceled), (Names{}));
@@ -189,7 +189,7 @@ namespace CancelAll::Test
     {
         using namespace CancelAllTestDetail;
         auto waiting = kept("w");
-        waiting.waitsToDiscard = true;
+        waiting.unfinished = SharedData::UnfinishedState::ToDelete;
         const std::vector<Card> cards{waiting};
         for (const auto variant : {Variant::Plain, Variant::DeletingPartialFiles, Variant::KeepingPartialFiles})
         {

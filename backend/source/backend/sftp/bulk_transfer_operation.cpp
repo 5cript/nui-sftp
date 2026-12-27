@@ -1,5 +1,5 @@
 #include <backend/sftp/bulk_transfer_operation.hpp>
-#include <backend/sftp/kept_transfer_registry.hpp>
+#include <backend/sftp/unfinished_operations.hpp>
 #include <backend/sftp/transfer_path.hpp>
 #include <log/log.hpp>
 #include <utility/directory_traversal.hpp>

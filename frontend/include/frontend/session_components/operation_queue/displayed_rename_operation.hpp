@@ -51,9 +51,9 @@ class DisplayedRenameOperation : public OperationCard<DisplayedRenameOperation>
             div{
                 class_ = "opq-status-text"
             }(
-                observe(state_, interrupted_),
+                observe(state_, unfinished_, error_),
                 [this]() -> std::string {
-                    return isWaitingForConnection() ? waitingText() : std::string{};
+                    return isInterrupted() ? interruptedText() : std::string{};
                 }
             )
         );

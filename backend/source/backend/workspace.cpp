@@ -1,6 +1,8 @@
 #include <backend/workspace.hpp>
 #include <shared_data/error_or_success.hpp>
 #include <shared_data/file_operations/local_copy_request.hpp>
+#include <shared_data/file_operations/partial_files_on_cancel.hpp>
+#include <shared_data/file_operations/unfinished_operations.hpp>
 #include <log/log.hpp>
 
 #include <nui/utility/scope_exit.hpp>
@@ -15,7 +17,6 @@
 #include <string>
 #include <tuple>
 #include <utility>
-#include <variant>
 
 namespace
 {
@@ -24,18 +25,6 @@ namespace
         if (!result)
             return reply.error(result.error());
         reply(SharedData::success());
-    }
-
-    /**
-     * @brief Whether @p left can go on and transfers files.
-     */
-    bool isTransfer(KeptTransfer const& left)
-    {
-        if (!left.continuation)
-            return false;
-        if (auto const* const bulk = std::get_if<BulkResumeEntry>(&*left.continuation))
-            return !std::holds_alternative<SharedData::BulkDeleteRequest>(bulk->request);
-        return std::holds_alternative<KeptSingleTransfer>(*left.continuation);
     }
 }
 
@@ -54,31 +43,9 @@ LocalOperationQueue& Workspace::localOperations()
     return *localOperations_;
 }
 
-KeptTransferRegistry& Workspace::interrupted()
+std::shared_ptr<UnfinishedOperations> const& Workspace::unfinishedOperations() const
 {
-    return interrupted_;
-}
-
-bool Workspace::cancelInterrupted(Ids::OperationId const& operationId, SharedData::PartialFilesOnCancel partialFiles)
-{
-    auto left = interrupted_.take(operationId);
-    if (!left)
-        return false;
-    if (partialFiles == SharedData::PartialFilesOnCancel::Kept && isTransfer(*left))
-    {
-        keptTransfers_->store(operationId, *std::move(left));
-        return true;
-    }
-    removeLocalPartialFiles(std::exchange(left->partialFiles.local, {}));
-    if (left->partialFiles.remote.empty())
-        return false;
-    keptTransfers_->store(operationId, *std::move(left));
-    return true;
-}
-
-std::shared_ptr<KeptTransferRegistry> const& Workspace::keptTransfers() const
-{
-    return keptTransfers_;
+    return unfinishedOperations_;
 }
 
 Workspaces::Workspaces(
@@ -132,57 +99,35 @@ void Workspaces::registerRpc()
             }
         );
 
-    onWorkspace<OperationIds>(
-        "Workspace::discardInterrupted",
-        [](RpcHelper::RpcOnce&& reply, Workspace& workspace, OperationIds const& operationIds)
-        {
-            for (auto const& operationId : operationIds)
-                std::ignore = workspace.interrupted().take(operationId);
-            reply(SharedData::success());
-        }
-    );
     onWorkspace<OperationIds, SharedData::PartialFilesOnCancel>(
-        "Workspace::cancelInterrupted",
+        "Workspace::cancelUnfinished",
         [](RpcHelper::RpcOnce&& reply,
             Workspace& workspace,
             OperationIds const& operationIds,
             SharedData::PartialFilesOnCancel partialFiles)
         {
-            OperationIds kept{};
-            std::ranges::copy_if(
+            SharedData::UnfinishedOperationStates states{};
+            std::ranges::transform(
                 operationIds,
-                std::back_inserter(kept),
+                std::back_inserter(states.operations),
                 [&workspace, partialFiles](Ids::OperationId const& operationId)
                 {
-                    return workspace.cancelInterrupted(operationId, partialFiles);
+                    return SharedData::UnfinishedOperationState{
+                        .operationId = operationId,
+                        .state = workspace.unfinishedOperations()->cancel(operationId, partialFiles),
+                    };
                 }
             );
-            reply({{"success", true}, {"kept", kept}});
+            reply(SharedData::ErrorOrSuccess{std::move(states)});
         }
     );
     onWorkspace<OperationIds>(
-        "Workspace::forgetKept",
+        "Workspace::forgetUnfinished",
         [](RpcHelper::RpcOnce&& reply, Workspace& workspace, OperationIds const& operationIds)
         {
             for (auto const& operationId : operationIds)
-                std::ignore = workspace.keptTransfers()->take(operationId);
+                std::ignore = workspace.unfinishedOperations()->forget(operationId);
             reply(SharedData::success());
-        }
-    );
-    onWorkspace<OperationIds>(
-        "Workspace::discardKept",
-        [](RpcHelper::RpcOnce&& reply, Workspace& workspace, OperationIds const& operationIds)
-        {
-            OperationIds discarded{};
-            std::ranges::copy_if(
-                operationIds,
-                std::back_inserter(discarded),
-                [&workspace](Ids::OperationId const& operationId)
-                {
-                    return workspace.keptTransfers()->discardWithoutSession(operationId);
-                }
-            );
-            reply({{"success", true}, {"discarded", discarded}});
         }
     );
 
