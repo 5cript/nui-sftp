@@ -799,7 +799,7 @@ OperationQueue::continueKept(std::shared_ptr<RemoteIo::IRemoteFileSystem> const&
     // A cancel of it that still waits for the batch out stores what it kept only then.
     if (std::ranges::contains(batchOperationIds(), id))
         drainBatch();
-    auto kept = unfinishedOperations_->beginResume(id);
+    auto kept = unfinishedOperations_->beginResume(id, SharedData::UnfinishedState::Kept);
     if (!kept)
         return std::unexpected(fmt::format("nothing of '{}' can continue", id.value()));
     // The options are read while an operation is added.
@@ -886,11 +886,13 @@ void OperationQueue::discardKept(
     Ids::OperationId const& id
 )
 {
-    onOperation(
-        id,
+    const WakeOnReturn wakeOnReturn{*this};
+    afterBatch(
         [this, fileSystem, id]()
         {
-            const auto state = unfinishedOperations_->cancel(id, PartialFilesOnCancel::Deleted);
+            if (findOperation(id))
+                return cancelQueued(id, PartialFilesOnCancel::Deleted);
+            const auto state = unfinishedOperations_->cancel(id, PartialFilesOnCancel::Deleted, partialFilesInUse());
             reportUnfinished({{.operationId = id, .state = state}});
             if (state == SharedData::UnfinishedState::ToDelete)
                 deleteDuePartialFiles(fileSystem);
@@ -898,9 +900,29 @@ void OperationQueue::discardKept(
     );
 }
 
+Operation::KeptPartialFiles OperationQueue::partialFilesInUse() const
+{
+    Operation::KeptPartialFiles inUse{};
+    for (auto const* queue : {&priorityOperations_, &operations_})
+    {
+        for (auto const& [id, operation] : *queue)
+            inUse.append(operation->partialFilesInUse());
+    }
+    return inUse;
+}
+
 void OperationQueue::deleteDuePartialFiles(std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem)
 {
-    auto due = unfinishedOperations_->toDelete();
+    if (batch_)
+    {
+        return afterBatch(
+            [this, fileSystem]()
+            {
+                deleteDuePartialFiles(fileSystem);
+            }
+        );
+    }
+    auto due = unfinishedOperations_->toDelete(partialFilesInUse());
     if (due.empty())
         return;
     fileSystem->perform(
@@ -951,8 +973,14 @@ void OperationQueue::forgetKept(Ids::OperationId id)
                 id,
                 [&self, id]()
                 {
+                    const auto goesOn = self.findOperation(id) != nullptr;
+                    if (goesOn)
+                        self.cancelQueued(id, PartialFilesOnCancel::Kept);
                     if (self.unfinishedOperations_->forget(id))
                         Log::info("OperationQueue: forgot the kept transfer '{}', its partial files stay.", id.value());
+                    // Takes away the card it came back with.
+                    if (goesOn)
+                        self.reportUnfinished({{.operationId = id, .state = SharedData::UnfinishedState::None}});
                 }
             );
         }
@@ -1275,7 +1303,7 @@ std::expected<void, Operation::Error> OperationQueue::resumeInterrupted(
     Ids::OperationId const& id
 )
 {
-    auto interrupted = unfinishedOperations_->beginResume(id);
+    auto interrupted = unfinishedOperations_->beginResume(id, SharedData::UnfinishedState::Interrupted);
     if (!interrupted)
         return std::unexpected(cannotContinue());
     return queueAgain(fileSystem, id, *std::move(interrupted));

@@ -935,14 +935,19 @@ void DownloadOperation::deletePartialFiles()
     options_.doCleanup = true;
 }
 
+Operation::KeptPartialFiles DownloadOperation::partialFilesInUse() const
+{
+    // The unsafe fast mode writes to the destination, which a cancel removes.
+    if (unsafeFast_ || tempNativePath_.empty())
+        return {};
+    return {.local = {tempNativePath_}};
+}
+
 std::optional<Operation::KeptPartialFiles> DownloadOperation::keptPartialFiles() const
 {
     if (options_.doCleanup)
         return std::nullopt;
-    // The unsafe fast mode wrote to the destination, which a cancel removes.
-    if (unsafeFast_ || tempNativePath_.empty())
-        return KeptPartialFiles{};
-    return KeptPartialFiles{.local = {tempNativePath_}};
+    return partialFilesInUse();
 }
 
 Operation::KeptPartialFiles DownloadOperation::partialFilesAfterLoss() const

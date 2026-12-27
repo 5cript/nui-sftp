@@ -1063,6 +1063,69 @@ namespace Test
         EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
     }
 
+    TEST_F(OperationQueueTests, APartialFileAnotherUploadUsesStaysWhenTheOneThatKeptItIsDiscarded)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        setPaused(false);
+        const auto keptId = Ids::generateOperationId();
+        ASSERT_NO_FATAL_FAILURE(startBigUpload(sftp, keptId));
+        runOnStrand([&]() {
+            queue->cancel(keptId, OperationQueue::PartialFilesOnCancel::Kept);
+        });
+        workUntilCompletions(1);
+        const auto runningId = Ids::generateOperationId();
+        ASSERT_NO_FATAL_FAILURE(startBigUpload(sftp, runningId));
+
+        runOnStrand([&]() {
+            queue->discardKept(sftp, keptId);
+        });
+        workUntilCompletions(2);
+
+        ASSERT_EQ(completions().size(), 2u);
+        EXPECT_EQ(completions().back().operationId, runningId);
+        EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Completed);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
+        EXPECT_TRUE(remoteNames(*sftp, "/home/test").contains("big.bin"));
+    }
+
+    TEST_F(OperationQueueTests, ATransferThatIsDiscardedOrForgottenRightAfterItWasContinuedDoesNotRun)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+        setPaused(false);
+        const auto operationId = Ids::generateOperationId();
+        ASSERT_NO_FATAL_FAILURE(startBigUpload(sftp, operationId));
+        const auto keepAndContinue = [&]() {
+            queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
+            ASSERT_TRUE(queue->continueKept(sftp, operationId).has_value());
+        };
+
+        runOnStrand([&]() {
+            keepAndContinue();
+            queue->forgetKept(operationId);
+        });
+        workUntilCompletions(2);
+        ASSERT_EQ(completions().size(), 2u);
+        EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
+        EXPECT_TRUE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
+
+        ASSERT_NO_FATAL_FAILURE(startBigUpload(sftp, operationId));
+        runOnStrand([&]() {
+            keepAndContinue();
+            queue->discardKept(sftp, operationId);
+        });
+        workUntilCompletions(4);
+        ASSERT_EQ(completions().size(), 4u);
+        EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Canceled);
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
+        EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
+        EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin"));
+    }
+
     TEST_F(OperationQueueTests, AContentUploadReachesTheServerAndIsShownWithItsProgress)
     {
         CREATE_SERVER_AND_JOINER(sftpServer);

@@ -1128,14 +1128,19 @@ void UploadOperation::deletePartialFiles()
     partialFileOnCancel_ = PartialFile::Discarded;
 }
 
+Operation::KeptPartialFiles UploadOperation::partialFilesInUse() const
+{
+    // The unsafe fast mode writes to the destination, which a cancel removes.
+    if (unsafeFast_ || tempPath_.empty())
+        return {};
+    return {.remote = {tempPath_}};
+}
+
 std::optional<Operation::KeptPartialFiles> UploadOperation::keptPartialFiles() const
 {
     if (partialFileOnCancel_ == PartialFile::Discarded)
         return std::nullopt;
-    // The unsafe fast mode wrote to the destination, which a cancel removes.
-    if (unsafeFast_ || tempPath_.empty())
-        return KeptPartialFiles{};
-    return KeptPartialFiles{.remote = {tempPath_}};
+    return partialFilesInUse();
 }
 
 Operation::KeptPartialFiles UploadOperation::partialFilesAfterLoss() const

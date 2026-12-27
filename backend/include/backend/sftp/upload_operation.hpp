@@ -203,6 +203,7 @@ class UploadOperation : public Operation
     void pause(bool doPause) override;
     void keepPartialFiles() override;
     void deletePartialFiles() override;
+    KeptPartialFiles partialFilesInUse() const override;
     std::optional<KeptPartialFiles> keptPartialFiles() const override;
     KeptPartialFiles partialFilesAfterLoss() const override;
     void inheritPartialFiles(KeptPartialFiles partialFiles) override;
