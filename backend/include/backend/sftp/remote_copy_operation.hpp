@@ -57,6 +57,8 @@ class RemoteCopyOperation : public Operation
     static constexpr std::size_t maximumCopiesGiven = 128u;
     /** @brief At most this many failed items are listed, the others are only counted. */
     static constexpr std::size_t maximumListedFailures = 1000u;
+    /** @brief How often a file is given to the server that ends its copy channel before the file had its turn. */
+    static constexpr int maximumAttempts = 3;
 
     /**
      * @brief The name of a duplicate next to the item @p name: "name (copy).ext", then "name (copy 2).ext" and on.
@@ -139,6 +141,20 @@ class RemoteCopyOperation : public Operation
         Unavailable,
     };
 
+    struct Directory
+    {
+        DirectoryState state{DirectoryState::Pending};
+        /** @brief The server gives what is created in it the group of the directory, and new directories this bit. */
+        bool handsOnGroup{false};
+    };
+
+    /** @brief A free name next to an item that is copied onto itself, see @ref duplicateName. */
+    struct Duplicate
+    {
+        Paths::RemotePath path{};
+        int number{0};
+    };
+
     /**
      * @brief One of the entries with everything below it.
      */
@@ -150,7 +166,9 @@ class RemoteCopyOperation : public Operation
         /** @brief The item itself first, a directory comes before its content. Empty when there is nothing to copy. */
         std::vector<SharedData::DirectoryEntry> entries{};
         /** @brief By the index of the entry. */
-        std::vector<DirectoryState> directories{};
+        std::vector<Directory> directories{};
+        /** @brief Set for a copy onto itself. */
+        std::optional<int> duplicateNumber{};
     };
 
     struct Item
@@ -169,6 +187,9 @@ class RemoteCopyOperation : public Operation
         /** @brief The server has no step to replace a file, so the operation moves the copy into place. */
         bool movedHere{false};
         std::shared_ptr<RemoteIo::CopyContext> context{};
+        int attempts{0};
+        /** @brief Set for a copy onto itself, which takes the next name instead of failing at a taken one. */
+        std::optional<int> duplicateNumber{};
     };
 
     std::expected<WorkStatus, Error> step(RemoteIo::IRemoteFileSystem& fileSystem);
@@ -178,33 +199,48 @@ class RemoteCopyOperation : public Operation
      */
     std::expected<Paths::RemotePath, Error>
     canonicalPath(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path);
-    std::expected<Paths::RemotePath, Error>
-    freeDuplicate(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& source, bool isDirectory);
+    /**
+     * @brief Looks from the name with @p firstNumber on.
+     */
+    std::expected<Duplicate, Error> freeDuplicate(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Paths::RemotePath const& source,
+        bool isDirectory,
+        int firstNumber
+    );
     void scanTrees();
     void finishPreparing();
 
     /**
-     * @brief Settles the files the server is done with.
+     * @brief Handles the files the server is done with until the step took long enough.
      * @return Whether there were any.
      */
-    bool collectFinished(RemoteIo::IRemoteFileSystem& fileSystem);
+    bool collectFinished(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
+    void finishItem(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
     /**
-     * @brief Starts the files that waited for another transfer and may write now.
+     * @brief Starts the files that waited for another transfer and may write now, until the step took long enough.
      * @return Whether there were any.
      */
-    bool startAwaited(RemoteIo::IRemoteFileSystem& fileSystem);
+    bool startAwaited(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
     /**
      * @brief Goes on with the next entries until the server has enough to do or the step took long enough.
      * @return Whether there were any.
      */
     bool startNext(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
     void copyEntry(RemoteIo::IRemoteFileSystem& fileSystem, Tree& tree, std::size_t index);
-    DirectoryState createDirectory(
+    void copyDirectory(
         RemoteIo::IRemoteFileSystem& fileSystem,
+        Tree& tree,
+        std::size_t index,
         Paths::RemotePath const& source,
+        Paths::RemotePath destination
+    );
+    std::expected<Directory, Error> createDirectory(
+        RemoteIo::IRemoteFileSystem& fileSystem,
         Paths::RemotePath const& destination,
         std::filesystem::perms permissions,
-        bool mayMerge
+        bool mayMerge,
+        bool inheritsGroup
     );
     /**
      * @brief Lines up for the destination and starts @p item, or puts it aside until its turn comes.
@@ -212,7 +248,22 @@ class RemoteCopyOperation : public Operation
     void lineUp(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
     void start(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
     void startFile(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
+    /**
+     * @brief Lists @p item as failed, or starts it again under the next name when it is a duplicate whose name is
+     * taken.
+     */
+    void failItem(RemoteIo::IRemoteFileSystem& fileSystem, Item item, Error error);
+    void copyUnderNextName(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
     std::expected<void, Error> copyLink(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
+    /**
+     * @brief Whether @p existing, which the copy of the link @p item would replace, is what the link leads to.
+     */
+    bool leadsToDestination(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Item const& item,
+        std::string const& target,
+        RemoteIo::FileInformation const& existing
+    );
     /**
      * @brief The item is at its destination, the next transfer may write there.
      */
@@ -224,10 +275,7 @@ class RemoteCopyOperation : public Operation
     bool
     setDirectoryPermissions(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
     std::expected<WorkStatus, Error> finish();
-    /**
-     * @param fileSystem nullptr once the session is gone.
-     */
-    void cancelCopies(RemoteIo::IRemoteFileSystem* fileSystem);
+    void cancelCopies();
 
     /** @brief Nothing is left to start. */
     bool startedAll() const;
