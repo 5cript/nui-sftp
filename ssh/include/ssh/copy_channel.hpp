@@ -254,7 +254,7 @@ namespace SecureShell
         SftpAnswers answers_{};
         std::uint32_t lastRequestId_{0u};
         std::map<std::uint32_t, Request> unanswered_{};
-        /** @brief The length of all pieces in flight. */
+        /** @brief The length of all pieces in flight that are not shorter than CopyPieceLength::smallest. */
         std::uint64_t bytesInFlight_{0u};
         /** @brief When the server last answered or was asked something after a pause. */
         Clock::time_point lastSignOfLife_{Clock::now()};

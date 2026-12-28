@@ -615,9 +615,9 @@ namespace SecureShell::Test
     TEST_F(CopyChannelTests, LargeFilesShareTheServerInsteadOfQueuingAllTheirPieces)
     {
         CREATE_COPYING_SERVER_AND_SESSION();
-        constexpr std::size_t count = 8u;
+        constexpr std::size_t count = 4u;
         ASSERT_TRUE(serverStartResult->command(
-            "createFile", {{"path", "/home/test/large"}, {"size", CopyPieceLength::initial + 5u}}
+            "createFile", {{"path", "/home/test/large"}, {"size", 3u * CopyPieceLength::initial}}
         ));
         ASSERT_TRUE(serverStartResult->command("resetRequestCounts", nlohmann::json::object()));
         ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "STAT"}}));
@@ -638,21 +638,24 @@ namespace SecureShell::Test
         EXPECT_TRUE(runLater(*sftp, RemoteIo::ListDirectory{.path = remote("/home/test")}).has_value());
         const auto pieces = serverStartResult->query("waitForRequests", {{"name", "EXTENDED"}, {"count", 1}});
         ASSERT_TRUE(pieces.has_value());
-        EXPECT_LE(pieces->get<std::size_t>(), 2u);
+        // Two of large files, and the small one that has not to wait for them.
+        EXPECT_LE(pieces->get<std::size_t>(), 3u);
 
         releaseHeldRequests(*serverStartResult);
         for (auto& copy : copies)
             EXPECT_EQ(copy.outcome(), Outcome::Completed);
-        // The small one gets its turn after the first piece of each large one, not after the last.
-        const auto done = serverStartResult->query("copies");
-        const auto small = std::ranges::find_if(
-            *done,
+        const auto done = serverStartResult->query("copies")->get<std::vector<nlohmann::json>>();
+        const auto small = std::ranges::find(done, nlohmann::json{{"offset", 0}, {"length", 17}});
+        EXPECT_LE(small - done.begin(), 2);
+        // The large ones take turns.
+        const auto secondPiece = std::ranges::find_if(
+            done,
             [](auto const& piece)
             {
-                return piece.at("length") == 17;
+                return piece.at("offset") != 0;
             }
         );
-        EXPECT_LE(small - done->begin(), static_cast<std::ptrdiff_t>(count));
+        EXPECT_EQ(secondPiece - done.begin(), static_cast<std::ptrdiff_t>(count + 1u));
     }
 
     TEST_F(CopyChannelTests, ADirectoryIsNoSource)
