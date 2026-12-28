@@ -100,6 +100,9 @@ namespace RemoteIo
          */
         void addBytesTransferred(SignedSizeType delta);
 
+      protected:
+        void tellObserver() const;
+
       private:
         /**
          * @brief Ends the transfer with @p outcome and keeps @p error, unless it already ended.

@@ -1,7 +1,7 @@
 #pragma once
 
+#include <remote_io/async/copy_context.hpp>
 #include <remote_io/async/processing_strand.hpp>
-#include <remote_io/async/transfer_context.hpp>
 #include <remote_io/remote_error.hpp>
 #include <remote_io/remote_file_system_operations.hpp>
 #include <ssh/async/copy_piece_length.hpp>
@@ -39,9 +39,16 @@ namespace SecureShell
 
         /** @brief How many files are copied at once, the others wait for their turn. */
         static constexpr std::size_t maximumCopiesAtOnce = 64u;
+        /**
+         * @brief How many pieces of large files the server gets at once, all copies together. It works them off one by
+         *        one, so more would only make a pause, a cancel and the small files wait. Two leave no gap between them.
+         */
+        static constexpr std::uint64_t piecesAtOnce = 2u;
 
         /**
-         * @brief Starts to open the channel. What goes wrong with that later fails the copies it was given.
+         * @brief Starts to open the channel. What goes wrong with that later fails the copies it was given. A server
+         *        that takes too long fails them as well, but the channel goes on opening for the next copy: libssh
+         *        would forget a channel that is given up, and the server keep it until the connection ends.
          * @param strand Outlives the channel.
          * @param callTimeout How long the server may take to open the channel. A request of a copy may take ten times
          *        as long, a slow disk needs its time for a piece.
@@ -59,7 +66,7 @@ namespace SecureShell
         /**
          * @brief Copies a file, see RemoteIo::CopyFile, and reports on it through @p context.
          */
-        void copy(RemoteIo::CopyFile operation, std::shared_ptr<RemoteIo::AsyncTransferContext> context);
+        void copy(RemoteIo::CopyFile operation, std::shared_ptr<RemoteIo::CopyContext> context);
 
         /**
          * @brief Closes the channel and fails the copies that have not ended with @p reason.
@@ -75,6 +82,7 @@ namespace SecureShell
         using TaskStatus = RemoteIo::ProcessingThread::PermanentTaskStatus;
         using NativeChannel = std::unique_ptr<ssh_channel_struct, decltype(&ssh_channel_free)>;
         using Clock = std::chrono::steady_clock;
+        using Outcome = RemoteIo::AsyncTransferContext::Outcome;
 
         enum class Stage
         {
@@ -88,10 +96,13 @@ namespace SecureShell
         struct Copy
         {
             RemoteIo::CopyFile operation;
-            std::shared_ptr<RemoteIo::AsyncTransferContext> context;
+            std::shared_ptr<RemoteIo::CopyContext> context;
             std::optional<std::string> source{};
             std::optional<std::string> destination{};
-            /** @brief The file at the destination is this copy's, which removes it unless the copy completes. */
+            /**
+             * @brief The file at the destination is this copy's, which removes it unless the copy completes. Removes it
+             *        by name, so no other copy to that name may start before.
+             */
             bool createdDestination{false};
             std::uint64_t size{0u};
             std::uint64_t copied{0u};
@@ -101,6 +112,12 @@ namespace SecureShell
             std::size_t unanswered{0u};
             /** @brief The first thing that went wrong. */
             std::optional<Error> failure{};
+
+            void failWith(Error error)
+            {
+                if (!failure)
+                    failure = std::move(error);
+            }
         };
         using Copies = std::list<Copy>;
 
@@ -109,6 +126,7 @@ namespace SecureShell
             StatSource,
             OpenSource,
             OpenDestination,
+            LookUpDestination,
             CopyPiece,
             StatDestination,
             SetAttributes,
@@ -143,21 +161,47 @@ namespace SecureShell
          * @brief Takes the answers that arrived.
          * @return Why the channel is of no use any more.
          */
-        std::expected<void, Error> takeAnswers();
-        std::expected<void, Error> takeAnswer(SftpAnswer const& answer);
+        std::expected<void, Error> readAnswers();
+        /**
+         * @brief Finds the request that is answered.
+         */
+        std::expected<void, Error> assignAnswer(SftpAnswer const& answer);
         /**
          * @brief Takes the answer to a request of a copy. A failure is that of the copy.
          * @return Why the answer does not fit the request, which ends the channel.
          */
-        std::expected<void, Error> takeAnswer(Copy& copy, Purpose purpose, SftpAnswer const& answer);
+        std::expected<void, Error> applyAnswer(Copy& copy, Purpose purpose, SftpAnswer const& answer);
+        /**
+         * @brief applyAnswer() for the requests that are answered with attributes or a handle.
+         */
+        std::expected<void, Error> applyData(Copy& copy, Purpose purpose, SftpAnswer const& answer);
+        /**
+         * @brief applyAnswer() for the requests that are answered with a status only.
+         */
+        void applyStatus(Copy& copy, Purpose purpose, SftpStatusAnswer const& status);
+        void applyPiece(Copy& copy, SftpStatusAnswer const& status);
+        /**
+         * @brief Drops the copies that were canceled before their turn.
+         */
+        void dropCanceledCopies();
         void startWaitingCopies();
+        /**
+         * @brief Whether a copy that ended still has to remove its file at @p destination.
+         */
+        bool isBeingCleanedUp(Paths::RemotePath const& destination) const;
+        bool isBeingWritten(Paths::RemotePath const& destination) const;
         void start(Copy& copy);
         /**
-         * @brief Goes on with a copy that waits for no answer.
+         * @brief Goes on with a copy that waits for no answer. In this order: one that failed or was canceled is
+         *        cleaned up, one that is finishing is done, a paused one waits, any other copies its next piece.
          * @return Whether there is nothing left to do for it.
          */
         bool advance(Copy& copy);
-        void sendNextPiece(Copy& copy);
+        /**
+         * @brief Sends the next piece unless the server has enough to do.
+         * @return Whether it was sent.
+         */
+        bool sendNextPiece(Copy& copy);
         void sendFinish(Copy& copy);
         /**
          * @brief Closes the files of a copy that failed or was canceled and removes the one it created.
@@ -165,6 +209,19 @@ namespace SecureShell
          */
         bool abandon(Copy& copy);
         void advanceCopies();
+        /**
+         * @brief Ends the copies that wait for the channel to open, which still may.
+         */
+        void failWaitingCopies(Error const& reason);
+        /**
+         * @brief Ends the channel, or only its copies while it opens, when the server left it without an answer for
+         *        too long.
+         */
+        void giveUpWhenOverdue();
+        /**
+         * @brief Whether the channel waits for an answer that somebody needs.
+         */
+        bool awaitsServer() const;
         std::uint32_t request(Copy& copy, Purpose purpose);
         /**
          * @brief Sends as much as the server takes now.
@@ -192,10 +249,13 @@ namespace SecureShell
         NativeChannel channel_;
         ssh_channel_callbacks_struct callbacks_{};
         Stage stage_{Stage::OpeningChannel};
+        bool askedToOpen_{false};
         SftpRequests requests_{};
         SftpAnswers answers_{};
         std::uint32_t lastRequestId_{0u};
         std::map<std::uint32_t, Request> unanswered_{};
+        /** @brief The length of all pieces in flight. */
+        std::uint64_t bytesInFlight_{0u};
         /** @brief When the server last answered or was asked something after a pause. */
         Clock::time_point lastSignOfLife_{Clock::now()};
         CopyPieceLength pieceLength_{};

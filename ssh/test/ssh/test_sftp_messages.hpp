@@ -62,6 +62,8 @@ namespace SecureShell::Test
         expected += message(1u, number32(3u));
         requests.stat(1u, remote("/a"));
         expected += message(17u, number32(1u) + text("/a"));
+        requests.lstat(10u, remote("/a"));
+        expected += message(7u, number32(10u) + text("/a"));
         requests.openToRead(2u, remote("/a"));
         expected += message(3u, number32(2u) + text("/a") + number32(0x01u) + number32(0u));
         requests.createToWrite(3u, remote("/b"), perms::owner_read | perms::owner_write);

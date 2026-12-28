@@ -27,6 +27,10 @@ namespace SecureShell
       public:
         void initialize();
         void stat(std::uint32_t id, Paths::RemotePath const& path);
+        /**
+         * @brief Asks for the attributes of a link itself, not of the file it points to.
+         */
+        void lstat(std::uint32_t id, Paths::RemotePath const& path);
         void openToRead(std::uint32_t id, Paths::RemotePath const& path);
         /**
          * @brief Creates a file to write to, the server refuses when anything exists at @p path.

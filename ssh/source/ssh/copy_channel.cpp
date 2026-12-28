@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <iterator>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -20,6 +21,9 @@ namespace SecureShell
         /** @brief The part of a mode that tells the type of the file, and its value for a regular file. */
         constexpr std::uint32_t modeTypeMask = 0170000u;
         constexpr std::uint32_t modeRegularFile = 0100000u;
+
+        /** @brief How often to look whether a channel opened that no copy waits for. */
+        constexpr auto unhurriedPoll = std::chrono::milliseconds{250};
 
         /** @brief What a file has while it is written, its own permissions follow with the last requests. */
         constexpr auto permissionsWhileCopying = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
@@ -66,6 +70,34 @@ namespace SecureShell
             return toRemoteError(
                 SftpError{.message = fmt::format("'{}': {}", path.value(), reason), .sftpError = code}
             );
+        }
+
+        RemoteIo::RemoteError unfittingAnswer()
+        {
+            return protocolViolation("The server answered with the wrong SFTP message");
+        }
+
+        RemoteIo::RemoteError failureError(std::string message)
+        {
+            return toRemoteError(SftpError{.message = std::move(message), .sftpError = SSH_FX_FAILURE});
+        }
+
+        RemoteIo::RemoteError alreadyExistsError(Paths::RemotePath const& path)
+        {
+            return RemoteIo::RemoteError{
+                .kind = RemoteIo::RemoteErrorKind::AlreadyExists,
+                .protocol = RemoteIo::Protocol::Sftp,
+                .message = fmt::format("'{}' already exists", path.value()),
+            };
+        }
+
+        /**
+         * @brief Whether the attributes are those of a regular file, as far as the server tells the type.
+         */
+        bool isRegularFile(SftpAttributesAnswer const& attributes)
+        {
+            const auto type = attributes.mode.value_or(0u) & modeTypeMask;
+            return type == 0u || type == modeRegularFile;
         }
 
         RemoteIo::RemoteError truncatedError(std::string message)
@@ -143,9 +175,11 @@ namespace SecureShell
         return channel;
     }
 
-    void CopyChannel::copy(RemoteIo::CopyFile operation, std::shared_ptr<RemoteIo::AsyncTransferContext> context)
+    void CopyChannel::copy(RemoteIo::CopyFile operation, std::shared_ptr<RemoteIo::CopyContext> context)
     {
         assert(strand_.withinProcessingThread() && !ended());
+        if (!awaitsServer())
+            lastSignOfLife_ = Clock::now();
         waiting_.push_back(Copy{.operation = std::move(operation), .context = std::move(context)});
         strand_.wake();
     }
@@ -158,20 +192,39 @@ namespace SecureShell
         ssh_remove_channel_callbacks(channel_.get(), &callbacks_);
         {
             const WithoutWaiting guard{session_};
+            // Freeing closes an open channel, but not when the socket is full. It is, if at all, for the first message.
+            if (ssh_channel_is_open(channel_.get()) != 0)
+                ssh_channel_send_eof(channel_.get());
             channel_.reset();
         }
-        unanswered_.clear();
-        // Failing a copy tells its observer, who may come back here.
+        for (auto const& [id, request] : std::exchange(unanswered_, {}))
+        {
+            if (request.purpose == Purpose::OpenDestination || request.purpose == Purpose::RemoveDestination)
+                request.copy->createdDestination = true;
+        }
+        // Ending a copy tells its observer, who may come back here.
         const auto copies = std::exchange(copies_, {});
-        const auto waiting = std::exchange(waiting_, {});
         for (auto const& copy : copies)
         {
-            if (copy.createdDestination)
+            if (copy.finishing && copy.unanswered == 0u && !copy.failure)
+                copy.context->complete();
+            else
+                copy.context->fail(copy.failure.value_or(reason));
+            if (copy.createdDestination && copy.context->outcome() != Outcome::Completed)
                 Log::warn("'{}' may be left behind incomplete on the server", copy.operation.destination.value());
-            copy.context->fail(reason);
+            copy.context->settle();
         }
+        failWaitingCopies(reason);
+    }
+
+    void CopyChannel::failWaitingCopies(Error const& reason)
+    {
+        const auto waiting = std::exchange(waiting_, {});
         for (auto const& copy : waiting)
+        {
             copy.context->fail(reason);
+            copy.context->settle();
+        }
     }
 
     int CopyChannel::onData(ssh_session, ssh_channel, void* data, uint32_t length, int isStderr, void* self) noexcept
@@ -220,7 +273,11 @@ namespace SecureShell
 
         if (stage_ == Stage::OpeningChannel)
         {
+            const bool asks = !std::exchange(askedToOpen_, true);
             const auto result = ssh_channel_open_session(channel_.get());
+            // The server gets its time from the request on, however late this turn is.
+            if (asks || result == SSH_OK)
+                lastSignOfLife_ = Clock::now();
             if (result == SSH_AGAIN)
                 return {};
             if (result != SSH_OK)
@@ -243,12 +300,14 @@ namespace SecureShell
                 return std::unexpected(refusedError());
             requests_.initialize();
             stage_ = Stage::AwaitingVersion;
+            lastSignOfLife_ = Clock::now();
         }
         return {};
     }
 
     CopyChannel::TaskStatus CopyChannel::turn()
     {
+        dropCanceledCopies();
         if (ended())
             return TaskStatus::Done;
 
@@ -256,7 +315,7 @@ namespace SecureShell
                                    .and_then(
                                        [this]()
                                        {
-                                           return takeAnswers();
+                                           return readAnswers();
                                        }
                                    )
                                    .and_then(
@@ -269,36 +328,57 @@ namespace SecureShell
                                    );
         if (!proceeded)
         {
-            Log::error("The channel that copies files on the server ends: {}", proceeded.error().toString());
+            // The copies tell the user.
+            Log::error(
+                Log::Toast::Skip,
+                "The channel that copies files on the server ends: {}",
+                proceeded.error().toString()
+            );
             end(proceeded.error());
         }
+        if (!ended())
+            giveUpWhenOverdue();
         if (ended())
             return TaskStatus::Done;
 
-        if (stage_ != Stage::Open || !unanswered_.empty())
-        {
-            const auto givesUpAt = lastSignOfLife_ + patience();
-            if (Clock::now() >= givesUpAt)
-            {
-                Log::error("The channel that copies files on the server ends, it does not answer");
-                end(
-                    RemoteIo::RemoteError{
-                        .kind = RemoteIo::RemoteErrorKind::TimedOut,
-                        .protocol = RemoteIo::Protocol::Sftp,
-                        .message = "The server stopped answering while it copied files",
-                    }
-                );
-                return TaskStatus::Done;
-            }
-            strand_.wakeAt(givesUpAt);
-        }
         // libssh tells of neither the steps of the opening nor of room for more data.
-        const bool polls =
-            stage_ == Stage::OpeningChannel || stage_ == Stage::RequestingSubsystem || !requests_.unsent().empty();
-        return polls ? TaskStatus::Poll : TaskStatus::AwaitInput;
+        const bool opens = stage_ == Stage::OpeningChannel || stage_ == Stage::RequestingSubsystem;
+        if ((opens && awaitsServer()) || !requests_.unsent().empty())
+            return TaskStatus::Poll;
+        if (awaitsServer())
+            strand_.wakeAt(lastSignOfLife_ + patience());
+        else if (opens)
+            strand_.wakeAt(Clock::now() + unhurriedPoll);
+        return TaskStatus::AwaitInput;
     }
 
-    std::expected<void, CopyChannel::Error> CopyChannel::takeAnswers()
+    bool CopyChannel::awaitsServer() const
+    {
+        // Nobody needs a channel that opens after its copies were given up.
+        if (stage_ == Stage::OpeningChannel)
+            return !waiting_.empty();
+        return stage_ != Stage::Open || !unanswered_.empty();
+    }
+
+    void CopyChannel::giveUpWhenOverdue()
+    {
+        if (!awaitsServer() || Clock::now() < lastSignOfLife_ + patience())
+            return;
+        auto error = RemoteIo::RemoteError{
+            .kind = RemoteIo::RemoteErrorKind::TimedOut,
+            .protocol = RemoteIo::Protocol::Sftp,
+            .message = "The server stopped answering while it copied files",
+        };
+        if (stage_ != Stage::Open)
+            error.message = "The server did not open the second SFTP channel that copies files in time";
+        Log::error(Log::Toast::Skip, "{}", error.message);
+        if (stage_ == Stage::OpeningChannel)
+            failWaitingCopies(error);
+        else
+            end(error);
+    }
+
+    std::expected<void, CopyChannel::Error> CopyChannel::readAnswers()
     {
         if (stage_ != Stage::AwaitingVersion && stage_ != Stage::Open)
             return {};
@@ -306,12 +386,13 @@ namespace SecureShell
         const bool over = ssh_channel_poll_timeout(channel_.get(), 0, 0) < 0;
         std::expected<void, Error> usable{};
         auto answer = answers_.next();
-        while (usable && answer && *answer)
+        while (usable && !ended() && answer && *answer)
         {
-            usable = takeAnswer(**answer);
+            usable = assignAnswer(**answer);
             answer = answers_.next();
         }
-        if (!usable)
+        // An observer that hears of a piece may have closed the session.
+        if (!usable || ended())
             return usable;
         if (!answer)
             return std::unexpected(protocolViolation(std::move(answer).error()));
@@ -320,7 +401,7 @@ namespace SecureShell
         return {};
     }
 
-    std::expected<void, CopyChannel::Error> CopyChannel::takeAnswer(SftpAnswer const& answer)
+    std::expected<void, CopyChannel::Error> CopyChannel::assignAnswer(SftpAnswer const& answer)
     {
         auto const* const version = std::get_if<SftpVersionAnswer>(&answer);
         if ((version != nullptr) != (stage_ == Stage::AwaitingVersion))
@@ -351,143 +432,124 @@ namespace SecureShell
             return std::unexpected(protocolViolation(fmt::format("The server answered request {}, which is none", id)));
         auto& copy = *asked.mapped().copy;
         --copy.unanswered;
-        const auto taken = takeAnswer(copy, asked.mapped().purpose, answer);
+        const auto taken = applyAnswer(copy, asked.mapped().purpose, answer);
         // After the answer, which looks at how long it took.
         lastSignOfLife_ = Clock::now();
         return taken;
     }
 
     std::expected<void, CopyChannel::Error>
-    CopyChannel::takeAnswer(Copy& copy, Purpose purpose, SftpAnswer const& answer)
+    CopyChannel::applyAnswer(Copy& copy, Purpose purpose, SftpAnswer const& answer)
     {
-        auto const& source = copy.operation.source;
-        auto const& destination = copy.operation.destination;
-        auto const* const status = std::get_if<SftpStatusAnswer>(&answer);
-        const auto fail = [&copy](Error error)
-        {
-            if (!copy.failure)
-                copy.failure = std::move(error);
-        };
-        const auto unfitting = std::unexpected(protocolViolation("The server answered with the wrong SFTP message"));
-        // Answers a request for data with a failure, a success without the data is none.
-        const auto failWithStatus = [&](Paths::RemotePath const& path) -> std::expected<void, Error>
-        {
-            if (status == nullptr || status->code == SSH_FX_OK)
-                return unfitting;
-            fail(errorOfStatus(*status, path));
-            return {};
-        };
-        const auto succeeded = [&status]()
-        {
-            return status->code == SSH_FX_OK;
-        };
-
         switch (purpose)
         {
             case Purpose::StatSource:
-            {
-                auto const* const attributes = std::get_if<SftpAttributesAnswer>(&answer);
-                if (attributes == nullptr)
-                    return failWithStatus(source);
-                if (attributes->mode && (*attributes->mode & modeTypeMask) != 0u &&
-                    (*attributes->mode & modeTypeMask) != modeRegularFile)
-                    fail(toRemoteError(
-                        SftpError{
-                            .message = fmt::format("'{}' is not a regular file", source.value()),
-                            .sftpError = SSH_FX_FAILURE,
-                        }
-                    ));
-                else if (!attributes->size)
-                    fail(toRemoteError(
-                        SftpError{
-                            .message = fmt::format("The server does not tell the size of '{}'", source.value()),
-                            .sftpError = SSH_FX_FAILURE,
-                        }
-                    ));
-                else
-                    copy.size = *attributes->size;
-                return {};
-            }
             case Purpose::OpenSource:
-            {
-                auto const* const opened = std::get_if<SftpHandleAnswer>(&answer);
-                if (opened == nullptr)
-                    return failWithStatus(source);
-                copy.source = opened->handle;
-                return {};
-            }
             case Purpose::OpenDestination:
-            {
-                auto const* const opened = std::get_if<SftpHandleAnswer>(&answer);
-                if (opened == nullptr)
-                    return failWithStatus(destination);
-                copy.destination = opened->handle;
-                copy.createdDestination = true;
-                return {};
-            }
+            case Purpose::LookUpDestination:
             case Purpose::StatDestination:
-            {
-                auto const* const attributes = std::get_if<SftpAttributesAnswer>(&answer);
-                if (attributes == nullptr)
-                    return failWithStatus(destination);
-                if (attributes->size != copy.size)
-                    fail(truncatedError(
-                        fmt::format(
-                            "'{}' has {} bytes instead of {}",
-                            destination.value(),
-                            attributes->size.value_or(0u),
-                            copy.size
-                        )
-                    ));
-                return {};
-            }
-            default:
+                return applyData(copy, purpose, answer);
+            case Purpose::CopyPiece:
+            case Purpose::SetAttributes:
+            case Purpose::CloseSource:
+            case Purpose::CloseDestination:
+            case Purpose::RemoveDestination:
                 break;
         }
-
+        auto const* const status = std::get_if<SftpStatusAnswer>(&answer);
         if (status == nullptr)
-            return unfitting;
-        switch (purpose)
+            return std::unexpected(unfittingAnswer());
+        applyStatus(copy, purpose, *status);
+        return {};
+    }
+
+    std::expected<void, CopyChannel::Error>
+    CopyChannel::applyData(Copy& copy, Purpose purpose, SftpAnswer const& answer)
+    {
+        auto const& source = copy.operation.source;
+        auto const& destination = copy.operation.destination;
+
+        if (auto const* const status = std::get_if<SftpStatusAnswer>(&answer))
         {
-            case Purpose::CopyPiece:
-            {
-                const auto piece = std::exchange(copy.pieceInFlight, 0u);
-                if (status->code == SSH_FX_EOF)
-                    fail(truncatedError(fmt::format("'{}' became shorter while it was copied", source.value())));
-                else if (!succeeded())
-                    fail(errorOfStatus(*status, source));
-                else
-                {
-                    // The server works through its requests one by one, so this one began after its last answer.
-                    pieceLength_.record(piece, Clock::now() - lastSignOfLife_);
-                    copy.copied += piece;
-                    copy.context->addBytesTransferred(
-                        static_cast<RemoteIo::AsyncTransferContext::SignedSizeType>(piece)
-                    );
-                    copy.context->calculateBytesPerSecond();
-                    copy.context->reportProgress();
-                }
+            // Success without the data is no answer.
+            if (status->code == SSH_FX_OK)
+                return std::unexpected(unfittingAnswer());
+            // Nothing is there, so the failure of the open stands.
+            if (purpose == Purpose::LookUpDestination)
                 return {};
-            }
-            case Purpose::CloseDestination:
-                // Where the server reports what it could not write until then.
-                if (!succeeded())
-                    fail(errorOfStatus(*status, destination));
-                return {};
-            case Purpose::SetAttributes:
-                if (!succeeded())
-                    Log::warn(
-                        "Failed to set the permissions or the time of a copy: {}",
-                        errorOfStatus(*status, destination).message
-                    );
-                return {};
-            case Purpose::RemoveDestination:
-                if (!succeeded())
-                    Log::warn("Failed to remove an unfinished copy: {}", errorOfStatus(*status, destination).message);
-                return {};
-            default:
-                return {};
+            const bool concernsSource = purpose == Purpose::StatSource || purpose == Purpose::OpenSource;
+            // Servers refuse a taken name with a general failure.
+            if (purpose == Purpose::OpenDestination && !copy.failure && status->code == SSH_FX_FAILURE)
+                requests_.lstat(request(copy, Purpose::LookUpDestination), destination);
+            copy.failWith(errorOfStatus(*status, concernsSource ? source : destination));
+            return {};
         }
+
+        if (purpose == Purpose::OpenSource || purpose == Purpose::OpenDestination)
+        {
+            auto const* const opened = std::get_if<SftpHandleAnswer>(&answer);
+            if (opened == nullptr)
+                return std::unexpected(unfittingAnswer());
+            (purpose == Purpose::OpenSource ? copy.source : copy.destination) = opened->handle;
+            copy.createdDestination = copy.createdDestination || purpose == Purpose::OpenDestination;
+            return {};
+        }
+
+        auto const* const attributes = std::get_if<SftpAttributesAnswer>(&answer);
+        if (attributes == nullptr)
+            return std::unexpected(unfittingAnswer());
+        if (purpose == Purpose::LookUpDestination)
+            copy.failure = alreadyExistsError(destination);
+        else if (purpose == Purpose::StatDestination && attributes->size != copy.size)
+            copy.failWith(truncatedError(
+                fmt::format(
+                    "'{}' has {} bytes instead of {}", destination.value(), attributes->size.value_or(0u), copy.size
+                )
+            ));
+        else if (purpose == Purpose::StatSource && !isRegularFile(*attributes))
+            copy.failWith(failureError(fmt::format("'{}' is not a regular file", source.value())));
+        else if (purpose == Purpose::StatSource && !attributes->size)
+            copy.failWith(failureError(fmt::format("The server does not tell the size of '{}'", source.value())));
+        else if (purpose == Purpose::StatSource)
+            copy.size = *attributes->size;
+        return {};
+    }
+
+    void CopyChannel::applyStatus(Copy& copy, Purpose purpose, SftpStatusAnswer const& status)
+    {
+        if (purpose == Purpose::CopyPiece)
+            return applyPiece(copy, status);
+        if (status.code == SSH_FX_OK)
+            return;
+        const auto error = errorOfStatus(status, copy.operation.destination);
+        // Where the server reports what it could not write until then.
+        if (purpose == Purpose::CloseDestination)
+            copy.failWith(error);
+        else if (purpose == Purpose::SetAttributes)
+            Log::warn("Failed to set the permissions or the time of a copy: {}", error.message);
+        else if (purpose == Purpose::RemoveDestination)
+            Log::warn("Failed to remove an unfinished copy: {}", error.message);
+    }
+
+    void CopyChannel::applyPiece(Copy& copy, SftpStatusAnswer const& status)
+    {
+        const auto piece = std::exchange(copy.pieceInFlight, 0u);
+        bytesInFlight_ -= piece;
+        if (status.code == SSH_FX_EOF)
+            return copy.failWith(
+                truncatedError(fmt::format("'{}' became shorter while it was copied", copy.operation.source.value()))
+            );
+        if (status.code != SSH_FX_OK)
+            return copy.failWith(errorOfStatus(status, copy.operation.source));
+
+        // The server works through its requests one by one, so this one began after its last answer.
+        pieceLength_.record(piece, Clock::now() - lastSignOfLife_);
+        copy.copied += piece;
+        // An observer that closes the session ends the copy while it is told.
+        const auto context = copy.context;
+        context->addBytesTransferred(static_cast<RemoteIo::AsyncTransferContext::SignedSizeType>(piece));
+        context->calculateBytesPerSecond();
+        context->reportProgress();
     }
 
     std::uint32_t CopyChannel::request(Copy& copy, Purpose purpose)
@@ -500,15 +562,25 @@ namespace SecureShell
         return lastRequestId_;
     }
 
-    void CopyChannel::startWaitingCopies()
+    void CopyChannel::dropCanceledCopies()
     {
-        std::erase_if(
+        const auto canceled = std::ranges::stable_partition(
             waiting_,
             [](Copy const& copy)
             {
-                return copy.context->hasEnded();
+                return !copy.context->hasEnded();
             }
         );
+        const std::vector<Copy> dropped{
+            std::make_move_iterator(canceled.begin()), std::make_move_iterator(canceled.end())
+        };
+        waiting_.erase(canceled.begin(), canceled.end());
+        for (auto const& copy : dropped)
+            copy.context->settle();
+    }
+
+    void CopyChannel::startWaitingCopies()
+    {
         // A paused copy keeps no other from its turn.
         const auto isPaused = [](Copy const& copy)
         {
@@ -521,16 +593,47 @@ namespace SecureShell
                 return copy.unanswered != 0u || !isPaused(copy);
             }
         ));
-        for (auto next = waiting_.begin(); running < maximumCopiesAtOnce && next != waiting_.end();)
+        const auto isDue = [this, &isPaused](Copy const& copy)
         {
-            next = std::ranges::find_if_not(next, waiting_.end(), isPaused);
-            if (next == waiting_.end())
-                break;
-            copies_.push_back(std::move(*next));
-            next = waiting_.erase(next);
-            start(copies_.back());
+            return !isPaused(copy) && !isBeingCleanedUp(copy.operation.destination);
+        };
+        auto next = std::ranges::find_if(waiting_, isDue);
+        while (running < maximumCopiesAtOnce && next != waiting_.end())
+        {
+            const bool isTaken = isBeingWritten(next->operation.destination);
+            auto& copy = copies_.emplace_back(std::move(*next));
+            next = std::ranges::find_if(waiting_.erase(next), waiting_.end(), isDue);
             ++running;
+            if (!isTaken)
+            {
+                start(copy);
+                continue;
+            }
+            copy.failWith(alreadyExistsError(copy.operation.destination));
+            strand_.wake();
         }
+    }
+
+    bool CopyChannel::isBeingCleanedUp(Paths::RemotePath const& destination) const
+    {
+        return std::ranges::any_of(
+            copies_,
+            [&destination](Copy const& copy)
+            {
+                return copy.operation.destination == destination && (copy.failure || copy.context->hasEnded());
+            }
+        );
+    }
+
+    bool CopyChannel::isBeingWritten(Paths::RemotePath const& destination) const
+    {
+        return std::ranges::any_of(
+            copies_,
+            [&destination](Copy const& copy)
+            {
+                return copy.operation.destination == destination;
+            }
+        );
     }
 
     void CopyChannel::start(Copy& copy)
@@ -546,13 +649,17 @@ namespace SecureShell
     {
         if (stage_ != Stage::Open)
             return;
-        startWaitingCopies();
         Copies done{};
         for (auto copy = copies_.begin(); copy != copies_.end();)
         {
             const auto current = copy++;
-            if (current->unanswered == 0u && advance(*current))
+            if (current->unanswered != 0u)
+                continue;
+            if (advance(*current))
                 done.splice(done.end(), copies_, current);
+            // To the end, so that the copies take turns. It is met there again, but waits for an answer now.
+            else if (current->pieceInFlight != 0u)
+                copies_.splice(copies_.end(), copies_, current);
         }
         // Tells the observers, who may close the session or start another copy.
         for (auto copy = done.begin(); copy != done.end();)
@@ -563,9 +670,14 @@ namespace SecureShell
             else
                 current->context->complete();
             // Canceled at the last moment, the next turn removes the file.
-            if (current->createdDestination && current->context->outcome() != RemoteIo::AsyncTransferContext::Outcome::Completed)
+            if (current->createdDestination && current->context->outcome() != Outcome::Completed)
                 copies_.splice(copies_.end(), done, current);
+            else
+                current->context->settle();
         }
+        // Last, so that a copy may go where one that is done with its cleanup was. Nothing starts on an ended channel.
+        if (!ended())
+            startWaitingCopies();
     }
 
     bool CopyChannel::advance(Copy& copy)
@@ -579,19 +691,24 @@ namespace SecureShell
             copy.context->restartRateSample();
             return false;
         }
-        if (copy.copied < copy.size)
-            sendNextPiece(copy);
+        if (copy.copied < copy.size && !sendNextPiece(copy))
+            return false;
         if (copy.copied + copy.pieceInFlight == copy.size)
             sendFinish(copy);
         return false;
     }
 
-    void CopyChannel::sendNextPiece(Copy& copy)
+    bool CopyChannel::sendNextPiece(Copy& copy)
     {
-        copy.pieceInFlight = std::min(pieceLength_.bytes(), copy.size - copy.copied);
+        const auto piece = std::min(pieceLength_.bytes(), copy.size - copy.copied);
+        if (bytesInFlight_ != 0u && bytesInFlight_ + piece > piecesAtOnce * pieceLength_.bytes())
+            return false;
+        copy.pieceInFlight = piece;
+        bytesInFlight_ += piece;
         requests_.copyData(
             request(copy, Purpose::CopyPiece), *copy.source, *copy.destination, copy.copied, copy.pieceInFlight
         );
+        return true;
     }
 
     void CopyChannel::sendFinish(Copy& copy)

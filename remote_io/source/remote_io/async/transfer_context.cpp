@@ -15,9 +15,14 @@ namespace RemoteIo
                 return false;
             error_ = std::move(error);
         }
+        tellObserver();
+        return true;
+    }
+
+    void AsyncTransferContext::tellObserver() const
+    {
         if (observer_)
             observer_();
-        return true;
     }
 
     void AsyncTransferContext::wake() const
