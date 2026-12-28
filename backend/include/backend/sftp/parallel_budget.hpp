@@ -20,7 +20,8 @@ struct EligibleOperation
  * @brief Walks the head of a queue and distributes @p budget transfer slots over it.
  *
  * Every operation is asked how many slots it could use via Operation::parallelWorkDoable and
- * gets at least one, except one that waits for a file, which gets none and holds nobody up. The walk stops when the budget is spent or right after a barrier operation.
+ * gets at least one, except one that waits for a file, which gets none and holds nobody up. The
+ * walk stops when the budget is spent or right after a barrier operation.
  *
  * @param queue Anything indexable whose elements expose `.second` as a pointer-like Operation.
  * @param budget Slots available this tick; treated as at least 1.

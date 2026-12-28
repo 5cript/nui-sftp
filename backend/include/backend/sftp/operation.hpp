@@ -138,8 +138,9 @@ class Operation
     }
 
     /**
-     * @brief What a cancel now leaves to continue, nothing for an operation that deletes its partial files on cancel or
-     *        transfers no files. Only files the operation wrote or inherited, so it may be empty. Asked before cancel().
+     * @brief What a cancel now leaves to continue, nothing for an operation that deletes its partial files on cancel
+     *        or transfers no files. Only files the operation wrote or inherited, so it may be empty. Asked before
+     *        cancel().
      */
     virtual std::optional<KeptPartialFiles> keptPartialFiles() const
     {
@@ -268,8 +269,8 @@ class Operation
     };
 
     /**
-     * @brief Sets the list of the files that are written, shared by all queues, when the operation is queued. Without it
-     *        nothing waits. Only the first call counts.
+     * @brief Sets the list of the files that are written, shared by all queues, when the operation is queued. Without
+     *        it nothing waits. Only the first call counts.
      */
     void fileLine(FileLine line)
     {
