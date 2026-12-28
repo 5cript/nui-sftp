@@ -7,6 +7,8 @@
 #include "test_sftp_in_strand.hpp"
 #include "test_sftp_file_system.hpp"
 #include "test_sftp_messages.hpp"
+#include "test_copy_piece_length.hpp"
+#include "test_copy_channel.hpp"
 #include "test_key_file.hpp"
 #include "test_host_key.hpp"
 #include "test_sftp_error_conversion.hpp"

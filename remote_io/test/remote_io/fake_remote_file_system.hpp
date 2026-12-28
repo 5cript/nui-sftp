@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -739,6 +740,39 @@ namespace RemoteIo::Test
                 path = *std::move(target);
             }
             return std::unexpected(errorOf(RemoteErrorKind::Failure, "Too many links"));
+        }
+        /**
+         * @brief Copies at once, the context has ended when the caller gets it.
+         */
+        OperationResult<CopyFile> run(CopyFile const& operation)
+        {
+            if (!options_.capabilities.serverSideCopy)
+                return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "No copy on the server"));
+            auto context = std::make_shared<AsyncTransferContext>();
+            auto const* source = find(operation.source);
+            if (source == nullptr || !parentIsDirectory(operation.destination))
+                context->fail(noSuchFile(source == nullptr ? operation.source : operation.destination));
+            else if (source->type != SharedData::FileType::Regular)
+                context->fail(errorOf(RemoteErrorKind::Failure, "Not a regular file"));
+            // Servers refuse with a generic failure, not with AlreadyExists.
+            else if (find(operation.destination) != nullptr)
+                context->fail(errorOf(RemoteErrorKind::Failure, "The destination exists"));
+            else if (options_.writableBytes && source->content.size() > *options_.writableBytes)
+                context->fail(errorOf(RemoteErrorKind::Failure, "No space left on device"));
+            else
+            {
+                auto copy = Node{.content = source->content, .permissions = operation.permissions};
+                if (operation.modificationTime)
+                    copy.mtime = static_cast<std::uint64_t>(
+                        std::chrono::floor<std::chrono::seconds>(operation.modificationTime->time_since_epoch()).count()
+                    );
+                context->addBytesTransferred(
+                    static_cast<AsyncTransferContext::SignedSizeType>(copy.content.size())
+                );
+                nodes_.emplace(operation.destination.value(), std::move(copy));
+                context->complete();
+            }
+            return context;
         }
         OperationResult<ReadTransferLimits> run(ReadTransferLimits const&)
         {
