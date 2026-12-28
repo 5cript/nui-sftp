@@ -125,12 +125,14 @@ class OperationCard : public OperationCardInterface
             reference = [this](std::weak_ptr<Nui::Dom::BasicElement>&& element){
                 cardElement_ = std::move(element);
             },
-            class_ = observe(state_, unfinished_, error_).generate([this](){
+            class_ = observe(state_, unfinished_, error_, waitsFor_).generate([this](){
                 const auto state = state_.value();
                 const auto isSubgridOperation = type_ == SharedData::OperationType::Scan || type_ == SharedData::OperationType::LocalScan;
                 return fmt::format("opq-card {} {}", [this, &state]() -> std::string {
                     if (isInterrupted())
                         return isRefused() ? "opq-refused" : "opq-interrupted";
+                    if (waitsForFile())
+                        return "opq-waiting";
                     if (state == SharedData::OperationState::Completed)
                         return "opq-completed";
                     else if (state == SharedData::OperationState::Failed)
@@ -168,8 +170,10 @@ class OperationCard : public OperationCardInterface
             }(Ui5Icons::drill_up()),
             // Icon
             div{}(
-                observe(state_),
+                observe(state_, unfinished_, waitsFor_),
                 [this]() -> Nui::ElementRenderer {
+                    if (waitsForFile())
+                        return Svgs::pause();
                     if (type_ == SharedData::OperationType::Download || type_ == SharedData::OperationType::BulkDownload)
                         return Svgs::download();
                     else if (type_ == SharedData::OperationType::Upload || type_ == SharedData::OperationType::BulkUpload)
@@ -339,6 +343,16 @@ class OperationCard : public OperationCardInterface
     SharedData::UnfinishedState unfinished() const override
     {
         return unfinished_.value();
+    }
+
+    void waitsFor(std::optional<std::string> source) override
+    {
+        waitsFor_ = std::move(source);
+    }
+
+    bool waitsForFile() const override
+    {
+        return waitsFor_.value().has_value() && !isCompletedState() && !isInterrupted();
     }
 
     Nui::ElementRenderer elapsedTime() const
@@ -606,7 +620,7 @@ class OperationCard : public OperationCardInterface
     }
 
     /**
-     * @brief The format of cancelNote: partial files kept, deleted, or none to speak of. Nobody knows yet whether the
+     * @brief The format of the note of a cancelled transfer: partial files kept, deleted, or none to speak of. Nobody knows yet whether the
      *        server deleted the ones of an upload.
      */
     std::string cancelNoteFormat() const
@@ -620,11 +634,19 @@ class OperationCard : public OperationCardInterface
         return language->get("operationQueue", "cancelledAt");
     }
 
+    std::string waitingText() const
+    {
+        auto const& source = *waitsFor_.value();
+        if (source.empty())
+            return language->get("operationQueue", "waitsForTransfer");
+        return fmt::format(fmt::runtime(language->get("operationQueue", "waitsForTransferOf")), source);
+    }
+
     /**
-     * @brief The line under @p bar of a cancelled transfer: how far it got and what became of its partial files.
-     *        Empty, and so hidden, while the operation was not cancelled.
+     * @brief The line under @p bar: how far a cancelled transfer got and what became of its partial files, or what a
+     *        transfer waits for. Empty, and so hidden, for any other.
      */
-    Nui::ElementRenderer cancelNote(ScriptNuiComponents::ProgressBar const& bar) const
+    Nui::ElementRenderer note(ScriptNuiComponents::ProgressBar const& bar) const
     {
         using namespace Nui::Elements;
         using namespace Nui::Attributes;
@@ -632,9 +654,11 @@ class OperationCard : public OperationCardInterface
 
         // clang-format off
         return div{
-            class_ = "opq-cancel-note"
+            class_ = "opq-note"
         }(
-            observe(state_, unfinished_).generate([this, &bar]() -> std::string {
+            observe(state_, unfinished_, waitsFor_).generate([this, &bar]() -> std::string {
+                if (waitsForFile())
+                    return waitingText();
                 if (state_.value() != SharedData::OperationState::Canceled)
                     return {};
                 const auto percent = bar.maximum() > 0
@@ -662,4 +686,6 @@ class OperationCard : public OperationCardInterface
     PartialFileHandlers partialFileHandlers_{};
     Nui::Observed<bool> canKeepPartialFiles_{false};
     Nui::Observed<SharedData::UnfinishedState> unfinished_{SharedData::UnfinishedState::None};
+    /** @brief See waitsFor(). */
+    Nui::Observed<std::optional<std::string>> waitsFor_{std::nullopt};
 };

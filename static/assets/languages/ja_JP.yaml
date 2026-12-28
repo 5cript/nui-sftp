@@ -174,6 +174,8 @@ operationQueue:
   cancelledAtDeleted: "{:.0f}%でキャンセル、部分ファイルは削除済み"
   cancelledAtDeletedLater: "{:.0f}%でキャンセル、サーバー上の部分ファイルは次回の接続時に削除"
   waitsForConnection: "接続を待機中"
+  waitsForTransfer: "同じファイルへの別の転送を待機中"
+  waitsForTransferOf: "同じファイルへの別の転送を待機中: {}"
   couldNotGoOn: "再開できませんでした"
   archiveCannotGoOn: "接続が失われたアーカイブ転送は再開できません"
   cancelledAtKept: "{:.0f}%でキャンセル、部分ファイルは保持"

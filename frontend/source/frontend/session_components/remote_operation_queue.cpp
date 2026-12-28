@@ -273,6 +273,13 @@ void RemoteOperationQueue::listenToQueue()
         }
     );
     impl_->listen(
+        "onOperationWaits",
+        [cards](SharedData::OperationWaits const& waits)
+        {
+            cards->onOperationWaits(waits);
+        }
+    );
+    impl_->listen(
         "onOperationsReordered",
         [cards](SharedData::OperationsReordered const& reordered)
         {

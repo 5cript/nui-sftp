@@ -91,6 +91,13 @@ class OperationCardInterface
     virtual SharedData::UnfinishedState unfinished() const = 0;
 
     /**
+     * @brief The operation waits for another transfer to its destination, one of @p source. Nothing once it goes on, an
+     *        empty text when no single path tells what the other one transfers.
+     */
+    virtual void waitsFor(std::optional<std::string> source) = 0;
+    virtual bool waitsForFile() const = 0;
+
+    /**
      * @brief Install a click handler for the kick-to-top affordance.  The
      *        OperationQueue calls this after the card is constructed so the
      *        button can directly trigger a `moveOperation(id, 0)` RPC

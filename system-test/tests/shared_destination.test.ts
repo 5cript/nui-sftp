@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {confirmDialog, Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
+import type {Application, FileGrid, Home, OperationQueue, PageElement, SshServer} from "../framework/index.ts";
+
+/** The place of the local side in the page. */
+const local = 0;
+
+const sessionName = "test server";
+const targetName = "target.bin";
+const firstDirectory = "first folder";
+const secondDirectory = "second folder";
+const smallName = "small.txt";
+/** Takes about four seconds at the upload limit, room to queue the others. */
+const uploadSize = 768 * 1024;
+/** Longer than a session needs to connect and to remove an ended operation. */
+const longUploadSize = 3 * 1024 * 1024;
+const uploadLimitKibibytesPerSecond = 192;
+const transferWaitMilliseconds = 40_000;
+const cardSelector = ".opq-card";
+const completedCardSelector = ".opq-card.opq-completed";
+const waitingCardSelector = ".opq-card.opq-waiting";
+const noteSelector = ".opq-note";
+const cancelButtonSelector = ".opq-cancel-main";
+
+/** An application connected to a server, with two files of one name in different local directories. */
+class ConnectedWithTwoFilesOfOneName extends Fixture {
+    server!: SshServer;
+    home!: Home;
+    application!: Application;
+    fileGrid!: FileGrid;
+    queue!: OperationQueue;
+
+    /** The queue options of the session besides the limit. */
+    protected queueOptions(): Record<string, unknown> {
+        return {autoRemoveCompletedOperations: false};
+    }
+
+    protected get uploadSize(): number {
+        return uploadSize;
+    }
+
+    override async setup(): Promise<void> {
+        this.server = await this.startSshServer();
+        this.home = await this.createConfiguredHome((configuration, home) => {
+            skipOnboarding(configuration);
+            configuration.sessions[sessionName] = {
+                ...sshSession(home, this.server),
+                queueOptions: {startInPausedState: false, transferLimitEnabled: true, uploadLimitKibibytesPerSecond, ...this.queueOptions()},
+            };
+        });
+        for (const directory of [firstDirectory, secondDirectory]) {
+            fs.mkdirSync(path.join(this.home.directory, directory));
+            fs.writeFileSync(this.localPathOf(directory), this.contentOf(directory));
+        }
+        fs.writeFileSync(path.join(this.home.directory, secondDirectory, smallName), "small\n");
+        await trustHostKeys(this.home, this.server);
+        this.application = await this.startApplication({home: this.home});
+        await this.connect();
+    }
+
+    /** Opens a session, the panels are its own from then on. */
+    async connect(): Promise<void> {
+        const session = await this.application.connect();
+        const fileGrid = await session.fileGrid();
+        const queue = await session.operationQueue();
+        assert.ok(fileGrid !== null && queue !== null);
+        this.fileGrid = fileGrid;
+        this.queue = queue;
+        await this.fileGrid.waitForRemoteListing();
+    }
+
+    localPathOf(directory: string): string {
+        return path.join(this.home.directory, directory, targetName);
+    }
+
+    contentOf(directory: string): Buffer {
+        return Buffer.alloc(this.uploadSize, directory);
+    }
+
+    /** Uploads the file of the directory the local side shows. */
+    async upload(name: string): Promise<void> {
+        await this.fileGrid.openLocalMenu(name);
+        await this.fileGrid.chooseMenuEntry("Upload");
+        await confirmDialog(this.application).press("yes");
+    }
+
+    async uploadFirst(): Promise<void> {
+        await this.fileGrid.item(local, firstDirectory).doubleClick();
+        await this.upload(targetName);
+        await this.waitForCards(cardSelector, 1);
+    }
+
+    /** Uploads the other file of that name, which waits then. The local side shows the home before. */
+    async uploadSecond(): Promise<void> {
+        await this.fileGrid.item(local, secondDirectory).doubleClick();
+        await this.fileGrid.item(local, smallName).waitForCount(1);
+        await this.upload(targetName);
+        await this.waitForCards(waitingCardSelector, 1);
+    }
+
+    async uploadBoth(): Promise<void> {
+        await this.uploadFirst();
+        await this.fileGrid.item(local, "..").doubleClick();
+        await this.uploadSecond();
+    }
+
+    cards(selector: string): PageElement {
+        return this.queue.element.element(selector);
+    }
+
+    waitForCards(selector: string, count: number): Promise<void> {
+        return this.cards(selector).waitForCount(count, {timeoutMilliseconds: transferWaitMilliseconds});
+    }
+
+    uploaded(): Promise<Buffer> {
+        return this.server.readFile(`${this.server.homeDirectory}/${targetName}`);
+    }
+}
+
+/** The same, ended operations leave the queue by themselves. */
+class ConnectedWithEndedOperationsRemoved extends ConnectedWithTwoFilesOfOneName {
+    protected override queueOptions(): Record<string, unknown> {
+        return {autoRemoveCompletedOperations: true};
+    }
+
+    protected override get uploadSize(): number {
+        return longUploadSize;
+    }
+}
+
+new Suite("Transfers to the same file").define((suite) => {
+    suite.test(ConnectedWithTwoFilesOfOneName, "the second one says what it waits for and goes on by itself", async (fixture) => {
+        await fixture.uploadBoth();
+        const [note] = await fixture.cards(waitingCardSelector).element(noteSelector).texts();
+        assert.ok(note!.includes(fixture.localPathOf(firstDirectory)), note);
+
+        await fixture.waitForCards(completedCardSelector, 2);
+        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(secondDirectory)));
+        assert.equal((await confirmDialog(fixture.application).question()), null);
+    });
+
+    suite.test(ConnectedWithTwoFilesOfOneName, "canceling the one that waits leaves the other one alone", async (fixture) => {
+        await fixture.uploadBoth();
+        await fixture.cards(waitingCardSelector).element(cancelButtonSelector).click();
+        await fixture.waitForCards(waitingCardSelector, 0);
+
+        await fixture.waitForCards(completedCardSelector, 1);
+        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(firstDirectory)));
+    });
+
+    suite.test(ConnectedWithEndedOperationsRemoved, "one that waits for another session stays while ended ones behind it are removed", async (fixture) => {
+        await fixture.uploadFirst();
+        await fixture.connect();
+        await fixture.uploadSecond();
+        await fixture.upload(smallName);
+        await fixture.waitForCards(cardSelector, 2);
+
+        await fixture.waitForCards(cardSelector, 1);
+        assert.equal(await fixture.cards(waitingCardSelector).count(), 1);
+
+        await fixture.waitForCards(cardSelector, 0);
+        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(secondDirectory)));
+    });
+});
