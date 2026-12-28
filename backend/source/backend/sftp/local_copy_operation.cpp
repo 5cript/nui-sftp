@@ -53,6 +53,43 @@ namespace
     }
 
     /**
+     * @brief Whether @p path lies somewhere below @p directory, also when that is reached by a link or a mount.
+     */
+    bool liesBelow(std::filesystem::path const& path, std::filesystem::path const& directory)
+    {
+        for (auto above = path.parent_path(); above.has_relative_path(); above = above.parent_path())
+        {
+            std::error_code error{};
+            if (std::filesystem::equivalent(above, directory, error) && !error)
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * @brief Whether the link @p source leads to @p destination, an existing file or link that it would replace. The
+     *        file would be lost and the link would lead to itself.
+     */
+    bool leadsToDestination(
+        std::filesystem::path const& source,
+        std::filesystem::path const& destination,
+        Utility::NoFollowKind destinationKind
+    )
+    {
+        std::error_code error{};
+        const auto target = std::filesystem::read_symlink(source, error);
+        if (error)
+            return false;
+        const auto pointedTo = target.is_absolute() ? target : source.parent_path() / target;
+        const bool pointsThere = pointedTo.filename() == destination.filename() &&
+            std::filesystem::equivalent(pointedTo.parent_path(), destination.parent_path(), error) && !error;
+        // Two links to the same file may replace each other.
+        return pointsThere ||
+            (destinationKind != Utility::NoFollowKind::Link &&
+                std::filesystem::equivalent(source, destination, error) && !error);
+    }
+
+    /**
      * @brief Why the last stream operation failed, as far as errno tells.
      */
     std::string streamFailure()
@@ -237,9 +274,21 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
         }
         prepared.destination = *std::move(freeName);
     }
-    else if (prepared.kind == Utility::NoFollowKind::Directory && isSameOrBelow(prepared.destination, prepared.source))
+    else if (
+        prepared.kind == Utility::NoFollowKind::Directory &&
+        (isSameOrBelow(prepared.destination, prepared.source) || liesBelow(prepared.destination, prepared.source))
+    )
     {
         recordFailure(prepared.source, Error{.type = ErrorType::CopyIntoItself});
+        return settle();
+    }
+    else if (liesBelow(prepared.source, prepared.destination))
+    {
+        // Merged with the directory it lies in, it would replace its own files.
+        recordFailure(
+            prepared.source,
+            Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is a directory it lies in"}
+        );
         return settle();
     }
 
@@ -267,6 +316,8 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
             );
             return settle();
         }
+        if (refusesLink(prepared.source, prepared.kind, prepared.destination, destinationKind))
+            return settle();
     }
 
     // A directory is merged into an existing one by copying, everything else can simply be renamed.
@@ -366,6 +417,26 @@ bool LocalCopyOperation::workCopy(std::chrono::steady_clock::time_point deadline
     return false;
 }
 
+bool LocalCopyOperation::refusesLink(
+    std::filesystem::path const& source,
+    Utility::NoFollowKind kind,
+    std::filesystem::path const& destination,
+    Utility::NoFollowKind destinationKind
+)
+{
+    if (kind != Utility::NoFollowKind::Link || destinationKind == Utility::NoFollowKind::Missing ||
+        !leadsToDestination(source, destination, destinationKind))
+        return false;
+    recordFailure(
+        source,
+        Error{
+            .type = ErrorType::OperationNotPossibleOnFileType,
+            .extraInfo = "the link leads to the file it would replace",
+        }
+    );
+    return true;
+}
+
 bool LocalCopyOperation::renameItem(
     std::filesystem::path const& source,
     std::filesystem::path const& destination,
@@ -380,6 +451,8 @@ bool LocalCopyOperation::renameItem(
         (destinationKind != NoFollowKind::Missing &&
          (kind == NoFollowKind::Directory || destinationKind == NoFollowKind::Directory)))
         return false;
+    if (refusesLink(source, kind, destination, destinationKind))
+        return true;
     const auto size = kind == NoFollowKind::Other ? std::filesystem::file_size(source, error) : 0u;
     const auto bytes = error ? 0u : size;
     std::filesystem::rename(source, destination, error);
@@ -470,6 +543,8 @@ void LocalCopyOperation::copyItem(
         {
             if (destinationKind == NoFollowKind::Directory)
                 return refuseReplacing();
+            if (refusesLink(source, kind, destination, destinationKind))
+                return;
             if (destinationKind != NoFollowKind::Missing && !Utility::removeNoFollow(destination, error) && error)
                 return recordFailure(destination, ErrorType::DeleteFailed, error);
             if (auto copied = Utility::copyLink(source, destination); !copied)
