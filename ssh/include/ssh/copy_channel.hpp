@@ -214,6 +214,10 @@ namespace SecureShell
          */
         void failWaitingCopies(Error const& reason);
         /**
+         * @brief Settles a copy that ended. Its file stays when it is not complete, the log names it then.
+         */
+        static void settleWithoutCleanup(Copy const& copy);
+        /**
          * @brief Ends the channel, or only its copies while it opens, when the server left it without an answer for
          *        too long.
          */
@@ -256,6 +260,8 @@ namespace SecureShell
         std::map<std::uint32_t, Request> unanswered_{};
         /** @brief The length of all pieces in flight that are not shorter than CopyPieceLength::smallest. */
         std::uint64_t bytesInFlight_{0u};
+        /** @brief A piece did not fit in this turn, so none of a copy behind it goes. */
+        bool largePieceRefused_{false};
         /** @brief When the server last answered or was asked something after a pause. */
         Clock::time_point lastSignOfLife_{Clock::now()};
         CopyPieceLength pieceLength_{};

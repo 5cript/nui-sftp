@@ -544,6 +544,7 @@ const server = new Server({
                 const receive = (event, args) => {
                     if (heldQueue !== null) {
                         heldQueue.push([event, args]);
+                        tellRequestWatchers();
                         return true;
                     }
                     if (heldRequestName !== null && heldRequestName === (event === 'EXTENDED' ? args[1] : event)) {
