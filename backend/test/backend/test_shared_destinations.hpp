@@ -485,6 +485,33 @@ namespace Test
         expectArrived(second, "second");
     }
 
+    TEST_F(SharedDestinationTests, DiscardingThePartOfATrackedUploadLeavesItToTheTabThatWritesItNow)
+    {
+        auto& one = addQueue();
+        auto& other = addQueue();
+        const auto id = upload(other, "of the other tab");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(other));
+        const auto done = std::make_shared<std::atomic_bool>(false);
+        runOnStrand(
+            [&]()
+            {
+                one.discardPartialUpload(
+                    fake_,
+                    remote("/home/test/target"),
+                    [done]()
+                    {
+                        *done = true;
+                    }
+                );
+            }
+        );
+        work(one);
+        EXPECT_TRUE(*done);
+        EXPECT_TRUE(fake_->exists(remote("/home/test/target.filepart")));
+        work(other);
+        expectArrived(id, "of the other tab");
+    }
+
     TEST_F(SharedDestinationTests, APriorityTransferThatWaitsLetsTheRegularOneItWaitsForGoOn)
     {
         auto& queue = addQueue();
