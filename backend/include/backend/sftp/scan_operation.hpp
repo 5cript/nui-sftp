@@ -42,6 +42,13 @@ class ScanOperation : public Operation
         bool buildTree{false};
         /** @brief Tree mode only: names ending in one of these, the temp files of transfers, stay excluded. */
         std::vector<std::string> excludedSuffixes{};
+        /** @brief Without it a symlink comes without its target, which saves the calls to look it up. */
+        bool resolveLinks{true};
+        /**
+         * @brief Flat mode only: a directory below the root that vanished or denies listing is left without content,
+         *        see @ref unlistedDirectories, instead of failing the scan.
+         */
+        bool skipUnreadable{false};
     };
 
     RemoteIo::ProcessingStrand* strand() const override;
@@ -130,6 +137,14 @@ class ScanOperation : public Operation
     }
 
     /**
+     * @brief The directories whose content is missing, see ScanOperationOptions::skipUnreadable.
+     */
+    std::vector<std::pair<Paths::RemotePath, Error>> const& unlistedDirectories() const noexcept
+    {
+        return unlistedDirectories_;
+    }
+
+    /**
      * @brief Eject the scanned node tree. Only valid when @ref buildsTree() is true.
      */
     SharedData::Sync::ScanNode ejectScanTree()
@@ -181,6 +196,9 @@ class ScanOperation : public Operation
     bool ignoreHidden_;
     bool buildTree_;
     std::vector<std::string> excludedSuffixes_;
+    bool resolveLinks_;
+    bool skipUnreadable_;
+    std::vector<std::pair<Paths::RemotePath, Error>> unlistedDirectories_{};
     bool rootScanned_{false};
     bool forDelete_{false};
     SharedData::IgnoreMatcher ignoreMatcher_;

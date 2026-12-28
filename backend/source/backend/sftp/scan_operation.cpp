@@ -18,6 +18,8 @@ ScanOperation::ScanOperation(std::weak_ptr<RemoteIo::IRemoteFileSystem> fileSyst
     , ignoreHidden_{options.ignoreHidden}
     , buildTree_{options.buildTree}
     , excludedSuffixes_{std::move(options.excludedSuffixes)}
+    , resolveLinks_{options.resolveLinks}
+    , skipUnreadable_{options.skipUnreadable}
 {}
 
 ScanOperation::~ScanOperation() = default;
@@ -89,7 +91,7 @@ ScanOperation::scanner(Paths::RelativePath const& relative)
         if (!*mayDescend)
             return std::vector<SharedData::DirectoryEntry>{};
     }
-    auto fut = fileSystem->later(RemoteIo::ListDirectory{.path = path});
+    auto fut = fileSystem->later(RemoteIo::ListDirectory{.path = path, .resolveLinks = resolveLinks_});
     if (fut.wait_for(futureTimeout_) != std::future_status::ready)
         return enterErrorState<std::vector<SharedData::DirectoryEntry>>({.type = ErrorType::FutureTimeout});
 
@@ -101,12 +103,15 @@ ScanOperation::scanner(Paths::RelativePath const& relative)
         const auto kind = result.error().kind;
         const bool deniedOrVanished =
             kind == RemoteIo::RemoteErrorKind::PermissionDenied || kind == RemoteIo::RemoteErrorKind::NoSuchFile;
-        if (buildTree_ && !relative.empty() && deniedOrVanished)
+        if ((buildTree_ || skipUnreadable_) && !relative.empty() && deniedOrVanished)
         {
             Log::warn("ScanOperation: Cannot list '{}': {}", path.value(), result.error().toString());
-            return std::unexpected(
-                Error{.type = ErrorType::DirectoryUnreadable, .remoteError = result.error(), .extraInfo = path.value()}
-            );
+            auto unreadable =
+                Error{.type = ErrorType::DirectoryUnreadable, .remoteError = result.error(), .extraInfo = path.value()};
+            if (buildTree_)
+                return std::unexpected(std::move(unreadable));
+            unlistedDirectories_.emplace_back(path, std::move(unreadable));
+            return std::vector<SharedData::DirectoryEntry>{};
         }
         return enterErrorState<std::vector<SharedData::DirectoryEntry>>(
             {.type = ErrorType::SftpError, .remoteError = result.error()}
