@@ -802,6 +802,11 @@ header.opq-controls>.script-nui-split-button {
         color: inherit;
     }
 
+    /* The row of a file that is done, no other file takes it for a while. */
+    .opq-bulk-file-row:has(> .opq-route-segment:empty) {
+        display: none;
+    }
+
     .opq-bytes-per-second,
     .opq-status-speed {
         visibility: hidden;

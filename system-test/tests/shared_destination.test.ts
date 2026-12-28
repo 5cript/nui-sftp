@@ -23,6 +23,7 @@ const completedCardSelector = ".opq-card.opq-completed";
 const waitingCardSelector = ".opq-card.opq-waiting";
 const partialSuccessCardSelector = ".opq-card.opq-partial-success";
 const noteSelector = ".opq-note";
+const fileRowSelector = ".opq-bulk-file-row";
 const cancelButtonSelector = ".opq-cancel-main";
 
 /** An application connected to a server, with two files of one name in different local directories. */
@@ -127,6 +128,13 @@ class ConnectedWithTwoFilesOfOneName extends Fixture {
         return this.cards(selector).waitForCount(count, {timeoutMilliseconds: transferWaitMilliseconds});
     }
 
+    /** How many files in flight the card that waits shows. */
+    shownFileRows(): Promise<number> {
+        return this.application.page.evaluate<number>(
+            `[...document.querySelectorAll("${waitingCardSelector} ${fileRowSelector}")].filter((row) => row.offsetParent !== null).length`,
+        );
+    }
+
     uploaded(): Promise<Buffer> {
         return this.server.readFile(`${this.server.homeDirectory}/${targetName}`);
     }
@@ -171,6 +179,7 @@ new Suite("Transfers to the same file").define((suite) => {
         assert.equal((await fixture.server.readFile(`${fixture.server.homeDirectory}/${smallName}`)).toString(), "small\n");
         const [note] = await fixture.cards(waitingCardSelector).element(noteSelector).texts();
         assert.ok(note!.includes(fixture.localPathOf(firstDirectory)), note);
+        assert.equal(await fixture.shownFileRows(), 1);
 
         await fixture.waitForCards(waitingCardSelector, 0);
         await fixture.waitForCards(completedCardSelector, 1);
