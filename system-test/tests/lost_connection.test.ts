@@ -44,7 +44,7 @@ const refusedCardSelector = ".opq-card.opq-refused";
 const continueRefusedSelector = `${refusedCardSelector} .opq-actions .script-nui-button`;
 const canceledCardSelector = ".opq-card.opq-canceled";
 const keptCardSelector = ".opq-card.opq-kept";
-const cancelNoteSelector = ".opq-cancel-note";
+const noteSelector = ".opq-note";
 const cancelButtonSelector = ".opq-card .opq-cancel-main";
 const moreCancelButtonSelector = ".opq-card .opq-cancel-more";
 const discardButtonSelector = ".opq-discard-btn";
@@ -552,7 +552,7 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.queue.element.element(cancelButtonSelector).click();
         await fixture.waitForCards(canceledCardSelector, 1);
 
-        const [note] = await fixture.queue.element.element(cancelNoteSelector).texts();
+        const [note] = await fixture.queue.element.element(noteSelector).texts();
         assert.ok(note!.includes("Cancelled"), note);
         assert.ok(!note!.includes("deleted"), note);
         await fixture.waitUntilPartIsGone();
@@ -649,7 +649,7 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
             await cancel(fixture);
 
             await fixture.waitForCards(canceledCardSelector, 1);
-            const [note] = await fixture.queue.element.element(cancelNoteSelector).texts();
+            const [note] = await fixture.queue.element.element(noteSelector).texts();
             assert.ok(note!.includes(deletedLater), note);
             assert.ok((await fixture.namesOnServer()).includes(uploadName + partialFileSuffix));
             // A second one must not forget what is still to do.
@@ -708,7 +708,7 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.queue.element.element(discardButtonSelector).click();
 
         await fixture.application.page.waitFor(
-            `[...document.querySelectorAll("${cancelNoteSelector}")].some((note) => note.textContent.includes("${deletedLater}")) || null`,
+            `[...document.querySelectorAll("${noteSelector}")].some((note) => note.textContent.includes("${deletedLater}")) || null`,
             "a card that says when the partial file is deleted",
         );
         await fixture.reconnect();

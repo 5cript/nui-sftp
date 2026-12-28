@@ -105,7 +105,7 @@ class DisplayedTransferOperation
                 )
             ),
             progressBar_(),
-            cancelNote(progressBar_)
+            note(progressBar_)
         );
         // clang-format on
     }

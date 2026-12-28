@@ -467,10 +467,13 @@ OperationQueue::OperationQueue(Params const& params)
                 auto cleanFront = [&](auto& queue)
                 {
                     // The ended cards at the front whose time is up go. A card that kept its partial files waits for
-                    // the user to continue or discard them, without holding up the ones behind it.
+                    // the user to continue or discard them, one that waits for a file for another transfer. Neither
+                    // holds up the ones behind it.
                     std::vector<Ids::OperationId> expired;
                     for (auto const& entry : queue.observedValues().value())
                     {
+                        if (entry->card().waitsForFile())
+                            continue;
                         if (!entry->isCompletedState())
                             break;
                         if (entry->hasPartialFiles())
@@ -1795,6 +1798,15 @@ void OperationQueue::showUnfinished(SharedData::UnfinishedOperationState const& 
         impl_->eraseOperation(unfinished.operationId);
     else
         operation->card().unfinished(unfinished.state);
+}
+
+void OperationQueue::onOperationWaits(SharedData::OperationWaits const& waits)
+{
+    auto* const operation = impl_->findOperation(waits.operationId);
+    if (!operation)
+        return;
+    operation->card().waitsFor(waits.waits ? std::optional{waits.source} : std::nullopt);
+    Nui::globalEventContext.executeActiveEventsImmediately();
 }
 
 void OperationQueue::closeMenus()
