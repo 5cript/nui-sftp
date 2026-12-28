@@ -311,6 +311,25 @@ namespace FileTransferProtocol::Test
         ASSERT_NO_FATAL_FAILURE(expectUsableLogin());
     }
 
+    TEST_P(MetadataConformance, ListedTimesAreUtcInTheTimeZoneOfTheServer)
+    {
+        session_.listingTimeOffset = std::make_shared<ListingTimeOffset>();
+        const auto listing = listIn(workspace_);
+        ASSERT_TRUE(listing) << listing.error().toString();
+        auto const* const listed = findEntry(*listing, "plain.txt");
+        ASSERT_NE(listed, nullptr);
+        ASSERT_TRUE(listed->listedTime);
+        if (listed->listedTime->precision != ListedTimePrecision::Minute)
+            GTEST_SKIP() << "the file is listed without a time of day";
+        const auto told = statOf(pathOf("plain.txt"));
+        ASSERT_TRUE(told) << told.error().toString();
+        ASSERT_TRUE(told->modified);
+        EXPECT_EQ(
+            listed->listedTime->time.time_since_epoch(),
+            std::chrono::floor<std::chrono::minutes>(told->modified->time_since_epoch())
+        );
+    }
+
     TEST_P(MetadataConformance, LstatTellsEveryKindOfEntry)
     {
         using SharedData::FileType;

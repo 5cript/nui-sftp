@@ -266,7 +266,7 @@ namespace FileTransferProtocol::Test
     TEST_P(FtpFileSystemTests, AListingThatRepeatsANameLeavesItsLinksToTheServer)
     {
         constexpr std::string_view listedFileNamedSub =
-            "-rw-r--r--    1 0        0               5 Jan 02 03:04 sub\r\n";
+            "-rw-r--r--    1 0        0               5 Jan 02  2020 sub\r\n";
         auto script = loggedInScript();
         listsIn(
             script,
@@ -477,7 +477,7 @@ namespace FileTransferProtocol::Test
         listsIn(script, "/full", std::string{listedFile});
         listsIn(script, "/empty", "");
         script.expect("CWD", "/file").reply("550 Failed to change directory.");
-        listsIn(script, "/", "-rw-r--r--    1 0        0               5 Jan 02 03:04 file\r\n").expectDisconnect();
+        listsIn(script, "/", "-rw-r--r--    1 0        0               5 Jan 02  2020 file\r\n").expectDisconnect();
         connect(std::move(script));
 
         const auto withContent = later(
@@ -531,7 +531,7 @@ namespace FileTransferProtocol::Test
         constexpr std::string_view linkUpwards =
             "lrwxrwxrwx    1 0        0              14 Jan 02 03:04 conf -> ../shared/conf\r\n";
         constexpr std::string_view listedTarget =
-            "-rw-r--r--    1 0        0               5 Jan 02 03:04 conf\r\n";
+            "-rw-r--r--    1 0        0               5 Jan 02  2020 conf\r\n";
         auto script = loggedInScript();
         script.expect("CWD", "/current/conf").reply("550 Failed to change directory.");
         listsIn(script, "/current", std::string{linkUpwards});

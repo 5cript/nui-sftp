@@ -2,6 +2,7 @@
 
 #include <ftp/client/control_connection.hpp>
 #include <ftp/client/data_connection.hpp>
+#include <ftp/client/listing_time_offset.hpp>
 #include <ftp/client/login.hpp>
 #include <ftp/client/tls.hpp>
 #include <ftp/engine/resolver.hpp>
@@ -261,6 +262,8 @@ namespace FileTransferProtocol
         PoolOptions options_;
         LostHandler onLost_;
         std::shared_ptr<PassiveChoice> passiveChoice_;
+        /** @brief Forgotten with every connection that is lost. */
+        std::shared_ptr<ListingTimeOffset> listingTimeOffset_;
         Destination destination_{};
         std::shared_ptr<PooledConnection> metadata_{};
         std::vector<std::shared_ptr<PooledConnection>> transfers_{};

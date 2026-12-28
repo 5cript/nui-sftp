@@ -149,6 +149,7 @@ namespace FileTransferProtocol
         , options_{std::move(options)}
         , onLost_{std::move(onLost)}
         , passiveChoice_{std::make_shared<PassiveChoice>()}
+        , listingTimeOffset_{std::make_shared<ListingTimeOffset>()}
         , reloginTimer_{strand_}
         , limitTimer_{strand_}
         , connectionLimit_{options_.transferConnections + 1u}
@@ -411,6 +412,7 @@ namespace FileTransferProtocol
         connection->transferSession = TransferSession{
             .control = control,
             .passiveChoice = passiveChoice_,
+            .listingTimeOffset = listingTimeOffset_,
             .tls = options_.login.tlsMode == TlsMode::None ? std::nullopt : options_.login.tls,
             .restartStream = connection->login.features.has("REST", "STREAM"),
         };
@@ -935,6 +937,7 @@ namespace FileTransferProtocol
         if (!metadata && !transfer)
             return;
         Log::debug("FTP: {} ended: {}", connection->name, RemoteIo::toString(error.kind));
+        listingTimeOffset_->forget();
         drop(connection);
         if (metadata && inUse)
             degrade(error);

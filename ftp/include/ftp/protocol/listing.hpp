@@ -32,7 +32,8 @@ namespace FileTransferProtocol
 
     /**
      * @brief A modification time as LIST prints it: the clock of the server in a time zone the listing does not
-     *        name. vsftpd and proftpd print UTC, pure-ftpd and IIS their local time.
+     *        name. vsftpd and proftpd print UTC, pure-ftpd and IIS their local time. listDirectory() and lstatPath()
+     *        make it UTC, see ListingTimeOffset.
      */
     struct ListedTime
     {

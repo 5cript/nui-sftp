@@ -921,6 +921,48 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(connectionsAccepted(), 2u);
     }
 
+    TEST_F(PoolTests, TheListingTimeOffsetIsSharedAndForgottenWithAnyLostConnection)
+    {
+        server_->addConnection(loginThenDisconnect());
+        server_->addConnection(loginThenResetOn("NOOP"));
+        const auto pool = startedPool();
+        const auto command = leaseFrom(run(pool->acquireCommand()));
+        auto transfer = leaseFrom(run(pool->acquireTransfer()));
+        const auto offset = command.transferSession().listingTimeOffset;
+        ASSERT_TRUE(offset);
+        EXPECT_EQ(transfer.transferSession().listingTimeOffset, offset);
+        offset->remember(1h);
+
+        ASSERT_FALSE(execute(transfer, Verb::Noop));
+        giveBack(transfer);
+        EXPECT_TRUE(eventually(
+            [&offset]()
+            {
+                return !offset->known();
+            }
+        ));
+    }
+
+    TEST_F(PoolTests, TheListingTimeOffsetOutlivesATransferConnectionThatWasNotNeeded)
+    {
+        server_->addConnection(loginThenDisconnect());
+        Script lingering{};
+        server_->addConnection(
+            loggedIn(lingering).expect("QUIT").checkpoint("quit").reply("221 Goodbye.").expectDisconnect()
+        );
+        server_->addConnection(loginThenDisconnect());
+        auto poolOptions = options();
+        poolOptions.transferLinger = 50ms;
+        const auto pool = startedPool(std::move(poolOptions));
+        auto transfer = leaseFrom(run(pool->acquireTransfer()));
+        transfer.transferSession().listingTimeOffset->remember(1h);
+        giveBack(transfer);
+        ASSERT_TRUE(server_->waitForCheckpoint("quit"));
+
+        const auto next = leaseFrom(run(pool->acquireTransfer()));
+        EXPECT_EQ(next.transferSession().listingTimeOffset->known(), 1h);
+    }
+
     TEST_F(PoolTests, CommandsWhileDegradedWaitOnlyUpToTheConnectTimeout)
     {
         server_->addConnection(loginThenResetOn("NOOP"));

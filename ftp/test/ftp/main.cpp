@@ -12,6 +12,7 @@
 #include "test_features.hpp"
 #include "test_ftp_connection.hpp"
 #include "test_listing.hpp"
+#include "test_listing_time_offset.hpp"
 #include "test_login.hpp"
 #include "test_login_conformance.hpp"
 #include "test_pool.hpp"

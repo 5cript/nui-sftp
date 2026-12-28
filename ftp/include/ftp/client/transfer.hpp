@@ -2,6 +2,7 @@
 
 #include <ftp/client/control_connection.hpp>
 #include <ftp/client/data_connection.hpp>
+#include <ftp/client/listing_time_offset.hpp>
 #include <ftp/client/tls.hpp>
 #include <ftp/protocol/command.hpp>
 #include <ftp/protocol/listing.hpp>
@@ -37,6 +38,8 @@ namespace FileTransferProtocol
     {
         std::shared_ptr<ControlConnection> control{};
         std::shared_ptr<PassiveChoice> passiveChoice{};
+        /** @brief Without one the times of LIST stay as the server printed them. */
+        std::shared_ptr<ListingTimeOffset> listingTimeOffset{};
         std::optional<TlsConnectionSettings> tls{};
         /** @brief The login's features name REST STREAM (RFC 3659 5.4), a transfer may continue at an offset. */
         bool restartStream{false};
