@@ -1,0 +1,274 @@
+#pragma once
+
+#include <backend/sftp/bulk_transfer_operation.hpp>
+#include <backend/sftp/operation.hpp>
+#include <backend/sftp/remote_entry_lookup.hpp>
+#include <backend/sftp/scan_operation.hpp>
+#include <backend/sftp/scan_phase.hpp>
+#include <backend/sftp/transfer_rate.hpp>
+#include <paths/remote_path.hpp>
+#include <remote_io/remote_file_system.hpp>
+#include <shared_data/directory_entry.hpp>
+#include <shared_data/file_operations/remote_copy_request.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+/**
+ * @brief Copies items from one place on a server to another without their content passing through this computer. Needs
+ *        Capabilities::serverSideCopy. Links are copied as links and never followed.
+ *
+ *        Everything is scanned before anything is copied. A copy onto its own source duplicates the item next to itself
+ *        under a free name. A file is copied to a temporary name and moved over its destination once complete, so
+ *        neither a failure nor a cancel leaves half a file in place of a whole one. An item that fails is listed and
+ *        the others go on, a lost connection fails the operation.
+ */
+class RemoteCopyOperation : public Operation
+{
+  public:
+    struct RemoteCopyOperationOptions
+    {
+        /** @brief Called at most every @ref progressInterval and once more at the end. */
+        BulkProgressCallback progress = [](SharedData::BulkProgress const&) {};
+        /** @brief The bytes and entries counted before the copy starts, at most every @ref progressInterval. */
+        std::function<void(std::uint64_t bytes, std::uint64_t entries)> scanProgress = [](auto, auto) {};
+        std::vector<SharedData::RemoteCopyEntry> entries{};
+        /** @brief The end of the temporary names, by which a sync knows them. */
+        std::string temporarySuffix{".filepart"};
+        /** @brief After this long a work step starts no further call to the server. */
+        std::chrono::milliseconds stepBudget{20};
+        std::chrono::milliseconds progressInterval{100};
+        std::chrono::seconds futureTimeout{5};
+    };
+
+    /** @brief How many files the file system is given at once, so that it never waits for the next one. */
+    static constexpr std::size_t maximumCopiesGiven = 128u;
+    /** @brief At most this many failed items are listed, the others are only counted. */
+    static constexpr std::size_t maximumListedFailures = 1000u;
+
+    /**
+     * @brief The name of a duplicate next to the item @p name: "name (copy).ext", then "name (copy 2).ext" and on.
+     */
+    static std::string duplicateName(std::string_view name, bool isDirectory, int number);
+
+    RemoteCopyOperation(std::weak_ptr<RemoteIo::IRemoteFileSystem> fileSystem, RemoteCopyOperationOptions options);
+    ~RemoteCopyOperation() override;
+    RemoteCopyOperation(RemoteCopyOperation const&) = delete;
+    RemoteCopyOperation(RemoteCopyOperation&&) = delete;
+    RemoteCopyOperation& operator=(RemoteCopyOperation const&) = delete;
+    RemoteCopyOperation& operator=(RemoteCopyOperation&&) = delete;
+
+    RemoteIo::ProcessingStrand* strand() const override;
+
+    /** @brief The scan waits for the processing thread, so it does not run there. */
+    bool usesStrand() const noexcept override
+    {
+        return !scanPhase_;
+    }
+
+    SharedData::OperationType type() const override
+    {
+        return SharedData::OperationType::RemoteCopy;
+    }
+
+    bool isBarrier() const noexcept override
+    {
+        return scanPhase_ != nullptr;
+    }
+
+    int parallelWorkDoable(int) const noexcept override
+    {
+        return 1;
+    }
+
+    /**
+     * @brief Whether every file that is left waits for another transfer to its destination. While only some do, the
+     *        others go on.
+     */
+    bool waitsForFile() const override;
+    std::string awaitedSource() const override;
+    void pause(bool doPause) override;
+
+    /**
+     * @brief One step from any thread but the processing thread. Completes when some items could not be copied, see
+     *        @ref getFailed, and fails only when nothing was.
+     */
+    std::expected<WorkStatus, Error> work() override;
+    std::expected<WorkStatus, Error> workInStrand() override;
+    /**
+     * @brief What is complete stays. The server removes the unfinished files some time later.
+     */
+    std::expected<void, Error> cancel(bool adoptCancelState) override;
+
+    /**
+     * @brief The items that were not copied and why.
+     */
+    std::vector<std::pair<std::string, Error>> const& getFailed() const noexcept
+    {
+        return failedEntries_;
+    }
+
+  private:
+    enum class Phase
+    {
+        Prepare,
+        Copy,
+        /** @brief The new directories get the permissions of their sources, which may forbid to write there. */
+        DirectoryPermissions,
+        Done,
+    };
+
+    /** @brief What became of a directory. */
+    enum class DirectoryState : std::uint8_t
+    {
+        Pending,
+        Created,
+        Merged,
+        Unavailable,
+    };
+
+    /**
+     * @brief One of the entries with everything below it.
+     */
+    struct Tree
+    {
+        Paths::RemotePath source{};
+        Paths::RemotePath destination{};
+        bool mayOverwrite{false};
+        /** @brief The item itself first, a directory comes before its content. Empty when there is nothing to copy. */
+        std::vector<SharedData::DirectoryEntry> entries{};
+        /** @brief By the index of the entry. */
+        std::vector<DirectoryState> directories{};
+    };
+
+    struct Item
+    {
+        Paths::RemotePath source{};
+        Paths::RemotePath destination{};
+        /** @brief Its place among all entries, for the progress. */
+        std::uint64_t number{0u};
+        bool isLink{false};
+        bool mayReplace{false};
+        std::uint64_t size{0u};
+        std::filesystem::perms permissions{};
+        std::uint64_t modificationTime{0u};
+        std::shared_ptr<WrittenFiles::Turn> turn{};
+        Paths::RemotePath temporary{};
+        /** @brief The server has no step to replace a file, so the operation moves the copy into place. */
+        bool movedHere{false};
+        std::shared_ptr<RemoteIo::CopyContext> context{};
+    };
+
+    std::expected<WorkStatus, Error> step(RemoteIo::IRemoteFileSystem& fileSystem);
+    void prepare(RemoteIo::IRemoteFileSystem& fileSystem, SharedData::RemoteCopyEntry const& entry);
+    /**
+     * @brief The path of @p path once links in the directory it lies in are resolved, not the item itself.
+     */
+    std::expected<Paths::RemotePath, Error>
+    canonicalPath(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path);
+    std::expected<Paths::RemotePath, Error>
+    freeDuplicate(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& source, bool isDirectory);
+    void scanTrees();
+    void finishPreparing();
+
+    /**
+     * @brief Settles the files the server is done with.
+     * @return Whether there were any.
+     */
+    bool collectFinished(RemoteIo::IRemoteFileSystem& fileSystem);
+    /**
+     * @brief Starts the files that waited for another transfer and may write now.
+     * @return Whether there were any.
+     */
+    bool startAwaited(RemoteIo::IRemoteFileSystem& fileSystem);
+    /**
+     * @brief Goes on with the next entries until the server has enough to do or the step took long enough.
+     * @return Whether there were any.
+     */
+    bool startNext(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
+    void copyEntry(RemoteIo::IRemoteFileSystem& fileSystem, Tree& tree, std::size_t index);
+    DirectoryState createDirectory(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Paths::RemotePath const& source,
+        Paths::RemotePath const& destination,
+        std::filesystem::perms permissions,
+        bool mayMerge
+    );
+    /**
+     * @brief Lines up for the destination and starts @p item, or puts it aside until its turn comes.
+     */
+    void lineUp(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
+    void start(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
+    void startFile(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
+    std::expected<void, Error> copyLink(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
+    /**
+     * @brief The item is at its destination, the next transfer may write there.
+     */
+    void arrive(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
+    std::expected<void, Error> moveIntoPlace(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
+    /**
+     * @return Whether every directory has its permissions.
+     */
+    bool
+    setDirectoryPermissions(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
+    std::expected<WorkStatus, Error> finish();
+    /**
+     * @param fileSystem nullptr once the session is gone.
+     */
+    void cancelCopies(RemoteIo::IRemoteFileSystem* fileSystem);
+
+    /** @brief Nothing is left to start. */
+    bool startedAll() const;
+    Paths::RemotePath temporaryNextTo(Paths::RemotePath const& destination);
+    /**
+     * @brief Lists the failure of an item. One that every other item would meet as well ends the operation.
+     */
+    void recordFailure(std::string const& path, Error error);
+    void reportProgress(bool final);
+    void reportScanProgress(std::uint64_t bytes, std::uint64_t entries);
+    bool isProgressDue(bool final);
+
+    std::weak_ptr<RemoteIo::IRemoteFileSystem> fileSystem_;
+    RemoteCopyOperationOptions options_;
+    /** @brief Tells the temporary names of this operation apart from those of others, also of other programs. */
+    std::string token_;
+    std::uint64_t temporaryNames_{0u};
+    Phase phase_{Phase::Prepare};
+    RemoteEntryLookup lookup_{};
+    std::unordered_map<std::string, std::expected<Paths::RemotePath, Error>> canonicalDirectories_{};
+    std::vector<Tree> trees_{};
+    std::unique_ptr<ScanPhase<ScanOperation>> scanPhase_{};
+    /** @brief The trees that are not scanned yet, in the order of the scans. */
+    std::deque<std::size_t> unscanned_{};
+    std::size_t treeIndex_{0u};
+    /** @brief The next entry of the request while preparing, of the tree while copying. */
+    std::size_t entryIndex_{0u};
+    std::uint64_t entriesSeen_{0u};
+    std::vector<Item> copying_{};
+    /** @brief They wait for other transfers to their destinations. */
+    std::vector<Item> waiting_{};
+    /** @brief A directory comes before those in it. */
+    std::vector<std::pair<Paths::RemotePath, std::filesystem::perms>> createdDirectories_{};
+    std::vector<std::pair<std::string, Error>> failedEntries_{};
+    std::size_t failureCount_{0u};
+    std::optional<Error> fatalError_{};
+    bool paused_{false};
+    std::uint64_t entriesTotal_{0u};
+    std::uint64_t entriesDone_{0u};
+    std::uint64_t bytesTotal_{0u};
+    std::uint64_t bytesDone_{0u};
+    TransferRate rate_{};
+    std::chrono::steady_clock::time_point lastProgress_{};
+};
