@@ -9,6 +9,8 @@
 #include <atomic>
 #include <future>
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace RemoteIo::Test
 {
@@ -36,13 +38,15 @@ namespace RemoteIo::Test
             fileSystem_->addFile(source, "content");
         }
 
-        Copy startCopy()
+        Copy startCopy(std::optional<CopyFile::FinalPlace> finalPlace = std::nullopt)
         {
             auto context = runInStrand(
                 *fileSystem_,
-                [this]()
+                [this, &finalPlace]()
                 {
-                    return fileSystem_->inStrand(CopyFile{.source = source, .destination = destination});
+                    return fileSystem_->inStrand(
+                        CopyFile{.source = source, .destination = destination, .finalPlace = std::move(finalPlace)}
+                    );
                 }
             );
             auto copy = Copy{.context = context.value()};
@@ -58,9 +62,13 @@ namespace RemoteIo::Test
             return copy;
         }
 
-        std::shared_ptr<FakeRemoteFileSystem> fileSystem_{
-            makeFileSystem({.capabilities = {.probeEntries = true, .serverSideCopy = true}})
-        };
+        std::shared_ptr<FakeRemoteFileSystem> fileSystem_{makeFileSystem({
+            .capabilities = {
+                .renameSemantics = RenameSemantics::Replaces,
+                .probeEntries = true,
+                .serverSideCopy = true,
+            },
+        })};
     };
 
     TEST_F(FakeServerSideCopyTests, ACopyEndsAfterItsCallerCanObserveIt)
@@ -99,6 +107,32 @@ namespace RemoteIo::Test
         ASSERT_TRUE(copy.context->error().has_value());
         EXPECT_EQ(copy.context->error()->kind, RemoteErrorKind::AlreadyExists);
         EXPECT_EQ(fileSystem_->contentOf(destination), "mine");
+    }
+
+    TEST_F(FakeServerSideCopyTests, ACopyEndsAtItsFinalPlaceAndReplacesWhatItMay)
+    {
+        const auto finalPlace = remotePath("/home/user/final.txt");
+        const auto copyTo = [this](CopyFile::FinalPlace place)
+        {
+            fileSystem_->holdCopies(true);
+            auto copy = startCopy(std::move(place));
+            fileSystem_->holdCopies(false);
+            EXPECT_TRUE(copy.settles());
+            return copy.context;
+        };
+        EXPECT_TRUE(copyTo({.path = finalPlace})->arrived());
+        EXPECT_EQ(fileSystem_->contentOf(finalPlace), "content");
+        EXPECT_FALSE(fileSystem_->contentOf(destination).has_value());
+
+        fileSystem_->addFile(finalPlace, "mine");
+        const auto refused = copyTo({.path = finalPlace});
+        ASSERT_TRUE(refused->error().has_value());
+        EXPECT_EQ(refused->error()->kind, RemoteErrorKind::AlreadyExists);
+        EXPECT_FALSE(refused->arrived());
+        EXPECT_EQ(fileSystem_->contentOf(finalPlace), "mine");
+
+        EXPECT_TRUE(copyTo({.path = finalPlace, .mayReplace = true})->arrived());
+        EXPECT_EQ(fileSystem_->contentOf(finalPlace), "content");
     }
 
     TEST_F(FakeServerSideCopyTests, ClosingFailsTheCopies)
