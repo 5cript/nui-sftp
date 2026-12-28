@@ -60,6 +60,8 @@ namespace RemoteIo
          *        list a whole directory.
          */
         bool probeEntries{false};
+        /** @brief CopyFile copies a file without its content passing through this computer. */
+        bool serverSideCopy{false};
     };
 
     /**
