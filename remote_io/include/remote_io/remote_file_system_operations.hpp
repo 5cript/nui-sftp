@@ -405,6 +405,14 @@ namespace RemoteIo
     struct CopyFile
     {
         using Result = std::shared_ptr<CopyContext>;
+
+        struct FinalPlace
+        {
+            Paths::RemotePath path;
+            /** @brief Replaces a file there, in one step. Unsupported without RenameSemantics::Replaces. */
+            bool mayReplace{false};
+        };
+
         /**
          * @brief The caller made sure that this is a regular file or a link to one. Opening a named pipe blocks the
          *        server, and with it every other copy, until they time out.
@@ -415,8 +423,15 @@ namespace RemoteIo
         std::filesystem::perms permissions{std::filesystem::perms::owner_read | std::filesystem::perms::owner_write};
         /** @brief When the copy says it was modified, the time of the copy unless set. A refusal fails no copy. */
         std::optional<std::chrono::system_clock::time_point> modificationTime{};
+        /**
+         * @brief Where the complete copy is moved to, the destination is a temporary name then. What is there and may
+         *        not be replaced fails the copy with AlreadyExists, before anything is copied if it is there by then. A
+         *        directory is never replaced. A copy that is canceled while the server moves it may still arrive, see
+         *        CopyContext::arrived.
+         */
+        std::optional<FinalPlace> finalPlace{};
     };
-    BOOST_DESCRIBE_STRUCT(CopyFile, (), (source, destination, permissions, modificationTime))
+    BOOST_DESCRIBE_STRUCT(CopyFile, (), (source, destination, permissions, modificationTime, finalPlace))
 
     template <typename... OperationTs>
     struct OperationList
@@ -533,6 +548,8 @@ namespace RemoteIo
                     unset = unset || value.empty();
                 else if constexpr (std::is_same_v<ValueT, std::vector<Paths::RemotePath>>)
                     unset = unset || std::ranges::any_of(value, &Paths::RemotePath::empty);
+                else if constexpr (std::is_same_v<ValueT, std::optional<CopyFile::FinalPlace>>)
+                    unset = unset || (value && value->path.empty());
             }
         );
         return unset;

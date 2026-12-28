@@ -23,6 +23,7 @@ namespace SecureShell
             SetHandleAttributes = 10u,
             Remove = 13u,
             Stat = 17u,
+            Rename = 18u,
             Status = 101u,
             Handle = 102u,
             Attributes = 105u,
@@ -290,6 +291,26 @@ namespace SecureShell
     void SftpRequests::remove(std::uint32_t id, Paths::RemotePath const& path)
     {
         append(Message{MessageType::Remove, id}.text(path.value()).whole());
+    }
+
+    void SftpRequests::rename(std::uint32_t id, Paths::RemotePath const& source, Paths::RemotePath const& destination)
+    {
+        append(Message{MessageType::Rename, id}.text(source.value()).text(destination.value()).whole());
+    }
+
+    void SftpRequests::renameReplacing(
+        std::uint32_t id,
+        Paths::RemotePath const& source,
+        Paths::RemotePath const& destination
+    )
+    {
+        append(
+            Message{MessageType::Extended, id}
+                .text("posix-rename@openssh.com")
+                .text(source.value())
+                .text(destination.value())
+                .whole()
+        );
     }
 
     void SftpRequests::copyData(
