@@ -847,3 +847,12 @@ void ArchiveUploadOperation::addScanRoot(std::unique_ptr<LocalScanOperation> sca
     }
     scanPhase_->addRoot(std::move(scan));
 }
+
+PathClaims::Uses ArchiveUploadOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    PathClaims::Uses uses{use(remoteArchivePath_, Write, false)};
+    for (auto const& path : options_.localPaths)
+        uses.push_back(use(path, Read, true));
+    return uses;
+}

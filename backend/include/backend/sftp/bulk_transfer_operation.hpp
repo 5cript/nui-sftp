@@ -83,6 +83,7 @@ class BulkTransferOperation : public Operation
      * @brief Off-strand entry point for tests and standalone callers. Hops onto the processing
      *        thread and runs one @ref workInStrand step.
      */
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
     std::expected<void, Error> cancel(bool adoptCancelState) override;

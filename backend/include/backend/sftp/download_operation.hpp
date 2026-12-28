@@ -81,6 +81,7 @@ class DownloadOperation : public Operation
     DownloadOperation& operator=(DownloadOperation const&) = delete;
     DownloadOperation& operator=(DownloadOperation&&) = delete;
 
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
 

@@ -98,6 +98,7 @@ class LocalDeleteOperation : public Operation
      *        deleted, and fails only when not a single target could be deleted. An item that is already gone counts
      *        as deleted.
      */
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<void, Error> cancel(bool adoptCancelState) override;
 

@@ -4,6 +4,7 @@
 #include <backend/sftp/local_copy_operation.hpp>
 #include <backend/sftp/local_delete_operation.hpp>
 #include <backend/sftp/transfer_rate.hpp>
+#include <backend/sftp/written_files.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
@@ -69,6 +70,12 @@ class LocalOperationQueue
         std::shared_ptr<std::atomic_bool const> localDeletionPrevented
     );
     ~LocalOperationQueue() override = default;
+
+    /**
+     * @brief Sets the list shared by all queues, so a delete waits for the upload that still reads its files. Without
+     *        it nothing waits. Before the first operation.
+     */
+    void writtenFiles(std::shared_ptr<WrittenFiles> files);
     LocalOperationQueue(LocalOperationQueue const&) = delete;
     LocalOperationQueue& operator=(LocalOperationQueue const&) = delete;
     LocalOperationQueue(LocalOperationQueue&&) = delete;
@@ -127,10 +134,10 @@ class LocalOperationQueue
     std::size_t operationCount() const;
 
     /**
-     * @brief Works the first operation that is not held for one step and tells the frontend when it ends. Assumed in
-     *        strand; the queue drives itself, this is public for tests.
+     * @brief Works the first operation that is not held and waits for no other for one step, and tells the frontend
+     *        when it ends. Assumed in strand; the queue drives itself, this is public for tests.
      *
-     * @return True while an operation that is not held is left.
+     * @return True while such an operation is left.
      */
     bool work();
 
@@ -147,6 +154,8 @@ class LocalOperationQueue
         bool priority;
         /** @brief The rate of a copy, none for a delete. */
         std::shared_ptr<TransferRate> rate{};
+        /** @brief What the frontend shows that it waits for. */
+        std::optional<std::string> shownWaitingFor{};
 
         Operation& base() const;
         std::vector<std::pair<std::string, Operation::Error>> const& failed() const;
@@ -163,6 +172,16 @@ class LocalOperationQueue
     bool isHeld(QueuedOperation const& queued) const;
 
     /**
+     * @brief The first operation that can be worked on.
+     */
+    std::deque<QueuedOperation>::iterator nextToWork();
+
+    /**
+     * @brief Tells the frontend when @p queued began or ended to wait for another operation.
+     */
+    void reportWaiting(QueuedOperation& queued);
+
+    /**
      * @brief Posts the next work step unless one is posted already.
      */
     void schedule();
@@ -175,6 +194,7 @@ class LocalOperationQueue
     std::string rpcName(std::string_view event) const;
 
     std::shared_ptr<std::atomic_bool const> localDeletionPrevented_;
+    std::shared_ptr<WrittenFiles> writtenFiles_{};
     std::deque<QueuedOperation> operations_{};
     bool paused_{false};
     bool closed_{false};

@@ -135,6 +135,7 @@ class UploadOperation : public Operation
     UploadOperation& operator=(UploadOperation const&) = delete;
     UploadOperation& operator=(UploadOperation&&) = delete;
 
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
 

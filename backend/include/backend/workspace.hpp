@@ -61,12 +61,14 @@ class Workspaces
   public:
     /**
      * @param localDeletionPrevented Read by the local operations on each delete the explorer asks for.
+     * @param writtenFiles See LocalOperationQueue::writtenFiles.
      */
     Workspaces(
         boost::asio::any_io_executor executor,
         Nui::Window& wnd,
         Nui::RpcHub& hub,
-        std::shared_ptr<std::atomic_bool const> localDeletionPrevented
+        std::shared_ptr<std::atomic_bool const> localDeletionPrevented,
+        std::shared_ptr<WrittenFiles> writtenFiles
     );
     ~Workspaces() override = default;
     Workspaces(Workspaces const&) = delete;
@@ -132,5 +134,6 @@ class Workspaces
 
     std::shared_ptr<std::atomic_bool const> localDeletionPrevented_;
     mutable std::mutex mutex_{};
+    std::shared_ptr<WrittenFiles> writtenFiles_;
     std::unordered_map<Ids::WorkspaceId, std::shared_ptr<Workspace>, Ids::IdHash> workspaces_{};
 };

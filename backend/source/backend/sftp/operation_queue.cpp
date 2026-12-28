@@ -1235,7 +1235,7 @@ void OperationQueue::completeOperation(SharedData::OperationCompleted&& operatio
             // a backup for reconnect adoption.
             self->bulkResumeStash_.erase(operationCompleted.operationId);
             self->progressObservers_.erase(operationCompleted.operationId);
-            self->waitingForFiles_.erase(operationCompleted.operationId);
+            self->shownWaitingFor_.erase(operationCompleted.operationId);
 
             if (self->completionObserver_)
                 self->completionObserver_(operationCompleted);
@@ -1488,6 +1488,7 @@ bool OperationQueue::workQueue(QueuedOperations& queue)
     // run on the strand afterwards: their work() blocks on that very thread and would deadlock inside it.
     RemoteIo::ProcessingStrand* strand = nullptr;
     std::size_t strandIndex = 0;
+    bool heldUpAny = false;
     for (const auto& item : eligible)
     {
         auto* operation = queue[item.index].second.get();
@@ -1503,12 +1504,21 @@ bool OperationQueue::workQueue(QueuedOperations& queue)
                 }
             );
         }
+        if (operation->claimUses())
+        {
+            heldUpAny = true;
+            reportWaiting(queue[item.index].first, *operation);
+        }
         if (operation->usesStrand() && !strand)
         {
             strand = operation->strand();
             strandIndex = item.index;
         }
     }
+
+    // Their slots go to others, maybe of the other queue.
+    if (heldUpAny)
+        return true;
 
     // The eligible operations are the head of the queue, so their count says which.
     if (strand)
@@ -1541,6 +1551,11 @@ auto OperationQueue::workHead(QueuedOperations& operations, std::size_t count, s
         {
             strand->waitForPushedTasks();
             waitedFor = strand;
+        }
+        if (operation.isHeldUp())
+        {
+            results.push_back({index, Operation::WorkStatus::Waiting});
+            continue;
         }
         results.push_back({index, operation.usesStrand() ? operation.workInStrand() : operation.work()});
         // One completion per cycle: the others see the queue without the ended one on the next.
@@ -1694,33 +1709,33 @@ bool OperationQueue::applyResults(
     return moreWork;
 }
 
-bool OperationQueue::allWaitForFiles(QueuedOperations const& queue)
+bool OperationQueue::allWaitForOthers(QueuedOperations const& queue)
 {
     return std::ranges::all_of(
         queue,
         [](auto const& queued)
         {
-            return queued.second->waitsForFile();
+            return queued.second->waitsForOthers();
         }
     );
 }
 
 void OperationQueue::reportWaiting(Ids::OperationId const& id, Operation const& operation)
 {
-    const auto known = waitingForFiles_.find(id);
-    SharedData::OperationWaits report{.operationId = id, .waits = operation.waitsForFile()};
+    const auto known = shownWaitingFor_.find(id);
+    SharedData::OperationWaits report{.operationId = id, .waits = operation.waitsForOthers()};
     if (report.waits)
     {
-        report.source = operation.awaitedSource();
-        if (known != waitingForFiles_.end() && known->second == report.source)
+        report.source = operation.awaitedPath();
+        if (known != shownWaitingFor_.end() && known->second == report.source)
             return;
-        waitingForFiles_.insert_or_assign(id, report.source);
+        shownWaitingFor_.insert_or_assign(id, report.source);
     }
     else
     {
-        if (known == waitingForFiles_.end())
+        if (known == shownWaitingFor_.end())
             return;
-        waitingForFiles_.erase(known);
+        shownWaitingFor_.erase(known);
     }
     RpcHelper::callRemoteSafely(*hub_, rpcName("onOperationWaits"), report);
 }
@@ -1863,9 +1878,9 @@ bool OperationQueue::work()
     }
 
     // Priority queue always runs, regardless of paused state.
-    // Regular queue is effectively paused while priority items are being processed. It goes on while those wait for
-    // files, which one of its own operations may write.
-    if (!allWaitForFiles(priorityOperations_))
+    // Regular queue is effectively paused while priority items are being processed. It goes on while those wait, maybe
+    // for one of its own operations.
+    if (!allWaitForOthers(priorityOperations_))
         return workQueue(priorityOperations_);
 
     if (paused_)

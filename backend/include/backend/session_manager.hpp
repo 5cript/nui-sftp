@@ -378,12 +378,12 @@ class SessionManager
     std::unordered_map<Ids::SessionId, std::shared_ptr<Session>, Ids::IdHash> sessions_{};
     /** @brief Read by the local operation queue on each local delete the explorer asks for. */
     std::shared_ptr<std::atomic_bool> localDeletionPrevented_{std::make_shared<std::atomic_bool>(true)};
+    /** @brief What the operations of all queues write and use now. The tabs get it as well. */
+    std::shared_ptr<WrittenFiles> writtenFiles_{std::make_shared<WrittenFiles>()};
     /** @brief The tabs, which share themselves with their sessions. Not on the strand. */
     std::shared_ptr<Workspaces> workspaces_;
     /** @brief The connections of the sessions, which shutdown() cuts off before it waits for the strand. */
     std::shared_ptr<ConnectionCuts> connectionCuts_{std::make_shared<ConnectionCuts>()};
-    /** @brief What the transfers of all sessions write now, shared with their queues. */
-    std::shared_ptr<WrittenFiles> writtenFiles_{std::make_shared<WrittenFiles>()};
 
     std::map<int, PasswordProvider*> passwordProviders_{};
     /** @brief On the strand. */

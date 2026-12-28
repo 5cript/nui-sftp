@@ -133,6 +133,15 @@ LocalOperationRouter::LocalOperationRouter()
     );
     registrations_.push_back(
         Nui::RpcClient::autoRegisterFunction(
+            "LocalOperationQueue::onOperationWaits",
+            [this](SharedData::OperationWaits const& waits)
+            {
+                onOperationWaits(waits);
+            }
+        )
+    );
+    registrations_.push_back(
+        Nui::RpcClient::autoRegisterFunction(
             "LocalOperationQueue::onOperationCompleted",
             [this](Nui::val val)
             {
@@ -215,6 +224,16 @@ void LocalOperationRouter::onCopyProgress(SharedData::BulkProgress const& progre
         queue->onBulkProgress(progress);
 }
 
+void LocalOperationRouter::onOperationWaits(SharedData::OperationWaits const& waits)
+{
+    const auto found = routed_.find(waits.operationId);
+    if (found == routed_.end())
+        return;
+    found->second.waits = waits;
+    if (auto* const queue = queueOf(found->second.workspace); queue)
+        queue->onOperationWaits(waits);
+}
+
 void LocalOperationRouter::onOperationCompleted(Nui::val val)
 {
     SharedData::OperationCompleted completed{};
@@ -256,6 +275,8 @@ void LocalOperationRouter::show(Routed const& routed, OperationQueue& queue)
         queue.onDeleteProgress(*routed.deleteProgress);
     if (routed.copyProgress)
         queue.onBulkProgress(*routed.copyProgress);
+    if (routed.waits)
+        queue.onOperationWaits(*routed.waits);
 }
 
 OperationQueue* LocalOperationRouter::queueOf(Ids::WorkspaceId const& workspace) const

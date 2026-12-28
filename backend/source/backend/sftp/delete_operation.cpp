@@ -359,6 +359,7 @@ void DeleteOperation::addScanRoot(std::unique_ptr<ScanOperation> scan)
         );
     }
     scan->scanForDelete();
+    scanRoots_.push_back(scan->remotePath());
     scanPhase_->addRoot(std::move(scan));
 }
 
@@ -380,4 +381,18 @@ std::expected<void, DeleteOperation::Error> DeleteOperation::cancel(bool adoptCa
         state_ = OperationState::Canceled;
     }
     return {};
+}
+
+PathClaims::Uses DeleteOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    PathClaims::Uses uses{};
+    uses.reserve(targets_.size() + scanRoots_.size() + 1u);
+    if (!remotePath_.empty())
+        uses.push_back(use(remotePath_, Remove, recursive_));
+    for (auto const& root : scanRoots_)
+        uses.push_back(use(root, Remove, true));
+    for (auto const& target : targets_)
+        uses.push_back(use(target.path, Remove, false));
+    return uses;
 }

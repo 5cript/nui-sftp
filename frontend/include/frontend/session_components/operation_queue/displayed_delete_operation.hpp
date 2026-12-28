@@ -120,7 +120,8 @@ struct DisplayedDeleteOperation
                     }
                 )
             ),
-            progressBar_()
+            progressBar_(),
+            waitingNote()
         );
         // clang-format on
     }

@@ -1071,3 +1071,18 @@ void RemoteCopyOperation::cancelCopies()
     }
     waiting_.clear();
 }
+
+PathClaims::Uses RemoteCopyOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    PathClaims::Uses uses{};
+    uses.reserve(2u * options_.entries.size());
+    for (auto const& entry : options_.entries)
+    {
+        uses.push_back(use(entry.source, Read, true));
+        // The other copy next to the source gets a name of its own.
+        if (entry.destination.value() != entry.source.value())
+            uses.push_back(use(entry.destination, Write, true));
+    }
+    return uses;
+}

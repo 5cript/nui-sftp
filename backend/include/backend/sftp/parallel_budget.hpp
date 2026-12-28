@@ -20,7 +20,7 @@ struct EligibleOperation
  * @brief Walks the head of a queue and distributes @p budget transfer slots over it.
  *
  * Every operation is asked how many slots it could use via Operation::parallelWorkDoable and
- * gets at least one, except one that waits for a file, which gets none and holds nobody up. The
+ * gets at least one, except one that waits for another, which gets none and holds nobody up. The
  * walk stops when the budget is spent or right after a barrier operation.
  *
  * @param queue Anything indexable whose elements expose `.second` as a pointer-like Operation.
@@ -35,7 +35,7 @@ std::vector<EligibleOperation> collectEligibleOperations(QueueT const& queue, in
     for (std::size_t index = 0; index < queue.size() && remaining > 0; ++index)
     {
         auto const& operation = *queue[index].second;
-        if (operation.waitsForFile())
+        if (operation.waitsForOthers())
         {
             eligible.push_back({.index = index, .slots = 0});
             continue;

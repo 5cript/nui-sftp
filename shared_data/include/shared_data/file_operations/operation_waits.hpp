@@ -11,13 +11,13 @@
 namespace SharedData
 {
     /**
-     * @brief A transfer waits for another one to its destination, or goes on.
+     * @brief An operation waits for another one that uses the same files, or goes on.
      */
     struct OperationWaits
     {
         Ids::OperationId operationId;
         bool waits{false};
-        /** @brief What the other one transfers, empty when no single path tells it. */
+        /** @brief What the other one works on, empty when no single path tells it. */
         std::string source{};
     };
     BOOST_DESCRIBE_STRUCT(OperationWaits, (), (operationId, waits, source))

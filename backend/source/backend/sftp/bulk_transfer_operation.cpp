@@ -941,3 +941,26 @@ RemoteIo::ProcessingStrand* BulkTransferOperation::strand() const
 {
     return strandOf(fileSystem_);
 }
+
+PathClaims::Uses BulkTransferOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    const auto remotePurpose = sourceIsRemote() ? Read : Write;
+    const auto localPurpose = sourceIsRemote() ? Write : Read;
+    PathClaims::Uses uses{};
+    const auto add = [this, &uses, remotePurpose, localPurpose](auto const& remote, auto const& local, bool withContent)
+    {
+        uses.push_back(use(remote, remotePurpose, withContent));
+        uses.push_back(use(local, localPurpose, withContent));
+    };
+    if (entrySource_ != EntrySource::Flat)
+    {
+        add(common_.remotePath, common_.localPath, true);
+        return uses;
+    }
+    // A directory in the list comes without its content.
+    uses.reserve(2u * prescannedPaths_.size());
+    for (auto const& paths : prescannedPaths_)
+        add(paths.remote, paths.local, false);
+    return uses;
+}

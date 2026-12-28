@@ -1,6 +1,7 @@
 #pragma once
 
 #include <utility/describe.hpp>
+#include <backend/sftp/path_claims.hpp>
 #include <backend/sftp/written_files.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
 #include <shared_data/file_operations/operation_type.hpp>
@@ -12,6 +13,7 @@
 #include <remote_io/remote_file_system.hpp>
 #include <remote_io/transfer_rate_limiter.hpp>
 #include <log/log.hpp>
+#include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
 
 #include <algorithm>
@@ -339,6 +341,51 @@ class Operation
     }
 
     /**
+     * @brief What the operation reads, writes and removes. Asked once, before its first work step.
+     */
+    virtual PathClaims::Uses uses() const
+    {
+        return {};
+    }
+
+    /**
+     * @brief Claims what the operation uses until it is destroyed. Only the first call does, so a queue has to make it
+     *        in the order of its operations.
+     * @return Whether the operation has to wait from now on, its wake is called once it may work.
+     */
+    bool claimUses()
+    {
+        if (!fileLine_.files || std::exchange(hasClaimed_, true))
+            return false;
+        claim_ = fileLine_.files->claims().claim(uses(), wake_);
+        return isHeldUp();
+    }
+
+    /**
+     * @brief Whether the operation may not work yet, because an earlier one uses the same paths.
+     */
+    bool isHeldUp() const
+    {
+        return claim_ && claim_->waits();
+    }
+
+    /**
+     * @brief Whether the operation has nothing to do before another one ended, see waitsForFile and isHeldUp.
+     */
+    bool waitsForOthers() const
+    {
+        return isHeldUp() || waitsForFile();
+    }
+
+    /**
+     * @brief A path of the operation it waits for, see waitsForOthers. Empty when no single path tells it.
+     */
+    std::string awaitedPath() const
+    {
+        return isHeldUp() ? claim_->awaitedPath() : awaitedSource();
+    }
+
+    /**
      * @brief Performs work for the operation depending on the operation type.
      *
      * Call site is free to run this from any thread — implementations that need the SFTP
@@ -549,6 +596,16 @@ class Operation
     FileLine const& fileLine() const
     {
         return fileLine_;
+    }
+
+    PathClaims::Use use(Paths::RemotePath const& path, PathClaims::Purpose purpose, bool withContent) const
+    {
+        return {.server = fileLine_.server, .path = path.value(), .purpose = purpose, .withContent = withContent};
+    }
+
+    static PathClaims::Use use(Paths::LocalPath const& path, PathClaims::Purpose purpose, bool withContent)
+    {
+        return {.path = path.toUtf8(), .purpose = purpose, .withContent = withContent};
     }
 
     /**
@@ -782,6 +839,8 @@ class Operation
     FileLine fileLine_{};
     /** @brief The place in the line for the destination, none without a list and after the end. */
     std::shared_ptr<WrittenFiles::Turn> turn_{};
+    bool hasClaimed_{false};
+    std::shared_ptr<PathClaims::Claim> claim_{};
     /** @brief The successor of the turn of an operation that failed, see giveUpTurn(). */
     std::shared_ptr<WrittenFiles::Turn> stoppedTurn_{};
     /** @brief The turn of this operation at the transfer rate limit, see permittedContent. */

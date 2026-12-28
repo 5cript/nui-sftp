@@ -107,6 +107,7 @@ class RemoteCopyOperation : public Operation
      * @brief One step from any thread but the processing thread. Completes when some items could not be copied, see
      *        @ref getFailed, and fails only when nothing was.
      */
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
     /**

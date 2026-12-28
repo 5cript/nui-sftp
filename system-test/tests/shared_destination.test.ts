@@ -169,6 +169,23 @@ new Suite("Transfers to the same file").define((suite) => {
         assert.equal((await confirmDialog(fixture.application).question()), null);
     });
 
+    suite.test(ConnectedWithTwoFilesOfOneName, "a local folder is deleted once the upload from it is done, and says so meanwhile", async (fixture) => {
+        const source = fixture.localPathOf(firstDirectory);
+        await fixture.uploadFirst();
+        await fixture.fileGrid.item(local, "..").doubleClick();
+        await fixture.fileGrid.openLocalMenu(firstDirectory);
+        await fixture.fileGrid.chooseMenuEntry("Delete");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.waitForCards(waitingCardSelector, 1);
+        const [note] = await fixture.cards(waitingCardSelector).element(noteSelector).texts();
+        assert.ok(note!.includes(source), note);
+        assert.ok(fs.existsSync(source));
+
+        await fixture.waitForCards(completedCardSelector, 2);
+        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(firstDirectory)));
+        assert.ok(!fs.existsSync(path.dirname(source)));
+    });
+
     suite.test(ConnectedWithTwoFilesOfOneName, "canceling the one that waits leaves the other one alone", async (fixture) => {
         await fixture.uploadBoth();
         await fixture.cards(waitingCardSelector).element(cancelButtonSelector).click();

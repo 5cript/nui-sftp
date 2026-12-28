@@ -1568,3 +1568,15 @@ std::filesystem::perms UploadOperation::determinePerms(std::filesystem::perms lo
     // The upload writes the file as its owner.
     return raw | std::filesystem::perms::owner_write;
 }
+
+PathClaims::Uses UploadOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    // A save waits for nobody, see writer().
+    if (options_.content || options_.localPath.empty())
+        return {};
+    return {
+        use(options_.localPath, Read, false),
+        use(remotePath_, Write, false),
+    };
+}
