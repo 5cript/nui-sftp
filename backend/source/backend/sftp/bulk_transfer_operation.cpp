@@ -243,7 +243,8 @@ BulkTransferOperation::step(RemoteIo::IRemoteFileSystem& fileSystem)
         return WorkStatus::Complete;
     }
 
-    emitProgress(false);
+    // No step follows for a while that would replace the last one.
+    emitProgress(progressed && waitsForFile());
     return progressed ? WorkStatus::MoreWork : WorkStatus::Waiting;
 }
 
