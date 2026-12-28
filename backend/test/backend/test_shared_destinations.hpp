@@ -1107,5 +1107,22 @@ namespace Test
         ftp.port = 22;
         ftp.users = {{.name = "one"}};
         EXPECT_NE(serverIdentity(ssh), serverIdentity(ftp));
+
+        for (std::string const& proxyHost : {"proxy.example.org", "other.example.org"})
+        {
+            Persistence::ProxyOptions proxy{};
+            proxy.mode = Persistence::ProxyMode::Socks5;
+            proxy.host = proxyHost;
+            auto sshBehindProxy = ssh;
+            sshBehindProxy.proxyOptions = proxy;
+            auto ftpBehindProxy = ftp;
+            ftpBehindProxy.proxyOptions = proxy;
+            EXPECT_NE(serverIdentity(ssh), serverIdentity(sshBehindProxy));
+            EXPECT_NE(serverIdentity(ftp), serverIdentity(ftpBehindProxy));
+            proxy.host = "third.example.org";
+            auto behindAnother = ssh;
+            behindAnother.proxyOptions = proxy;
+            EXPECT_NE(serverIdentity(behindAnother), serverIdentity(sshBehindProxy));
+        }
     }
 }
