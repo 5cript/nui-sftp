@@ -236,6 +236,10 @@ namespace FileTransferProtocol::Test
         {};
         struct StopData
         {};
+        struct Run
+        {
+            std::function<void()> work{};
+        };
         struct Serve
         {
             std::shared_ptr<Responder> responder{};
@@ -257,6 +261,7 @@ namespace FileTransferProtocol::Test
             BeginData,
             AwaitData,
             StopData,
+            Run,
             Serve>;
 
         /** @brief Waits for the next command, which must be @p verb with any argument. */
@@ -305,6 +310,8 @@ namespace FileTransferProtocol::Test
         Script& awaitData();
         /** @brief Ends that plan and its connection, the way out of a sendForever() or a stallAfter(). */
         Script& stopData();
+        /** @brief Calls @p work between two steps, on the thread of the server. */
+        Script& run(std::function<void()> work);
         /**
          * @brief Answers every further command with @p responder until the client goes away, the script ends there.
          *        Steps behind it fail the script.

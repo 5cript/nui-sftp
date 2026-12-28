@@ -186,4 +186,54 @@ namespace Test
         std::ifstream file{local, std::ios::binary};
         EXPECT_EQ(std::string(std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}), "content");
     }
+
+    /**
+     * @brief Uploads to an FTP server on Windows, where a file that is still being sent to the client cannot be
+     *        written to.
+     */
+    class FtpFilesInUseTests : public FtpServedTreeTests
+    {
+      protected:
+        /**
+         * @brief Uploads @p content over a server that holds @p part of it, or of another file.
+         */
+        void expectUploadOver(std::string part, std::string const& content)
+        {
+            using FileTransferProtocol::Test::servedDirectory;
+            using FileTransferProtocol::Test::servedFile;
+            serve(
+                {servedDirectory("work", {servedFile("file.bin.filepart", std::move(part))})},
+                ServedFeatures{.system = FileTransferProtocol::Test::ServedSystem::Windows},
+                transferConnections
+            );
+            const auto local = localDirectory_.path() / "file.bin";
+            std::ofstream{local, std::ios::binary} << content;
+            UploadOperation operation{
+                fileSystem(), {.remotePath = remote("/work/file.bin"), .localPath = toLocal(local), .tryContinue = true}
+            };
+
+            const auto result = runToEnd(operation, operationLimit);
+
+            ASSERT_TRUE(result.has_value()) << result.error().toString();
+            EXPECT_EQ(tree_->contentOf("/work/file.bin"), content);
+            EXPECT_EQ(tree_->retrieved(), (std::vector<std::string>{"/work/file.bin.filepart"}))
+                << "the end of the part was not compared";
+        }
+
+        /** @brief With one alone the upload would wait for the connection of the comparison. */
+        static constexpr std::size_t transferConnections{2u};
+
+        Utility::TemporaryDirectory localDirectory_{temporaryRoot, true};
+    };
+
+    TEST_F(FtpFilesInUseTests, APartIsContinuedOnceTheServerIsDoneWithItsComparison)
+    {
+        const std::string content(200u * 1024u, 'c');
+        expectUploadOver(content.substr(0u, 100u * 1024u), content);
+    }
+
+    TEST_F(FtpFilesInUseTests, APartOfAnotherFileIsReplacedOnceTheServerIsDoneWithItsComparison)
+    {
+        expectUploadOver(std::string(100u * 1024u, 'o'), std::string(200u * 1024u, 'c'));
+    }
 }

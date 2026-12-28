@@ -562,6 +562,25 @@ namespace FileTransferProtocol::Test
         return removed_;
     }
 
+    void ServedTree::beginUse(std::string const& path)
+    {
+        std::scoped_lock lock{mutex_};
+        inUse_.insert(path);
+    }
+
+    void ServedTree::endUse(std::string const& path)
+    {
+        std::scoped_lock lock{mutex_};
+        if (const auto use = inUse_.find(path); use != inUse_.end())
+            inUse_.erase(use);
+    }
+
+    bool ServedTree::inUse(std::string const& path) const
+    {
+        std::scoped_lock lock{mutex_};
+        return inUse_.contains(path);
+    }
+
     std::vector<std::string> ServedTree::retrieved() const
     {
         std::scoped_lock lock{mutex_};
@@ -600,6 +619,41 @@ namespace FileTransferProtocol::Test
         return fmt::format("{}/{}", workingDirectory_, path);
     }
 
+    Script TreeResponder::download(std::string_view argument)
+    {
+        const auto offset = std::exchange(restartAt_, 0u);
+        if (!passiveOpen_)
+            return replying("425 Use PORT or PASV first.");
+        passiveOpen_ = false;
+        const auto path = absolute(argument);
+        const auto content = tree_->retrieve(path);
+        if (!content)
+            return replying("550 Failed to open file.");
+        const auto rest = std::string_view{*content}.substr(std::min<std::size_t>(offset, content->size()));
+        const auto stall = tree_->downloadStall();
+        const bool stalls = stall && *stall < rest.size();
+        Script script{};
+        script.reply(fmt::format("150 Opening BINARY mode data connection ({} bytes).", content->size()));
+        if (stalls)
+            script.beginData(DataPlan{}.stallAfter(std::string{rest.substr(0u, *stall)}));
+        else
+            script.beginData(DataPlan{}.send(std::string{rest}));
+        script.awaitData();
+        if (features_.system == ServedSystem::Windows)
+        {
+            using namespace std::chrono_literals;
+            tree_->beginUse(path);
+            script.delay(50ms).run(
+                [tree = tree_, path]()
+                {
+                    tree->endUse(path);
+                }
+            );
+        }
+        script.reply(stalls ? "426 Failure writing network stream." : "226 Transfer complete.");
+        return script;
+    }
+
     Script TreeResponder::upload(std::string_view verb, std::string_view argument)
     {
         const auto offset = std::exchange(restartAt_, 0u);
@@ -607,6 +661,8 @@ namespace FileTransferProtocol::Test
             return replying("425 Use PORT or PASV first.");
         passiveOpen_ = false;
         const auto path = absolute(argument);
+        if (tree_->inUse(path))
+            return replying("550 The process cannot access the file because it is being used by another process. ");
         const auto upload = verb == "APPE" ? ServedTree::Upload::Append : ServedTree::Upload::Store;
         const auto position = tree_->openForUpload(path, upload, offset);
         if (!position)
@@ -755,27 +811,7 @@ namespace FileTransferProtocol::Test
             return replying(fmt::format("350 Restart position accepted ({}).", restartAt_));
         }
         if (verb == "RETR")
-        {
-            const auto offset = std::exchange(restartAt_, 0u);
-            if (!passiveOpen_)
-                return replying("425 Use PORT or PASV first.");
-            passiveOpen_ = false;
-            const auto content = tree_->retrieve(absolute(argument));
-            if (!content)
-                return replying("550 Failed to open file.");
-            const auto rest = std::string_view{*content}.substr(std::min<std::size_t>(offset, content->size()));
-            Script script{};
-            script.reply(fmt::format("150 Opening BINARY mode data connection ({} bytes).", content->size()));
-            if (const auto stall = tree_->downloadStall(); stall && *stall < rest.size())
-            {
-                script.beginData(DataPlan{}.stallAfter(std::string{rest.substr(0u, *stall)}))
-                    .awaitData()
-                    .reply("426 Failure writing network stream.");
-                return script;
-            }
-            script.beginData(DataPlan{}.send(std::string{rest})).awaitData().reply("226 Transfer complete.");
-            return script;
-        }
+            return download(argument);
         if (verb == "STOR" || verb == "APPE")
             return upload(verb, argument);
         if (verb == "MKD")

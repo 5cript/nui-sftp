@@ -776,10 +776,14 @@ UploadOperation::tailMatchesInStrand(RemoteIo::IRemoteFileSystem& fileSystem, st
     if (!stream)
         return std::unexpected(Error{.type = ErrorType::FileStreamExpired});
     const auto matches = ResumeCheck::tailsMatchInStrand(*stream, localNativePath_, tempSize);
+    // A server on Windows refuses to write to the part until it is done with sending it, also when starting over.
+    const auto finished = stream->finishInStrand();
     stream->closeInStrand();
     if (!matches && isConnectionFailure(matches.error()))
         return std::unexpected(Error{.type = ErrorType::SftpError, .remoteError = matches.error()});
-    return matches.value_or(false);
+    if (!finished && isConnectionFailure(finished.error()))
+        return std::unexpected(Error{.type = ErrorType::SftpError, .remoteError = finished.error()});
+    return finished.has_value() && matches.value_or(false);
 }
 
 std::expected<void, UploadOperation::Error> UploadOperation::ensureRemoteDirectoryExistsInStrand(
