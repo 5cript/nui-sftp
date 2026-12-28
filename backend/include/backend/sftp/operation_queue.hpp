@@ -159,7 +159,8 @@ class OperationQueue
 
     /**
      * @brief Removes the temporary file an upload to @p remotePath left on @p fileSystem, a cancelled one that kept it,
-     *        and calls @p onDone on the strand then. Nothing is removed when there is none or another transfer writes it.
+     *        and calls @p onDone on the strand then. Nothing is removed when there is none or another transfer writes
+     *        it.
      */
     void discardPartialUpload(
         std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,

@@ -2352,7 +2352,6 @@ std::expected<void, Operation::Error> OperationQueue::addArchiveDownloadOperatio
         );
     };
 
-
     // Directory roots are scanned by the archive operation itself before it packs.
     auto archive = std::make_unique<ArchiveDownloadOperation>(fileSystem, std::move(opts));
     for (auto const& rootPath : directoryRootPaths)
@@ -2479,7 +2478,6 @@ std::expected<void, Operation::Error> OperationQueue::addArchiveUploadOperation(
             }
         );
     };
-
 
     // Directory roots are scanned by the archive operation itself before it packs.
     auto archive = std::make_unique<ArchiveUploadOperation>(fileSystem, std::move(opts));

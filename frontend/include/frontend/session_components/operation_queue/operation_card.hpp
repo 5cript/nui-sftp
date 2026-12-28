@@ -620,8 +620,8 @@ class OperationCard : public OperationCardInterface
     }
 
     /**
-     * @brief The format of the note of a cancelled transfer: partial files kept, deleted, or none to speak of. Nobody knows yet whether the
-     *        server deleted the ones of an upload.
+     * @brief The format of the note of a cancelled transfer: partial files kept, deleted, or none to speak of.
+     *        Nobody knows yet whether the server deleted the ones of an upload.
      */
     std::string cancelNoteFormat() const
     {

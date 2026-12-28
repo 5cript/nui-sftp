@@ -641,7 +641,11 @@ namespace Test
         std::ignore = stopped->cancel(true);
 
         auto other = imageUpload('b');
-        ASSERT_TRUE(workUntil(*other, [this]() { return remotePart().starts_with('b') && remotePart().size() > 90u * 1024u; }));
+        const auto wroteMost = [this]()
+        {
+            return remotePart().starts_with('b') && remotePart().size() > 90u * 1024u;
+        };
+        ASSERT_TRUE(workUntil(*other, wroteMost));
         other->keepPartialFiles();
         std::ignore = other->cancel(true);
 
@@ -838,6 +842,52 @@ namespace Test
         );
         work(other);
         EXPECT_TRUE(fake_->exists(remote("/home/test/target.filepart")));
+    }
+
+    TEST_F(SharedDestinationTests, DiscardingOnesThatNeverStartedLeavesPartialFilesOfAnotherOrigin)
+    {
+        auto& queue = addQueue();
+        setPaused(true);
+        const auto single = upload(queue, "single");
+        const auto bulk = Ids::generateOperationId();
+        SharedData::BulkUploadRequest request{};
+        request.entries.push_back(
+            {.source = writeLocal("bulk"), .destination = remote("/home/test/bulk"), .sizeBytes = 8u * 1024u}
+        );
+        runOnStrand(
+            [&]()
+            {
+                queue.addBulkUploadOperation(
+                    fake_,
+                    std::move(request),
+                    [](std::size_t)
+                    {
+                        return Ids::generateOperationId();
+                    },
+                    bulk
+                );
+            }
+        );
+        for (auto const& [id, target] : {std::pair{single, "target"}, std::pair{bulk, "bulk"}})
+        {
+            const auto part = remote(std::string{"/home/test/"} + target + ".filepart");
+            fake_->addFile(part, "of an older run");
+            runOnStrand(
+                [&]()
+                {
+                    queue.cancel(id, OperationQueue::PartialFilesOnCancel::Kept);
+                }
+            );
+            work(queue);
+            runOnStrand(
+                [&]()
+                {
+                    queue.discardKept(fake_, id);
+                }
+            );
+            work(queue);
+            EXPECT_TRUE(fake_->exists(part)) << target;
+        }
     }
 
     TEST_F(SharedDestinationTests, DiscardingOneLeavesThePartThatAnotherTabWroteAndKeptSince)
