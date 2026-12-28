@@ -178,12 +178,22 @@ class LocalCopyOperation : public Operation
     /**
      * @brief Moves the item @p source of @p kind within a merged directory by renaming it, unless a directory waits
      *        at @p destination to be merged with.
-     * @return False when the item must be copied instead.
+     * @return False when the item must be copied instead, true also when it was refused.
      */
     bool renameItem(
         std::filesystem::path const& source,
         std::filesystem::path const& destination,
         Utility::NoFollowKind kind
+    );
+    /**
+     * @brief Lists @p source as failed when it is a link to what is at @p destination, which it would replace.
+     * @return Whether it did.
+     */
+    bool refusesLink(
+        std::filesystem::path const& source,
+        Utility::NoFollowKind kind,
+        std::filesystem::path const& destination,
+        Utility::NoFollowKind destinationKind
     );
     void startFile(std::filesystem::path const& source, std::filesystem::path const& destination);
     bool continueFile(std::chrono::steady_clock::time_point deadline);
