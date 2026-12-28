@@ -88,6 +88,16 @@ namespace Test
         EXPECT_TRUE(operations_.beginResume(id_, State::Kept).has_value());
     }
 
+    TEST_F(UnfinishedOperationsTests, ATransferWithoutPartialFilesIsStoppedAndCanContinue)
+    {
+        operations_.store(id_, {.continuation = KeptSingleTransfer{}}, State::Interrupted);
+        EXPECT_EQ(operations_.cancel(id_, PartialFiles::Kept), State::Stopped);
+        ASSERT_TRUE(operations_.beginResume(id_, State::Kept).has_value());
+        EXPECT_EQ(operations_.refused(id_), State::Stopped);
+        EXPECT_EQ(operations_.cancel(id_, PartialFiles::Deleted), State::None);
+        EXPECT_EQ(operations_.store(id_, {.continuation = KeptSingleTransfer{}}, State::Kept), State::Stopped);
+    }
+
     TEST_F(UnfinishedOperationsTests, ACanceledDeleteLeavesNothingToContinue)
     {
         operations_.store(id_, {.continuation = InterruptedDelete{}}, State::Interrupted);
@@ -126,7 +136,9 @@ namespace Test
     {
         for (const auto state : {State::Interrupted, State::Kept})
         {
-            operations_.store(id_, {.continuation = KeptSingleTransfer{}}, state);
+            operations_.store(
+                id_, {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}}, state
+            );
             ASSERT_TRUE(operations_.beginResume(id_, state).has_value());
             EXPECT_EQ(operations_.refused(id_), state);
             EXPECT_TRUE(operations_.beginResume(id_, state).has_value());

@@ -138,7 +138,7 @@ class OperationCard : public OperationCardInterface
                     else if (state == SharedData::OperationState::Failed)
                         return "opq-failed";
                     else if (state == SharedData::OperationState::Canceled)
-                        return hasPartialFiles() ? "opq-canceled opq-kept" : "opq-canceled";
+                        return isUnfinished() ? "opq-canceled opq-kept" : "opq-canceled";
                     else if (state == SharedData::OperationState::PartialSuccess)
                         return "opq-partial-success";
                     else if (state == SharedData::OperationState::Running)
@@ -222,7 +222,7 @@ class OperationCard : public OperationCardInterface
             }(
                 observe(completionTime_, doDeletionCountdown_, unfinished_).generate([this]() -> Nui::ElementRenderer {
                     // A card that kept its partial files waits for continue or discard, auto clean leaves it.
-                    if (isCompletedState() && *doDeletionCountdown_ && !hasPartialFiles())
+                    if (isCompletedState() && *doDeletionCountdown_ && !isUnfinished())
                     {
                         constexpr auto radius = 10;
                         constexpr auto circumference = 2 * 3.14159 * radius;
@@ -444,10 +444,11 @@ class OperationCard : public OperationCardInterface
                 disabled = observe(isConnected).generate([isConnected](){
                     return !isConnected->value();
                 }),
-                Nui::Attributes::title = observe(isConnected).generate([isConnected]() -> std::string {
+                Nui::Attributes::title = observe(isConnected).generate([this, isConnected]() -> std::string {
                     if (!isConnected->value())
                         return language->get("fileExplorer", "origin", "notWhileConnectionLost");
-                    return language->get("operationQueue", "continueKeptTitle");
+                    const bool hasPartialFiles = unfinished_.value() != SharedData::UnfinishedState::Stopped;
+                    return language->get("operationQueue", hasPartialFiles ? "continueKeptTitle" : "continueKept");
                 }),
                 onClick = [this](){
                     if (partialFileHandlers_.continueTransfer)
@@ -497,8 +498,32 @@ class OperationCard : public OperationCardInterface
     }
 
     /**
+     * @brief Takes an ended card out of the queue that has no partial files.
+     */
+    Nui::ElementRenderer removeButton() const
+    {
+        using namespace Nui::Elements;
+        using namespace Nui::Attributes;
+
+        // clang-format off
+        return button{
+            class_ = "opq-dismiss-btn",
+            Nui::Attributes::title = language->get("operationQueue", "removeFromList"),
+            "aria-label"_attr = language->get("operationQueue", "removeFromList"),
+            onClick = [this](){
+                // The backend remembers one that can continue.
+                if (isUnfinished() && partialFileHandlers_.discardPartialFiles)
+                    return partialFileHandlers_.discardPartialFiles();
+                cancel();
+            }
+        }(Svgs::deleteIcon());
+        // clang-format on
+    }
+
+    /**
      * @brief The buttons at the end of the card:
      *        a canceled transfer that kept its partial files can be continued or discarded,
+     *        one that left none can be continued or removed,
      *        one whose files are to be deleted has no button before a connection can delete them,
      *        an ended operation has a quiet remove,
      *        one that a connection refused to go on with can be continued or canceled,
@@ -524,17 +549,10 @@ class OperationCard : public OperationCardInterface
         }
         if (isCompletedState() && unfinished_.value() == UnfinishedState::Kept)
             return fragment(continueButton(), discardButtons());
+        if (isCompletedState() && unfinished_.value() == UnfinishedState::Stopped)
+            return fragment(continueButton(), removeButton());
         if (isCompletedState())
-        {
-            return button{
-                class_ = "opq-dismiss-btn",
-                Nui::Attributes::title = language->get("operationQueue", "removeFromList"),
-                "aria-label"_attr = language->get("operationQueue", "removeFromList"),
-                onClick = [this](){
-                    cancel();
-                }
-            }(Svgs::deleteIcon());
-        }
+            return removeButton();
         if (isRefused())
             return fragment(continueButton(), cancelButtons());
         return cancelButtons();
@@ -609,7 +627,7 @@ class OperationCard : public OperationCardInterface
         return isInterrupted() && error_.value().has_value();
     }
 
-    bool hasPartialFiles() const
+    bool isUnfinished() const
     {
         return isCompletedState() && unfinished_.value() != SharedData::UnfinishedState::None;
     }
@@ -629,7 +647,7 @@ class OperationCard : public OperationCardInterface
             return language->get("operationQueue", "cancelledAtDeletedLater");
         if (unfinished_.value() == SharedData::UnfinishedState::Kept)
             return language->get("operationQueue", "cancelledAtKept");
-        if (SharedData::isDownload(type_))
+        if (SharedData::isDownload(type_) && unfinished_.value() != SharedData::UnfinishedState::Stopped)
             return language->get("operationQueue", "cancelledAtDeleted");
         return language->get("operationQueue", "cancelledAt");
     }

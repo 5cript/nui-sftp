@@ -19,6 +19,15 @@ namespace
             return !std::holds_alternative<SharedData::BulkDeleteRequest>(bulk->request);
         return std::holds_alternative<KeptSingleTransfer>(*operation.continuation);
     }
+
+    /**
+     * @brief The state of @p operation, a canceled transfer that can continue.
+     */
+    SharedData::UnfinishedState keptState(UnfinishedOperation const& operation)
+    {
+        return operation.partialFiles.empty() ? SharedData::UnfinishedState::Stopped
+                                              : SharedData::UnfinishedState::Kept;
+    }
 }
 
 void removeLocalPartialFiles(std::vector<std::filesystem::path> const& paths)
@@ -56,10 +65,14 @@ void removeRemotePartialFiles(
     );
 }
 
-void UnfinishedOperations::store(Ids::OperationId const& operationId, UnfinishedOperation operation, State state)
+UnfinishedOperations::State
+UnfinishedOperations::store(Ids::OperationId const& operationId, UnfinishedOperation operation, State state)
 {
+    if (state == State::Kept)
+        state = keptState(operation);
     const std::lock_guard lock{mutex_};
     operations_.insert_or_assign(operationId, Entry{.operation = std::move(operation), .state = state});
+    return state;
 }
 
 UnfinishedOperations::State UnfinishedOperations::state(Ids::OperationId const& operationId) const
@@ -86,7 +99,8 @@ UnfinishedOperations::beginResume(Ids::OperationId const& operationId, State exp
     if (found == operations_.end())
         return std::nullopt;
     auto& entry = found->second;
-    if (entry.state != expected || !entry.operation.continuation)
+    const bool isExpected = entry.state == expected || (expected == State::Kept && entry.state == State::Stopped);
+    if (!isExpected || !entry.operation.continuation)
         return std::nullopt;
     entry.before = std::exchange(entry.state, State::Resuming);
     return entry.operation;
@@ -180,7 +194,7 @@ std::vector<std::filesystem::path> UnfinishedOperations::cancelEntry(
 {
     if (partialFiles == PartialFilesOnCancel::Kept && isTransfer(entry.operation))
     {
-        entry.state = State::Kept;
+        entry.state = keptState(entry.operation);
         return {};
     }
     entry.operation.partialFiles = ownFiles(operationId, entry, inUse);

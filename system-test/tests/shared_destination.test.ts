@@ -25,6 +25,13 @@ const partialSuccessCardSelector = ".opq-card.opq-partial-success";
 const noteSelector = ".opq-note";
 const fileRowSelector = ".opq-bulk-file-row";
 const cancelButtonSelector = ".opq-cancel-main";
+const moreCancelButtonSelector = ".opq-cancel-more";
+const canceledCardSelector = ".opq-card.opq-canceled";
+const discardButtonSelector = ".opq-discard-btn";
+const removeButtonSelector = ".opq-dismiss-btn";
+const continueButtonSelector = ".opq-actions .script-nui-button";
+const menuItemSelector = ".script-nui-popup-menu__item";
+const keepingPartialFiles = "Cancel and keep partial files";
 
 /** An application connected to a server, with two files of one name in different local directories. */
 class ConnectedWithTwoFilesOfOneName extends Fixture {
@@ -169,6 +176,22 @@ new Suite("Transfers to the same file").define((suite) => {
 
         await fixture.waitForCards(completedCardSelector, 1);
         assert.ok((await fixture.uploaded()).equals(fixture.contentOf(firstDirectory)));
+    });
+
+    suite.test(ConnectedWithTwoFilesOfOneName, "one canceled while it waits can go on but kept no partial files", async (fixture) => {
+        await fixture.uploadBoth();
+        await fixture.cards(waitingCardSelector).element(moreCancelButtonSelector).click();
+        await fixture.application.page.element(menuItemSelector, keepingPartialFiles).click();
+        await fixture.waitForCards(canceledCardSelector, 1);
+        const canceled = fixture.cards(canceledCardSelector);
+        await canceled.element(removeButtonSelector).waitForCount(1);
+        assert.equal(await canceled.element(discardButtonSelector).count(), 0);
+        const [note] = await canceled.element(noteSelector).texts();
+        assert.ok(!note!.includes("partial files"), note);
+
+        await canceled.element(continueButtonSelector).click();
+        await fixture.waitForCards(completedCardSelector, 2);
+        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(secondDirectory)));
     });
 
     suite.test(ConnectedWithTwoFilesOfOneName, "several files as one operation wait once only the taken one is left", async (fixture) => {

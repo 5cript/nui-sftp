@@ -85,9 +85,9 @@ struct DisplayedOperation
     }
 
     /**
-     * @brief Whether the canceled transfer still has partial files, to continue or to delete.
+     * @brief Whether the canceled transfer can still continue or has partial files to delete.
      */
-    bool hasPartialFiles() const
+    bool isUnfinished() const
     {
         return isCompletedState() && card_->unfinished() != SharedData::UnfinishedState::None;
     }

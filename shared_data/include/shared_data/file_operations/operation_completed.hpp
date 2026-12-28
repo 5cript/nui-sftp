@@ -4,6 +4,7 @@
 #include <shared_data/shared_data.hpp>
 #include <shared_data/file_operations/local_file_problem.hpp>
 #include <shared_data/file_operations/operation_error.hpp>
+#include <shared_data/file_operations/unfinished_operations.hpp>
 #include <utility/describe.hpp>
 #include <paths/paths.hpp>
 #include <utility/enum_string_convert.hpp>
@@ -49,8 +50,8 @@ namespace SharedData
         std::vector<std::pair<std::string, OperationError>> failedEntries{};
         /** @brief The skipped entries of a prescanned bulk up- or download by their index. */
         std::vector<IndexedFailure> indexedFailures{};
-        /** @brief A canceled transfer kept its partial files, it can continue or discard them. */
-        bool keptPartialFiles{false};
+        /** @brief What is to become of a canceled operation. */
+        UnfinishedState unfinished{UnfinishedState::None};
     };
     BOOST_DESCRIBE_STRUCT(
         OperationCompleted,
@@ -63,6 +64,6 @@ namespace SharedData
          error,
          failedEntries,
          indexedFailures,
-         keptPartialFiles)
+         unfinished)
     )
 }

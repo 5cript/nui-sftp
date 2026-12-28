@@ -476,7 +476,7 @@ OperationQueue::OperationQueue(Params const& params)
                             continue;
                         if (!entry->isCompletedState())
                             break;
-                        if (entry->hasPartialFiles())
+                        if (entry->isUnfinished())
                             continue;
                         if (now - entry->completionTime() < autoRemoveTime)
                             break;
@@ -498,7 +498,7 @@ OperationQueue::OperationQueue(Params const& params)
                     impl_->history,
                     [&](auto const& entry)
                     {
-                        if (!entry->isCompletedState() || entry->hasPartialFiles())
+                        if (!entry->isCompletedState() || entry->isUnfinished())
                             return false;
                         if (now - entry->completionTime() < autoRemoveTime)
                             return false;
@@ -1170,10 +1170,8 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
     }
     // A card that a cancel showed as ended already was revealed then, or belongs to a Cancel All.
     const bool endsNow = !operation->isCompletedState();
-    // A cancel may have shown the card as keeping its partial files, a transfer that ended otherwise kept none.
-    operation->card().unfinished(
-        leftByCancel(completed.reason == SharedData::OperationCompletionReason::Canceled && completed.keptPartialFiles)
-    );
+    // A cancel may have shown the card as keeping its partial files. Only now it is known whether there are any.
+    operation->card().unfinished(completed.unfinished);
     switch (completed.reason)
     {
         case (SharedData::OperationCompletionReason::Completed):
@@ -1605,8 +1603,8 @@ void OperationQueue::changeAutoClean(bool doClean)
             impl_->history,
             [&](auto const& entry)
             {
-                // A card that kept its partial files waits for the user to continue or discard them.
-                if (!entry->isCompletedState() || entry->hasPartialFiles())
+                // An unfinished one waits for the user to continue or discard it.
+                if (!entry->isCompletedState() || entry->isUnfinished())
                     return false;
                 impl_->historyIndex.erase(entry->key().value());
                 return true;
