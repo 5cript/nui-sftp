@@ -127,9 +127,9 @@ class UnfinishedOperations
     State refused(Ids::OperationId const& operationId);
 
     /**
-     * @brief Cancels @p operationId. A transfer is Kept or Stopped when @p partialFiles says so. Otherwise its local partial files
-     *        are deleted at once, and it is ToDelete when others are on a server. Files that are @p inUse, or that
-     *        another unfinished operation goes on with, stay and are not its own any more.
+     * @brief Cancels @p operationId. A transfer is Kept or Stopped when @p partialFiles says so. Otherwise its local
+     *        partial files are deleted at once, and it is ToDelete when others are on a server. Files that are
+     *        @p inUse, or that another unfinished operation goes on with, stay and are not its own any more.
      * @return What it is now. Resuming when a session is queueing it: that session cancels it.
      */
     State cancel(

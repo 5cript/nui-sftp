@@ -142,8 +142,10 @@ namespace Test
         EXPECT_TRUE(queued->othersWrote());
         EXPECT_TRUE(waiting->othersWrote());
 
+        EXPECT_TRUE(waiting->otherSourceWrote());
         waiting->writes();
         EXPECT_FALSE(waiting->othersWrote());
+        EXPECT_FALSE(waiting->otherSourceWrote());
     }
 
     TEST_F(WrittenFilesTests, OneThatOnlyWaitedLeavesThePartialFileToItsOwner)
