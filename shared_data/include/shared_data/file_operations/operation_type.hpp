@@ -20,6 +20,7 @@ namespace SharedData
         LocalDelete,
         LocalCopy,
         LocalMove,
+        RemoteCopy,
         ArchiveDownload,
         ArchiveUpload,
         CustomAction

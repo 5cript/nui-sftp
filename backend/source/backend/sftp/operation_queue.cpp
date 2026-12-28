@@ -305,6 +305,10 @@ namespace
                     completed.failedEntries = deletion.getFailed();
                 },
                 [](LocalDeleteOperation const&) {},
+                [&](RemoteCopyOperation const& copy)
+                {
+                    completed.failedEntries = copy.getFailed();
+                },
                 [&](RenameOperation const& rename)
                 {
                     completed.remotePath = unlessEmpty(rename.destinationPath());
