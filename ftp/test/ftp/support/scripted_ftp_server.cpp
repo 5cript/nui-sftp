@@ -1184,6 +1184,12 @@ namespace FileTransferProtocol::Test
                 co_return true;
             }
 
+            asio::awaitable<bool> perform(Script::Run const& step)
+            {
+                step.work();
+                co_return true;
+            }
+
             asio::awaitable<bool> perform(Script::Serve const& step)
             {
                 if (const auto behind = script_.steps.size() - step_ - 1u; behind > 0u)

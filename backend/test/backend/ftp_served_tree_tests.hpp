@@ -34,19 +34,24 @@ namespace Test
         static constexpr std::chrono::seconds operationLimit{30};
 
         /**
-         * @brief Serves @p root from a server with @p features and opens a file system there.
+         * @brief Serves @p root from a server with @p features and opens a file system there, which may use
+         *        @p transferConnections at once.
          */
-        void serve(std::vector<ServedEntry> root, ServedFeatures features = {})
+        void serve(std::vector<ServedEntry> root, ServedFeatures features = {}, std::size_t transferConnections = 1u)
         {
             tree_ = std::make_shared<ServedTree>(std::move(root));
             auto started = ScriptedFtpServer::start();
             ASSERT_TRUE(started) << started.error();
             server_ = std::move(started).value();
-            // C0, the transfer connection and spares for connections the pool replaces.
+            // C0, the transfer connections and spares for connections the pool replaces.
             for (std::size_t connection = 0u; connection < servedConnections; ++connection)
                 server_->addConnection(FileTransferProtocol::Test::serving(tree_, features));
             auto connected = FileSystemHarness::connect(
-                FileSystemHarness::Options{.host = server_->address(), .port = server_->port()}
+                FileSystemHarness::Options{
+                    .host = server_->address(),
+                    .port = server_->port(),
+                    .transferConnections = transferConnections,
+                }
             );
             ASSERT_TRUE(connected) << connected.error();
             harness_ = std::move(connected).value();

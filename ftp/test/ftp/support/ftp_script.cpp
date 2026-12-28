@@ -231,6 +231,12 @@ namespace FileTransferProtocol::Test
         steps.emplace_back(BeginData{.actions = std::move(plan.actions)});
         return *this;
     }
+    Script& Script::run(std::function<void()> work)
+    {
+        steps.emplace_back(Run{std::move(work)});
+        return *this;
+    }
+
     Script& Script::awaitData()
     {
         steps.emplace_back(AwaitData{});

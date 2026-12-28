@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -48,7 +49,8 @@ namespace FileTransferProtocol::Test
         Unix,
         /**
          * @brief IIS: SYST tells Windows_NT, LIST is in DOS format and lists a link like what it leads to, only RMD
-         *        removes a link to a directory.
+         *        removes a link to a directory. A file is in use, and refuses uploads, until the final reply of a
+         *        download, which comes a moment after its data.
          */
         Windows,
     };
@@ -109,6 +111,13 @@ namespace FileTransferProtocol::Test
          * @brief contentOf() for a RETR, which is recorded as the path of the file it leads to.
          */
         std::optional<std::string> retrieve(std::string_view path);
+
+        /**
+         * @brief Uploads to @p path are refused until as many calls of endUse() as of beginUse().
+         */
+        void beginUse(std::string const& path);
+        void endUse(std::string const& path);
+        bool inUse(std::string const& path) const;
 
         /**
          * @brief Removes the file or link @p path is, its last segment is not followed. On Windows a link to a
@@ -233,6 +242,7 @@ namespace FileTransferProtocol::Test
         std::vector<std::string> removed_{};
         std::vector<std::string> retrieved_{};
         std::vector<std::string> stored_{};
+        std::multiset<std::string> inUse_{};
         std::optional<std::uint64_t> downloadStall_{};
     };
 
@@ -251,8 +261,8 @@ namespace FileTransferProtocol::Test
 
     /**
      * @brief Serves a ServedTree on one control connection, unless told otherwise like a Unix server: a plain login,
-     *        SYST, LIST in the format of vsftpd, RETR, STOR and APPE with REST, SIZE, MDTM, MFMT, MKD, RNFR and RNTO, DELE and RMD. STAT, MLSD
-     *        and MLST are unknown, SITE is denied.
+     *        SYST, LIST in the format of vsftpd, RETR, STOR and APPE with REST, SIZE, MDTM, MFMT, MKD, RNFR and RNTO,
+     * DELE and RMD. STAT, MLSD and MLST are unknown, SITE is denied.
      */
     class TreeResponder : public Responder
     {
@@ -268,6 +278,7 @@ namespace FileTransferProtocol::Test
 
       private:
         std::string absolute(std::string_view path) const;
+        Script download(std::string_view argument);
         Script upload(std::string_view verb, std::string_view argument);
         /** @brief DELE or RMD. */
         Script remove(std::string_view verb, std::string_view argument);
