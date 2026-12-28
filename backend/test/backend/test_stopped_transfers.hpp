@@ -237,6 +237,48 @@ namespace Test
         EXPECT_TRUE(operation->partialFilesAfterLoss().empty()) << "it is the one of the other upload now";
     }
 
+    TEST_F(StoppedTransferTests, CancelingAFailedUploadLeavesThePartToTheOneThatWritesItNow)
+    {
+        auto operation = imageUpload('a');
+        ASSERT_TRUE(workUntil(*operation, [this]() { return remotePart().size() > 30u * 1024u; }));
+        std::filesystem::resize_file(localDirectory_.path() / "a", 40u * 1024u);
+        ASSERT_FALSE(runToEnd(*operation).has_value());
+        auto other = imageUpload('b');
+        ASSERT_TRUE(workUntil(*other, [this]() { return remotePart().starts_with('b'); }));
+
+        operation->deletePartialFiles();
+        std::ignore = operation->cancel(true);
+        const auto result = runToEnd(*other);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_TRUE(fake_->contentOf(remote("/home/test/target")) == imageOf('b'));
+    }
+
+    TEST_F(StoppedTransferTests, AResumedBulkStillOwnsThePartOfAFileThatWaits)
+    {
+        auto& one = addTab();
+        const auto id = uploadBulk(one, {"a"});
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(one, "a"));
+        loseConnection(one);
+        // Another transfer that is about to write.
+        auto other = files_->queue({
+            .destination = {.server = "server", .path = "/home/test/a"},
+            .partialFile = partOf("a").value(),
+            .source = {.path = "other"},
+        });
+        other->lineUp({});
+        auto& again = addQueue();
+        resume(again, id);
+        work(again);
+        ASSERT_FALSE(ended(id));
+
+        cancelAs(again, id, PartialFiles::Kept);
+        ASSERT_TRUE(ended(id));
+        EXPECT_EQ(endOf(id), State::Kept);
+        other.reset();
+        discard(again, id);
+        EXPECT_FALSE(hasPart("a"));
+    }
+
     TEST_F(StoppedTransferTests, DownloadsOfOnePathOfTwoServersDoNotMix)
     {
         const auto otherServer = std::make_shared<RemoteIo::Test::FakeRemoteFileSystem>(
