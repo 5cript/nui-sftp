@@ -128,6 +128,10 @@ namespace FileTransferProtocol
      *        its times have minute precision. Where LIST had lines the parser cannot read, MLSD adds the entries LIST
      *        lacks. A server that lists a directory it cannot enter as empty cannot fool the CWD.
      *
+     * LIST names no time zone. The first listing with a file that has a time of day asks MDTM, which tells UTC, for that
+     * file, and TransferSession::listingTimeOffset keeps the difference: listed times are UTC from then on. A listing
+     * without such a file, before any had one, and dates without a time of day stay as the server printed them.
+     *
      * @return The listing. The replyError() of the CWD or of the listing, errors as for fetchListing().
      */
     boost::asio::awaitable<std::expected<Listing, RemoteIo::RemoteError>>
@@ -308,9 +312,8 @@ namespace FileTransferProtocol
 
     /**
      * @brief @p entry as the rest of the application reads entries. A name that is no UTF-8 is shown with U+FFFD and
-     *        marked, owner, group and link target are made UTF-8. A time from LIST is taken as UTC with seconds as
-     *        listed, the listing names no time zone and vsftpd and proftpd print UTC; its precision is that of the
-     *        listing.
+     *        marked, owner, group and link target are made UTF-8. A time from LIST is taken as UTC, which listDirectory()
+     *        made it; its precision is that of the listing.
      */
     SharedData::DirectoryEntry toDirectoryEntry(ListingEntry const& entry);
 }

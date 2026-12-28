@@ -16,9 +16,10 @@ namespace FileTransferProtocol::Test
 {
     namespace
     {
-        constexpr std::string_view listedFile = "-rw-r--r--    1 0        0               5 Jan 02 03:04 a\r\n";
+        // Files without a time of day: no MDTM follows their listing to learn the time zone of the server.
+        constexpr std::string_view listedFile = "-rw-r--r--    1 0        0               5 Jan 02  2020 a\r\n";
         constexpr std::string_view listedHiddenFile =
-            "-rw-r--r--    1 0        0               7 Jan 02 03:04 .hidden\r\n";
+            "-rw-r--r--    1 0        0               7 Jan 02  2020 .hidden\r\n";
 
         /**
          * @brief EPSV, then @p verb with an argument matching @p argument whose data is @p data and whose final reply

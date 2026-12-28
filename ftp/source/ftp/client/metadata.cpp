@@ -1,8 +1,10 @@
 #include <ftp/client/metadata.hpp>
+#include <ftp/client/listing_time_offset.hpp>
 #include <ftp/protocol/command.hpp>
 #include <ftp/protocol/reply_code.hpp>
 #include <ftp/protocol/reply_error.hpp>
 #include <ftp/protocol/reply_parsers.hpp>
+#include <log/log.hpp>
 #include <paths/utf8.hpp>
 #include "../protocol/listing_lines.hpp"
 #include "../protocol/text.hpp"
@@ -19,6 +21,7 @@
 #include <functional>
 #include <optional>
 #include <set>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -233,6 +236,104 @@ namespace FileTransferProtocol
             if (!succeeded(*reply))
                 co_return std::unexpected(replyError(*reply, verb));
             co_return std::move(*reply);
+        }
+
+        bool hasTimeOfDay(ListingEntry const& entry)
+        {
+            return entry.listedTime && entry.listedTime->precision == ListedTimePrecision::Minute;
+        }
+
+        /**
+         * @brief The files of @p entries that MDTM can tell the time zone of the listing by, up to @p count, the oldest
+         *        first: nothing is likely to write to them between the listing and the MDTM.
+         */
+        std::vector<ListingEntry const*> filesToMeasure(std::span<ListingEntry const> entries, std::size_t count)
+        {
+            std::vector<ListingEntry const*> files{};
+            for (auto const& entry : entries)
+            {
+                if (entry.type == FileType::Regular && hasTimeOfDay(entry))
+                    files.push_back(&entry);
+            }
+            const auto kept = std::min(files.size(), count);
+            std::ranges::partial_sort(
+                files,
+                files.begin() + static_cast<std::ptrdiff_t>(kept),
+                {},
+                [](ListingEntry const* entry)
+                {
+                    return entry->listedTime->time;
+                }
+            );
+            files.resize(kept);
+            return files;
+        }
+
+        /**
+         * @brief How far the times of @p entries, listed in the absolute @p directory, are ahead of UTC.
+         *
+         * @return Nothing while no file told it. The error of a broken connection or a cancelled call.
+         */
+        asio::awaitable<std::expected<std::optional<std::chrono::minutes>, RemoteIo::RemoteError>> measureTimeOffset(
+            std::shared_ptr<ControlConnection> control,
+            std::string directory,
+            std::span<ListingEntry const> entries
+        )
+        {
+            // One is enough unless it cannot be asked for or changed since the listing.
+            constexpr std::size_t attempts = 3u;
+            if (!directory.ends_with('/'))
+                directory += '/';
+            for (auto const* file : filesToMeasure(entries, attempts))
+            {
+                const auto reply = co_await control->execute(
+                    Command{.verb = Verb::ModificationTime, .argument = directory + file->name}
+                );
+                if (!reply)
+                    co_return std::unexpected(reply.error());
+                if (!succeeded(*reply) && lacksTheCommand(replyError(*reply, Verb::ModificationTime)))
+                    co_return std::chrono::minutes{0};
+                const auto modified = parseModificationTimeReply(*reply);
+                if (!modified)
+                    continue;
+                const auto offset = listingTimeOffsetBetween(
+                    file->listedTime->time, std::chrono::floor<std::chrono::seconds>(*modified)
+                );
+                if (offset)
+                    co_return offset;
+            }
+            co_return std::nullopt;
+        }
+
+        /**
+         * @brief Makes the listed times of @p entries, which the server listed in the absolute @p directory, UTC.
+         *        Measures the offset when the session does not know it.
+         */
+        asio::awaitable<std::expected<void, RemoteIo::RemoteError>>
+        makeListedTimesUtc(TransferSession session, std::string directory, std::span<ListingEntry> entries)
+        {
+            using Result = std::expected<void, RemoteIo::RemoteError>;
+            if (!session.listingTimeOffset || std::ranges::none_of(entries, hasTimeOfDay))
+                co_return Result{};
+            auto offset = session.listingTimeOffset->known();
+            if (!offset)
+            {
+                auto measured = co_await measureTimeOffset(session.control, std::move(directory), entries);
+                if (!measured)
+                    co_return std::unexpected(std::move(measured).error());
+                if (!*measured)
+                    co_return Result{};
+                offset = *measured;
+                session.listingTimeOffset->remember(*offset);
+                Log::info("FTP: The server lists times {} minutes ahead of UTC", offset->count());
+            }
+            for (auto& entry : entries)
+            {
+                // A date alone is the day of the server, the offset would move it to the day before.
+                if (hasTimeOfDay(entry))
+                    entry.listedTime->time -= *offset;
+            }
+            co_return Result{};
         }
 
         /** @brief The kind of a refusal on a path that exists, given its entry. */
@@ -572,9 +673,15 @@ namespace FileTransferProtocol
     asio::awaitable<std::expected<Listing, RemoteIo::RemoteError>>
     listDirectory(MetadataSession session, std::string path)
     {
-        if (auto entered = co_await changeDirectory(session.transfer.control, std::move(path)); !entered)
+        if (auto entered = co_await changeDirectory(session.transfer.control, path); !entered)
             co_return std::unexpected(std::move(entered).error());
         auto listed = co_await listWithList(session);
+        if (listed)
+        {
+            auto corrected = co_await makeListedTimesUtc(session.transfer, std::move(path), listed->entries);
+            if (!corrected)
+                co_return std::unexpected(std::move(corrected).error());
+        }
         auto& dialect = *session.dialect;
         if (!listed || listed->unreadableLines == 0u || dialect.machineListing() == Support::Refused)
             co_return listed;
@@ -614,7 +721,13 @@ namespace FileTransferProtocol
             else if (line.error().protocolCode == 0)
                 co_return std::unexpected(line.error());
             if (line && *line)
+            {
+                auto corrected =
+                    co_await makeListedTimesUtc(session.transfer, parentOf(path).value_or("/"), std::span{&**line, 1u});
+                if (!corrected)
+                    co_return std::unexpected(std::move(corrected).error());
                 co_return std::move(**line);
+            }
         }
         co_return co_await lstatInParent(std::move(session), std::move(path));
     }

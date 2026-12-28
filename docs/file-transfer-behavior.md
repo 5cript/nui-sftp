@@ -133,8 +133,13 @@ Shift-JIS), then names are converted in both directions:
 
 A sync compares the files of both sides by size and modification time. Times compare at the coarser precision of
 both sides: FTP's `LIST` shows minutes, or only the day for files older than about six months, so a file differs only
-when its minute or day does. `LIST` names no time zone and is read as UTC, as vsftpd and proftpd print it; on servers
-that list local time (pure-ftpd, IIS) the remote times are off by the time zone offset.
+when its minute or day does.
+
+`LIST` names no time zone: vsftpd and proftpd print UTC, pure-ftpd and IIS their local time. The client finds the
+offset with the first listing that has a file with a time of day: it asks `MDTM`, which is UTC, for the oldest such file
+and takes the difference. The offset is then used for every listing of the session, until one of its connections is
+lost. It is not known, and the times are read as UTC, on servers without `MDTM`. Dates without a time of day stay the
+day of the server.
 
 ### Unchanged since the compare
 
@@ -144,7 +149,7 @@ above.
 
 - Times are compared at the coarser precision of both sides, as above.
 - Over FTP the whole directory is listed only when the commands disagree with the compare in a way they may cause
-  themselves: only the time differs and one side came from a listing (some servers list local time, `MLST` and `MDTM`
-  are UTC), or the compare saw a symbolic link that the commands followed.
+  themselves: only the time differs and one side came from a listing (its time may be local, `MLST` and `MDTM` are
+  UTC), or the compare saw a symbolic link that the commands followed.
 - Where the commands show a symbolic link as one (pure-ftpd), the directory is listed too: only a listing tells where
   a link points to.
