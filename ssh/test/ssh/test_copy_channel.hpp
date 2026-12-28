@@ -2,12 +2,13 @@
 
 #include "test_sftp_file_system.hpp"
 
-#include <remote_io/async/transfer_context.hpp>
+#include <remote_io/async/copy_context.hpp>
 #include <ssh/async/copy_piece_length.hpp>
 #include <ssh/copy_channel.hpp>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -16,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -37,10 +39,12 @@ namespace SecureShell::Test
          */
         struct RunningCopy
         {
-            std::shared_ptr<AsyncTransferContext> context{};
+            std::shared_ptr<RemoteIo::CopyContext> context{};
             /** @brief Ready once the first bytes were copied, or the copy ended. */
             std::future<void> moved{};
             std::future<void> ended{};
+            /** @brief Ready once the server does nothing more for the copy. */
+            std::future<void> settled{};
 
             /**
              * @brief How the copy ended, still running when it did not in time.
@@ -49,6 +53,11 @@ namespace SecureShell::Test
             {
                 std::ignore = ended.wait_for(patience);
                 return context->outcome();
+            }
+
+            bool settles()
+            {
+                return settled.wait_for(replyTimeout) == std::future_status::ready;
             }
 
             ErrorKind errorKind() const
@@ -65,16 +74,18 @@ namespace SecureShell::Test
 
         /**
          * @brief Starts all of @p operations in one task and calls @p prepare with each before its first turn.
+         * @param told Called with each copy whenever its observer is.
          */
         static std::vector<RunningCopy> startCopies(
             SftpSession& sftp,
             std::vector<RemoteIo::CopyFile> operations,
-            std::function<void(std::size_t index, AsyncTransferContext&)> prepare = {}
+            std::function<void(std::size_t index, AsyncTransferContext&)> prepare = {},
+            std::function<void(RemoteIo::CopyContext&)> told = {}
         )
         {
             using Started = std::expected<std::vector<RunningCopy>, RemoteIo::RemoteError>;
             auto future = sftp.performPromise(
-                [&sftp, operations = std::move(operations), prepare = std::move(prepare)]() -> Started
+                [&sftp, operations = std::move(operations), prepare = std::move(prepare), told = std::move(told)]() -> Started
                 {
                     std::vector<RunningCopy> copies;
                     for (auto const& operation : operations)
@@ -82,7 +93,7 @@ namespace SecureShell::Test
                         auto context = sftp.inStrand(operation);
                         if (!context)
                             return std::unexpected(std::move(context).error());
-                        copies.push_back(observed(*std::move(context)));
+                        copies.push_back(observed(*std::move(context), told));
                         if (prepare)
                             prepare(copies.size() - 1u, *copies.back().context);
                     }
@@ -95,6 +106,15 @@ namespace SecureShell::Test
             if (!copies)
                 throw std::runtime_error(copies.error().toString());
             return *std::move(copies);
+        }
+
+        /**
+         * @brief Lets the server go on after holdRequests.
+         */
+        static void releaseHeldRequests(NodeProcessResult& server)
+        {
+            ASSERT_TRUE(server.command("holdRequests", nlohmann::json::object()));
+            ASSERT_TRUE(server.command("releaseRequests", nlohmann::json::object()));
         }
 
         static RunningCopy startCopy(SftpSession& sftp, RemoteIo::CopyFile operation)
@@ -117,18 +137,21 @@ namespace SecureShell::Test
         }
 
       private:
-        static RunningCopy observed(std::shared_ptr<AsyncTransferContext> context)
+        static RunningCopy
+        observed(std::shared_ptr<RemoteIo::CopyContext> context, std::function<void(RemoteIo::CopyContext&)> told)
         {
             struct Signals
             {
                 std::promise<void> moved{};
                 std::promise<void> ended{};
+                std::promise<void> settled{};
                 std::atomic_bool toldMoved{false};
                 std::atomic_bool toldEnded{false};
+                std::atomic_bool toldSettled{false};
             };
             const auto signals = std::make_shared<Signals>();
             context->observe(
-                [signals, weakContext = std::weak_ptr{context}]()
+                [signals, weakContext = std::weak_ptr{context}, told = std::move(told)]()
                 {
                     const auto context = weakContext.lock();
                     if (!context)
@@ -137,12 +160,17 @@ namespace SecureShell::Test
                         signals->moved.set_value();
                     if (context->hasEnded() && !signals->toldEnded.exchange(true))
                         signals->ended.set_value();
+                    if (context->settled() && !signals->toldSettled.exchange(true))
+                        signals->settled.set_value();
+                    if (told)
+                        told(*context);
                 }
             );
             return RunningCopy{
                 .context = std::move(context),
                 .moved = signals->moved.get_future(),
                 .ended = signals->ended.get_future(),
+                .settled = signals->settled.get_future(),
             };
         }
     };
@@ -330,6 +358,7 @@ namespace SecureShell::Test
             }
         );
         EXPECT_EQ(copies.back().outcome(), Outcome::Completed);
+        EXPECT_TRUE(copies.front().settles());
         EXPECT_EQ(serverStartResult->query("copies")->size(), 1u);
         EXPECT_FALSE(remoteExists(*sftp, "/home/test/canceled"));
     }
@@ -341,6 +370,7 @@ namespace SecureShell::Test
 
         auto copy = startCopy(*sftp, copyOf("/home/test/file1.txt", "/home/test/taken"));
         EXPECT_EQ(copy.outcome(), Outcome::Failed);
+        EXPECT_EQ(copy.errorKind(), ErrorKind::AlreadyExists);
         EXPECT_EQ(readRemote(*sftp, "/home/test/taken"), "mine");
     }
 
@@ -528,6 +558,244 @@ namespace SecureShell::Test
         EXPECT_EQ(copy.errorKind(), ErrorKind::TimedOut);
         EXPECT_GE(std::chrono::steady_clock::now() - started, 3s);
         EXPECT_TRUE(remoteExists(*sftp, "/home/test/file1.txt"));
+    }
+
+    TEST_F(CopyChannelTests, ACanceledCopyRemovesNoFileOfTheNextOne)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "copy-data"}}));
+        auto canceled = startCopy(*sftp, copyOf("/home/test/file1.txt", "/home/test/copy"));
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
+        canceled.context->cancel();
+
+        ASSERT_TRUE(runLater(*sftp, RemoteIo::RemoveFile{.path = remote("/home/test/copy")}).has_value());
+        auto next = startCopy(*sftp, copyOf("/home/test/file1.txt", "/home/test/copy"));
+        letTheThreadCatchUp(*sftp);
+        releaseHeldRequests(*serverStartResult);
+
+        EXPECT_EQ(next.outcome(), Outcome::Completed);
+        ASSERT_TRUE(canceled.settles());
+        EXPECT_EQ(readRemote(*sftp, "/home/test/copy"), "Fake file content");
+    }
+
+    TEST_F(CopyChannelTests, ASecondCopyToTheSamePlaceLeavesTheRunningOneAlone)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "copy-data"}}));
+        auto running = startCopy(*sftp, copyOf("/home/test/file1.txt", "/home/test/copy"));
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
+
+        // Does not wait for the first one, which may be paused for long.
+        auto second = startCopy(*sftp, copyOf("/home/test/file1.txt", "/home/test/copy"));
+        EXPECT_EQ(second.outcome(), Outcome::Failed);
+        EXPECT_EQ(second.errorKind(), ErrorKind::AlreadyExists);
+        EXPECT_TRUE(second.settles());
+
+        releaseHeldRequests(*serverStartResult);
+        EXPECT_EQ(running.outcome(), Outcome::Completed);
+        EXPECT_EQ(readRemote(*sftp, "/home/test/copy"), "Fake file content");
+    }
+
+    TEST_F(CopyChannelTests, ACanceledCopySettlesOnceItsFileIsGone)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "copy-data"}}));
+        auto copy = startCopy(*sftp, copyOf("/home/test/file1.txt", "/home/test/copy"));
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
+
+        copy.context->cancel();
+        letTheThreadCatchUp(*sftp);
+        EXPECT_FALSE(copy.context->settled());
+
+        releaseHeldRequests(*serverStartResult);
+        ASSERT_TRUE(copy.settles());
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/copy"));
+    }
+
+    TEST_F(CopyChannelTests, LargeFilesShareTheServerInsteadOfQueuingAllTheirPieces)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        constexpr std::size_t count = 8u;
+        ASSERT_TRUE(serverStartResult->command(
+            "createFile", {{"path", "/home/test/large"}, {"size", CopyPieceLength::initial + 5u}}
+        ));
+        ASSERT_TRUE(serverStartResult->command("resetRequestCounts", nlohmann::json::object()));
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "STAT"}}));
+        std::vector<RemoteIo::CopyFile> operations;
+        for (std::size_t index = 0u; index < count; ++index)
+            operations.push_back(copyOf("/home/test/large", fmt::format("/home/test/copy{}", index)));
+        operations.push_back(copyOf("/home/test/file1.txt", "/home/test/small"));
+        auto copies = startCopies(*sftp, operations);
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
+        // All files are open before the first piece.
+        ASSERT_EQ(serverStartResult->query("waitForRequests", {{"name", "OPEN"}, {"count", 2u * (count + 1u)}}), 2u * (count + 1u));
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "copy-data"}}));
+        ASSERT_TRUE(serverStartResult->command("releaseRequests", nlohmann::json::object()));
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 2}}), 2);
+
+        // Whatever was sent before this answer has reached the server.
+        letTheThreadCatchUp(*sftp);
+        EXPECT_TRUE(runLater(*sftp, RemoteIo::ListDirectory{.path = remote("/home/test")}).has_value());
+        const auto pieces = serverStartResult->query("waitForRequests", {{"name", "EXTENDED"}, {"count", 1}});
+        ASSERT_TRUE(pieces.has_value());
+        EXPECT_LE(pieces->get<std::size_t>(), 2u);
+
+        releaseHeldRequests(*serverStartResult);
+        for (auto& copy : copies)
+            EXPECT_EQ(copy.outcome(), Outcome::Completed);
+        // The small one gets its turn after the first piece of each large one, not after the last.
+        const auto done = serverStartResult->query("copies");
+        const auto small = std::ranges::find_if(
+            *done,
+            [](auto const& piece)
+            {
+                return piece.at("length") == 17;
+            }
+        );
+        EXPECT_LE(small - done->begin(), static_cast<std::ptrdiff_t>(count));
+    }
+
+    TEST_F(CopyChannelTests, ADirectoryIsNoSource)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(runLater(*sftp, RemoteIo::CreateNewDirectory{.path = remote("/home/test/directory")}).has_value());
+        auto copy = startCopy(*sftp, copyOf("/home/test/directory", "/home/test/copy"));
+        EXPECT_EQ(copy.outcome(), Outcome::Failed);
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/copy"));
+    }
+
+    TEST_F(CopyChannelTests, AChannelThatOpensTooLateIsUsedByTheNextCopy)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        ASSERT_TRUE(serverStartResult->command("advertise", {{"name", "copy-data"}}));
+        auto session = makePasswordTestSession(serverStartResult->port);
+        ASSERT_TRUE(session.has_value()) << session.error();
+        ASSERT_EQ((*session)->setCallTimeout(300ms), SSH_OK);
+        auto [owner, sftp] = startSftpSession(std::move(session).value());
+        ASSERT_TRUE(serverStartResult->command("holdSessions", nlohmann::json::object()));
+
+        for (int attempt = 0; attempt < 3; ++attempt)
+        {
+            auto copy = startCopy(*sftp, copyOf("/home/test/file1.txt", "/home/test/copy"));
+            EXPECT_EQ(copy.outcome(), Outcome::Failed);
+            EXPECT_EQ(copy.errorKind(), ErrorKind::TimedOut);
+            EXPECT_TRUE(copy.settles());
+        }
+
+        ASSERT_TRUE(serverStartResult->command("releaseSessions", nlohmann::json::object()));
+        auto copy = startCopy(*sftp, copyOf("/home/test/file1.txt", "/home/test/copy"));
+        EXPECT_EQ(copy.outcome(), Outcome::Completed);
+        // Every further one would count for the server's limit until the connection ends.
+        EXPECT_EQ(serverStartResult->query("openSftpSessions"), 2);
+        EXPECT_EQ(serverStartResult->query("openSessions"), serverStartResult->query("openSftpSessions"));
+    }
+
+    TEST_F(CopyChannelTests, ABusyThreadUsesUpNoTimeOfTheServer)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        ASSERT_TRUE(serverStartResult->command("advertise", {{"name", "copy-data"}}));
+        auto session = makePasswordTestSession(serverStartResult->port);
+        ASSERT_TRUE(session.has_value()) << session.error();
+        constexpr auto callTimeout = 300ms;
+        ASSERT_EQ((*session)->setCallTimeout(callTimeout), SSH_OK);
+        auto [owner, sftp] = startSftpSession(std::move(session).value());
+
+        auto copies = startCopies(
+            *sftp,
+            {copyOf("/home/test/file1.txt", "/home/test/copy")},
+            [callTimeout](std::size_t, AsyncTransferContext&)
+            {
+                std::this_thread::sleep_for(2 * callTimeout);
+            }
+        );
+        EXPECT_EQ(copies.front().outcome(), Outcome::Completed);
+    }
+
+    TEST_F(CopyChannelTests, AnObserverMayCloseTheSession)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "copy-data"}}));
+        std::vector<RemoteIo::CopyFile> operations;
+        for (int index = 0; index < 10; ++index)
+            operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/copy{}", index)));
+        auto copies = startCopies(
+            *sftp,
+            operations,
+            {},
+            [&sftp](RemoteIo::CopyContext&)
+            {
+                sftp->close();
+            }
+        );
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
+
+        releaseHeldRequests(*serverStartResult);
+        for (auto& copy : copies)
+        {
+            EXPECT_NE(copy.outcome(), Outcome::Running);
+            EXPECT_TRUE(copy.settles());
+        }
+    }
+
+    TEST_F(CopyChannelTests, AnObserverMayStartTheNextCopy)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        std::promise<RemoteIo::OperationResult<RemoteIo::CopyFile>> started;
+        std::atomic_bool startedOnce{false};
+        auto copies = startCopies(
+            *sftp,
+            {copyOf("/home/test/file1.txt", "/home/test/first")},
+            {},
+            [&](RemoteIo::CopyContext& context)
+            {
+                if (context.settled() && !startedOnce.exchange(true))
+                    started.set_value(sftp->inStrand(copyOf("/home/test/first", "/home/test/second")));
+            }
+        );
+        auto next = started.get_future();
+        ASSERT_EQ(next.wait_for(replyTimeout), std::future_status::ready);
+        ASSERT_TRUE(next.get().has_value());
+        ASSERT_EQ(serverStartResult->query("waitForRequests", {{"name", "CLOSE"}, {"count", 4}}), 4);
+        EXPECT_EQ(readRemote(*sftp, "/home/test/second"), "Fake file content");
+    }
+
+    TEST_F(CopyChannelTests, ACopyThatIsDoneWhenTheChannelEndsIsCompleted)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        // The files of the copy are both closed.
+        ASSERT_TRUE(serverStartResult->command("endChannelAfterCloses", {{"count", 2}}));
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "CLOSE"}}));
+        auto copy = startCopy(*sftp, copyOf("/home/test/file1.txt", "/home/test/copy"));
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
+        // The thread finds the last answers and the end of the channel in the same turn.
+        auto released = sftp->performPromise(
+            [&serverStartResult]()
+            {
+                releaseHeldRequests(*serverStartResult);
+                // The server sent both before it answers this.
+                return serverStartResult->query("waitForRequests", {{"name", "CLOSE"}, {"count", 2}}) == 2;
+            }
+        );
+        ASSERT_EQ(released.wait_for(replyTimeout), std::future_status::ready);
+        EXPECT_TRUE(released.get());
+        EXPECT_EQ(copy.outcome(), Outcome::Completed);
+        EXPECT_TRUE(copy.settles());
+        EXPECT_EQ(readRemote(*sftp, "/home/test/copy"), "Fake file content");
+    }
+
+    TEST_F(CopyChannelTests, CopiesGoOnWhileTheKeysAreExchanged)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        constexpr std::size_t count = 4u * CopyChannel::maximumCopiesAtOnce;
+        std::vector<RemoteIo::CopyFile> operations;
+        for (std::size_t index = 0u; index < count; ++index)
+            operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/copy{}", index)));
+
+        auto copies = startCopies(*sftp, operations);
+        for (int exchange = 0; exchange < 3; ++exchange)
+            EXPECT_TRUE(serverStartResult->command("exchangeKeys", nlohmann::json::object()));
+        for (auto& copy : copies)
+            ASSERT_EQ(copy.outcome(), Outcome::Completed);
     }
 
 #undef CREATE_COPYING_SERVER_AND_SESSION

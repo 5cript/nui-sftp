@@ -218,6 +218,10 @@ let heldRequestName = null;
 const heldQueues = new Set();
 let heldRequestCount = 0;
 const clients = new Set();
+// What answers the session channels that were asked for while holdSessions is on, null while it is off.
+let heldSessions = null;
+// The CLOSE requests that are still answered before the channel ends right behind the answer, null for all.
+let closesBeforeEnd = null;
 // Called after every request the server received or got stuck at.
 const requestWatchers = new Set();
 const tellRequestWatchers = () => {
@@ -254,6 +258,8 @@ const advertisedExtensions = {};
 let requestCounts = {};
 // SFTP sessions whose channel the client has not ended yet.
 let openSftpSessions = 0;
+// Session channels of any use, a client that forgets one never closes it.
+let openSessions = 0;
 // Called after every change of openSftpSessions.
 const openSftpSessionsWatchers = new Set();
 const changeOpenSftpSessions = (change) => {
@@ -506,7 +512,18 @@ const server = new Server({
                 logMessage('Fault: refusing a session channel');
                 return reject();
             }
+            if (heldSessions !== null) {
+                logMessage('Fault: leaving a session channel without an answer');
+                heldSessions.push(() => openSession(accept));
+                return;
+            }
+            openSession(accept);
+        });
+
+        const openSession = (accept) => {
             const session = accept();
+            ++openSessions;
+            session.on('close', () => --openSessions);
 
             session.on('sftp', (accept, reject) => {
                 if (refuses('sftpRequestsBeforeRefusal')) {
@@ -733,6 +750,8 @@ const server = new Server({
                         return sftpStream.status(reqid, STATUS_CODE.FAILURE);
                     }
                     sftpStream.status(reqid, STATUS_CODE.OK);
+                    if (closesBeforeEnd !== null && --closesBeforeEnd === 0)
+                        sftpStream.end();
 
                     logMessage('File closed');
                 });
@@ -1194,7 +1213,7 @@ const server = new Server({
                     sftpStream.attrs(reqid, result.stat);
                 });
             });
-        });
+        };
     });
 
 
@@ -1302,6 +1321,7 @@ cli.on('resetRequestCounts', () => {
 });
 cli.on('requestCounts', () => requestCounts);
 cli.on('openSftpSessions', () => openSftpSessions);
+cli.on('openSessions', () => openSessions);
 // Answers once count SFTP sessions are open, or with the number open after timeoutMs.
 cli.on('waitForOpenSftpSessions', (command) => new Promise((resolve) => {
     const finish = () => {
@@ -1368,6 +1388,21 @@ cli.on('refuseSftpRequestsAfter', (command) => {
 cli.on('refuseSessionsAfter', (command) => {
     faults.sessionsBeforeRefusal = command.count ?? null;
 });
+// The server answers no request for a session channel until releaseSessions.
+cli.on('holdSessions', () => {
+    heldSessions = [];
+});
+cli.on('releaseSessions', () => {
+    const held = heldSessions ?? [];
+    heldSessions = null;
+    for (const open of held)
+        open();
+});
+cli.on('endChannelAfterCloses', (command) => {
+    closesBeforeEnd = command.count;
+});
+// Exchanges the keys of every connection, answers once that is done.
+cli.on('exchangeKeys', () => Promise.all([...clients].map((client) => new Promise((resolve) => client.rekey(resolve)))));
 cli.on('dropConnections', () => {
     for (const client of clients)
         client.end();

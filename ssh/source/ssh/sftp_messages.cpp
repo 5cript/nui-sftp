@@ -18,6 +18,7 @@ namespace SecureShell
             Version = 2u,
             Open = 3u,
             Close = 4u,
+            Lstat = 7u,
             StatHandle = 8u,
             SetHandleAttributes = 10u,
             Remove = 13u,
@@ -232,6 +233,11 @@ namespace SecureShell
     void SftpRequests::stat(std::uint32_t id, Paths::RemotePath const& path)
     {
         append(Message{MessageType::Stat, id}.text(path.value()).whole());
+    }
+
+    void SftpRequests::lstat(std::uint32_t id, Paths::RemotePath const& path)
+    {
+        append(Message{MessageType::Lstat, id}.text(path.value()).whole());
     }
 
     void SftpRequests::openToRead(std::uint32_t id, Paths::RemotePath const& path)

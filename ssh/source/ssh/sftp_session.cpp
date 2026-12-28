@@ -1158,7 +1158,7 @@ namespace SecureShell
                 return std::unexpected(std::move(opened).error());
             copyChannel_ = *std::move(opened);
         }
-        auto context = std::make_shared<RemoteIo::AsyncTransferContext>(
+        auto context = std::make_shared<RemoteIo::CopyContext>(
             [weak = weak_from_this()]()
             {
                 if (const auto self = weak.lock())
