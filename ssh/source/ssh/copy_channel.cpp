@@ -227,7 +227,10 @@ namespace SecureShell
     void CopyChannel::settleWithoutCleanup(Copy const& copy)
     {
         if (copy.createdDestination && copy.context->outcome() != Outcome::Completed)
+        {
             Log::warn("'{}' may be left behind on the server", copy.operation.destination.value());
+            copy.context->leaveBehind();
+        }
         copy.context->settle();
     }
 
@@ -518,7 +521,7 @@ namespace SecureShell
             copy.failure = alreadyExistsError(destination);
         else if (purpose == Purpose::LookUpFinalPlace)
         {
-            // The first answer for the copy, or it says more than the refusal of the move.
+            // Before the copy, before its move, or after the server refused that: then it says more than the refusal.
             if (auto refusal = refusalOfPlace(copy, *attributes))
                 copy.failure = std::move(refusal);
         }
@@ -689,6 +692,7 @@ namespace SecureShell
 
     void CopyChannel::start(Copy& copy)
     {
+        copy.context->begin();
         if (auto const& finalPlace = copy.operation.finalPlace)
             requests_.lstat(request(copy, Purpose::LookUpFinalPlace), finalPlace->path);
         requests_.stat(request(copy, Purpose::StatSource), copy.operation.source);
@@ -797,6 +801,9 @@ namespace SecureShell
         );
         requests_.closeHandle(request(copy, Purpose::CloseDestination), *destination);
         requests_.closeHandle(request(copy, Purpose::CloseSource), *source);
+        // Again, the copy may have taken long and not every server refuses to rename to a taken name.
+        if (auto const& finalPlace = copy.operation.finalPlace; finalPlace && !finalPlace->mayReplace)
+            requests_.lstat(request(copy, Purpose::LookUpFinalPlace), finalPlace->path);
     }
 
     void CopyChannel::sendMove(Copy& copy)

@@ -942,11 +942,14 @@ namespace SecureShell::Test
         auto copy = startCopy(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/taken"));
         ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
         ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/taken"}, {"content", "mine"}}));
+        ASSERT_TRUE(serverStartResult->command("resetRequestCounts", nlohmann::json::object()));
 
         releaseHeldRequests(*serverStartResult);
         EXPECT_EQ(copy.outcome(), Outcome::Failed);
         EXPECT_EQ(copy.errorKind(), ErrorKind::AlreadyExists);
         ASSERT_TRUE(copy.settles());
+        // Not every server refuses to rename to a taken name.
+        EXPECT_EQ(serverStartResult->query("requestCounts")->value("RENAME", 0), 0);
         EXPECT_EQ(readRemote(*sftp, "/home/test/taken"), "mine");
         EXPECT_FALSE(remoteExists(*sftp, "/home/test/temporary"));
     }
@@ -1043,6 +1046,30 @@ namespace SecureShell::Test
         ASSERT_TRUE(copy.settles());
         EXPECT_FALSE(copy.context->arrived());
         EXPECT_FALSE(remoteExists(*sftp, "/home/test/copy"));
+        EXPECT_TRUE(copy.context->begun());
+        EXPECT_TRUE(copy.context->leftBehind());
+        EXPECT_TRUE(remoteExists(*sftp, "/home/test/temporary"));
+    }
+
+    TEST_F(CopyChannelTests, CopiesThatHadNoTurnWhenTheChannelEndsHaveNotBegun)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        constexpr std::size_t count = CopyChannel::maximumCopiesAtOnce;
+        ASSERT_TRUE(serverStartResult->command("endChannelAfterCloses", {{"count", 1}}));
+        std::vector<RemoteIo::CopyFile> operations;
+        for (std::size_t index = 0u; index < 2u * count; ++index)
+            operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/copy{}", index)));
+        auto copies = startCopies(*sftp, operations);
+        for (std::size_t index = 0u; index < copies.size(); ++index)
+        {
+            std::ignore = copies[index].outcome();
+            ASSERT_TRUE(copies[index].settles());
+        }
+        EXPECT_TRUE(copies.front().context->begun());
+        EXPECT_EQ(copies.back().outcome(), Outcome::Failed);
+        EXPECT_FALSE(copies.back().context->begun());
+        EXPECT_FALSE(copies.back().context->leftBehind());
+        EXPECT_FALSE(remoteExists(*sftp, fmt::format("/home/test/copy{}", copies.size() - 1u)));
     }
 
     TEST_F(CopyChannelTests, CopiesGoOnWhileTheKeysAreExchanged)

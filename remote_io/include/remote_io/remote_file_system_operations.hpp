@@ -399,8 +399,8 @@ namespace RemoteIo
      *
      *        The result reports on the copy, everything else that goes wrong fails it there, a taken destination with
      *        AlreadyExists. A copy that failed or was canceled removes what it created at the destination, a canceled
-     *        one some time after it ended, see CopyContext::settled. Only when the connection breaks something
-     *        incomplete may stay.
+     *        one some time after it ended, see CopyContext::settled. Something incomplete may stay when the connection
+     *        breaks or the server ends the channel of the copies, see CopyContext::leftBehind.
      */
     struct CopyFile
     {

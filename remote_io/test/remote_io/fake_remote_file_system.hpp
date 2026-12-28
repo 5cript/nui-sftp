@@ -486,6 +486,17 @@ namespace RemoteIo::Test
             finishCopiesLater();
         }
 
+        /**
+         * @brief The next @p count copies end like those of a channel the server ends, before anything was asked for
+         *        them or, with @p leavesBehind, with an incomplete file at their destination.
+         */
+        void endNextCopies(std::size_t count, bool leavesBehind)
+        {
+            std::scoped_lock lock{mutex_};
+            copiesToEnd_ = count;
+            endedCopiesLeaveBehind_ = leavesBehind;
+        }
+
       protected:
         void dispatch(std::function<void()> start) override
         {
@@ -683,6 +694,26 @@ namespace RemoteIo::Test
             nodes_.erase(operation.path.value());
             return {};
         }
+        OperationResult<RemoveEmptyDirectory> run(RemoveEmptyDirectory const& operation)
+        {
+            auto const* node = find(operation.path);
+            if (node == nullptr)
+                return std::unexpected(noSuchFile(operation.path));
+            const auto isBelow = [&operation](auto const& entry)
+            {
+                return entry.first.starts_with(operation.path.value() + "/");
+            };
+            if (node->type != SharedData::FileType::Directory || std::ranges::any_of(nodes_, isBelow))
+                return std::unexpected(errorOf(RemoteErrorKind::Failure, "Not an empty directory"));
+            nodes_.erase(operation.path.value());
+            return {};
+        }
+        OperationResult<RemoveBeforeDescent> run(RemoveBeforeDescent const& operation)
+        {
+            if (find(operation.path) == nullptr)
+                return std::unexpected(noSuchFile(operation.path));
+            return BeforeDescent::MayDescend;
+        }
         OperationResult<Rename> run(Rename const& operation)
         {
             if (find(operation.source) == nullptr)
@@ -728,9 +759,11 @@ namespace RemoteIo::Test
                 return std::unexpected(errorOf(RemoteErrorKind::Failure, "The path exists"));
             if (!parentIsDirectory(operation.path))
                 return std::unexpected(noSuchFile(operation.path));
+            // As on Linux, a directory hands its group on.
+            const auto inherited = find(*operation.path.parent())->permissions & std::filesystem::perms::set_gid;
             nodes_.emplace(
                 operation.path.value(),
-                Node{.type = SharedData::FileType::Directory, .permissions = operation.permissions}
+                Node{.type = SharedData::FileType::Directory, .permissions = operation.permissions | inherited}
             );
             return {};
         }
@@ -935,6 +968,18 @@ namespace RemoteIo::Test
         std::optional<RemoteError> copyNow(CopyFile const& operation, CopyContext& context)
         {
             std::scoped_lock lock{mutex_};
+            if (copiesToEnd_ != 0u)
+            {
+                --copiesToEnd_;
+                if (endedCopiesLeaveBehind_)
+                {
+                    context.begin();
+                    nodes_.insert_or_assign(operation.destination.value(), Node{});
+                    context.leaveBehind();
+                }
+                return errorOf(RemoteErrorKind::Failure, "The server ended the channel");
+            }
+            context.begin();
             auto const* const source = find(operation.source);
             if (source == nullptr || !parentIsDirectory(operation.destination))
                 return noSuchFile(source == nullptr ? operation.source : operation.destination);
@@ -996,6 +1041,9 @@ namespace RemoteIo::Test
         std::vector<PendingCopy> copies_{};
         /** @brief See holdCopies(). */
         bool holdsCopies_{false};
+        /** @brief See endNextCopies(). */
+        std::size_t copiesToEnd_{0u};
+        bool endedCopiesLeaveBehind_{false};
         std::function<bool(OpenFile const&)> takenFor_{};
         std::size_t streamReads_{0};
         std::size_t busyOpens_{0};
