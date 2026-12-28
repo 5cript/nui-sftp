@@ -108,14 +108,8 @@ std::expected<DownloadOperation::WorkStatus, DownloadOperation::Error> DownloadO
             }
             if (const auto waiting = awaitTurn(); waiting)
                 return *waiting;
-            if (std::error_code existsError{}; std::filesystem::exists(localNativePath_, existsError) && !replacesDestination())
-            {
-                Log::error(
-                    "DownloadOperation: File '{}' already exists and may not be overwritten.",
-                    options_.localPath.toUtf8()
-                );
-                return enterErrorState<WorkStatus>({.type = ErrorType::FileExists});
-            }
+            if (const auto replaceable = requireReplaceableDestination(); !replaceable)
+                return enterErrorState<WorkStatus>(replaceable.error());
             const auto prepareResult = prepareInStrand(*fileSystem);
             if (!prepareResult.has_value())
             {
@@ -140,7 +134,7 @@ std::expected<DownloadOperation::WorkStatus, DownloadOperation::Error> DownloadO
                     return enterErrorState<WorkStatus>(result.error());
                 }
                 if (options_.symlinkHandling != Persistence::SymlinkHandling::SkipSymlink)
-                    leaveArrived();
+                    leaveArrivedLocally();
                 state_ = Completed;
                 // to show 100%
                 options_.progressCallback(1, 1, 1, 0);
@@ -242,7 +236,7 @@ std::expected<DownloadOperation::WorkStatus, DownloadOperation::Error> DownloadO
                 );
                 return enterErrorState<WorkStatus>(finalizeResult.error());
             }
-            leaveArrived();
+            leaveArrivedLocally();
             state_ = Completed;
             return WorkStatus::Complete;
         }
@@ -359,10 +353,7 @@ DownloadOperation::handleSymlinkInStrand(RemoteIo::IRemoteFileSystem& fileSystem
         return std::unexpected(Error{.type = ErrorType::CannotCreateSymlink});
     }
 
-    if (auto moved = ComparedStateCheck::moveLocalIntoPlace(
-            tempNativePath_, localNativePath_, replacesDestination(), options_.comparedDestination
-        );
-        !moved)
+    if (auto moved = moveIntoPlace(tempNativePath_); !moved)
     {
         std::filesystem::remove(tempNativePath_, ec);
         return std::unexpected(std::move(moved).error());
@@ -528,7 +519,7 @@ DownloadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream)
         return created;
 
     std::error_code existsError{};
-    if (options_.tryContinue && std::filesystem::exists(tempPath, existsError))
+    if (options_.tryContinue && !othersWrotePartialFile() && std::filesystem::exists(tempPath, existsError))
     {
         std::error_code sizeError{};
         const auto existingSize = std::filesystem::file_size(tempPath, sizeError);
@@ -565,6 +556,7 @@ DownloadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream)
                 Paths::nativeToUtf8(tempPath)
             );
             openedTemporaryFile_ = true;
+            writesPartialFile();
             bytesInFile_ = existingSize;
             transferComplete_ = true;
             return {};
@@ -592,6 +584,7 @@ DownloadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream)
                 return std::unexpected(Error{.type = ErrorType::OpenFailure});
             }
             openedTemporaryFile_ = true;
+            writesPartialFile();
             resumeOffset_ = existingSize;
             bytesInFile_ = existingSize;
             auto seekResult = stream.seekInStrand(resumeOffset_);
@@ -676,6 +669,8 @@ std::expected<void, DownloadOperation::Error> DownloadOperation::openEmptyWritte
         return restricted;
 
     openedTemporaryFile_ = !unsafeFast_;
+    if (openedTemporaryFile_)
+        writesPartialFile();
     auto const& writtenPath = writtenNativePath();
 
     // Opening with trunc truncates the file restrictWrittenFile just created, and on ext4 a truncated file is written
@@ -735,16 +730,8 @@ std::expected<void, Operation::Error> DownloadOperation::prepare()
         return enterErrorState({.type = ErrorType::InvalidPath});
     }
 
-    if (std::error_code existsError{}; std::filesystem::exists(localNativePath_, existsError))
-    {
-        if (!replacesDestination())
-        {
-            Log::error(
-                "DownloadOperation: File '{}' already exists and may not be overwritten.", options_.localPath.toUtf8()
-            );
-            return enterErrorState({.type = ErrorType::FileExists});
-        }
-    }
+    if (const auto replaceable = requireReplaceableDestination(); !replaceable)
+        return enterErrorState(replaceable.error());
 
     const auto fileSystem = openSession(fileSystem_);
     if (!fileSystem)
@@ -922,7 +909,7 @@ void DownloadOperation::cleanup()
     localFile_.close();
 
     // Another download may write the part that this one inherited and did not come to.
-    if (options_.doCleanup && std::exchange(openedTemporaryFile_, false) && ownsDestination())
+    if (options_.doCleanup && std::exchange(openedTemporaryFile_, false) && ownsPartialFile())
         removeLocalFile(tempNativePath_);
     // Nothing continues a partial destination, so a stopped or failed download leaves none.
     if (std::exchange(openedDestination_, false))
@@ -939,9 +926,51 @@ std::optional<WrittenFiles::Writer> DownloadOperation::writer() const
     };
 }
 
-bool DownloadOperation::replacesDestination() const
+Operation::ReplaceRule DownloadOperation::replaceRule() const
 {
-    return options_.mayOverwrite || overwritesAwaited();
+    return replaceRuleFor(options_.mayOverwrite, options_.comparedDestination);
+}
+
+std::expected<void, DownloadOperation::Error> DownloadOperation::requireReplaceableDestination() const
+{
+    const auto rule = replaceRule();
+    const auto refuse = [this]() -> std::expected<void, Error>
+    {
+        Log::error(
+            "DownloadOperation: File '{}' already exists and may not be overwritten.", options_.localPath.toUtf8()
+        );
+        return std::unexpected(Error{.type = ErrorType::FileExists});
+    };
+    std::error_code existsError{};
+    if (!std::filesystem::exists(localNativePath_, existsError) || (rule.mayReplace && !rule.onlyAwaited))
+        return {};
+    if (!rule.mayReplace)
+        return refuse();
+    if (!ComparedStateCheck::requireUnchangedLocal(localNativePath_, rule.expected))
+        return refuse();
+    return {};
+}
+
+std::expected<void, DownloadOperation::Error> DownloadOperation::moveIntoPlace(std::filesystem::path const& from) const
+{
+    const auto rule = replaceRule();
+    return ComparedStateCheck::moveLocalIntoPlace(from, localNativePath_, rule.mayReplace, rule.expected)
+        .transform_error(
+            [&rule](Error error)
+            {
+                return rule.explain(std::move(error));
+            }
+        );
+}
+
+void DownloadOperation::leaveArrivedLocally()
+{
+    leaveArrived(
+        [this]()
+        {
+            return ComparedStateCheck::knownLocalState(localNativePath_);
+        }
+    );
 }
 
 void DownloadOperation::keepPartialFiles()
@@ -966,13 +995,13 @@ std::optional<Operation::KeptPartialFiles> DownloadOperation::keptPartialFiles()
 {
     if (options_.doCleanup)
         return std::nullopt;
-    return partialFilesInUse();
+    return partialFilesAfterLoss();
 }
 
 Operation::KeptPartialFiles DownloadOperation::partialFilesAfterLoss() const
 {
     // The cleanup deletes it.
-    if (options_.doCleanup || !openedTemporaryFile_)
+    if (options_.doCleanup || !openedTemporaryFile_ || othersWrotePartialFile())
         return {};
     return {.local = {tempNativePath_}};
 }
@@ -1082,15 +1111,12 @@ std::expected<void, DownloadOperation::Error> DownloadOperation::finalizeInStran
         openedDestination_ = false;
         return {};
     }
-    return ComparedStateCheck::moveLocalIntoPlace(
-               tempPath, localNativePath_, replacesDestination(), options_.comparedDestination
-    )
-        .transform(
-            [this]()
-            {
-                openedTemporaryFile_ = false;
-            }
-        );
+    return moveIntoPlace(tempPath).transform(
+        [this]()
+        {
+            openedTemporaryFile_ = false;
+        }
+    );
 }
 
 std::expected<std::optional<RemoteIo::FileInformation>, DownloadOperation::Error>

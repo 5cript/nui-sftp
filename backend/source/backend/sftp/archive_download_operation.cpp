@@ -1,4 +1,5 @@
 #include <backend/sftp/archive_download_operation.hpp>
+#include <backend/sftp/compared_state_check.hpp>
 #include <utility/error_message.hpp>
 #include <utility/download_mark.hpp>
 #include <paths/native.hpp>
@@ -204,8 +205,14 @@ ArchiveDownloadOperation::workInStrand()
                 );
             if (const auto waiting = awaitTurn(); waiting)
                 return *waiting;
-            if (std::error_code existsError{}; std::filesystem::exists(localArchiveNativePath_, existsError) && !replacesDestination())
+            const auto rule = replaceRule();
+            if (std::error_code existsError{};
+                !rule.mayReplace && std::filesystem::exists(localArchiveNativePath_, existsError))
                 return enterErrorState<WorkStatus>({.type = ErrorType::FileExists});
+            if (const auto unchanged =
+                    ComparedStateCheck::requireUnchangedLocal(localArchiveNativePath_, rule.expected);
+                !unchanged)
+                return enterErrorState<WorkStatus>(rule.explain(unchanged.error()));
 
             const auto prepareResult = prepareInStrand(*fileSystem);
             if (!prepareResult.has_value())
@@ -264,7 +271,12 @@ ArchiveDownloadOperation::workInStrand()
             const auto finaliseResult = finaliseArchiveInStrand();
             if (!finaliseResult.has_value())
                 return enterErrorState<WorkStatus>(finaliseResult.error());
-            leaveArrived();
+            leaveArrived(
+                [this]()
+                {
+                    return ComparedStateCheck::knownLocalState(localArchiveNativePath_);
+                }
+            );
             state_ = Completed;
             return WorkStatus::Complete;
         }
@@ -324,6 +336,7 @@ std::expected<void, Operation::Error> ArchiveDownloadOperation::prepareInStrand(
     }
 
     tempCreated_ = true;
+    writesPartialFile();
     auto sinkOrError =
         openArchiveSink(tempPath_, localArchiveNativePath_, options_.compression, options_.compressionOptions);
     if (!sinkOrError.has_value())
@@ -724,13 +737,12 @@ std::expected<void, Operation::Error> ArchiveDownloadOperation::finaliseArchiveI
             );
     }
 
-    if (const auto moved = Utility::moveIntoPlace(tempPath_, localArchiveNativePath_, replacesDestination()); !moved)
-    {
-        Log::error(
-            "ArchiveDownloadOperation: Failed to move the archive into place: {}", Utility::errorMessage(moved.error())
+    const auto rule = replaceRule();
+    if (const auto moved = ComparedStateCheck::moveLocalIntoPlace(
+            tempPath_, localArchiveNativePath_, rule.mayReplace, rule.expected
         );
-        return std::unexpected(localMoveError(moved.error()));
-    }
+        !moved)
+        return std::unexpected(rule.explain(moved.error()));
     tempCreated_ = false;
     return {};
 }
@@ -803,9 +815,9 @@ std::optional<WrittenFiles::Writer> ArchiveDownloadOperation::writer() const
     };
 }
 
-bool ArchiveDownloadOperation::replacesDestination() const
+Operation::ReplaceRule ArchiveDownloadOperation::replaceRule() const
 {
-    return options_.mayOverwrite || overwritesAwaited();
+    return replaceRuleFor(options_.mayOverwrite, std::nullopt);
 }
 
 void ArchiveDownloadOperation::addScanRoot(std::unique_ptr<ScanOperation> scan)

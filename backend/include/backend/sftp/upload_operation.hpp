@@ -251,8 +251,21 @@ class UploadOperation : public Operation
 
     std::optional<WrittenFiles::Writer> writer() const override;
 
-    /** @brief Whether an existing destination is replaced, see UploadOperationOptions::mayOverwrite. */
-    bool replacesDestination() const;
+    /** @brief When an existing destination is replaced, see UploadOperationOptions::mayOverwrite. */
+    ReplaceRule replaceRule() const;
+
+    /** @brief Fails when the destination does not hold any more what replaceRule() expects there. */
+    std::expected<void, Error> requireExpectedDestinationInStrand(RemoteIo::IRemoteFileSystem& fileSystem) const;
+
+    /** @brief Moves the temporary file to the destination, as replaceRule() allows. */
+    std::expected<void, Error>
+    moveIntoPlaceInStrand(RemoteIo::IRemoteFileSystem& fileSystem, SharedData::FileType sourceType) const;
+
+    void leaveArrivedInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
+
+    /** @brief Lines up for another destination, whose temporary file is @p partial. Nothing without a list. */
+    std::shared_ptr<WrittenFiles::Turn>
+    turnFor(Paths::RemotePath const& destination, Paths::RemotePath const& partial) const;
 
     std::expected<void, Error> openOrAdoptFileInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
 

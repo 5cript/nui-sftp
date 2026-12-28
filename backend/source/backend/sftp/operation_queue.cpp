@@ -824,7 +824,10 @@ std::expected<void, Operation::Error> OperationQueue::queueAgain(
         return queued;
     }
     if (auto* const operation = findOperation(id); operation)
+    {
         operation->inheritPartialFiles(std::move(unfinished.partialFiles));
+        operation->inheritTurns(std::move(unfinished.turns));
+    }
     if (const auto canceled = unfinishedOperations_->resumed(id); canceled)
         cancel(id, *canceled);
     return queued;
@@ -1077,32 +1080,33 @@ void OperationQueue::completeCancelled(Ids::OperationId const& id, Operation& op
 void OperationQueue::completeCancelledByUser(
     Ids::OperationId const& id,
     Operation& operation,
-    PartialFilesOnCancel partialFiles
+    PartialFilesOnCancel onCancel
 )
 {
-    if (partialFiles == PartialFilesOnCancel::Kept)
+    if (onCancel == PartialFilesOnCancel::Kept)
         operation.keepPartialFiles();
     else
         operation.deletePartialFiles();
+    // The cancel ends both.
+    auto partialFiles = operation.keptPartialFiles();
+    auto turns = partialFiles ? operation.turnsForLater() : WrittenFiles::Turns{};
     std::ignore = operation.cancel(true);
     auto completed = makeCompletedOperation(OperationQueue::CompletionReason::Canceled, id, operation);
-    completed.keptPartialFiles = rememberKeptPartialFiles(id, operation);
+    completed.keptPartialFiles = partialFiles.has_value();
+    if (partialFiles)
+        rememberKept(id, operation, {.partialFiles = *std::move(partialFiles), .turns = std::move(turns)});
     completeOperation(std::move(completed));
 }
 
-bool OperationQueue::rememberKeptPartialFiles(Ids::OperationId const& id, Operation const& operation)
+void OperationQueue::rememberKept(Ids::OperationId const& id, Operation const& operation, UnfinishedOperation kept)
 {
-    auto partialFiles = operation.keptPartialFiles();
-    if (!partialFiles)
-        return false;
-    UnfinishedOperation kept{.partialFiles = *std::move(partialFiles), .continuation = continuationOf(operation)};
+    kept.continuation = continuationOf(operation);
     if (auto backup = bulkResumeStash_.extract(id); !backup.empty())
     {
         leaveOutFinished(operation, backup.mapped());
         kept.continuation = std::move(backup.mapped());
     }
     unfinishedOperations_->store(id, std::move(kept), SharedData::UnfinishedState::Kept);
-    return true;
 }
 
 void OperationQueue::moveOperation(Ids::OperationId operationId, std::size_t newIndex)
@@ -1275,6 +1279,7 @@ OperationQueue::whatIsLeftOf(Ids::OperationId const& id, Operation const& operat
     UnfinishedOperation left{
         .partialFiles = operation.partialFilesAfterLoss(),
         .continuation = continuationOf(operation),
+        .turns = operation.turnsForLater(),
     };
     if (auto backup = bulkResumeStash_.extract(id); !backup.empty())
     {

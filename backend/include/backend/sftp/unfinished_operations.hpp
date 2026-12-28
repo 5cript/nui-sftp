@@ -59,6 +59,8 @@ struct UnfinishedOperation
     Operation::KeptPartialFiles partialFiles{};
     /** @brief Nothing when it cannot continue. */
     std::optional<KeptContinuation> continuation{};
+    /** @brief They hear what other transfers do to its files until it is queued again. */
+    WrittenFiles::Turns turns{};
 };
 
 /**

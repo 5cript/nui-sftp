@@ -2,6 +2,7 @@
 
 #include <utility/describe.hpp>
 #include <backend/sftp/written_files.hpp>
+#include <shared_data/file_operations/compared_state.hpp>
 #include <shared_data/file_operations/operation_type.hpp>
 #include <shared_data/file_operations/operation_error_type.hpp>
 #include <shared_data/file_operations/operation_error.hpp>
@@ -137,8 +138,8 @@ class Operation
     }
 
     /**
-     * @brief What a cancel leaves to continue, nothing for an operation that deletes its partial files on cancel or
-     *        transfers no files.
+     * @brief What a cancel now leaves to continue, nothing for an operation that deletes its partial files on cancel or
+     *        transfers no files. Only files the operation wrote or inherited, so it may be empty. Asked before cancel().
      */
     virtual std::optional<KeptPartialFiles> keptPartialFiles() const
     {
@@ -278,6 +279,44 @@ class Operation
         if (auto writer = this->writer(); writer && fileLine_.files)
             turn_ = fileLine_.files->queue(*std::move(writer));
     }
+
+    /**
+     * @brief The places in the lines for the destinations, for the time after a cancel or a lost connection until the
+     *        operation is queued again. Called before cancel().
+     */
+    virtual WrittenFiles::Turns turnsForLater() const
+    {
+        if (!turn_)
+            return {};
+        return {turn_->successor()};
+    }
+
+    /**
+     * @brief The operation goes on with one that left @p turns, see turnsForLater. Called before the first work.
+     */
+    virtual void inheritTurns(WrittenFiles::Turns turns)
+    {
+        std::erase_if(
+            turns,
+            [this](auto const& turn)
+            {
+                return continuesTurn(*turn);
+            }
+        );
+    }
+
+    /**
+     * @return Whether @p earlier is a place in the line for the destination of this operation, which has it now.
+     */
+    bool continuesTurn(WrittenFiles::Turn const& earlier)
+    {
+        return turn_ && turn_->continues(earlier);
+    }
+
+    /**
+     * @brief The partial files of @p turns that others wrote since, they do not belong to the operation any more.
+     */
+    static KeptPartialFiles partialFilesOthersWrote(WrittenFiles::Turns const& turns);
 
     /**
      * @brief Whether the operation has nothing to do before another transfer to its destination ended. It needs no
@@ -542,30 +581,67 @@ class Operation
     }
 
     /**
-     * @brief Whether no other transfer writes to the destination. Lines up for it unless the operation did already, so
-     *        it stays that way until the line is left.
+     * @brief Whether the partial file that this operation wrote or inherited is still its own: no other transfer writes
+     *        it or did since. Lines up for the destination unless the operation did already, so it stays that way until
+     *        the line is left.
      */
-    bool ownsDestination()
+    bool ownsPartialFile()
     {
-        return !awaitTurn();
+        return !othersWrotePartialFile() && !awaitTurn();
     }
 
     /**
-     * @brief Whether the destination may be replaced although the options do not allow it, see
+     * @brief Whether the partial file that is there was written by another transfer since this one was queued. Its end
+     *        may look like the source, so it is not continued.
+     */
+    bool othersWrotePartialFile() const
+    {
+        return turn_ && turn_->othersWrote();
+    }
+
+    /**
+     * @brief Called whenever the operation opened its partial file.
+     */
+    void writesPartialFile()
+    {
+        if (turn_)
+            turn_->writes();
+    }
+
+    /**
+     * @brief Whether and when a transfer may replace its destination.
+     */
+    struct ReplaceRule
+    {
+        bool mayReplace{false};
+        /** @brief What the destination has to hold still, see ComparedStateCheck. */
+        std::optional<SharedData::ComparedState> expected{};
+        /** @brief Only the file of a transfer that this one waited for may be replaced. */
+        bool onlyAwaited{false};
+
+        /**
+         * @brief @p error of a ComparedStateCheck with this rule, in the words of a transfer that may not replace.
+         */
+        Error explain(Error error) const;
+    };
+
+    /**
+     * @brief The rule for a transfer with these options. One that may not replace gets the file it waited for, see
      *        FileLine::overwritesAwaited.
      */
-    bool overwritesAwaited() const
-    {
-        return fileLine_.overwritesAwaited && turn_ && turn_->othersArrived();
-    }
+    ReplaceRule
+    replaceRuleFor(bool mayOverwrite, std::optional<SharedData::ComparedState> const& comparedDestination) const;
 
     /**
      * @brief Lets the next one write, the destination has the file of this operation.
+     * @param stateNow Tells what that file looks like. Only called when another transfer has to know.
      */
-    void leaveArrived()
+    template <typename StateFunctionT>
+    void leaveArrived(StateFunctionT const& stateNow)
     {
-        if (const auto turn = std::exchange(turn_, nullptr); turn)
-            turn->arrived();
+        const auto turn = std::exchange(turn_, nullptr);
+        if (turn && !turn->leaveUnnoticed())
+            turn->arrived(stateNow());
     }
 
     /**

@@ -160,8 +160,8 @@ class ArchiveUploadOperation : public Operation
 
     std::optional<WrittenFiles::Writer> writer() const override;
 
-    /** @brief Whether an existing archive is replaced, see Options::mayOverwrite. */
-    bool replacesDestination() const;
+    /** @brief When an existing archive is replaced, see Options::mayOverwrite. */
+    ReplaceRule replaceRule() const;
 
     std::expected<void, Error> prepareInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
     std::expected<void, Error> flattenRoots();

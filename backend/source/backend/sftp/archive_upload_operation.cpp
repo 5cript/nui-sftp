@@ -1,4 +1,5 @@
 #include <backend/sftp/archive_upload_operation.hpp>
+#include <backend/sftp/compared_state_check.hpp>
 #include <utility/error_message.hpp>
 
 #include <tar_archive/error.hpp>
@@ -270,7 +271,12 @@ std::expected<Operation::WorkStatus, Operation::Error> ArchiveUploadOperation::w
             const auto finaliseResult = finaliseArchiveInStrand(*fileSystem);
             if (!finaliseResult.has_value())
                 return enterErrorState<WorkStatus>(finaliseResult.error());
-            leaveArrived();
+            leaveArrived(
+                [this, &fileSystem]()
+                {
+                    return ComparedStateCheck::knownRemoteStateInStrand(*fileSystem, remoteArchivePath_);
+                }
+            );
             state_ = Completed;
             return WorkStatus::Complete;
         }
@@ -443,8 +449,13 @@ std::expected<void, Operation::Error> ArchiveUploadOperation::prepareInStrand(Re
     }
 
     // Fail early instead of packing everything first, the final rename refuses to replace it anyway.
-    if (!replacesDestination() && fileSystem.inStrand(RemoteIo::Lstat{.path = remoteArchivePath_}).has_value())
+    const auto rule = replaceRule();
+    if (!rule.mayReplace && fileSystem.inStrand(RemoteIo::Lstat{.path = remoteArchivePath_}).has_value())
         return std::unexpected(Error{.type = ErrorType::FileExists});
+    if (const auto unchanged =
+            ComparedStateCheck::requireUnchangedRemoteInStrand(fileSystem, remoteArchivePath_, rule.expected);
+        !unchanged)
+        return std::unexpected(rule.explain(unchanged.error()));
 
     // Written under the temp name, so a failed or cancelled upload never leaves a truncated destination.
     const auto openResult = fileSystem.inStrand(wakingOpen(
@@ -465,6 +476,7 @@ std::expected<void, Operation::Error> ArchiveUploadOperation::prepareInStrand(Re
     }
     remoteStream_ = openResult.value();
     tempCreated_ = true;
+    writesPartialFile();
 
     // Wrap the remote file sink in the requested codec. Auto means derive
     // from the user-facing remote path so the bytes on the wire match the
@@ -699,23 +711,19 @@ ArchiveUploadOperation::finaliseArchiveInStrand(RemoteIo::IRemoteFileSystem& fil
         return finished;
     }
 
-    const auto moved = RemoteIo::moveIntoPlaceInStrand(
+    const auto rule = replaceRule();
+    const auto moved = ComparedStateCheck::moveRemoteIntoPlaceInStrand(
         fileSystem,
         tempPath_,
         remoteArchivePath_,
-        replacesDestination(),
+        rule.mayReplace,
         Persistence::asideFileSuffix(options_.tempFileSuffix),
-        SharedData::FileType::Regular
+        SharedData::FileType::Regular,
+        rule.expected,
+        Log::Toast::Show
     );
     if (!moved.has_value())
-    {
-        Log::error(
-            "ArchiveUploadOperation: cannot move the archive to '{}': {}",
-            options_.remoteArchivePath.value(),
-            moved.error().message
-        );
-        return std::unexpected(remoteMoveError(moved.error()));
-    }
+        return std::unexpected(rule.explain(moved.error()));
     tempCreated_ = false;
     return {};
 }
@@ -803,9 +811,9 @@ std::optional<WrittenFiles::Writer> ArchiveUploadOperation::writer() const
     };
 }
 
-bool ArchiveUploadOperation::replacesDestination() const
+Operation::ReplaceRule ArchiveUploadOperation::replaceRule() const
 {
-    return options_.mayOverwrite || overwritesAwaited();
+    return replaceRuleFor(options_.mayOverwrite, std::nullopt);
 }
 
 void ArchiveUploadOperation::addScanRoot(std::unique_ptr<LocalScanOperation> scan)
