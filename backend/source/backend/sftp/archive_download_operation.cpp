@@ -811,7 +811,10 @@ std::optional<WrittenFiles::Writer> ArchiveDownloadOperation::writer() const
     return WrittenFiles::Writer{
         .destination = {.path = options_.localArchivePath.toUtf8()},
         .partialFile = Paths::nativeToUtf8(tempPath_),
-        .source = options_.roots.size() == 1u ? options_.roots.front().path.value() : std::string{},
+        .source = {
+            .server = fileLine().server,
+            .path = options_.roots.size() == 1u ? options_.roots.front().path.value() : std::string{},
+        },
     };
 }
 

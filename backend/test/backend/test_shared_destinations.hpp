@@ -54,9 +54,9 @@ namespace Test
         /**
          * @brief A running queue of another tab that is connected to the same server.
          */
-        OperationQueue& addQueue(Persistence::SftpOptions options = {})
+        OperationQueue& addQueue(Persistence::SftpOptions options = {}, int parallelism = 2)
         {
-            auto queue = makeQueue(std::move(options));
+            auto queue = makeQueue(std::move(options), parallelism);
             queue->writtenFiles(files_, "server");
             setPaused(false);
             queues_.push_back(queue);
@@ -248,8 +248,8 @@ namespace Test
             auto operation = std::make_unique<UploadOperation>(
                 fake_,
                 UploadOperation::UploadOperationOptions{
-                    .localPath = toLocal(path),
                     .remotePath = remote("/home/test/" + target),
+                    .localPath = toLocal(path),
                     .bigFileOptimized = false,
                     .adoptPartialOf = std::move(adoptPartialOf),
                 }
@@ -324,7 +324,6 @@ namespace Test
 
         std::shared_ptr<WrittenFiles> files_{std::make_shared<WrittenFiles>()};
         std::vector<std::shared_ptr<OperationQueue>> queues_{};
-        std::optional<Ids::OperationId> firstKept_{};
         /** @brief Written on the strand, read once it is idle. */
         std::map<std::string, End> ends_{};
     };
@@ -895,6 +894,7 @@ namespace Test
         auto& one = addQueue();
         unfinishedOperations_ = std::make_shared<UnfinishedOperations>();
         auto& other = addQueue();
+        std::optional<Ids::OperationId> firstKept{};
         for (auto* const queue : {&one, &other})
         {
             const auto id = upload(*queue, queue == &one ? "one" : "other");
@@ -908,13 +908,13 @@ namespace Test
             );
             work(*queue);
             if (queue == &one)
-                firstKept_ = id;
+                firstKept = id;
         }
         ASSERT_TRUE(fake_->exists(remote("/home/test/target.filepart")));
         runOnStrand(
             [&]()
             {
-                one.discardKept(fake_, *firstKept_);
+                one.discardKept(fake_, *firstKept);
             }
         );
         work(one);

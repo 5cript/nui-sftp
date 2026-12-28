@@ -21,7 +21,7 @@ namespace Test
             return {
                 .destination = {.server = std::move(server), .path = "/target"},
                 .partialFile = "/target.filepart",
-                .source = std::move(source),
+                .source = {.path = std::move(source)},
             };
         }
 
@@ -180,8 +180,90 @@ namespace Test
         stopping->writes();
         const auto successor = stopping->successor();
         stopping.reset();
-        EXPECT_FALSE(files_->queue(writerOf("stopping"))->othersWrote());
-        EXPECT_TRUE(files_->queue(writerOf("other"))->othersWrote());
+        EXPECT_FALSE(files_->queue(writerOf("stopping"))->otherSourceWrote());
+        EXPECT_TRUE(files_->queue(writerOf("other"))->otherSourceWrote());
+        auto ofAnotherServer = writerOf("stopping");
+        ofAnotherServer.source.server = "another";
+        EXPECT_TRUE(files_->queue(std::move(ofAnotherServer))->otherSourceWrote());
+    }
+
+    TEST_F(WrittenFilesTests, OneThatWaitedMayContinueThePartOfItsSourceButDoesNotOwnIt)
+    {
+        auto writing = lineUp("same");
+        const auto waiting = lineUp("same");
+        writing->writes();
+        writing.reset();
+        EXPECT_TRUE(waiting->othersWrote());
+        EXPECT_FALSE(waiting->otherSourceWrote());
+
+        // The latest one tells what is there.
+        const auto queued = files_->queue(writerOf("same"));
+        for (std::string const& source : {"other", "same"})
+        {
+            const auto stopped = files_->queue(writerOf(source));
+            stopped->lineUp({});
+            stopped->writes();
+            stopped->arrived(std::nullopt);
+            EXPECT_EQ(queued->otherSourceWrote(), source == "other");
+        }
+    }
+
+    TEST_F(WrittenFilesTests, OneThatStoppedTwiceStillKnowsWhatItHeard)
+    {
+        const auto stopTwice = [this](std::shared_ptr<WrittenFiles::Turn> turn, std::string const& source)
+        {
+            for (int stop = 0; stop < 2; ++stop)
+            {
+                const auto successor = turn->successor();
+                turn.reset();
+                turn = files_->queue(writerOf(source));
+                EXPECT_TRUE(turn->continues(*successor));
+            }
+            return turn;
+        };
+
+        {
+            auto writing = lineUp("writing");
+            writing->writes();
+            const auto again = stopTwice(std::move(writing), "writing");
+            EXPECT_TRUE(files_->queue(writerOf("other"))->otherSourceWrote()) << "its part is still there";
+        }
+        {
+            auto earlier = files_->queue(writerOf("earlier"));
+            const auto later = lineUp("later");
+            earlier = stopTwice(std::move(earlier), "earlier");
+            later->arrived(someFile());
+            EXPECT_FALSE(earlier->arrivedState().has_value()) << "it is still the earlier one";
+        }
+        {
+            auto waiting = files_->queue(writerOf("waiting"));
+            const auto later = lineUp("later");
+            waiting->lineUp({});
+            waiting = stopTwice(std::move(waiting), "waiting");
+            later->arrived(someFile());
+            EXPECT_TRUE(waiting->arrivedState().has_value()) << "it waited for the later one";
+        }
+        {
+            auto stopping = files_->queue(writerOf("stopping"));
+            auto other = lineUp("other");
+            other->writes();
+            other.reset();
+            stopping = stopTwice(std::move(stopping), "stopping");
+            EXPECT_TRUE(stopping->othersWrote());
+            EXPECT_TRUE(stopping->otherSourceWrote());
+        }
+    }
+
+    TEST_F(WrittenFilesTests, APartThatWasWrittenOverIsNotTheOneOfTheFirstAnyMore)
+    {
+        auto stopping = lineUp("stopping");
+        stopping->writes();
+        const auto successor = stopping->successor();
+        stopping.reset();
+        auto other = lineUp("other");
+        other->writes();
+        other.reset();
+        EXPECT_FALSE(files_->queue(writerOf("other"))->otherSourceWrote());
     }
 
     TEST_F(WrittenFilesTests, OneThatStoppedWhileItWaitedStillHearsOfTheArrival)

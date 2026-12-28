@@ -42,8 +42,8 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         Place destination{};
         /** @brief The temporary file it writes before that replaces the destination. */
         std::string partialFile{};
-        /** @brief What it writes there, for the user. Empty when no single path tells it. */
-        std::string source{};
+        /** @brief What it writes there. The path is empty when no single one tells it. */
+        Place source{};
     };
 
   private:
@@ -100,7 +100,12 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         bool othersWrote() const;
 
         /**
-         * @brief The source of the transfer that writes now.
+         * @brief Whether what is in the partial file came from another source, so this transfer may not continue it.
+         */
+        bool otherSourceWrote() const;
+
+        /**
+         * @brief The path of the source of the transfer that writes now.
          */
         std::string currentSource() const;
 
@@ -151,8 +156,8 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
     WrittenFiles& operator=(WrittenFiles&&) = delete;
 
     /**
-     * @brief Notes that @p writer is queued. It holds nobody up before it lines up. The partial file that a stopped
-     *        transfer of another source left counts as written by others, see Turn::othersWrote().
+     * @brief Notes that @p writer is queued. It holds nobody up before it lines up. Turn::otherSourceWrote()
+     *        holds when a stopped transfer of another source left its partial file.
      */
     std::shared_ptr<Turn> queue(Writer writer);
 
@@ -170,7 +175,7 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
     struct Waiter
     {
         std::string partialFile{};
-        std::string source{};
+        Place source{};
         std::function<void()> wake{};
         /** @brief Grows with each transfer that is queued. Turns of the same transfer share it. */
         std::uint64_t number{0u};
@@ -180,6 +185,7 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         /** @brief Its transfer stopped and may have left a partial file that is still its own. */
         bool leftPartialFile{false};
         bool othersWrote{false};
+        bool otherSourceWrote{false};
         std::optional<SharedData::ComparedState> arrivedState{};
     };
 

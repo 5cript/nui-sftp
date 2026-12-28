@@ -807,7 +807,7 @@ std::optional<WrittenFiles::Writer> ArchiveUploadOperation::writer() const
     return WrittenFiles::Writer{
         .destination = {.server = fileLine().server, .path = remoteArchivePath_.value()},
         .partialFile = tempPath_.value(),
-        .source = options_.localPaths.size() == 1u ? options_.localPaths.front().toUtf8() : std::string{},
+        .source = {.path = options_.localPaths.size() == 1u ? options_.localPaths.front().toUtf8() : std::string{}},
     };
 }
 
