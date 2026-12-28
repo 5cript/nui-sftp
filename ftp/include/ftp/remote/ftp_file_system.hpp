@@ -150,6 +150,7 @@ namespace FileTransferProtocol
         answer(RemoteIo::ReadTransferLimits const& operation) const;
         RemoteIo::OperationResult<RemoteIo::CreateSymLink> answer(RemoteIo::CreateSymLink const& operation) const;
         RemoteIo::OperationResult<RemoteIo::CopyOwner> answer(RemoteIo::CopyOwner const& operation) const;
+        RemoteIo::OperationResult<RemoteIo::CopyFile> answer(RemoteIo::CopyFile const& operation) const;
 
         static RemoteIo::RemoteError closedError();
 

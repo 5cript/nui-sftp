@@ -1,4 +1,5 @@
 #include <ssh/sftp_session.hpp>
+#include <ssh/copy_channel.hpp>
 #include <ssh/session.hpp>
 #include <ssh/file_information.hpp>
 #include <ssh/sftp_error_conversion.hpp>
@@ -44,6 +45,7 @@ namespace SecureShell
                     ? RemoteIo::RenameSemantics::Replaces
                     : RemoteIo::RenameSemantics::Refuses,
                 .probeEntries = true,
+                .serverSideCopy = sftp_extension_supported(session, "copy-data", "1") == 1,
             };
         }
 
@@ -85,6 +87,10 @@ namespace SecureShell
         const auto removeItself = [this, isBackElement]()
         {
             removeAllFileStreams();
+            if (const auto copyChannel = std::exchange(copyChannel_, nullptr))
+                copyChannel->end(toRemoteError(
+                    SftpError{.message = "The SFTP session is closed", .sftpError = SSH_FX_CONNECTION_LOST}
+                ));
             // Here and not in the destructor, which runs on whichever thread drops the last reference.
             session_.reset();
             owner_->sftpSessionRemoveItself(this, isBackElement);
@@ -1134,6 +1140,30 @@ namespace SecureShell
         if (result != SSH_OK)
             return std::unexpected(lastError());
         return {};
+    }
+
+    RemoteIo::OperationResult<RemoteIo::CopyFile> SftpSession::run(RemoteIo::CopyFile const& operation)
+    {
+        if (!capabilities_.serverSideCopy)
+            return std::unexpected(toRemoteError(
+                SftpError{.message = "This server cannot copy files itself", .sftpError = SSH_FX_OP_UNSUPPORTED}
+            ));
+        if (!copyChannel_ || copyChannel_->ended())
+        {
+            auto opened = CopyChannel::open(session_->session, *strand_, owner_->callTimeout());
+            if (!opened)
+                return std::unexpected(std::move(opened).error());
+            copyChannel_ = *std::move(opened);
+        }
+        auto context = std::make_shared<RemoteIo::CopyContext>(
+            [weak = weak_from_this()]()
+            {
+                if (const auto self = weak.lock())
+                    self->strand_->wake();
+            }
+        );
+        copyChannel_->copy(operation, context);
+        return context;
     }
 
     std::expected<void, SftpSession::Error>

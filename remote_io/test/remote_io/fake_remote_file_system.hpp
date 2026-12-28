@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -400,9 +401,32 @@ namespace RemoteIo::Test
         }
         bool close() override
         {
-            std::scoped_lock lock{mutex_};
-            streams_.clear();
-            return !std::exchange(closed_, true);
+            std::vector<PendingCopy> lost{};
+            bool closes = false;
+            {
+                std::scoped_lock lock{mutex_};
+                streams_.clear();
+                lost = std::exchange(copies_, {});
+                closes = !std::exchange(closed_, true);
+            }
+            for (auto const& copy : lost)
+            {
+                copy.context->fail(errorOf(RemoteErrorKind::ConnectionLost, "The session is closed"));
+                copy.context->settle();
+            }
+            return closes;
+        }
+
+        /**
+         * @brief Copies on the server that have not ended wait from now on, with false they go on.
+         */
+        void holdCopies(bool hold)
+        {
+            {
+                std::scoped_lock lock{mutex_};
+                holdsCopies_ = hold;
+            }
+            finishCopiesLater();
         }
 
       protected:
@@ -740,6 +764,97 @@ namespace RemoteIo::Test
             }
             return std::unexpected(errorOf(RemoteErrorKind::Failure, "Too many links"));
         }
+        /**
+         * @brief Copies in a later task of the strand, so the caller can observe, pause and cancel the copy.
+         */
+        OperationResult<CopyFile> run(CopyFile const& operation)
+        {
+            if (!options_.capabilities.serverSideCopy)
+                return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "No copy on the server"));
+            const auto goOn = [weak = weak_from_this()]()
+            {
+                if (const auto self = weak.lock())
+                    self->finishCopiesLater();
+            };
+            const auto context = std::make_shared<CopyContext>(goOn);
+            copies_.push_back(PendingCopy{.operation = operation, .context = context});
+            goOn();
+            return context;
+        }
+
+        struct PendingCopy
+        {
+            CopyFile operation;
+            std::shared_ptr<CopyContext> context;
+        };
+
+        void finishCopiesLater()
+        {
+            strand_->pushTask(
+                [weak = weak_from_this()]()
+                {
+                    if (const auto self = weak.lock())
+                        self->finishCopies();
+                }
+            );
+        }
+
+        void finishCopies()
+        {
+            std::vector<PendingCopy> due{};
+            {
+                std::scoped_lock lock{mutex_};
+                if (holdsCopies_)
+                    return;
+                const auto ready = std::ranges::stable_partition(
+                    copies_,
+                    [](PendingCopy const& copy)
+                    {
+                        return copy.context->paused() && !copy.context->hasEnded();
+                    }
+                );
+                due.assign(ready.begin(), ready.end());
+                copies_.erase(ready.begin(), ready.end());
+            }
+            // Without the lock, the observers use the file system.
+            for (auto const& [operation, context] : due)
+            {
+                if (!context->hasEnded())
+                {
+                    if (auto failure = copyNow(operation, *context))
+                        context->fail(*std::move(failure));
+                    else
+                        context->complete();
+                }
+                context->settle();
+            }
+        }
+
+        /**
+         * @return Why the file cannot be copied.
+         */
+        std::optional<RemoteError> copyNow(CopyFile const& operation, CopyContext& context)
+        {
+            std::scoped_lock lock{mutex_};
+            auto const* const source = find(operation.source);
+            if (source == nullptr || !parentIsDirectory(operation.destination))
+                return noSuchFile(source == nullptr ? operation.source : operation.destination);
+            if (source->type != SharedData::FileType::Regular)
+                return errorOf(RemoteErrorKind::Failure, "Not a regular file");
+            if (find(operation.destination) != nullptr)
+                return errorOf(RemoteErrorKind::AlreadyExists, "The destination exists");
+            if (options_.writableBytes && source->content.size() > *options_.writableBytes)
+                return errorOf(RemoteErrorKind::Failure, "No space left on device");
+            auto copy = Node{.content = source->content, .permissions = operation.permissions};
+            if (operation.modificationTime)
+                copy.mtime = static_cast<std::uint64_t>(
+                    std::chrono::floor<std::chrono::seconds>(operation.modificationTime->time_since_epoch()).count()
+                );
+            context.addBytesTransferred(static_cast<AsyncTransferContext::SignedSizeType>(copy.content.size()));
+            nodes_.emplace(operation.destination.value(), std::move(copy));
+            return std::nullopt;
+        }
+
         OperationResult<ReadTransferLimits> run(ReadTransferLimits const&)
         {
             return TransferLimits{};
@@ -767,6 +882,9 @@ namespace RemoteIo::Test
         std::array<std::vector<FailureRule>, RemoteFileSystemOperations::size> failures_{};
         /** @brief See changeOnRead(). */
         std::map<std::string, std::string> contentOnRead_{};
+        std::vector<PendingCopy> copies_{};
+        /** @brief See holdCopies(). */
+        bool holdsCopies_{false};
         std::function<bool(OpenFile const&)> takenFor_{};
         std::size_t streamReads_{0};
         std::size_t busyOpens_{0};

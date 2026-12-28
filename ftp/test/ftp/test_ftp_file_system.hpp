@@ -357,8 +357,13 @@ namespace FileTransferProtocol::Test
         const auto link = later(RemoteIo::CreateSymLink{.target = "a", .linkPath = remote("/dir/link")});
         ASSERT_FALSE(link) << "created a link";
         EXPECT_EQ(link.error().kind, RemoteIo::RemoteErrorKind::Unsupported);
+        const auto copy =
+            later(RemoteIo::CopyFile{.source = remote("/dir/file"), .destination = remote("/dir/copy")});
+        ASSERT_FALSE(copy) << "copied a file";
+        EXPECT_EQ(copy.error().kind, RemoteIo::RemoteErrorKind::Unsupported);
 
         const auto capabilities = fileSystem->capabilities();
+        EXPECT_FALSE(capabilities.serverSideCopy);
         EXPECT_EQ(capabilities.maxParallelTransfers, 3u);
         EXPECT_TRUE(capabilities.preferAsyncTransfers);
         EXPECT_EQ(capabilities.renameSemantics, RemoteIo::RenameSemantics::Unknown);

@@ -197,6 +197,60 @@ const faults = {
     answerNoSuchPath: false,
     bytesRead: 0,
     bytesWritten: 0,
+    // copy-data requests that still succeed before they fail with FAILURE, null for no failure.
+    copiesBeforeFailure: null,
+    // copy-data copies one byte less than asked and says it succeeded.
+    shortenCopies: false,
+    // What answers a copy-data instead of its status, see answerCopyWrongly.
+    copyAnswer: null,
+    failSetAttributes: false,
+    // SFTP requests of a session channel that are still granted before they are refused, null for all.
+    sftpRequestsBeforeRefusal: null,
+    // Session channels that are still opened before they are refused as by MaxSessions, null for all.
+    sessionsBeforeRefusal: null,
+};
+// The copy-data requests carried out, as {offset, length}.
+let copies = [];
+// The name of the request the server gets stuck at until releaseRequest, null for none. Extended requests go by the
+// name of their extension. What the client sends behind it on the same channel waits as well, as for a busy server.
+let heldRequestName = null;
+// One queue per channel that is stuck, its first entry is the request the server is stuck at.
+const heldQueues = new Set();
+let heldRequestCount = 0;
+const clients = new Set();
+// What answers the session channels that were asked for while holdSessions is on, null while it is off.
+let heldSessions = null;
+// The CLOSE requests that are still answered before the channel ends right behind the answer, null for all.
+let closesBeforeEnd = null;
+// Called after every request the server received or got stuck at.
+const requestWatchers = new Set();
+const tellRequestWatchers = () => {
+    for (const watcher of [...requestWatchers])
+        watcher();
+};
+// Resolves once the condition holds, or after timeoutMs, with what describe returns then.
+const waitForRequestState = (condition, describe, timeoutMs = 5000) => new Promise((resolve) => {
+    const finish = () => {
+        requestWatchers.delete(check);
+        clearTimeout(timer);
+        resolve(describe());
+    };
+    const check = () => {
+        if (condition())
+            finish();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    requestWatchers.add(check);
+    check();
+});
+// True when a request limited by a countdown is refused.
+const refuses = (countdown) => {
+    if (faults[countdown] === null)
+        return false;
+    if (faults[countdown] === 0)
+        return true;
+    --faults[countdown];
+    return false;
 };
 // Extension name to extension data, announced in the VERSION packet.
 const advertisedExtensions = {};
@@ -204,6 +258,8 @@ const advertisedExtensions = {};
 let requestCounts = {};
 // SFTP sessions whose channel the client has not ended yet.
 let openSftpSessions = 0;
+// Session channels of any use, a client that forgets one never closes it.
+let openSessions = 0;
 // Called after every change of openSftpSessions.
 const openSftpSessionsWatchers = new Set();
 const changeOpenSftpSessions = (change) => {
@@ -244,6 +300,60 @@ const lengthPrefixed = (text) => {
     const header = Buffer.alloc(4);
     header.writeUInt32BE(body.length);
     return Buffer.concat([header, body]);
+};
+
+// Reads the fields of a copy-data request, undefined when it is malformed.
+const readCopyData = (data) => {
+    let offset = 0;
+    const text = () => {
+        const length = data.readUInt32BE(offset);
+        offset += 4 + length;
+        if (offset > data.length)
+            throw new RangeError('A text goes past the end');
+        return data.toString('utf8', offset - length, offset);
+    };
+    const number = () => {
+        offset += 8;
+        return Number(data.readBigUInt64BE(offset - 8));
+    };
+    try {
+        return { source: text(), readOffset: number(), length: number(), destination: text(), writeOffset: number() };
+    } catch (error) {
+        return undefined;
+    }
+};
+
+// Sends an SFTP message with a type and body of the caller's choice.
+const sendMessage = (sftpStream, type, body) => {
+    const header = Buffer.alloc(5);
+    header.writeUInt32BE(body.length + 1);
+    header[4] = type;
+    sftpStream._protocol.channelData(sftpStream.outgoing.id, Buffer.concat([header, body]));
+};
+
+const statusType = 101;
+const handleType = 102;
+
+const answerCopyWrongly = (client, sftpStream, reqid) => {
+    const id = Buffer.alloc(4);
+    id.writeUInt32BE(reqid);
+    switch (faults.copyAnswer) {
+        case 'unknownId':
+            id.writeUInt32BE(reqid + 1000);
+            return sendMessage(sftpStream, statusType, Buffer.concat([id, Buffer.alloc(4)]));
+        case 'wrongType':
+            return sendMessage(sftpStream, handleType, Buffer.concat([id, lengthPrefixed('handle')]));
+        case 'truncated':
+            return sendMessage(sftpStream, statusType, id);
+        case 'oversized':
+            return sftpStream._protocol.channelData(sftpStream.outgoing.id, Buffer.from([0x7f, 0xff, 0xff, 0xff, statusType]));
+        case 'endChannel':
+            return sftpStream.end();
+        case 'dropConnection':
+            return client.end();
+        default:
+            throw new Error(`No such answer: ${faults.copyAnswer}`);
+    }
 };
 
 const readLengthPrefixedStrings = (data, count) => {
@@ -392,13 +502,34 @@ const server = new Server({
         }
     });
 
+    clients.add(client);
+
     client.on('ready', () => {
         logMessage('Client authenticated!');
 
         client.on('session', (accept, reject) => {
+            if (refuses('sessionsBeforeRefusal')) {
+                logMessage('Fault: refusing a session channel');
+                return reject();
+            }
+            if (heldSessions !== null) {
+                logMessage('Fault: leaving a session channel without an answer');
+                heldSessions.push(() => openSession(accept));
+                return;
+            }
+            openSession(accept);
+        });
+
+        const openSession = (accept) => {
             const session = accept();
+            ++openSessions;
+            session.on('close', () => --openSessions);
 
             session.on('sftp', (accept, reject) => {
+                if (refuses('sftpRequestsBeforeRefusal')) {
+                    logMessage('Fault: refusing the SFTP subsystem');
+                    return reject();
+                }
                 logMessage('Client SFTP session');
 
                 const handles = new Map();
@@ -409,10 +540,38 @@ const server = new Server({
                 });
                 advertiseExtensions(sftpStream);
                 const emit = sftpStream.emit.bind(sftpStream);
+                let heldQueue = null;
+                const receive = (event, args) => {
+                    if (heldQueue !== null) {
+                        heldQueue.push([event, args]);
+                        tellRequestWatchers();
+                        return true;
+                    }
+                    if (heldRequestName !== null && heldRequestName === (event === 'EXTENDED' ? args[1] : event)) {
+                        logMessage(`Fault: getting stuck at ${heldRequestName}`);
+                        heldQueue = [[event, args]];
+                        heldQueue.release = () => {
+                            const [first, ...others] = heldQueue;
+                            heldQueues.delete(heldQueue);
+                            heldQueue = null;
+                            emit(first[0], ...first[1]);
+                            for (const [event, args] of others)
+                                receive(event, args);
+                        };
+                        heldQueues.add(heldQueue);
+                        ++heldRequestCount;
+                        tellRequestWatchers();
+                        return true;
+                    }
+                    const heard = emit(event, ...args);
+                    tellRequestWatchers();
+                    return heard;
+                };
                 sftpStream.emit = (event, ...args) => {
-                    if (typeof event === 'string' && /^[A-Z]+$/.test(event))
-                        requestCounts[event] = (requestCounts[event] ?? 0) + 1;
-                    return emit(event, ...args);
+                    if (typeof event !== 'string' || !/^[A-Z]+$/.test(event))
+                        return emit(event, ...args);
+                    requestCounts[event] = (requestCounts[event] ?? 0) + 1;
+                    return receive(event, args);
                 };
                 sftpStream.on('OPEN', (reqid, filename, flags, attrs) => {
                     filename = resolveFileName(filename);
@@ -592,6 +751,8 @@ const server = new Server({
                         return sftpStream.status(reqid, STATUS_CODE.FAILURE);
                     }
                     sftpStream.status(reqid, STATUS_CODE.OK);
+                    if (closesBeforeEnd !== null && --closesBeforeEnd === 0)
+                        sftpStream.end();
 
                     logMessage('File closed');
                 });
@@ -782,6 +943,35 @@ const server = new Server({
                     if (!Object.hasOwn(advertisedExtensions, name))
                         return sftpStream.status(reqid, STATUS_CODE.OP_UNSUPPORTED);
 
+                    if (name === 'copy-data') {
+                        const request = readCopyData(data);
+                        if (request === undefined)
+                            return sftpStream.status(reqid, STATUS_CODE.BAD_MESSAGE);
+                        const source = fakeFilesystem.find(handles.get(request.source)?.path ?? '');
+                        const destination = fakeFilesystem.find(handles.get(request.destination)?.path ?? '');
+                        if (!handles.has(request.source) || !handles.has(request.destination) || !source || !destination)
+                            return sftpStream.status(reqid, STATUS_CODE.FAILURE);
+                        if (faults.copyAnswer !== null)
+                            return answerCopyWrongly(client, sftpStream, reqid);
+                        if (refuses('copiesBeforeFailure')) {
+                            logMessage('Fault: failing copy-data');
+                            return sftpStream.status(reqid, STATUS_CODE.FAILURE);
+                        }
+                        copies.push({ offset: request.readOffset, length: request.length });
+                        const asked = faults.shortenCopies ? request.length - 1 : request.length;
+                        // A length of 0 copies the rest, like OpenSSH.
+                        const end = request.length === 0 ? source.content.length : request.readOffset + asked;
+                        const piece = source.content.subarray(request.readOffset, end);
+                        destination.content = Buffer.concat([
+                            destination.content.subarray(0, request.writeOffset),
+                            piece,
+                            destination.content.subarray(request.writeOffset + piece.length),
+                        ]);
+                        destination.stat.size = destination.content.length;
+                        const cameToEnd = piece.length < asked && request.length !== 0;
+                        return sftpStream.status(reqid, cameToEnd ? STATUS_CODE.EOF : STATUS_CODE.OK);
+                    }
+
                     const paths = readLengthPrefixedStrings(data, 2);
                     if (paths === undefined)
                         return sftpStream.status(reqid, STATUS_CODE.BAD_MESSAGE);
@@ -965,7 +1155,18 @@ const server = new Server({
                         return sftpStream.status(reqid, STATUS_CODE.FAILURE);
                     }
 
-                    Object.assign(result.stat, attrs);
+                    if (faults.failSetAttributes) {
+                        logMessage('Fault: failing FSETSTAT');
+                        return sftpStream.status(reqid, STATUS_CODE.PERMISSION_DENIED);
+                    }
+
+                    // ssh2 also hands over the fields the client did not send. The type of a file never changes.
+                    const typeBits = 0o170000;
+                    for (const name of ['atime', 'mtime', 'uid', 'gid'])
+                        if (attrs[name] !== undefined)
+                            result.stat[name] = attrs[name];
+                    if (attrs.mode !== undefined)
+                        result.stat.mode = (attrs.mode & ~typeBits) | (result.stat.mode & typeBits);
 
                     sftpStream.status(reqid, STATUS_CODE.OK);
                 });
@@ -1013,11 +1214,12 @@ const server = new Server({
                     sftpStream.attrs(reqid, result.stat);
                 });
             });
-        });
+        };
     });
 
 
     client.on('close', () => {
+        clients.delete(client);
         logMessage('Client disconnected!');
     });
 
@@ -1120,6 +1322,7 @@ cli.on('resetRequestCounts', () => {
 });
 cli.on('requestCounts', () => requestCounts);
 cli.on('openSftpSessions', () => openSftpSessions);
+cli.on('openSessions', () => openSessions);
 // Answers once count SFTP sessions are open, or with the number open after timeoutMs.
 cli.on('waitForOpenSftpSessions', (command) => new Promise((resolve) => {
     const finish = () => {
@@ -1150,6 +1353,65 @@ cli.on('waitForUnansweredWrite', (command) => new Promise((resolve) => {
     unansweredWritesWatchers.add(check);
     check();
 }));
+// The server gets stuck at every request of that name from now on, without a name at none.
+cli.on('holdRequests', (command) => {
+    heldRequestName = command.name ?? null;
+});
+// Every channel that is stuck goes on, up to the next request that is held.
+cli.on('releaseRequests', () => {
+    for (const queue of [...heldQueues])
+        queue.release();
+});
+// Answers with how often the server got stuck, once that is count times.
+cli.on('waitForHeldRequests', (command) =>
+    waitForRequestState(() => heldRequestCount >= command.count, () => heldRequestCount, command.timeoutMs));
+// Answers with how many requests of that name were handled or held since the last resetRequestCounts, once they are count.
+cli.on('waitForRequests', (command) => {
+    const received = () => requestCounts[command.name] ?? 0;
+    return waitForRequestState(() => received() >= command.count, received, command.timeoutMs);
+});
+cli.on('copies', () => copies);
+cli.on('failCopiesAfter', (command) => {
+    faults.copiesBeforeFailure = command.count ?? null;
+});
+cli.on('shortenCopies', () => {
+    faults.shortenCopies = true;
+});
+cli.on('answerCopies', (command) => {
+    faults.copyAnswer = command.with ?? null;
+});
+cli.on('failSetAttributes', () => {
+    faults.failSetAttributes = true;
+});
+cli.on('refuseSftpRequestsAfter', (command) => {
+    faults.sftpRequestsBeforeRefusal = command.count ?? null;
+});
+cli.on('refuseSessionsAfter', (command) => {
+    faults.sessionsBeforeRefusal = command.count ?? null;
+});
+// The server answers no request for a session channel until releaseSessions.
+cli.on('holdSessions', () => {
+    heldSessions = [];
+});
+cli.on('releaseSessions', () => {
+    const held = heldSessions ?? [];
+    heldSessions = null;
+    for (const open of held)
+        open();
+});
+cli.on('endChannelAfterCloses', (command) => {
+    closesBeforeEnd = command.count;
+});
+// Exchanges the keys of every connection, answers once that is done.
+cli.on('exchangeKeys', () => Promise.all([...clients].map((client) => new Promise((resolve) => client.rekey(resolve)))));
+cli.on('dropConnections', () => {
+    for (const client of clients)
+        client.end();
+});
+cli.on('modeAndTimeOf', (command) => {
+    const entry = fakeFilesystem.find(command.path);
+    return entry === undefined ? null : { mode: entry.stat.mode & 0o7777, mtime: entry.stat.mtime };
+});
 cli.on('lastOpenFlags', () => ({ flags: lastOpenFlags }));
 cli.on('advertise', (command) => {
     advertisedExtensions[command.name] = command.data ?? '1';

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <remote_io/async/copy_context.hpp>
+#include <remote_io/async/transfer_context.hpp>
 #include <remote_io/async/unfinished_task_result.hpp>
 #include <remote_io/remote_error.hpp>
 #include <remote_io/remote_file_stream.hpp>
@@ -391,6 +393,31 @@ namespace RemoteIo
     };
     BOOST_DESCRIBE_STRUCT(CreateSymLink, (), (target, linkPath))
 
+    /**
+     * @brief Copies a regular file on the server to a destination that must not exist, as many bytes as the source has
+     *        when the copy starts. Needs Capabilities::serverSideCopy, without it the operation is Unsupported.
+     *
+     *        The result reports on the copy, everything else that goes wrong fails it there, a taken destination with
+     *        AlreadyExists. A copy that failed or was canceled removes what it created at the destination, a canceled
+     *        one some time after it ended, see CopyContext::settled. Only when the connection breaks something
+     *        incomplete may stay.
+     */
+    struct CopyFile
+    {
+        using Result = std::shared_ptr<CopyContext>;
+        /**
+         * @brief The caller made sure that this is a regular file or a link to one. Opening a named pipe blocks the
+         *        server, and with it every other copy, until they time out.
+         */
+        Paths::RemotePath source;
+        Paths::RemotePath destination;
+        /** @brief What the copy gets, exactly, without the server's umask. A server that refuses fails no copy. */
+        std::filesystem::perms permissions{std::filesystem::perms::owner_read | std::filesystem::perms::owner_write};
+        /** @brief When the copy says it was modified, the time of the copy unless set. A refusal fails no copy. */
+        std::optional<std::chrono::system_clock::time_point> modificationTime{};
+    };
+    BOOST_DESCRIBE_STRUCT(CopyFile, (), (source, destination, permissions, modificationTime))
+
     template <typename... OperationTs>
     struct OperationList
     {
@@ -434,7 +461,8 @@ namespace RemoteIo
         ReadTransferLimits,
         ReadLinkDeep,
         ReadLink,
-        CreateSymLink>;
+        CreateSymLink,
+        CopyFile>;
 
     template <typename OperationT>
     using OperationResult = std::expected<typename OperationT::Result, RemoteError>;

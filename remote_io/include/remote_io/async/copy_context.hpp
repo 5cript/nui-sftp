@@ -1,0 +1,43 @@
+#pragma once
+
+#include <remote_io/async/transfer_context.hpp>
+
+#include <atomic>
+
+namespace RemoteIo
+{
+    /**
+     * @brief The context of a copy on the server. A canceled copy ends at once, but the server may still work for it.
+     *
+     *        The observer hears of the end, and once more when the copy settled. Both can happen at the same time: the
+     *        end by cancel() on the thread that cancels, the other on the processing thread. So an observer should
+     *        only wake somebody who then looks at the state, and not act on what it finds itself.
+     */
+    class CopyContext : public AsyncTransferContext
+    {
+      public:
+        using AsyncTransferContext::AsyncTransferContext;
+
+        /**
+         * @brief Whether nothing happens to the destination on behalf of the copy any more: it is complete, or what
+         *        the copy created is removed as far as the connection allowed it. Until then nobody else should write
+         *        there. Always follows the end, at the latest when the connection is closed.
+         */
+        bool settled() const
+        {
+            return settled_.load();
+        }
+
+        /**
+         * @brief Marks the ended copy as settled and tells the observer.
+         */
+        void settle()
+        {
+            if (!settled_.exchange(true))
+                tellObserver();
+        }
+
+      private:
+        std::atomic_bool settled_{false};
+    };
+}
