@@ -150,7 +150,8 @@ A test checks what it is about and nothing beside it, so that a change of someth
 - **Order** only where the order is the behaviour. Entries of a menu, a list or a tab area are there or not:
   `assertSameItems(actual, expected)` compares in any order, `assertLists(actual, items)` allows more entries.
 - **Facts instead of sentences**: `assertMentions(text, "ftp_proxy", "socks4")`, `element.waitForMention(parts)` and
-  `element.waitForAttributeMention(name, parts)` look for whole words, wherever a text says them.
+  `element.waitForAttributeMention(name, parts)` look for whole words, wherever a text says them. Name enough of them
+  that a wrong text does not pass, and what must not be there: `assertMentionsNone(text, ...parts)`, `{without: parts}`.
 - **No widths or colors of the style sheets.** `narrowUntilFolded()` finds the width at which a bar folds an item,
   `waitForVisible()` does not care how an element is laid out.
 - **Relative counters**: read `loads()` before a change and wait for one more, instead of for a number.

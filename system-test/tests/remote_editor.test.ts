@@ -471,7 +471,7 @@ new Suite("Remote editor").define((suite) => {
     suite.test(ConnectedToSshServer, "a file changed on the server shows the conflict on save, Replace on server uploads the editor's text", async (fixture) => {
         const document = await fixture.conflicting("deploy.sh", "# typed", "changed on the server\n");
         assert.equal(await fixture.read("deploy.sh"), "changed on the server\n");
-        await document.element.byTestId("document-overwrite").waitForMention(["server"]);
+        await document.element.byTestId("document-overwrite").waitForMention(["Replace", "server"]);
 
         await document.overwrite();
         await document.waitForDirty(false);
@@ -481,7 +481,7 @@ new Suite("Remote editor").define((suite) => {
 
     suite.test(ConnectedToSshServer, "Keep server's after a save conflict takes the server's file, the next save goes", async (fixture) => {
         const document = await fixture.conflicting("deploy.sh", "# typed", "changed on the server\n");
-        await document.element.byTestId("document-reload").waitForMention(["server"]);
+        await document.element.byTestId("document-reload").waitForMention(["Keep", "server"]);
 
         await document.reload();
         await document.waitForDirty(false);
@@ -639,7 +639,7 @@ new Suite("Remote editor").define((suite) => {
         const refused = await fixture.fileGrid.openRemoteInEditor(fixture.server.homeDirectory, "link.sh", fixture.captionOf("link.sh"));
         await fixture.dialog.waitUntilOpen();
         const text = await fixture.dialog.text();
-        assert.match(text, /is open in the editor already, perhaps through a link to it/);
+        assertMentions(text, "open in the editor already");
         assert.doesNotMatch(text, /backend\.fileTracking/);
         await fixture.dialog.press("ok");
         assert.equal(await refused.isOpen(), false);
@@ -690,13 +690,12 @@ new Suite("Remote editor over FTP").define((suite) => {
     suite.test(connectedToFtpServer("pyftpdlib"), "a server without MLST and SIZE is announced, its documents are marked unchecked and save", async (fixture) => {
         await fixture.dialog.waitUntilOpen();
         const notice = await fixture.dialog.text();
-        assert.ok(notice.includes(fixture.server.host), `the notice names ${fixture.server.host}: ${notice}`);
-        assert.match(notice, /neither MLST nor SIZE/);
+        assertMentions(notice, fixture.server.host, "MLST", "SIZE");
         await fixture.dialog.press("ok");
 
         const document = await fixture.edited("deploy.sh", "# saved");
         const mark = document.element.byTestId("document-unchecked");
-        assert.match((await mark.attribute("title")) ?? "", /without checking for changes made elsewhere/);
+        assertMentions((await mark.attribute("title")) ?? "", "without checking");
         assert.equal(await fixture.read("deploy.sh"), `${script}# saved`);
     });
 });
