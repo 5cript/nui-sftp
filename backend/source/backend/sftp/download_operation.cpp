@@ -522,7 +522,7 @@ DownloadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream)
         return created;
 
     std::error_code existsError{};
-    if (options_.tryContinue && !othersWrotePartialFile() && std::filesystem::exists(tempPath, existsError))
+    if (options_.tryContinue && !otherSourceWrotePartialFile() && std::filesystem::exists(tempPath, existsError))
     {
         std::error_code sizeError{};
         const auto existingSize = std::filesystem::file_size(tempPath, sizeError);
@@ -925,7 +925,7 @@ std::optional<WrittenFiles::Writer> DownloadOperation::writer() const
     return WrittenFiles::Writer{
         .destination = {.path = options_.localPath.toUtf8()},
         .partialFile = Paths::nativeToUtf8(tempNativePath_),
-        .source = options_.remotePath.value(),
+        .source = {.server = fileLine().server, .path = options_.remotePath.value()},
     };
 }
 

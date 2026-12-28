@@ -58,6 +58,7 @@ void WrittenFiles::Turn::writes()
     const std::scoped_lock lock{files_->mutex_};
     waiter_->wrote = true;
     waiter_->othersWrote = false;
+    waiter_->otherSourceWrote = false;
 }
 
 bool WrittenFiles::Turn::othersWrote() const
@@ -66,13 +67,19 @@ bool WrittenFiles::Turn::othersWrote() const
     return waiter_->othersWrote;
 }
 
+bool WrittenFiles::Turn::otherSourceWrote() const
+{
+    const std::scoped_lock lock{files_->mutex_};
+    return waiter_->otherSourceWrote;
+}
+
 std::string WrittenFiles::Turn::currentSource() const
 {
     const std::scoped_lock lock{files_->mutex_};
     const auto line = files_->lines_.find(destination_);
     if (line == files_->lines_.end() || line->second.lined.empty())
         return {};
-    return line->second.lined.front()->source;
+    return line->second.lined.front()->source.path;
 }
 
 bool WrittenFiles::Turn::leaveUnnoticed()
@@ -121,6 +128,7 @@ bool WrittenFiles::Turn::continues(Turn const& earlier)
     waiter_->stoppedWaiting = earlier.waiter_->stoppedWaiting;
     waiter_->leftPartialFile = earlier.waiter_->leftPartialFile;
     waiter_->othersWrote = earlier.waiter_->othersWrote;
+    waiter_->otherSourceWrote = earlier.waiter_->otherSourceWrote;
     waiter_->arrivedState = earlier.waiter_->arrivedState;
     return true;
 }
@@ -139,11 +147,11 @@ std::shared_ptr<WrittenFiles::Turn> WrittenFiles::queue(Writer writer)
         const std::scoped_lock lock{mutex_};
         waiter->number = ++queuedCount_;
         auto& queued = lines_[writer.destination].queued;
-        waiter->othersWrote = std::ranges::any_of(
+        waiter->otherSourceWrote = std::ranges::any_of(
             queued,
             [&waiter](auto const& other)
             {
-                return other->leftPartialFile && other->source != waiter->source;
+                return other->leftPartialFile && !(other->source == waiter->source);
             }
         );
         queued.push_back(waiter);
@@ -185,6 +193,7 @@ void WrittenFiles::leave(
             if (waiter->wrote && other.number != waiter->number)
             {
                 other.othersWrote = true;
+                other.otherSourceWrote = !(other.source == waiter->source);
                 other.leftPartialFile = false;
             }
             if (arrived && mayReplace)

@@ -336,13 +336,7 @@ BulkTransferOperation::fillSlots(RemoteIo::IRemoteFileSystem& fileSystem)
             child->fileLine(
                 {.files = fileLine().files, .server = fileLine().server, .overwritesAwaited = false}
             );
-            std::erase_if(
-                inheritedTurns_,
-                [&child](auto const& turn)
-                {
-                    return child->continuesTurn(*turn);
-                }
-            );
+            handOverWhatIsLeft(*child);
             slots_.push_back(
                 Slot{.entryIndex = index, .paths = *paths, .child = std::move(child), .totalBytes = entry.size}
             );
@@ -389,6 +383,8 @@ std::expected<bool, BulkTransferOperation::Error> BulkTransferOperation::stepSlo
             }
             deferred_.push_back(slot.entryIndex);
             retryDeferred_ = false;
+            // It may have opened its partial file already.
+            rememberWhatIsLeftOf(*slot.child);
             slot.child.reset();
             slot.finished = true;
             continue;
@@ -479,6 +475,25 @@ void BulkTransferOperation::wakeOnBufferRelease(RemoteIo::IRemoteFileSystem& fil
     fileSystem.bufferProvider().notifyOnRelease(since, wake_);
 }
 
+void BulkTransferOperation::rememberWhatIsLeftOf(Operation const& child)
+{
+    leftPartialFiles_.append(child.partialFilesAfterLoss());
+    std::ranges::move(child.turnsForLater(), std::back_inserter(leftTurns_));
+}
+
+void BulkTransferOperation::handOverWhatIsLeft(Operation& child)
+{
+    if (auto partialFiles = child.partialFilesInUse(); leftPartialFiles_.leaveOut(partialFiles) > 0u)
+        child.inheritPartialFiles(std::move(partialFiles));
+    std::erase_if(
+        leftTurns_,
+        [&child](auto const& turn)
+        {
+            return child.continuesTurn(*turn);
+        }
+    );
+}
+
 void BulkTransferOperation::finishSlot(Slot& slot, bool transferred)
 {
     if (transferred)
@@ -488,7 +503,7 @@ void BulkTransferOperation::finishSlot(Slot& slot, bool transferred)
     completedBytes_ += entries_[slot.entryIndex].size;
     ++completedEntries_;
     if (!transferred)
-        failedPartialFiles_.append(slot.child->partialFilesAfterLoss());
+        rememberWhatIsLeftOf(*slot.child);
     slot.child.reset();
     slot.finished = true;
     retryDeferred_ = true;
@@ -790,6 +805,9 @@ void BulkTransferOperation::cancelChildrenInStrand(bool adoptCancelState)
             slot.child->keepPartialFiles();
         else if (childrenKeepPartialFiles_ == false)
             slot.child->deletePartialFiles();
+        // A lost connection may have made the bulk fail, it goes on later.
+        if (!adoptCancelState)
+            rememberWhatIsLeftOf(*slot.child);
         std::ignore = slot.child->cancel(adoptCancelState);
     };
     std::ranges::for_each(slots_, cancelChild);
@@ -819,19 +837,20 @@ void BulkTransferOperation::deletePartialFiles()
 
 Operation::KeptPartialFiles BulkTransferOperation::partialFilesAfterLoss() const
 {
-    auto left = inheritedPartialFiles_;
-    left.append(failedPartialFiles_);
-    for (auto const& slot : slots_)
+    auto left = leftPartialFiles_;
+    const auto addFiles = [&left](Slot const& slot)
     {
         if (slot.child)
             left.append(slot.child->partialFilesAfterLoss());
-    }
+    };
+    std::ranges::for_each(slots_, addFiles);
+    std::ranges::for_each(waiting_, addFiles);
     return left;
 }
 
 WrittenFiles::Turns BulkTransferOperation::turnsForLater() const
 {
-    auto turns = inheritedTurns_;
+    auto turns = leftTurns_;
     const auto addTurns = [&turns](Slot const& slot)
     {
         if (slot.child)
@@ -844,22 +863,22 @@ WrittenFiles::Turns BulkTransferOperation::turnsForLater() const
 
 void BulkTransferOperation::inheritTurns(WrittenFiles::Turns turns)
 {
-    inheritedTurns_ = std::move(turns);
+    leftTurns_ = std::move(turns);
 }
 
 void BulkTransferOperation::inheritPartialFiles(KeptPartialFiles partialFiles)
 {
-    inheritedPartialFiles_ = std::move(partialFiles);
+    leftPartialFiles_ = std::move(partialFiles);
 }
 
-void BulkTransferOperation::deleteInheritedPartialFiles()
+void BulkTransferOperation::deleteLeftPartialFiles()
 {
-    auto inherited = std::exchange(inheritedPartialFiles_, {});
-    inherited.leaveOut(partialFilesOfOthers());
-    inherited.leaveOut(partialFilesOthersWrote(inheritedTurns_));
-    removeLocalPartialFiles(inherited.local);
+    auto left = std::exchange(leftPartialFiles_, {});
+    left.leaveOut(partialFilesOfOthers());
+    left.leaveOut(partialFilesOthersWrote(leftTurns_));
+    removeLocalPartialFiles(left.local);
     if (const auto fileSystem = openSession(fileSystem_); fileSystem)
-        removeRemotePartialFiles(fileSystem, inherited.remote);
+        removeRemotePartialFiles(fileSystem, left.remote);
 }
 
 bool BulkTransferOperation::keepsPartialFiles() const
@@ -900,7 +919,7 @@ std::expected<void, BulkTransferOperation::Error> BulkTransferOperation::cancel(
     if (adoptCancelState)
     {
         if (childrenKeepPartialFiles_ == false)
-            deleteInheritedPartialFiles();
+            deleteLeftPartialFiles();
         enterState(OperationState::Canceled);
     }
     return {};

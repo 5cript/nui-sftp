@@ -88,13 +88,14 @@ class Operation
 
         /**
          * @brief Removes the files that @p others has too.
+         * @return How many.
          */
-        void leaveOut(KeptPartialFiles others)
+        std::size_t leaveOut(KeptPartialFiles others)
         {
             const auto leaveOutIn = [](auto& paths, auto& otherPaths)
             {
                 std::ranges::sort(otherPaths);
-                std::erase_if(
+                return std::erase_if(
                     paths,
                     [&otherPaths](auto const& path)
                     {
@@ -102,8 +103,7 @@ class Operation
                     }
                 );
             };
-            leaveOutIn(local, others.local);
-            leaveOutIn(remote, others.remote);
+            return leaveOutIn(local, others.local) + leaveOutIn(remote, others.remote);
         }
     };
 
@@ -287,9 +287,11 @@ class Operation
      */
     virtual WrittenFiles::Turns turnsForLater() const
     {
-        if (!turn_)
-            return {};
-        return {turn_->successor()};
+        if (turn_)
+            return {turn_->successor()};
+        if (stoppedTurn_)
+            return {stoppedTurn_};
+        return {};
     }
 
     /**
@@ -584,20 +586,29 @@ class Operation
     /**
      * @brief Whether the partial file that this operation wrote or inherited is still its own: no other transfer writes
      *        it or did since. Lines up for the destination unless the operation did already, so it stays that way until
-     *        the line is left.
+     *        the line is left. Nobody can tell after that.
      */
     bool ownsPartialFile()
     {
-        return !othersWrotePartialFile() && !awaitTurn();
+        return !stoppedTurn_ && !othersWrotePartialFile() && !awaitTurn();
     }
 
     /**
-     * @brief Whether the partial file that is there was written by another transfer since this one was queued. Its end
-     *        may look like the source, so it is not continued.
+     * @brief Whether the partial file that is there was written by another transfer since this one was queued.
      */
     bool othersWrotePartialFile() const
     {
-        return turn_ && turn_->othersWrote();
+        auto const& turn = turn_ ? turn_ : stoppedTurn_;
+        return turn && turn->othersWrote();
+    }
+
+    /**
+     * @brief Whether the partial file that is there is one of another source. Its end may look like this source, so it
+     *        is not continued.
+     */
+    bool otherSourceWrotePartialFile() const
+    {
+        return turn_ && turn_->otherSourceWrote();
     }
 
     /**
@@ -646,11 +657,22 @@ class Operation
     }
 
     /**
+     * @brief Takes the turn away. An operation that failed keeps its place for turnsForLater(): a lost connection
+     *        makes it fail before the queue asks what is left of it.
+     */
+    std::shared_ptr<WrittenFiles::Turn> giveUpTurn()
+    {
+        if (turn_ && state_ == OperationState::Failed)
+            stoppedTurn_ = turn_->successor();
+        return std::exchange(turn_, nullptr);
+    }
+
+    /**
      * @brief Lets the next one write.
      */
     void leaveLine()
     {
-        turn_.reset();
+        std::ignore = giveUpTurn();
     }
 
     /**
@@ -659,7 +681,7 @@ class Operation
      */
     void leaveLineBehindStrand(std::weak_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem)
     {
-        auto turn = std::exchange(turn_, nullptr);
+        auto turn = giveUpTurn();
         if (!turn || !turn->hasCome())
             return;
         // A strand that refuses the task drops it, which leaves the line too.
@@ -760,6 +782,8 @@ class Operation
     FileLine fileLine_{};
     /** @brief The place in the line for the destination, none without a list and after the end. */
     std::shared_ptr<WrittenFiles::Turn> turn_{};
+    /** @brief The successor of the turn of an operation that failed, see giveUpTurn(). */
+    std::shared_ptr<WrittenFiles::Turn> stoppedTurn_{};
     /** @brief The turn of this operation at the transfer rate limit, see permittedContent. */
     std::optional<RemoteIo::TransferThrottle> contentThrottle_{};
     /** @brief Set by the wake of the latest wakingOpen, from any thread. */

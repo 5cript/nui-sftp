@@ -404,13 +404,23 @@ class BulkTransferOperation : public Operation
      * @brief Counts the entry of @p slot as done, as @p transferred or as a failure recorded for the user.
      */
     void finishSlot(Slot& slot, bool transferred);
+
+    /**
+     * @brief Notes what @p child leaves behind, whose entry did not finish and may start again. Before its cancel.
+     */
+    void rememberWhatIsLeftOf(Operation const& child);
+
+    /**
+     * @brief The new @p child of an entry goes on with what an earlier one left. It is its own from now on.
+     */
+    void handOverWhatIsLeft(Operation& child);
     void cancelChildrenInStrand(bool adoptCancelState);
 
     /**
-     * @brief Deletes the partial files of an earlier connection. Some of their entries did not start again, a cancel of
-     *        the children deletes only what those opened. Those that another transfer writes stay.
+     * @brief Deletes the partial files of the entries that have no child now, a cancel of the children deletes only
+     *        theirs. Those that another transfer writes or wrote since stay.
      */
-    void deleteInheritedPartialFiles();
+    void deleteLeftPartialFiles();
     Slot* slotFor(std::size_t entryIndex) noexcept;
     std::uint64_t fileCount() const noexcept;
     std::uint64_t bytesNow() const noexcept;
@@ -439,12 +449,12 @@ class BulkTransferOperation : public Operation
     std::vector<Slot> slots_{};
     /** @brief Entries whose destination another transfer writes, each in the line for it. They take no slot. */
     std::deque<Slot> waiting_{};
-    /** @brief Those whose entry did not start again yet, see inheritTurns. */
-    WrittenFiles::Turns inheritedTurns_{};
-    /** @brief Those of an earlier connection, see inheritPartialFiles. */
-    KeptPartialFiles inheritedPartialFiles_{};
-    /** @brief What the children that failed left behind. */
-    KeptPartialFiles failedPartialFiles_{};
+    /**
+     * @brief The turns and partial files of the entries that have no child now but had one: before an earlier
+     *        connection was lost, one that failed or one that was put back.
+     */
+    WrittenFiles::Turns leftTurns_{};
+    KeptPartialFiles leftPartialFiles_{};
     // Entries whose child could not get a transfer buffer; retried once a slot frees up.
     std::deque<std::size_t> deferred_{};
     bool retryDeferred_{true};

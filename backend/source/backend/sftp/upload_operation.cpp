@@ -545,7 +545,7 @@ UploadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileSystem& fileSystem
     {
         Log::debug("UploadOperation: Remote temp file is larger than local file, do not adopt file.");
     }
-    else if (tempResult.has_value() && options_.tryContinue && !othersWrotePartialFile())
+    else if (tempResult.has_value() && options_.tryContinue && !otherSourceWrotePartialFile())
     {
         const auto belongs = tempBelongsToSourceInStrand(fileSystem, *tempResult);
         if (!belongs)
@@ -1152,15 +1152,18 @@ void UploadOperation::cancelInStrand(bool adoptCancelState)
     if (adoptCancelState)
         state_ = OperationState::Canceled;
     cleanup();
-    const bool openedTemporaryFile = std::exchange(openedTemporaryFile_, false);
+    const bool failed = state_ == OperationState::Failed;
     // Nothing continues the partial file of content, a failed one leaves none either.
-    const bool removesPart = adoptCancelState || (options_.content && state_ == OperationState::Failed);
+    const bool removesPart = adoptCancelState || (options_.content && failed);
     const bool discardsPart = removesPart && partialFileOnCancel_ == PartialFile::Discarded;
+    // One that failed still tells what it left, see partialFilesAfterLoss().
+    const bool leavesPart = openedTemporaryFile_ && failed && !removesPart && !partHasGaps_;
+    const bool openedTemporaryFile = std::exchange(openedTemporaryFile_, leavesPart);
     // Another upload may write the part that this one inherited and did not come to.
     if (openedTemporaryFile && (discardsPart || partHasGaps_) && ownsPartialFile())
         removeRemoteFile(tempPath_);
     // Nothing continues a partial destination, so a stopped or failed upload leaves none.
-    if (std::exchange(openedDestination_, false) && (adoptCancelState || state_ == OperationState::Failed))
+    if (std::exchange(openedDestination_, false) && (adoptCancelState || failed))
         removeRemoteFile(remotePath_);
     leaveLineBehindStrand(fileSystem_);
 }
@@ -1173,7 +1176,7 @@ UploadOperation::turnFor(Paths::RemotePath const& destination, Paths::RemotePath
     auto turn = fileLine().files->queue({
         .destination = {.server = fileLine().server, .path = destination.value()},
         .partialFile = partial.value(),
-        .source = options_.localPath.toUtf8(),
+        .source = {.path = options_.localPath.toUtf8()},
     });
     turn->lineUp({});
     return turn;
@@ -1188,7 +1191,7 @@ std::optional<WrittenFiles::Writer> UploadOperation::writer() const
             .path = (options_.content ? tempPath_ : remotePath_).value(),
         },
         .partialFile = tempPath_.value(),
-        .source = options_.localPath.empty() ? std::string{} : options_.localPath.toUtf8(),
+        .source = {.path = options_.localPath.empty() ? std::string{} : options_.localPath.toUtf8()},
     };
 }
 
@@ -1336,6 +1339,8 @@ std::expected<void, UploadOperation::Error> UploadOperation::finalizeInStrand(Re
             return;
         if (const auto removed = fileSystem.inStrand(RemoteIo::RemoveFile{.path = tempPath_}); !removed.has_value())
             Log::warn("UploadOperation: Cannot remove '{}': {}", tempPath_.value(), removed.error().message);
+        else
+            openedTemporaryFile_ = false;
     };
 
     if (const auto finished = finishTransferInStrand(fileStream_); !finished)
