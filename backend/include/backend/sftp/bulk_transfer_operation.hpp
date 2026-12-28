@@ -109,6 +109,13 @@ class BulkTransferOperation : public Operation
      *        and the amount of remaining work, never below 1.
      */
     int parallelWorkDoable(int parallel) const noexcept override;
+
+    /**
+     * @brief Whether every entry that is left waits for another transfer to its destination. While only some do, the
+     *        others go on.
+     */
+    bool waitsForFile() const override;
+    std::string awaitedSource() const override;
     void setParallelBudget(int slots) override;
 
     /**
@@ -376,6 +383,16 @@ class BulkTransferOperation : public Operation
     std::expected<bool, Error> stepSlots();
 
     /**
+     * @brief Puts the slots whose files another transfer writes aside, so other entries get their place.
+     */
+    void setWaitingAside();
+
+    /**
+     * @brief Takes the first slot set aside whose turn came, none when every one still waits.
+     */
+    std::optional<Slot> takeReady();
+
+    /**
      * @brief Wakes the queue once a transfer buffer is returned, for deferred entries that wait for one.
      *
      * @param since The buffer provider's release count before the step that found no buffer.
@@ -389,7 +406,7 @@ class BulkTransferOperation : public Operation
 
     /**
      * @brief Deletes the partial files of an earlier connection. Some of their entries did not start again, a cancel of
-     *        the children deletes only what those opened.
+     *        the children deletes only what those opened. Those that another transfer writes stay.
      */
     void deleteInheritedPartialFiles();
     Slot* slotFor(std::size_t entryIndex) noexcept;
@@ -418,6 +435,8 @@ class BulkTransferOperation : public Operation
     // Index aligned with entries_ in prescanned mode, empty in tree mode.
     std::vector<EntryPaths> prescannedPaths_{};
     std::vector<Slot> slots_{};
+    /** @brief Entries whose destination another transfer writes, each in the line for it. They take no slot. */
+    std::deque<Slot> waiting_{};
     /** @brief Those of an earlier connection, see inheritPartialFiles. */
     KeptPartialFiles inheritedPartialFiles_{};
     /** @brief What the children that failed left behind. */

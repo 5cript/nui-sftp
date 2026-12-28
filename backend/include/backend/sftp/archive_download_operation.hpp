@@ -180,6 +180,11 @@ class ArchiveDownloadOperation : public Operation
         Paths::RemotePath source{};
     };
 
+    std::optional<WrittenFiles::Writer> writer() const override;
+
+    /** @brief Whether an existing archive is replaced, see Options::mayOverwrite. */
+    bool replacesDestination() const;
+
     std::expected<void, Error> prepareInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
     /**
      * @brief Resolves the roots into archive members: a file root by a fresh lstat, a directory root from its scan.
@@ -231,6 +236,8 @@ class ArchiveDownloadOperation : public Operation
     /** @brief options_.localArchivePath for the filesystem calls, empty when none was given. */
     std::filesystem::path localArchiveNativePath_{};
     std::filesystem::path tempPath_{};
+    /** @brief The download created tempPath_, which must go unless it is moved into place. */
+    bool tempCreated_{false};
     /**
      * @brief Pre-scanned entry lists delivered by preceding ScanOperation(s),
      *        keyed by the directory root's remote full path. flattenRoots

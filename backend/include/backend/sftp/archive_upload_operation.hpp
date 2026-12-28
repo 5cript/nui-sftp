@@ -158,6 +158,11 @@ class ArchiveUploadOperation : public Operation
         Paths::LocalPath source{};
     };
 
+    std::optional<WrittenFiles::Writer> writer() const override;
+
+    /** @brief Whether an existing archive is replaced, see Options::mayOverwrite. */
+    bool replacesDestination() const;
+
     std::expected<void, Error> prepareInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
     std::expected<void, Error> flattenRoots();
     /**

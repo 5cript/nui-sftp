@@ -92,6 +92,7 @@ Session::Session(
     Persistence::SftpOptions const& sftpOptions,
     std::shared_ptr<Workspace> workspace,
     std::shared_ptr<ConnectionCuts> connectionCuts,
+    std::shared_ptr<WrittenFiles> writtenFiles,
     FileTracking::TrackerServices fileTracking
 )
     : RpcHelper::StrandRpc{executor, std::move(strand), wnd, hub}
@@ -119,6 +120,7 @@ Session::Session(
       )}
 {
     assert(connectionCuts_ && "a session is made with the connection cuts of its manager");
+    operationQueue_->writtenFiles(std::move(writtenFiles), std::move(connection.server));
     if (connection_)
         connectionCuts_->add(id_, *this);
 }

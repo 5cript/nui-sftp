@@ -21,9 +21,30 @@ WrittenFiles::Turn::~Turn()
     files_->leave(destination_, waiter_, false);
 }
 
+bool WrittenFiles::Turn::lineUp(std::function<void()> wake)
+{
+    const std::scoped_lock lock{files_->mutex_};
+    const auto found = files_->lines_.find(destination_);
+    if (found == files_->lines_.end() || std::erase(found->second.queued, waiter_) == 0u)
+        return false;
+    waiter_->wake = std::move(wake);
+    found->second.lined.push_back(waiter_);
+    return true;
+}
+
+bool WrittenFiles::Turn::waits() const
+{
+    const std::scoped_lock lock{files_->mutex_};
+    const auto found = files_->lines_.find(destination_);
+    return found != files_->lines_.end() && std::ranges::contains(found->second.lined, waiter_) &&
+        found->second.lined.front() != waiter_;
+}
+
 bool WrittenFiles::Turn::hasCome() const
 {
-    return waiter_->first.load();
+    const std::scoped_lock lock{files_->mutex_};
+    const auto found = files_->lines_.find(destination_);
+    return found != files_->lines_.end() && !found->second.lined.empty() && found->second.lined.front() == waiter_;
 }
 
 bool WrittenFiles::Turn::othersArrived() const
@@ -36,7 +57,9 @@ std::string WrittenFiles::Turn::currentSource() const
 {
     const std::scoped_lock lock{files_->mutex_};
     const auto line = files_->lines_.find(destination_);
-    return line == files_->lines_.end() ? std::string{} : line->second.front()->source;
+    if (line == files_->lines_.end() || line->second.lined.empty())
+        return {};
+    return line->second.lined.front()->source;
 }
 
 void WrittenFiles::Turn::arrived()
@@ -44,17 +67,15 @@ void WrittenFiles::Turn::arrived()
     files_->leave(destination_, waiter_, true);
 }
 
-std::shared_ptr<WrittenFiles::Turn> WrittenFiles::lineUp(Writer writer, std::function<void()> wake)
+std::shared_ptr<WrittenFiles::Turn> WrittenFiles::queue(Writer writer)
 {
     auto waiter = std::make_shared<Waiter>();
     waiter->partialFile = std::move(writer.partialFile);
     waiter->source = std::move(writer.source);
-    waiter->wake = std::move(wake);
     {
         const std::scoped_lock lock{mutex_};
-        auto& line = lines_[writer.destination];
-        waiter->first = line.empty();
-        line.push_back(waiter);
+        waiter->number = ++queuedCount_;
+        lines_[writer.destination].queued.push_back(waiter);
     }
     return std::make_shared<Turn>(shared_from_this(), std::move(writer.destination), std::move(waiter));
 }
@@ -65,8 +86,8 @@ std::vector<std::string> WrittenFiles::partialFiles(std::string const& server) c
     const std::scoped_lock lock{mutex_};
     for (auto const& [destination, line] : lines_)
     {
-        if (destination.server == server)
-            files.push_back(line.front()->partialFile);
+        if (destination.server == server && !line.lined.empty())
+            files.push_back(line.lined.front()->partialFile);
     }
     return files;
 }
@@ -80,21 +101,21 @@ void WrittenFiles::leave(Place const& destination, std::shared_ptr<Waiter> const
         if (found == lines_.end())
             return;
         auto& line = found->second;
-        if (std::erase(line, waiter) == 0u)
-            return;
-        // Only the first can say that others move up.
-        const bool wasFirst = waiter->first.exchange(false);
-        if (line.empty())
+        const bool wrote = !line.lined.empty() && line.lined.front() == waiter;
+        std::erase(line.queued, waiter);
+        std::erase(line.lined, waiter);
+        if (wrote && arrived)
         {
-            lines_.erase(found);
-            return;
+            for (auto const& waiting : line.lined)
+                waiting->othersArrived = true;
+            // One queued earlier would put back what the user replaced since.
+            for (auto const& queued : line.queued)
+                queued->othersArrived = queued->othersArrived || queued->number > waiter->number;
         }
-        if (!wasFirst)
-            return;
-        for (auto const& waiting : line)
-            waiting->othersArrived = waiting->othersArrived || arrived;
-        line.front()->first = true;
-        remaining = line;
+        if (wrote)
+            remaining = line.lined;
+        if (line.queued.empty() && line.lined.empty())
+            lines_.erase(found);
     }
     // All of them: the others wait for another one now.
     for (auto const& waiting : remaining)

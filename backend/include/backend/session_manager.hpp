@@ -382,6 +382,8 @@ class SessionManager
     std::shared_ptr<Workspaces> workspaces_;
     /** @brief The connections of the sessions, which shutdown() cuts off before it waits for the strand. */
     std::shared_ptr<ConnectionCuts> connectionCuts_{std::make_shared<ConnectionCuts>()};
+    /** @brief What the transfers of all sessions write now, shared with their queues. */
+    std::shared_ptr<WrittenFiles> writtenFiles_{std::make_shared<WrittenFiles>()};
 
     std::map<int, PasswordProvider*> passwordProviders_{};
     /** @brief On the strand. */

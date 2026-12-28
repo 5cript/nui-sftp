@@ -27,13 +27,14 @@ namespace Test
 
         std::shared_ptr<WrittenFiles::Turn> lineUp(std::string source, std::string server = "server")
         {
-            return files_->lineUp(
-                writerOf(source, std::move(server)),
+            auto turn = files_->queue(writerOf(source, std::move(server)));
+            turn->lineUp(
                 [this, source]()
                 {
                     woken_.push_back(source);
                 }
             );
+            return turn;
         }
 
         std::shared_ptr<WrittenFiles> files_{std::make_shared<WrittenFiles>()};
@@ -107,6 +108,25 @@ namespace Test
         EXPECT_TRUE(waiting->othersArrived());
     }
 
+    TEST_F(WrittenFilesTests, OneThatIsOnlyQueuedHoldsNobodyUp)
+    {
+        const auto queued = files_->queue(writerOf("queued"));
+        const auto lined = lineUp("lined");
+        EXPECT_TRUE(lined->hasCome());
+        EXPECT_FALSE(queued->hasCome());
+        EXPECT_FALSE(queued->waits());
+    }
+
+    TEST_F(WrittenFilesTests, OnlyThoseQueuedLaterHearOfAnArrival)
+    {
+        const auto earlier = files_->queue(writerOf("earlier"));
+        const auto arriving = lineUp("arriving");
+        const auto later = files_->queue(writerOf("later"));
+        arriving->arrived();
+        EXPECT_FALSE(earlier->othersArrived()) << "it would put back what the user replaced since";
+        EXPECT_TRUE(later->othersArrived());
+    }
+
     TEST_F(WrittenFilesTests, PartialFilesAreThoseOfTheOnesWhoseTurnItIs)
     {
         auto first = lineUp("first");
@@ -130,8 +150,8 @@ namespace Test
                     for (int round = 0; round < rounds; ++round)
                     {
                         const auto wakes = std::make_shared<std::atomic_uint>(0u);
-                        const auto turn = files_->lineUp(
-                            writerOf("some"),
+                        const auto turn = files_->queue(writerOf("some"));
+                        turn->lineUp(
                             [wakes]()
                             {
                                 ++*wakes;

@@ -1,4 +1,5 @@
 #include <backend/session_manager.hpp>
+#include <backend/server_identity.hpp>
 #include <backend/documents/document_store_rpc.hpp>
 #include <constants/persistence.hpp>
 #include <nui/backend/filesystem/special_paths.hpp>
@@ -622,7 +623,14 @@ SessionManager::Connect SessionManager::secureShellConnect(Persistence::SshSessi
                    hostKeySource(),
                    std::move(onConnectionLoss),
                    proxyAccess()
-               ) >>= gimo::and_map(&SessionConnection::fromSecureShell);
+               ) >>= gimo::and_map(&SessionConnection::fromSecureShell) |
+            gimo::and_map(
+                [&sessionOptions](SessionConnection connection)
+                {
+                    connection.server = serverIdentity(sessionOptions);
+                    return connection;
+                }
+            );
     };
 }
 
@@ -715,6 +723,7 @@ void SessionManager::addSession(
                     sftpOptions,
                     workspace,
                     connectionCuts_,
+                    writtenFiles_,
                     FileTracking::TrackerServices{
                         .instances = temporaryInstances_.get(),
                         .localWatches = localWatches_.get(),

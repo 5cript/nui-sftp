@@ -249,6 +249,11 @@ class UploadOperation : public Operation
      */
     bool sourceIsGone() const;
 
+    std::optional<WrittenFiles::Writer> writer() const override;
+
+    /** @brief Whether an existing destination is replaced, see UploadOperationOptions::mayOverwrite. */
+    bool replacesDestination() const;
+
     std::expected<void, Error> openOrAdoptFileInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
 
     /**

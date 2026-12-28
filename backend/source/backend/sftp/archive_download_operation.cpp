@@ -202,7 +202,9 @@ ArchiveDownloadOperation::workInStrand()
                 return enterErrorState<WorkStatus>(
                     {.type = ErrorType::ImplementationError, .extraInfo = "archive has no roots"}
                 );
-            if (std::error_code existsError{}; std::filesystem::exists(localArchiveNativePath_, existsError) && !options_.mayOverwrite)
+            if (const auto waiting = awaitTurn(); waiting)
+                return *waiting;
+            if (std::error_code existsError{}; std::filesystem::exists(localArchiveNativePath_, existsError) && !replacesDestination())
                 return enterErrorState<WorkStatus>({.type = ErrorType::FileExists});
 
             const auto prepareResult = prepareInStrand(*fileSystem);
@@ -262,6 +264,7 @@ ArchiveDownloadOperation::workInStrand()
             const auto finaliseResult = finaliseArchiveInStrand();
             if (!finaliseResult.has_value())
                 return enterErrorState<WorkStatus>(finaliseResult.error());
+            leaveArrived();
             state_ = Completed;
             return WorkStatus::Complete;
         }
@@ -320,6 +323,7 @@ std::expected<void, Operation::Error> ArchiveDownloadOperation::prepareInStrand(
         return std::unexpected(Error{.type = ErrorType::OpenFailure, .extraInfo = "The temporary file path is a symlink"});
     }
 
+    tempCreated_ = true;
     auto sinkOrError =
         openArchiveSink(tempPath_, localArchiveNativePath_, options_.compression, options_.compressionOptions);
     if (!sinkOrError.has_value())
@@ -720,13 +724,14 @@ std::expected<void, Operation::Error> ArchiveDownloadOperation::finaliseArchiveI
             );
     }
 
-    if (const auto moved = Utility::moveIntoPlace(tempPath_, localArchiveNativePath_, options_.mayOverwrite); !moved)
+    if (const auto moved = Utility::moveIntoPlace(tempPath_, localArchiveNativePath_, replacesDestination()); !moved)
     {
         Log::error(
             "ArchiveDownloadOperation: Failed to move the archive into place: {}", Utility::errorMessage(moved.error())
         );
         return std::unexpected(localMoveError(moved.error()));
     }
+    tempCreated_ = false;
     return {};
 }
 
@@ -775,7 +780,7 @@ void ArchiveDownloadOperation::cleanup()
     currentStream_.reset();
     writer_.reset();
 
-    if (!tempPath_.empty())
+    if (std::exchange(tempCreated_, false))
     {
         std::error_code removeError{};
         std::filesystem::remove(tempPath_, removeError);
@@ -786,6 +791,21 @@ void ArchiveDownloadOperation::cleanup()
                 Utility::errorMessage(removeError)
             );
     }
+    leaveLine();
+}
+
+std::optional<WrittenFiles::Writer> ArchiveDownloadOperation::writer() const
+{
+    return WrittenFiles::Writer{
+        .destination = {.path = options_.localArchivePath.toUtf8()},
+        .partialFile = Paths::nativeToUtf8(tempPath_),
+        .source = options_.roots.size() == 1u ? options_.roots.front().path.value() : std::string{},
+    };
+}
+
+bool ArchiveDownloadOperation::replacesDestination() const
+{
+    return options_.mayOverwrite || overwritesAwaited();
 }
 
 void ArchiveDownloadOperation::addScanRoot(std::unique_ptr<ScanOperation> scan)

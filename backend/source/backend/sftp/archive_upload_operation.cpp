@@ -215,6 +215,8 @@ std::expected<Operation::WorkStatus, Operation::Error> ArchiveUploadOperation::w
                 return enterErrorState<WorkStatus>(
                     {.type = ErrorType::InvalidPath, .extraInfo = "archive has no source paths"}
                 );
+            if (const auto waiting = awaitTurn(); waiting)
+                return *waiting;
 
             const auto prepareResult = prepareInStrand(*fileSystem);
             if (!prepareResult.has_value() && waitsForConnection(prepareResult.error()))
@@ -270,6 +272,7 @@ std::expected<Operation::WorkStatus, Operation::Error> ArchiveUploadOperation::w
             const auto finaliseResult = finaliseArchiveInStrand(*fileSystem);
             if (!finaliseResult.has_value())
                 return enterErrorState<WorkStatus>(finaliseResult.error());
+            leaveArrived();
             state_ = Completed;
             return WorkStatus::Complete;
         }
@@ -442,7 +445,7 @@ std::expected<void, Operation::Error> ArchiveUploadOperation::prepareInStrand(Re
     }
 
     // Fail early instead of packing everything first, the final rename refuses to replace it anyway.
-    if (!options_.mayOverwrite && fileSystem.inStrand(RemoteIo::Lstat{.path = remoteArchivePath_}).has_value())
+    if (!replacesDestination() && fileSystem.inStrand(RemoteIo::Lstat{.path = remoteArchivePath_}).has_value())
         return std::unexpected(Error{.type = ErrorType::FileExists});
 
     // Written under the temp name, so a failed or cancelled upload never leaves a truncated destination.
@@ -702,7 +705,7 @@ ArchiveUploadOperation::finaliseArchiveInStrand(RemoteIo::IRemoteFileSystem& fil
         fileSystem,
         tempPath_,
         remoteArchivePath_,
-        options_.mayOverwrite,
+        replacesDestination(),
         Persistence::asideFileSuffix(options_.tempFileSuffix),
         SharedData::FileType::Regular
     );
@@ -790,6 +793,21 @@ void ArchiveUploadOperation::cleanup()
         else
             std::ignore = fileSystem->later(RemoteIo::RemoveFile{.path = tempPath_}).wait_for(options_.futureTimeout);
     }
+    leaveLineBehindStrand(fileSystem_);
+}
+
+std::optional<WrittenFiles::Writer> ArchiveUploadOperation::writer() const
+{
+    return WrittenFiles::Writer{
+        .destination = {.server = fileLine().server, .path = remoteArchivePath_.value()},
+        .partialFile = tempPath_.value(),
+        .source = options_.localPaths.size() == 1u ? options_.localPaths.front().toUtf8() : std::string{},
+    };
+}
+
+bool ArchiveUploadOperation::replacesDestination() const
+{
+    return options_.mayOverwrite || overwritesAwaited();
 }
 
 void ArchiveUploadOperation::addScanRoot(std::unique_ptr<LocalScanOperation> scan)
