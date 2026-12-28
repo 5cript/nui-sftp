@@ -22,6 +22,14 @@ namespace SecureShell
         constexpr std::uint32_t modeTypeMask = 0170000u;
         constexpr std::uint32_t modeRegularFile = 0100000u;
 
+        /**
+         * @brief Whether a piece keeps the server busy for a time that counts. The others go at once.
+         */
+        constexpr bool isLarge(std::uint64_t piece)
+        {
+            return piece >= CopyPieceLength::smallest;
+        }
+
         /** @brief How often to look whether a channel opened that no copy waits for. */
         constexpr auto unhurriedPoll = std::chrono::milliseconds{250};
 
@@ -534,7 +542,8 @@ namespace SecureShell
     void CopyChannel::applyPiece(Copy& copy, SftpStatusAnswer const& status)
     {
         const auto piece = std::exchange(copy.pieceInFlight, 0u);
-        bytesInFlight_ -= piece;
+        if (isLarge(piece))
+            bytesInFlight_ -= piece;
         if (status.code == SSH_FX_EOF)
             return copy.failWith(
                 truncatedError(fmt::format("'{}' became shorter while it was copied", copy.operation.source.value()))
@@ -701,10 +710,13 @@ namespace SecureShell
     bool CopyChannel::sendNextPiece(Copy& copy)
     {
         const auto piece = std::min(pieceLength_.bytes(), copy.size - copy.copied);
-        if (bytesInFlight_ != 0u && bytesInFlight_ + piece > piecesAtOnce * pieceLength_.bytes())
-            return false;
+        if (isLarge(piece))
+        {
+            if (bytesInFlight_ != 0u && bytesInFlight_ + piece > piecesAtOnce * pieceLength_.bytes())
+                return false;
+            bytesInFlight_ += piece;
+        }
         copy.pieceInFlight = piece;
-        bytesInFlight_ += piece;
         requests_.copyData(
             request(copy, Purpose::CopyPiece), *copy.source, *copy.destination, copy.copied, copy.pieceInFlight
         );
