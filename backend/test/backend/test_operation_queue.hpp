@@ -68,7 +68,7 @@ namespace Test
             localQueue_.reset();
         }
 
-        std::shared_ptr<OperationQueue> makeQueue(Persistence::SftpOptions options = {})
+        std::shared_ptr<OperationQueue> makeQueue(Persistence::SftpOptions options = {}, int parallelism = 2)
         {
             auto& env = NuiEnv::instance();
             queue_ = std::make_shared<OperationQueue>(
@@ -79,7 +79,7 @@ namespace Test
                 std::move(options),
                 sessionId_,
                 unfinishedOperations_,
-                2
+                parallelism
             );
             const auto observe = [this](SharedData::OperationCompleted const& completed)
             {
@@ -814,7 +814,7 @@ namespace Test
         workUntilCompletions(1);
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
-        EXPECT_TRUE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::Kept);
         EXPECT_TRUE(std::filesystem::exists(partial));
 
         runOnStrand([&]() {
@@ -841,7 +841,7 @@ namespace Test
             queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
         });
         workUntilCompletions(1);
-        ASSERT_TRUE(completions().front().keptPartialFiles);
+        ASSERT_EQ(completions().front().unfinished, SharedData::UnfinishedState::Kept);
         const auto keptSize = std::filesystem::file_size(partial);
 
         runOnStrand([&]() {
@@ -886,7 +886,7 @@ namespace Test
         workUntilCompletions(1);
 
         ASSERT_EQ(completions().size(), 1u);
-        EXPECT_TRUE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::Kept);
         EXPECT_EQ(unfinishedOperations_->size(), 0u);
     }
 
@@ -915,7 +915,7 @@ namespace Test
         workUntilCompletions(1);
 
         ASSERT_EQ(completions().size(), 1u);
-        EXPECT_TRUE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::Kept);
         EXPECT_EQ(unfinishedOperations_->size(), 0u);
         EXPECT_FALSE(std::filesystem::exists(partial));
     }
@@ -946,7 +946,7 @@ namespace Test
 
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
-        EXPECT_TRUE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::Kept);
         runOnStrand([&]() {
             queue->cancelAll();
         });
@@ -980,7 +980,7 @@ namespace Test
         workUntilCompletions(1);
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
-        EXPECT_FALSE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::None);
         EXPECT_FALSE(std::filesystem::exists(partial));
         EXPECT_EQ(unfinishedOperations_->size(), 0u);
     }
@@ -1005,7 +1005,7 @@ namespace Test
         });
         workUntilCompletions(1);
         ASSERT_EQ(completions().size(), 1u);
-        EXPECT_FALSE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::None);
         EXPECT_FALSE(std::filesystem::exists(partial));
     }
 
@@ -1032,7 +1032,7 @@ namespace Test
         });
         workUntilCompletions(1);
         ASSERT_EQ(completions().size(), 1u);
-        EXPECT_FALSE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::None);
         EXPECT_FALSE(std::filesystem::exists(partial));
         EXPECT_EQ(unfinishedOperations_->size(), 0u);
     }
@@ -1053,7 +1053,7 @@ namespace Test
         });
         workUntilCompletions(1);
         ASSERT_EQ(completions().size(), 1u);
-        EXPECT_TRUE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::Kept);
         EXPECT_TRUE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
 
         runOnStrand([&]() {
@@ -1335,7 +1335,7 @@ namespace Test
 
         ASSERT_TRUE(ended->has_value());
         EXPECT_EQ((*ended)->reason, SharedData::OperationCompletionReason::Canceled);
-        EXPECT_FALSE((*ended)->keptPartialFiles);
+        EXPECT_EQ((*ended)->unfinished, SharedData::UnfinishedState::None);
         EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin.save.filepart"));
         EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin"));
     }
@@ -1359,7 +1359,7 @@ namespace Test
         workUntilCompletions(1);
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
-        EXPECT_FALSE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::None);
         // Queued behind the removal on the processing thread.
         EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
         EXPECT_EQ(unfinishedOperations_->size(), 0u);
@@ -1381,7 +1381,7 @@ namespace Test
         workUntilCompletions(1);
         ASSERT_EQ(completions().size(), 1u);
         EXPECT_EQ(completions().front().reason, SharedData::OperationCompletionReason::Canceled);
-        EXPECT_FALSE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::None);
         // Queued behind the removal on the processing thread.
         EXPECT_FALSE(remoteNames(*sftp, "/home/test/uploaded").contains("big.bin.filepart"));
         EXPECT_EQ(unfinishedOperations_->size(), 0u);
@@ -1402,7 +1402,7 @@ namespace Test
         });
         workUntilCompletions(1);
         ASSERT_EQ(completions().size(), 1u);
-        EXPECT_TRUE(completions().front().keptPartialFiles);
+        EXPECT_EQ(completions().front().unfinished, SharedData::UnfinishedState::Kept);
         EXPECT_TRUE(remoteNames(*sftp, "/home/test/uploaded").contains("big.bin.filepart"));
         EXPECT_EQ(unfinishedOperations_->size(), 1u);
 
@@ -1444,7 +1444,8 @@ namespace Test
             queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
         });
         workUntilCompletions(1);
-        ASSERT_TRUE(completions().front().keptPartialFiles);
+        // Whether the second file was started already is up to the server.
+        ASSERT_NE(completions().front().unfinished, SharedData::UnfinishedState::None);
 
         EXPECT_TRUE(runOnStrand([&]() {
             return queue->continueKept(sftp, operationId);
@@ -1495,7 +1496,7 @@ namespace Test
             queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
         });
         workUntilCompletions(1);
-        ASSERT_TRUE(completions().front().keptPartialFiles);
+        ASSERT_EQ(completions().front().unfinished, SharedData::UnfinishedState::Kept);
         // A marked start that a transfer starting over replaces and a continuation keeps, behind it a tail as long as
         // the resume check compares, like the remote file's.
         std::ofstream{partial, std::ios::binary | std::ios::trunc} << 'Z' << std::string(1024 * 1024 - 1, 'x');
@@ -1531,7 +1532,7 @@ namespace Test
             queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
         });
         workUntilCompletions(1);
-        ASSERT_TRUE(completions().front().keptPartialFiles);
+        ASSERT_EQ(completions().front().unfinished, SharedData::UnfinishedState::Kept);
 
         runOnStrand([&]() {
             queue->dropAll();

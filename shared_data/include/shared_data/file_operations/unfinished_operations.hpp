@@ -14,6 +14,7 @@ namespace SharedData
      *        Interrupted lost its connection and waits for one that goes on with it,
      *        Resuming is being queued again on a new one,
      *        Kept is a transfer the user canceled that can continue its partial files,
+     *        Stopped is one that can continue too but left no partial files,
      *        ToDelete has partial files on a server that go once a connection can delete them.
      */
     BOOST_DEFINE_ENUM_CLASS(
@@ -22,6 +23,7 @@ namespace SharedData
         Interrupted,
         Resuming,
         Kept,
+        Stopped,
         ToDelete
     )
 

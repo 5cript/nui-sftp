@@ -815,8 +815,10 @@ class OperationQueue
     /**
      * @brief Remembers what the canceled @p operation @p kept, with how to continue it: what is left of its bulk
      *        backup, or the transfer of a single file.
+     * @return What it is now, Kept or Stopped.
      */
-    void rememberKept(Ids::OperationId const& id, Operation const& operation, UnfinishedOperation kept);
+    SharedData::UnfinishedState
+    rememberKept(Ids::OperationId const& id, Operation const& operation, UnfinishedOperation kept);
 
     /**
      * @brief What a lost connection leaves of @p operation, nothing when no connection can go on with it and it leaves
