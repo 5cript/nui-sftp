@@ -264,6 +264,17 @@ export class Page {
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
     }
 
+    /** Gives the page another size, as a resize of the window does. */
+    async resize(width: number, height: number): Promise<void> {
+        await this.connection.send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false});
+        await this.nextFrames();
+    }
+
+    /** Turns the real mouse wheel at a place of the viewport, down for a positive number of pixels. */
+    async turnWheelAt(x: number, y: number, pixels: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseWheel", x, y, deltaX: 0, deltaY: pixels});
+    }
+
     /** Drags with the left mouse button from one place of the viewport to another, in steps. */
     async drag(fromX: number, fromY: number, toX: number, toY: number, steps = 10): Promise<void> {
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x: fromX, y: fromY});
