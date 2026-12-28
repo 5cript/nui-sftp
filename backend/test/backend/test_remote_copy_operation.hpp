@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -342,6 +343,243 @@ namespace Test
         EXPECT_EQ(contentOf("/from/tree2/deep/a"), "a");
     }
 
+    TEST_F(RemoteCopyOperationTests, ADirectoryIsNotMergedWithTheOneItLiesIn)
+    {
+        fake_->addFile(remote("/a/foo/foo/x"), "upper");
+        fake_->addFile(remote("/a/foo/foo/foo/x"), "lower");
+        fake_->addSymlink(remote("/link"), "/a");
+        fake_->addFile(remote("/from/other"), "other");
+        const auto before = fake_->pathsBelow(remote("/a"));
+        const auto failures = copy({
+            entry("/a/foo/foo", "/a/foo", true),
+            entry("/a/foo/foo/foo", "/link/foo", true),
+            entry("/from/other", "/to/other"),
+        });
+        EXPECT_EQ(
+            failures,
+            (std::map<std::string, ErrorType>{
+                {"/a/foo/foo", ErrorType::CopyIntoItself},
+                {"/a/foo/foo/foo", ErrorType::CopyIntoItself},
+            })
+        );
+        EXPECT_EQ(fake_->pathsBelow(remote("/a")), before);
+        EXPECT_EQ(contentOf("/a/foo/foo/x"), "upper");
+    }
+
+    TEST_F(RemoteCopyOperationTests, ALinkNeverReplacesTheFileItLeadsTo)
+    {
+        for (const auto semantics : {RemoteIo::RenameSemantics::Replaces, RemoteIo::RenameSemantics::Refuses})
+        {
+            useFileSystem(semantics);
+            fake_->addFile(remote("/to/report"), "precious");
+            fake_->addFile(remote("/to/tree/report"), "precious");
+            fake_->addFile(remote("/to/tree/chained"), "precious");
+            fake_->addSymlink(remote("/from/report"), "/to/report");
+            fake_->addSymlink(remote("/from/tree/report"), "../../to/tree/report");
+            fake_->addSymlink(remote("/from/tree/chained"), "/from/next");
+            fake_->addSymlink(remote("/from/next"), "/to/tree/chained");
+            const auto failures =
+                copy({entry("/from/report", "/to/report", true), entry("/from/tree", "/to/tree", true)});
+            EXPECT_EQ(
+                failures,
+                (std::map<std::string, ErrorType>{
+                    {"/from/report", ErrorType::OperationNotPossibleOnFileType},
+                    {"/from/tree/chained", ErrorType::OperationNotPossibleOnFileType},
+                    {"/from/tree/report", ErrorType::OperationNotPossibleOnFileType},
+                })
+            );
+            for (auto const* const path : {"/to/report", "/to/tree/report", "/to/tree/chained"})
+                EXPECT_EQ(contentOf(path), "precious") << path;
+        }
+    }
+
+    TEST_F(RemoteCopyOperationTests, ALinkReplacesAnotherLinkToTheSameFile)
+    {
+        fake_->addFile(remote("/file"), "content");
+        fake_->addSymlink(remote("/from/link"), "/file");
+        fake_->addSymlink(remote("/to/link"), "../file");
+        EXPECT_TRUE(copy({entry("/from/link", "/to/link", true)}).empty());
+        EXPECT_EQ(fake_->linkTargetOf(remote("/to/link")), "/file");
+    }
+
+    TEST_F(RemoteCopyOperationTests, TwoCopiesOntoThemselvesAtOnceGetNamesOfTheirOwn)
+    {
+        fake_->addFile(remote("/from/a.txt"), "a");
+        fake_->holdCopies(true);
+        const auto isGiven = [this](std::size_t count)
+        {
+            return [this, count]()
+            {
+                return fake_->started<RemoteIo::CopyFile>() == count;
+            };
+        };
+        const auto first = makeOperation({entry("/from/a.txt", "/from/a.txt")});
+        first->fileLine({.files = files_, .server = "server"});
+        ASSERT_TRUE(workUntil(*first, isGiven(1u)));
+        const auto second = makeOperation({entry("/from/a.txt", "/from/a.txt")});
+        second->fileLine({.files = files_, .server = "server"});
+        ASSERT_TRUE(workUntil(*second, isGiven(2u)));
+        fake_->holdCopies(false);
+        for (auto* const operation : {first.get(), second.get()})
+        {
+            ASSERT_TRUE(runToEnd(*operation).has_value());
+            EXPECT_TRUE(operation->getFailed().empty());
+        }
+        EXPECT_EQ(contentOf("/from/a (copy).txt"), "a");
+        EXPECT_EQ(contentOf("/from/a (copy 2).txt"), "a");
+        expectNoTemporaryFile();
+    }
+
+    TEST_F(RemoteCopyOperationTests, ACopyOntoItselfTakesTheNextNameWhenAnotherProgramTookIt)
+    {
+        fake_->addFile(remote("/from/a.txt"), "a");
+        fake_->addFile(remote("/from/tree/inside"), "inside");
+        fake_->holdCopies(true);
+        const auto file = makeOperation({entry("/from/a.txt", "/from/a.txt")});
+        ASSERT_TRUE(workUntil(
+            *file,
+            [this]()
+            {
+                return fake_->started<RemoteIo::CopyFile>() == 1u;
+            }
+        ));
+        fake_->addFile(remote("/from/a (copy).txt"), "of another program");
+        const auto directory = makeOperation({entry("/from/tree", "/from/tree")});
+        // The name is chosen before the scan.
+        ASSERT_TRUE(workUntil(
+            *directory,
+            [&directory]()
+            {
+                return !directory->usesStrand();
+            }
+        ));
+        fake_->addFile(remote("/from/tree (copy)/inside"), "of another program");
+        fake_->holdCopies(false);
+        for (auto* const operation : {file.get(), directory.get()})
+        {
+            ASSERT_TRUE(runToEnd(*operation).has_value());
+            EXPECT_TRUE(operation->getFailed().empty());
+        }
+        EXPECT_EQ(contentOf("/from/a (copy).txt"), "of another program");
+        EXPECT_EQ(contentOf("/from/a (copy 2).txt"), "a");
+        EXPECT_EQ(contentOf("/from/tree (copy)/inside"), "of another program");
+        EXPECT_EQ(contentOf("/from/tree (copy 2)/inside"), "inside");
+        expectNoTemporaryFile();
+    }
+
+    TEST_F(RemoteCopyOperationTests, AFileThatHadNoTurnIsGivenToTheServerAgain)
+    {
+        fake_->addFile(remote("/from/a"), "a");
+        fake_->endNextCopies(RemoteCopyOperation::maximumAttempts - 1, false);
+        EXPECT_TRUE(copy({entry("/from/a", "/to/a")}).empty());
+        EXPECT_EQ(contentOf("/to/a"), "a");
+
+        // Not without an end.
+        fake_->addFile(remote("/from/b"), "b");
+        fake_->endNextCopies(100u, false);
+        const auto operation = makeOperation({entry("/from/b", "/to/b")});
+        EXPECT_FALSE(runToEnd(*operation).has_value());
+        EXPECT_EQ(operation->getFailed().size(), 1u);
+        EXPECT_EQ(
+            fake_->started<RemoteIo::CopyFile>(), static_cast<std::size_t>(2 * RemoteCopyOperation::maximumAttempts)
+        );
+    }
+
+    TEST_F(RemoteCopyOperationTests, WhatAnEndedChannelLeftBehindIsRemoved)
+    {
+        for (const bool isCanceled : {false, true})
+        {
+            fake_->addFile(remote("/from/a"), "a");
+            fake_->holdCopies(true);
+            fake_->endNextCopies(1u, true);
+            const auto given = fake_->started<RemoteIo::CopyFile>();
+            const auto operation = makeOperation({entry("/from/a", "/to/a")});
+            operation->fileLine({.files = files_, .server = "server"});
+            ASSERT_TRUE(workUntil(
+                *operation,
+                [this, given]()
+                {
+                    return fake_->started<RemoteIo::CopyFile>() > given;
+                }
+            ));
+            fake_->holdCopies(false);
+            letTheThreadCatchUp();
+            if (isCanceled)
+                ASSERT_TRUE(operation->cancel(true).has_value());
+            else
+                EXPECT_FALSE(runToEnd(*operation).has_value());
+            letTheThreadCatchUp();
+            expectNoTemporaryFile();
+            EXPECT_FALSE(fake_->exists(remote("/to/a")));
+        }
+    }
+
+    TEST_F(RemoteCopyOperationTests, AStepEndsInTimeHoweverManyFilesAreDue)
+    {
+        // Each takes a question of its own to the server, which is slow.
+        useFileSystem(RemoteIo::RenameSemantics::Refuses);
+        constexpr std::size_t count = RemoteCopyOperation::maximumCopiesGiven;
+        for (std::size_t index = 0u; index < count; ++index)
+        {
+            fake_->addFile(remote(fmt::format("/from/tree/{}", index)), "new");
+            fake_->addFile(remote(fmt::format("/to/tree/{}", index)), "old");
+        }
+        std::atomic_size_t renames{0u};
+        fake_->failWhen<RemoteIo::Rename>(
+            [&renames](RemoteIo::Rename const&)
+            {
+                ++renames;
+                std::this_thread::sleep_for(std::chrono::milliseconds{2});
+                return false;
+            },
+            {}
+        );
+        fake_->holdCopies(true);
+        const auto operation = makeOperation({entry("/from/tree", "/to/tree", true)});
+        ASSERT_TRUE(workUntil(
+            *operation,
+            [this]()
+            {
+                return fake_->started<RemoteIo::CopyFile>() == count;
+            }
+        ));
+        fake_->holdCopies(false);
+        letTheThreadCatchUp();
+        ASSERT_TRUE(operation->work().has_value());
+        EXPECT_GT(renames.load(), 0u);
+        EXPECT_LT(renames.load(), count);
+        ASSERT_TRUE(runToEnd(*operation).has_value());
+        EXPECT_TRUE(operation->getFailed().empty());
+        EXPECT_EQ(contentOf("/to/tree/100"), "new");
+    }
+
+    TEST_F(RemoteCopyOperationTests, ANewDirectoryKeepsTheGroupBitTheServerGaveIt)
+    {
+        const auto shared = perms::owner_all | perms::group_all | perms::set_gid;
+        fake_->setMode(remote("/to"), shared);
+        fake_->addFile(remote("/from/tree/deep/a"), "a");
+        fake_->addFile(remote("/from/merged/new/a"), "a");
+        fake_->addDirectory(remote("/to/merged"));
+        fake_->setMode(remote("/from/tree"), perms::owner_all);
+        fake_->setMode(remote("/from/tree/deep"), perms::owner_all);
+        fake_->setMode(remote("/from/merged/new"), perms::owner_all);
+        fake_->addFile(remote("/from/group/new/a"), "a");
+        fake_->setMode(remote("/from/group/new"), perms::owner_all);
+        fake_->addDirectory(remote("/to/group"));
+        fake_->setMode(remote("/to/group"), shared);
+        EXPECT_TRUE(copy({
+                             entry("/from/tree", "/to/tree"),
+                             entry("/from/merged", "/to/merged", true),
+                             entry("/from/group", "/to/group", true),
+                         })
+                .empty());
+        EXPECT_EQ(fake_->modeOf(remote("/to/group/new")), perms::owner_all | perms::set_gid);
+        EXPECT_EQ(fake_->modeOf(remote("/to/tree")), perms::owner_all | perms::set_gid);
+        EXPECT_EQ(fake_->modeOf(remote("/to/tree/deep")), perms::owner_all | perms::set_gid);
+        // This one had no such bit to hand on.
+        EXPECT_EQ(fake_->modeOf(remote("/to/merged/new")), perms::owner_all);
+    }
+
     TEST_F(RemoteCopyOperationTests, AServerThatFoldsCaseIsNotCopiedIntoItself)
     {
         fake_->addFile(remote("/Users/me/Tree/a"), "a");
@@ -609,6 +847,8 @@ namespace Test
                 EXPECT_EQ(*leftAtTheNextTurn, std::vector<std::string>{});
                 const bool arrived = isCopied && semantics == RemoteIo::RenameSemantics::Replaces;
                 EXPECT_EQ(contentOf("/to/a"), arrived ? "new" : "old");
+                // So the next one may replace what the copy put there.
+                EXPECT_EQ(next->arrivedState().has_value(), arrived);
             }
         }
     }
@@ -842,6 +1082,85 @@ namespace Test
         EXPECT_TRUE(files->partialFiles("server").empty());
         for (auto const& name : namesIn(*sftp, "/home/test/copy/sub"))
             EXPECT_FALSE(name.ends_with(".filepart")) << name;
+    }
+
+    TEST_F(RemoteCopyOnServerTests, ATransferHearsOfACopyThatArrivedAlthoughItWasCanceled)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(serverStartResult->command("advertise", {{"name", "copy-data"}}));
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/source"}, {"content", "copied"}}));
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "RENAME"}}));
+
+        const auto files = std::make_shared<WrittenFiles>();
+        RemoteCopyOperation operation{
+            sftp,
+            RemoteCopyOperation::RemoteCopyOperationOptions{
+                .entries = {{.source = remote("/home/test/source"), .destination = remote("/home/test/copy")}},
+            }
+        };
+        operation.fileLine({.files = files, .server = "server"});
+        ASSERT_TRUE(workUntil(
+            operation,
+            [&serverStartResult]()
+            {
+                return serverStartResult->query("waitForHeldRequests", {{"count", 1}, {"timeoutMs", 1}}) == 1;
+            }
+        ));
+        std::promise<void> hasCome;
+        const auto next = files->queue({
+            .destination = {.server = "server", .path = "/home/test/copy"},
+            .partialFile = "/home/test/copy.filepart",
+            .source = {.path = "/local/next"},
+        });
+        next->lineUp(
+            [&hasCome]()
+            {
+                hasCome.set_value();
+            }
+        );
+        ASSERT_TRUE(operation.cancel(true).has_value());
+        EXPECT_FALSE(next->hasCome());
+        ASSERT_TRUE(serverStartResult->command("holdRequests", nlohmann::json::object()));
+        ASSERT_TRUE(serverStartResult->command("releaseRequests", nlohmann::json::object()));
+
+        ASSERT_EQ(hasCome.get_future().wait_for(10s), std::future_status::ready);
+        ASSERT_TRUE(next->arrivedState().has_value());
+        EXPECT_EQ(next->arrivedState()->size, 6u);
+        EXPECT_EQ(contentOf(*sftp, "/home/test/copy"), "copied");
+    }
+
+    TEST_F(RemoteCopyOnServerTests, ACopyGoesOnInAnotherChannelWhenTheServerEndsIt)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(serverStartResult->command("advertise", {{"name", "copy-data"}}));
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        createTree(*serverStartResult);
+        ASSERT_TRUE(serverStartResult->command("endChannelAfterCloses", {{"count", 10}}));
+        auto operation = treeCopy(sftp, false);
+        const auto result = runToEnd(operation);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        // Only what the server worked on when it ended the channel.
+        EXPECT_LE(operation.getFailed().size(), 64u);
+        const auto deadline = std::chrono::steady_clock::now() + 10s;
+        const auto countLeft = [&]()
+        {
+            return std::ranges::count_if(
+                namesIn(*sftp, "/home/test/copy/sub"),
+                [](std::string const& name)
+                {
+                    return name.ends_with(".filepart");
+                }
+            );
+        };
+        while (countLeft() != 0 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(2ms);
+        EXPECT_EQ(countLeft(), 0);
+        // One that was on its way when the channel ended may be there although it counts as failed.
+        EXPECT_GE(
+            namesIn(*sftp, "/home/test/copy/sub").size() + operation.getFailed().size(),
+            namesIn(*sftp, "/home/test/tree/sub").size()
+        );
     }
 
     TEST_F(RemoteCopyOnServerTests, ANameThatLeadsElsewhereIsListedAndNotFollowed)
