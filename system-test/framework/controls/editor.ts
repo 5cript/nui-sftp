@@ -1,6 +1,6 @@
 // The documents open in the editor: their tabs, opened from the file explorer, and what a test does with one.
 import {byAttribute, byTestId} from "../page.ts";
-import type {PageElement, PageOwner, WaitOptions} from "../page.ts";
+import type {MentionOptions, PageElement, PageOwner, WaitOptions} from "../page.ts";
 
 const documentEditorId = "document-editor";
 const textId = "document-text";
@@ -659,7 +659,7 @@ export class DocumentEditor {
     }
 
     /** Waits until the Hex view's description, read when the view takes the focus, mentions every part. */
-    async waitForHexPosition(parts: string[], options: WaitOptions = {}): Promise<void> {
+    async waitForHexPosition(parts: string[], options: MentionOptions = {}): Promise<void> {
         await this.element.byTestId("hex-position").waitForMention(parts, options);
     }
 
@@ -815,7 +815,8 @@ export class DocumentEditor {
 
     /**
      * Narrows the document's view in steps until its bar folds the item away, without one until it folds any. At
-     * every width on the way the bar has to fit. Resolves the last width before that, when it was not folded yet.
+     * every width on the way the bar has to fit. Resolves the last width before that, when it was not folded yet; from a
+     * bar that folds it already, a width foldStep wider than now, which was not tried.
      */
     async narrowUntilFolded(item?: FoldableItem): Promise<number> {
         const folded = async () =>
@@ -1184,6 +1185,19 @@ export class DocumentEditor {
             `the focus on ${testId}`,
             options,
         );
+    }
+
+    /** Presses Tab until the element with the test id in the document's view has the focus, at most that often. */
+    async tabTo(testId: string, atMost = 10): Promise<void> {
+        const selector = `${byTestId(documentEditorId, {[pathAttribute]: this.path})} ${byTestId(testId)}`;
+        const focused = () =>
+            this.owner.page.evaluate<boolean>(`document.activeElement?.matches(${JSON.stringify(selector)}) ?? false`);
+        for (let presses = 0; presses < atMost && !(await focused()); ++presses) {
+            await this.owner.page.press("Tab");
+            await this.owner.page.nextFrames();
+        }
+        if (!(await focused()))
+            throw new Error(`${atMost} presses of Tab do not focus ${testId}`);
     }
 
     /** Sets the width of the document's view in its style, unlike a drag no click reaches the page. */

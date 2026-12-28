@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {assertMentions, Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
+import {assertMentions, assertMentionsNone, Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
 import type {Application, Session, SshServer, TransferLimit} from "../framework/index.ts";
 
 const sessionName = "test server";
@@ -59,6 +59,7 @@ new Suite("Transfer rate limit").define((suite) => {
 
         await limit.toggle();
         await limit.waitForOn(false);
+        assertMentionsNone(await limit.text(), ...rates);
 
         // The popup is still open, its switch is clicked alone.
         await limit.switch().click();

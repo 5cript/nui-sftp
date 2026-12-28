@@ -61,6 +61,11 @@ export interface WaitOptions {
     timeoutMilliseconds?: number;
 }
 
+export interface MentionOptions extends WaitOptions {
+    /** Parts the text must not mention. */
+    without?: string[];
+}
+
 /** Calls of a backend function the page holds back, see Page.holdBackendCalls(). */
 export interface HeldBackendCalls {
     /** Waits until the page made at least that many calls. */
@@ -530,34 +535,37 @@ export class PageElement {
         return this.page.evaluate<boolean>(`__systemTest.visible(${this.lookup()})`);
     }
 
-    /** Waits until the element is shown, or not. */
+    /** Waits until the element is shown, or is in the page without being shown. For one to be gone see waitForCount(). */
     async waitForVisible(expected: boolean, options: WaitOptions = {}): Promise<void> {
         await this.page.waitFor<boolean>(
-            `__systemTest.visible(${this.lookup()}) === ${expected}`,
-            `${this} to be ${expected ? "shown" : "hidden"}`,
+            `(() => { const element = ${this.lookup()};
+                return element ? __systemTest.visible(element) === ${expected} : null; })()`,
+            `${this} to be in the page and ${expected ? "shown" : "hidden"}`,
             options,
         );
     }
 
     /**
      * Waits until the text of a match mentions every part as a whole word, wherever it says so, and resolves the text.
-     * Without parts any text will do.
      */
-    waitForMention(parts: string[], options: WaitOptions = {}): Promise<string> {
+    waitForMention(parts: string[], options: MentionOptions = {}): Promise<string> {
         return this.waitForMentionIn("__systemTest.wordsOf(element)", "the text", parts, options);
     }
 
     /** waitForMention for an attribute of the element, such as its tooltip. */
-    waitForAttributeMention(name: string, parts: string[], options: WaitOptions = {}): Promise<string> {
+    waitForAttributeMention(name: string, parts: string[], options: MentionOptions = {}): Promise<string> {
         return this.waitForMentionIn(`element.getAttribute(${JSON.stringify(name)}) ?? ""`, name, parts, options);
     }
 
-    private waitForMentionIn(text: string, where: string, parts: string[], options: WaitOptions): Promise<string> {
-        const patterns = JSON.stringify(parts.map((part) => mentionPattern(part).source));
+    private waitForMentionIn(text: string, where: string, parts: string[], options: MentionOptions): Promise<string> {
+        const patternsOf = (texts: string[]) => JSON.stringify(texts.map((part) => mentionPattern(part).source));
+        const without = options.without ?? [];
         return this.page.waitFor<string>(
             `__systemTest.resolveAll(${this.specText()}).map((element) => ${text})
-                .find((text) => text !== "" && ${patterns}.every((pattern) => new RegExp(pattern).test(text)))`,
-            `${where} of ${this} to mention ${JSON.stringify(parts)}`,
+                .find((text) => text !== "" && ${patternsOf(parts)}.every((pattern) => new RegExp(pattern).test(text))
+                    && !${patternsOf(without)}.some((pattern) => new RegExp(pattern).test(text)))`,
+            `${where} of ${this} to mention ${JSON.stringify(parts)}`
+                + (without.length > 0 ? ` and not ${JSON.stringify(without)}` : ""),
             options,
         );
     }

@@ -4,6 +4,7 @@ import path from "node:path";
 import {
     assertLists,
     assertMentions,
+    assertMentionsNone,
     assertSameItems,
     confirmDialog,
     defaultLayout,
@@ -82,11 +83,14 @@ async function assertFoldedItemsListed(document: DocumentEditor): Promise<void> 
     assertSameItems(await document.foldedItems(), hidden);
 }
 
-/** One announcement for each step, which mentions every part of the step's. */
+/** One announcement for each step, which mentions every part of the step's, and a selection only where the step does. */
 function assertAnnouncements(announcements: string[], steps: string[][]): void {
     assert.equal(announcements.length, steps.length, announcements.join("\n"));
-    for (const [index, parts] of steps.entries())
+    for (const [index, parts] of steps.entries()) {
         assertMentions(announcements[index]!, ...parts);
+        if (!parts.includes("selected"))
+            assertMentionsNone(announcements[index]!, "selected");
+    }
 }
 
 /** An application with a local shell open, the local side of its file explorer lists the home with the test files. */
@@ -675,6 +679,9 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("notes.txt");
         await document.barItem("bar-overflow").waitForVisible(false);
 
+        // The cursor's place outlasts the first item that is folded.
+        await document.narrowUntilFolded();
+        await document.barItem("cursor").waitForVisible(true);
         // The menu lists only what is folded, whichever goes first.
         for (const item of foldableItems) {
             await document.narrowUntilFolded(item);
@@ -733,9 +740,7 @@ new Suite("Editor").define((suite) => {
         const page = fixture.application.page;
         await page.press("Space");
         await document.waitForBarMenu("document-bar-overflow-menu", true);
-        await page.press("Tab");
-        await page.press("Tab");
-        await document.waitForFocusOn("document-language-folded");
+        await document.tabTo("document-language-folded");
         await page.press("Space");
         await document.waitForLanguageMenu(true);
         await document.waitForFocusOn("document-language-plaintext");
@@ -888,6 +893,9 @@ new Suite("Editor").define((suite) => {
         const document = await fixture.open("legacy.ini");
         await document.waitForBarText("new-line-ending", "LF 1 · CRLF 1 · CR 1");
 
+        // The cursor's place outlasts the first item that is folded.
+        await document.narrowUntilFolded();
+        await document.barItem("cursor").waitForVisible(true);
         for (const item of foldableItems) {
             await document.narrowUntilFolded(item);
             await assertFoldedItemsListed(document);
@@ -1487,16 +1495,16 @@ new Suite("Editor").define((suite) => {
         // Taking the focus reads the view's description with the cursor.
         await document.clickHexByte(0);
         await document.waitForHexFocused();
-        await document.waitForHexPosition(["0x00000000", "0x89", "hex"]);
+        await document.waitForHexPosition(["0x00000000", "0x89", "hex"], {without: ["selected"]});
 
         await document.recordHexAnnouncements();
         const steps = [
             {key: "ArrowRight", said: ["0x00000001", "0x50", "hex"]},
-            {key: "Shift+ArrowRight", said: ["0x00000002", "0x4E", "hex", "2 bytes"]},
-            {key: "Shift+ArrowLeft", said: ["0x00000001", "0x50", "hex", "1 byte"]},
-            {key: "Shift+ArrowRight", said: ["0x00000002", "0x4E", "hex", "2 bytes"]},
+            {key: "Shift+ArrowRight", said: ["0x00000002", "0x4E", "hex", "2 bytes", "selected"]},
+            {key: "Shift+ArrowLeft", said: ["0x00000001", "0x50", "hex", "1 byte", "selected"]},
+            {key: "Shift+ArrowRight", said: ["0x00000002", "0x4E", "hex", "2 bytes", "selected"]},
             // Tab takes the cursor and the selection to the ASCII column, where Ctrl+C copies text.
-            {key: "Tab", said: ["0x00000002", "0x4E", "ASCII", "2 bytes"]},
+            {key: "Tab", said: ["0x00000002", "0x4E", "ASCII", "2 bytes", "selected"]},
         ];
         for (const {key, said} of steps) {
             await document.press(key);
@@ -1516,7 +1524,7 @@ new Suite("Editor").define((suite) => {
         await document.press("Shift+Tab");
         await document.waitForHexFocused();
         await document.waitForHexPane("ascii");
-        await document.waitForHexPosition(["0x00000002", "0x4E", "ASCII", "2 bytes"]);
+        await document.waitForHexPosition(["0x00000002", "0x4E", "ASCII", "2 bytes", "selected"]);
         assert.deepEqual(await document.hexAnnouncements(), []);
         await document.press("Shift+Tab");
         await document.waitForHexPane("bytes");
@@ -1543,7 +1551,7 @@ new Suite("Editor").define((suite) => {
         const last = binary.length - 1;
         await document.press("Control+A");
         const lastOffset = `0x${last.toString(16).toUpperCase().padStart(8, "0")}`;
-        await document.waitForHexAnnouncement([lastOffset, "0x21", "ASCII", `${binary.length} bytes`]);
+        await document.waitForHexAnnouncement([lastOffset, "0x21", "ASCII", `${binary.length} bytes`, "selected"]);
 
         // A file without bytes says so, from the switch to Hex on.
         fixture.write("readme", "");
@@ -1563,7 +1571,7 @@ new Suite("Editor").define((suite) => {
         await document.waitForHexRows(hexRows(binary, 16));
         await document.clickHexByte(0);
         await document.waitForHexFocused();
-        const match = ["0x0000000F", "0x52", "ASCII", "4 bytes"];
+        const match = ["0x0000000F", "0x52", "ASCII", "4 bytes", "selected"];
 
         // Typing in the find field: the count speaks, the view only follows in its description.
         await document.recordHexAnnouncements();
@@ -1599,7 +1607,7 @@ new Suite("Editor").define((suite) => {
         await document.type("2");
         await document.press("Enter");
         await document.waitForHexFocused();
-        await document.waitForHexPosition(["0x00000002", "0x4E", "ASCII"]);
+        await document.waitForHexPosition(["0x00000002", "0x4E", "ASCII"], {without: ["selected"]});
         assert.deepEqual(await document.hexAnnouncements(), []);
     });
 
@@ -1748,7 +1756,7 @@ new Suite("Editor").define((suite) => {
         await empty.press("Control+G");
         await empty.type("0");
         await empty.press("Enter");
-        await empty.waitForGoToRefusal([]);
+        await empty.waitForGoToRefusal(["no bytes"]);
         await empty.press("Escape");
         await empty.press("Control+F");
         await empty.findInHex("00", "hex");
@@ -1898,7 +1906,7 @@ new Suite("Editor").define((suite) => {
         await document.waitForHexFindCount("? of 2");
         await document.waitForHexMatchCount("bytes", 8);
         // The focus is on the reload button, the view's description follows the cursor kept on the last byte.
-        await document.waitForHexPosition(["0x00000009", "0x0A", "ASCII"]);
+        await document.waitForHexPosition(["0x00000009", "0x0A", "ASCII"], {without: ["selected"]});
     });
 
     suite.test(OpenLocalShell, "a drag selects bytes in its column, Shift and a click extend the selection, a click ends it", async (fixture) => {

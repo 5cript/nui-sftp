@@ -12,6 +12,12 @@ export function assertMentions(text: string, ...parts: string[]): void {
         assert.match(text, mentionPattern(part), `"${text}" mentions "${part}"`);
 }
 
+/** Asserts that the text mentions none of the parts. */
+export function assertMentionsNone(text: string, ...parts: string[]): void {
+    for (const part of parts)
+        assert.doesNotMatch(text, mentionPattern(part), `"${text}" does not mention "${part}"`);
+}
+
 /** Asserts that the lists hold the same items as often, in any order. */
 export function assertSameItems<Item>(actual: Item[], expected: Item[]): void {
     const sorted = (items: Item[]) => items.map((item) => JSON.stringify(item)).sort();
