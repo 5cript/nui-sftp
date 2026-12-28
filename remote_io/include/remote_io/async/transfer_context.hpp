@@ -80,6 +80,7 @@ namespace RemoteIo
         /**
          * @brief Calls @p observer once the transfer ended and at most every progressInterval while bytes move,
          *        on the thread that ended or moved them. Set before the transfer's first turn, never changed after.
+         *        A CopyContext calls it once more after the end.
          */
         void observe(std::function<void()> observer);
 

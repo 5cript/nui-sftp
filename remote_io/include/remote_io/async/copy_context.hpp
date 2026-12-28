@@ -8,6 +8,10 @@ namespace RemoteIo
 {
     /**
      * @brief The context of a copy on the server. A canceled copy ends at once, but the server may still work for it.
+     *
+     *        The observer hears of the end, and once more when the copy settled. Both can happen at the same time: the
+     *        end by cancel() on the thread that cancels, the other on the processing thread. So an observer should
+     *        only wake somebody who then looks at the state, and not act on what it finds itself.
      */
     class CopyContext : public AsyncTransferContext
     {

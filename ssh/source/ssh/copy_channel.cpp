@@ -218,11 +218,16 @@ namespace SecureShell
                 copy.context->complete();
             else
                 copy.context->fail(copy.failure.value_or(reason));
-            if (copy.createdDestination && copy.context->outcome() != Outcome::Completed)
-                Log::warn("'{}' may be left behind incomplete on the server", copy.operation.destination.value());
-            copy.context->settle();
+            settleWithoutCleanup(copy);
         }
         failWaitingCopies(reason);
+    }
+
+    void CopyChannel::settleWithoutCleanup(Copy const& copy)
+    {
+        if (copy.createdDestination && copy.context->outcome() != Outcome::Completed)
+            Log::warn("'{}' may be left behind on the server", copy.operation.destination.value());
+        copy.context->settle();
     }
 
     void CopyChannel::failWaitingCopies(Error const& reason)
@@ -659,6 +664,7 @@ namespace SecureShell
         if (stage_ != Stage::Open)
             return;
         Copies done{};
+        largePieceRefused_ = false;
         for (auto copy = copies_.begin(); copy != copies_.end();)
         {
             const auto current = copy++;
@@ -678,11 +684,11 @@ namespace SecureShell
                 current->context->fail(*current->failure);
             else
                 current->context->complete();
-            // Canceled at the last moment, the next turn removes the file.
-            if (current->createdDestination && current->context->outcome() != Outcome::Completed)
+            // Canceled at the last moment, the next turn removes the file. An ended channel has none.
+            if (!ended() && current->createdDestination && current->context->outcome() != Outcome::Completed)
                 copies_.splice(copies_.end(), done, current);
             else
-                current->context->settle();
+                settleWithoutCleanup(*current);
         }
         // Last, so that a copy may go where one that is done with its cleanup was. Nothing starts on an ended channel.
         if (!ended())
@@ -712,7 +718,10 @@ namespace SecureShell
         const auto piece = std::min(pieceLength_.bytes(), copy.size - copy.copied);
         if (isLarge(piece))
         {
-            if (bytesInFlight_ != 0u && bytesInFlight_ + piece > piecesAtOnce * pieceLength_.bytes())
+            const bool fits = bytesInFlight_ == 0u || bytesInFlight_ + piece <= piecesAtOnce * pieceLength_.bytes();
+            // The first that does not fit gets the next gap, else shorter ones would fill every gap before it.
+            largePieceRefused_ = largePieceRefused_ || !fits;
+            if (largePieceRefused_)
                 return false;
             bytesInFlight_ += piece;
         }
