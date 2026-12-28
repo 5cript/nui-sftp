@@ -29,6 +29,20 @@ namespace RemoteIo
         }
 
         /**
+         * @brief Whether the copy is at its CopyFile::finalPlace. Then it stays there, also when it was canceled while
+         *        the server moved it. Known once the copy settled.
+         */
+        bool arrived() const
+        {
+            return arrived_.load();
+        }
+
+        void arrive()
+        {
+            arrived_.store(true);
+        }
+
+        /**
          * @brief Marks the ended copy as settled and tells the observer.
          */
         void settle()
@@ -39,5 +53,6 @@ namespace RemoteIo
 
       private:
         std::atomic_bool settled_{false};
+        std::atomic_bool arrived_{false};
     };
 }

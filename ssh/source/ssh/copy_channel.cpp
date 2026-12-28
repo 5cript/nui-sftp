@@ -21,6 +21,7 @@ namespace SecureShell
         /** @brief The part of a mode that tells the type of the file, and its value for a regular file. */
         constexpr std::uint32_t modeTypeMask = 0170000u;
         constexpr std::uint32_t modeRegularFile = 0100000u;
+        constexpr std::uint32_t modeDirectory = 0040000u;
 
         /**
          * @brief Whether a piece keeps the server busy for a time that counts. The others go at once.
@@ -214,7 +215,7 @@ namespace SecureShell
         const auto copies = std::exchange(copies_, {});
         for (auto const& copy : copies)
         {
-            if (copy.finishing && copy.unanswered == 0u && !copy.failure)
+            if (isDone(copy))
                 copy.context->complete();
             else
                 copy.context->fail(copy.failure.value_or(reason));
@@ -460,12 +461,14 @@ namespace SecureShell
             case Purpose::OpenSource:
             case Purpose::OpenDestination:
             case Purpose::LookUpDestination:
+            case Purpose::LookUpFinalPlace:
             case Purpose::StatDestination:
                 return applyData(copy, purpose, answer);
             case Purpose::CopyPiece:
             case Purpose::SetAttributes:
             case Purpose::CloseSource:
             case Purpose::CloseDestination:
+            case Purpose::Move:
             case Purpose::RemoveDestination:
                 break;
         }
@@ -487,8 +490,8 @@ namespace SecureShell
             // Success without the data is no answer.
             if (status->code == SSH_FX_OK)
                 return std::unexpected(unfittingAnswer());
-            // Nothing is there, so the failure of the open stands.
-            if (purpose == Purpose::LookUpDestination)
+            // Nothing is there, so the failure of the open or the move stands.
+            if (purpose == Purpose::LookUpDestination || purpose == Purpose::LookUpFinalPlace)
                 return {};
             const bool concernsSource = purpose == Purpose::StatSource || purpose == Purpose::OpenSource;
             // Servers refuse a taken name with a general failure.
@@ -513,6 +516,12 @@ namespace SecureShell
             return std::unexpected(unfittingAnswer());
         if (purpose == Purpose::LookUpDestination)
             copy.failure = alreadyExistsError(destination);
+        else if (purpose == Purpose::LookUpFinalPlace)
+        {
+            // The first answer for the copy, or it says more than the refusal of the move.
+            if (auto refusal = refusalOfPlace(copy, *attributes))
+                copy.failure = std::move(refusal);
+        }
         else if (purpose == Purpose::StatDestination && attributes->size != copy.size)
             copy.failWith(truncatedError(
                 fmt::format(
@@ -532,6 +541,8 @@ namespace SecureShell
     {
         if (purpose == Purpose::CopyPiece)
             return applyPiece(copy, status);
+        if (purpose == Purpose::Move)
+            return applyMove(copy, status);
         if (status.code == SSH_FX_OK)
             return;
         const auto error = errorOfStatus(status, copy.operation.destination);
@@ -542,6 +553,32 @@ namespace SecureShell
             Log::warn("Failed to set the permissions or the time of a copy: {}", error.message);
         else if (purpose == Purpose::RemoveDestination)
             Log::warn("Failed to remove an unfinished copy: {}", error.message);
+    }
+
+    void CopyChannel::applyMove(Copy& copy, SftpStatusAnswer const& status)
+    {
+        auto const& finalPlace = copy.operation.finalPlace->path;
+        if (status.code == SSH_FX_OK)
+        {
+            copy.createdDestination = false;
+            copy.context->arrive();
+            return;
+        }
+        copy.failWith(errorOfStatus(status, finalPlace));
+        // Servers refuse a taken name with a general failure.
+        if (status.code == SSH_FX_FAILURE)
+            requests_.lstat(request(copy, Purpose::LookUpFinalPlace), finalPlace);
+    }
+
+    std::optional<CopyChannel::Error>
+    CopyChannel::refusalOfPlace(Copy const& copy, SftpAttributesAnswer const& existing)
+    {
+        auto const& finalPlace = *copy.operation.finalPlace;
+        if (!finalPlace.mayReplace)
+            return alreadyExistsError(finalPlace.path);
+        if ((existing.mode.value_or(0u) & modeTypeMask) == modeDirectory)
+            return failureError(fmt::format("'{}' is a directory", finalPlace.path.value()));
+        return std::nullopt;
     }
 
     void CopyChannel::applyPiece(Copy& copy, SftpStatusAnswer const& status)
@@ -652,6 +689,8 @@ namespace SecureShell
 
     void CopyChannel::start(Copy& copy)
     {
+        if (auto const& finalPlace = copy.operation.finalPlace)
+            requests_.lstat(request(copy, Purpose::LookUpFinalPlace), finalPlace->path);
         requests_.stat(request(copy, Purpose::StatSource), copy.operation.source);
         requests_.openToRead(request(copy, Purpose::OpenSource), copy.operation.source);
         requests_.createToWrite(
@@ -695,12 +734,24 @@ namespace SecureShell
             startWaitingCopies();
     }
 
+    bool CopyChannel::isDone(Copy const& copy)
+    {
+        if (copy.operation.finalPlace)
+            return copy.context->arrived();
+        return copy.finishing && copy.unanswered == 0u && !copy.failure;
+    }
+
     bool CopyChannel::advance(Copy& copy)
     {
         if (copy.failure || copy.context->hasEnded())
             return abandon(copy);
-        if (copy.finishing)
+        if (isDone(copy))
             return true;
+        if (copy.finishing)
+        {
+            sendMove(copy);
+            return false;
+        }
         if (copy.context->paused())
         {
             copy.context->restartRateSample();
@@ -746,6 +797,16 @@ namespace SecureShell
         );
         requests_.closeHandle(request(copy, Purpose::CloseDestination), *destination);
         requests_.closeHandle(request(copy, Purpose::CloseSource), *source);
+    }
+
+    void CopyChannel::sendMove(Copy& copy)
+    {
+        auto const& [path, mayReplace] = *copy.operation.finalPlace;
+        const auto id = request(copy, Purpose::Move);
+        if (mayReplace)
+            requests_.renameReplacing(id, copy.operation.destination, path);
+        else
+            requests_.rename(id, copy.operation.destination, path);
     }
 
     bool CopyChannel::abandon(Copy& copy)

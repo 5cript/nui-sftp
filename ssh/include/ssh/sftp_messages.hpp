@@ -49,6 +49,14 @@ namespace SecureShell
         void closeHandle(std::uint32_t id, std::string_view handle);
         void remove(std::uint32_t id, Paths::RemotePath const& path);
         /**
+         * @brief Renames a file, the server refuses when anything exists at @p destination.
+         */
+        void rename(std::uint32_t id, Paths::RemotePath const& source, Paths::RemotePath const& destination);
+        /**
+         * @brief Renames a file and replaces the one at @p destination, with the extension posix-rename@openssh.com.
+         */
+        void renameReplacing(std::uint32_t id, Paths::RemotePath const& source, Paths::RemotePath const& destination);
+        /**
          * @brief Copies @p length bytes from @p source to the same offset of @p destination, see the extension
          *        copy-data of draft-ietf-secsh-filexfer-extensions.
          * @param length Never 0, which stands for the rest of the file.

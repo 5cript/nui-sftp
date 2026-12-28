@@ -1151,6 +1151,13 @@ namespace SecureShell
             return std::unexpected(toRemoteError(
                 SftpError{.message = "This server cannot copy files itself", .sftpError = SSH_FX_OP_UNSUPPORTED}
             ));
+        if (operation.finalPlace && operation.finalPlace->mayReplace &&
+            capabilities_.renameSemantics != RemoteIo::RenameSemantics::Replaces)
+            return std::unexpected(toRemoteError(
+                SftpError{
+                    .message = "This server cannot replace a file in one step", .sftpError = SSH_FX_OP_UNSUPPORTED
+                }
+            ));
         if (!copyChannel_ || copyChannel_->ended())
         {
             auto opened = CopyChannel::open(session_->session, *strand_, owner_->callTimeout());

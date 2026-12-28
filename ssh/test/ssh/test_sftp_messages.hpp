@@ -86,6 +86,10 @@ namespace SecureShell::Test
         expected += message(4u, number32(8u) + text("source"));
         requests.remove(9u, remote("/b"));
         expected += message(13u, number32(9u) + text("/b"));
+        requests.rename(11u, remote("/a"), remote("/b"));
+        expected += message(18u, number32(11u) + text("/a") + text("/b"));
+        requests.renameReplacing(12u, remote("/a"), remote("/b"));
+        expected += message(200u, number32(12u) + text("posix-rename@openssh.com") + text("/a") + text("/b"));
 
         EXPECT_EQ(requests.unsent(), expected);
     }
