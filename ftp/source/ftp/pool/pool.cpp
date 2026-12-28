@@ -31,14 +31,18 @@ namespace FileTransferProtocol
         using Detail::isCancelled;
         using Detail::useTuple;
         using Detail::withoutThrowing;
-        using LoginOutcome =
-            std::pair<std::expected<LoginResult, RemoteIo::RemoteError>, std::optional<CertificateInfo>>;
+        struct LoginOutcome
+        {
+            std::expected<LoginResult, RemoteIo::RemoteError> login;
+            std::optional<CertificateInfo> refused{};
+            bool endedBeforeTls{false};
+        };
 
         /**
-         * @brief Another login may work after a failure like this one: the server, the network or the proxy's way to
+         * @brief Another login may work after an error like this one: the server, the network or the proxy's way to
          *        the server may be back, or a slot free.
          */
-        bool worthAnotherLogin(RemoteIo::RemoteError const& error)
+        bool mayPass(RemoteIo::RemoteError const& error)
         {
             switch (error.kind)
             {
@@ -95,6 +99,11 @@ namespace FileTransferProtocol
             );
             control->close();
         }
+    }
+
+    bool Pool::worthAnotherLogin(FailedLogin const& failed)
+    {
+        return failed.endedWithoutReason || mayPass(failed.error);
     }
 
     struct Pool::Waiter
@@ -204,7 +213,7 @@ namespace FileTransferProtocol
 
         auto connection = co_await logInConnection(true);
         if (!connection)
-            co_return failStart(connection.error());
+            co_return failStart(connection.error().error);
         if (closed_)
         {
             (*connection)->control->close();
@@ -347,11 +356,11 @@ namespace FileTransferProtocol
         );
     }
 
-    asio::awaitable<Pool::ConnectionResult> Pool::logInConnection(bool metadata)
+    asio::awaitable<Pool::LoginAttempt> Pool::logInConnection(bool metadata)
     {
         const auto name = metadata ? std::string{"C0"} : fmt::format("C{}", ++transferNumber_);
         auto connection = co_await logInAs(name, metadata);
-        if (!connection && reachedNoEndpoint(connection.error(), options_) && !closed_ &&
+        if (!connection && reachedNoEndpoint(connection.error().error, options_) && !closed_ &&
             !isCancelled(co_await asio::this_coro::cancellation_state))
         {
             // Every endpoint failed, the server may have moved.
@@ -364,12 +373,12 @@ namespace FileTransferProtocol
                 connection = co_await logInAs(name, metadata);
             }
         }
-        if (!connection && connection.error().kind == RemoteErrorKind::ConnectionLimit)
+        if (!connection && connection.error().error.kind == RemoteErrorKind::ConnectionLimit)
             learnLimit();
         co_return connection;
     }
 
-    asio::awaitable<Pool::ConnectionResult> Pool::logInAs(std::string name, bool metadata)
+    asio::awaitable<Pool::LoginAttempt> Pool::logInAs(std::string name, bool metadata)
     {
         const auto connection = makeConnection(std::move(name));
         connecting_.push_back(connection);
@@ -384,7 +393,11 @@ namespace FileTransferProtocol
                 std::optional<CertificateInfo> refused{};
                 if (!loggedIn && loggedIn.error().kind == RemoteErrorKind::TrustRequired)
                     refused = control->untrustedCertificate();
-                co_return LoginOutcome{std::move(loggedIn), std::move(refused)};
+                co_return LoginOutcome{
+                    .login = std::move(loggedIn),
+                    .refused = std::move(refused),
+                    .endedBeforeTls = control->endedBeforeTls(),
+                };
             },
             useTuple
         );
@@ -392,22 +405,29 @@ namespace FileTransferProtocol
         if (exception)
         {
             control->close();
-            co_return std::unexpected(errorOf(
-                RemoteErrorKind::Failure,
-                fmt::format("The login ended with an exception: {}", Utility::errorMessage(exception))
-            ));
+            co_return std::unexpected(
+                FailedLogin{
+                    .error = errorOf(
+                        RemoteErrorKind::Failure,
+                        fmt::format("The login ended with an exception: {}", Utility::errorMessage(exception))
+                    )
+                }
+            );
         }
-        auto& [loggedIn, refused] = outcome;
-        if (refused)
-            untrustedCertificate_ = std::move(refused);
-        // A server that serves the session's other connections is not gone, this one was too many. C0 tries again
-        // first, the refusal may pass.
-        if (!metadata && !loggedIn && isUnexplainedClosing(loggedIn.error()) && (metadata_ || !transfers_.empty()))
-            loggedIn.error().kind = RemoteErrorKind::ConnectionLimit;
-        if (!loggedIn)
-            co_return std::unexpected(std::move(loggedIn.error()));
+        if (outcome.refused)
+            untrustedCertificate_ = std::move(outcome.refused);
+        if (!outcome.login)
+        {
+            FailedLogin failed{.error = std::move(outcome.login).error()};
+            failed.endedWithoutReason = outcome.endedBeforeTls || isUnexplainedClosing(failed.error);
+            // A server that serves the session's other connections is not gone, this one was too many. C0 tries again
+            // first, the refusal may pass.
+            if (!metadata && failed.endedWithoutReason && (metadata_ || !transfers_.empty()))
+                failed.error.kind = RemoteErrorKind::ConnectionLimit;
+            co_return std::unexpected(std::move(failed));
+        }
 
-        connection->login = std::move(*loggedIn);
+        connection->login = std::move(*outcome.login);
         connection->transferSession = TransferSession{
             .control = control,
             .passiveChoice = passiveChoice_,
@@ -438,9 +458,9 @@ namespace FileTransferProtocol
             co_return LeaseResult{lease(*connection)};
         }
         // The refusal lowered the limit, C0 or a wait may be the way now.
-        if (connection.error().kind == RemoteErrorKind::ConnectionLimit)
+        if (connection.error().error.kind == RemoteErrorKind::ConnectionLimit)
             co_return std::nullopt;
-        co_return LeaseResult{std::unexpected(std::move(connection.error()))};
+        co_return LeaseResult{std::unexpected(std::move(connection.error().error))};
     }
 
     asio::awaitable<std::optional<Pool::LeaseResult>> Pool::leaseIfOpen(std::shared_ptr<PooledConnection> connection)
@@ -536,15 +556,16 @@ namespace FileTransferProtocol
         }
         if (closed_)
             co_return;
-        Log::info("FTP: Logging in C0 again failed: {}", RemoteIo::toString(connection.error().kind));
-        failCommandWaiters(connection.error());
+        auto const& error = connection.error().error;
+        Log::info("FTP: Logging in C0 again failed: {}", RemoteIo::toString(error.kind));
+        failCommandWaiters(error);
         if (worthAnotherLogin(connection.error()))
-            degrade(connection.error());
+            degrade(error);
         else
-            loseSession(connection.error());
+            loseSession(error);
     }
 
-    asio::awaitable<void> Pool::logInMetadataInBackground(RemoteIo::RemoteError failure)
+    asio::awaitable<void> Pool::logInMetadataInBackground(FailedLogin failure)
     {
         auto backoff = options_.reloginBackoff;
         for (std::size_t attempt = 0u; attempt < options_.reloginAttempts && !closed_; ++attempt)
@@ -574,7 +595,7 @@ namespace FileTransferProtocol
                 co_return;
             }
             failure = std::move(connection.error());
-            if (failure.kind == RemoteErrorKind::ConnectionLimit && !transfers_.empty())
+            if (failure.error.kind == RemoteErrorKind::ConnectionLimit && !transfers_.empty())
             {
                 takeMetadataFromTransfers();
                 co_return;
@@ -584,10 +605,10 @@ namespace FileTransferProtocol
         }
         if (closed_ || health_ != PoolHealth::Degraded)
             co_return;
-        if (isUnexplainedClosing(failure) && !transfers_.empty())
+        if (failure.endedWithoutReason && !transfers_.empty())
             takeMetadataFromTransfers();
         else
-            loseSession(std::move(failure));
+            loseSession(std::move(failure.error));
     }
 
     void Pool::takeMetadataFromTransfers()
@@ -664,7 +685,9 @@ namespace FileTransferProtocol
                         return;
                     // The work may have ended halfway, nothing else brings the pool back to a state it can go on from.
                     const auto what = Utility::errorMessage(exception);
-                    Log::error("FTP: Work of the connection pool ended with an exception, the session is lost: {}", what);
+                    Log::error(
+                        "FTP: Work of the connection pool ended with an exception, the session is lost: {}", what
+                    );
                     if (!self->closed_)
                         self->loseSession(errorOf(
                             RemoteErrorKind::ConnectionLost,
@@ -876,7 +899,7 @@ namespace FileTransferProtocol
             waiter->deadline = deadline;
             waiter->timer.cancel();
         }
-        spawn(logInMetadataInBackground(error));
+        spawn(logInMetadataInBackground(FailedLogin{.error = error}));
     }
 
     void Pool::loseSession(RemoteIo::RemoteError error)
@@ -947,7 +970,7 @@ namespace FileTransferProtocol
         {
             // A slot is free, C0 may log in.
             metadataFromNextRelease_ = false;
-            spawn(logInMetadataInBackground(error));
+            spawn(logInMetadataInBackground(FailedLogin{.error = error}));
         }
         fireWakes();
     }
