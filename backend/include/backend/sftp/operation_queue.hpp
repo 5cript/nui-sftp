@@ -6,6 +6,7 @@
 #include <backend/sftp/unfinished_operations.hpp>
 #include <backend/sftp/remote_delete_guard.hpp>
 #include <backend/sftp/unsafe_fast_mode.hpp>
+#include <backend/sftp/written_files.hpp>
 #include <backend/sync/sync_session.hpp>
 #include <log/toast.hpp>
 #include <persistence/state/state.hpp>
@@ -22,6 +23,7 @@
 #include <shared_data/file_operations/bulk_delete_request.hpp>
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
+#include <shared_data/file_operations/operation_waits.hpp>
 #include <shared_data/file_operations/transfer_progress.hpp>
 #include <shared_data/transfer_rate_limits.hpp>
 #include <paths/remote_path.hpp>
@@ -157,7 +159,8 @@ class OperationQueue
 
     /**
      * @brief Removes the temporary file an upload to @p remotePath left on @p fileSystem, a cancelled one that kept it,
-     *        and calls @p onDone on the strand then. Nothing is removed when there is none.
+     *        and calls @p onDone on the strand then. Nothing is removed when there is none or another transfer writes
+     *        it.
      */
     void discardPartialUpload(
         std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
@@ -505,6 +508,13 @@ class OperationQueue
     void rateLimiter(std::shared_ptr<RemoteIo::TransferRateLimiter> limiter);
 
     /**
+     * @brief Shares @p files with the transfers, the list of the files that all queues write, see WrittenFiles.
+     *        Before the first operation is queued.
+     * @param server Tells the server and the login of this queue apart from others.
+     */
+    void writtenFiles(std::shared_ptr<WrittenFiles> files, std::string server);
+
+    /**
      * @brief The transfer rate limit of the session as it was set last, off for every new queue.
      */
     SharedData::TransferRateLimits const& transferRateLimits() const;
@@ -674,6 +684,17 @@ class OperationQueue
     void afterBatch(std::function<void()> request);
 
     /**
+     * @brief Whether every operation of @p queue waits for a file, so none has anything to do.
+     */
+    static bool allWaitForFiles(QueuedOperations const& queue);
+
+    /**
+     * @brief Tells the frontend when the operation @p id began or ended to wait for a file, or waits for another
+     *        transfer now.
+     */
+    void reportWaiting(Ids::OperationId const& id, Operation const& operation);
+
+    /**
      * @brief Runs @p request once the operation @p id is back from the batch out, at once when it is queued or gone. A
      *        request on one operation, a cancel, goes through here. It only runs while the queue exists. On the strand.
      */
@@ -767,7 +788,8 @@ class OperationQueue
     void cancelSiblingScan(Ids::OperationId const& id);
 
     /**
-     * @brief The partial files of all operations, whether they started or not. Only while no batch is out.
+     * @brief The partial files of all operations, whether they started or not, and of those of other queues that are
+     *        written now. Only while no batch is out.
      */
     Operation::KeptPartialFiles partialFilesInUse() const;
 
@@ -782,20 +804,21 @@ class OperationQueue
     void completeCancelled(Ids::OperationId const& id, Operation& operation);
 
     /**
-     * @brief Cancels @p operation for the user like completeCancelled, its partial files as @p partialFiles says.
+     * @brief Cancels @p operation for the user like completeCancelled, its partial files as @p onCancel says.
      *        The kept ones are remembered for continueKept and discardKept.
      */
-    void completeCancelledByUser(Ids::OperationId const& id, Operation& operation, PartialFilesOnCancel partialFiles);
+    void completeCancelledByUser(Ids::OperationId const& id, Operation& operation, PartialFilesOnCancel onCancel);
 
     /** @brief Tells the frontend what became of unfinished operations. From any thread. */
     void reportUnfinished(std::vector<SharedData::UnfinishedOperationState> operations) const;
 
     /**
-     * @brief Remembers the partial files the canceled @p operation kept, with how to continue it: what is left of its
-     *        bulk backup, or the transfer of a single file.
-     * @return Whether it kept them.
+     * @brief Remembers what the canceled @p operation @p kept, with how to continue it: what is left of its bulk
+     *        backup, or the transfer of a single file.
+     * @return What it is now, Kept or Stopped.
      */
-    bool rememberKeptPartialFiles(Ids::OperationId const& id, Operation const& operation);
+    SharedData::UnfinishedState
+    rememberKept(Ids::OperationId const& id, Operation const& operation, UnfinishedOperation kept);
 
     /**
      * @brief What a lost connection leaves of @p operation, nothing when no connection can go on with it and it leaves
@@ -877,6 +900,10 @@ class OperationQueue
     /** @brief The connection's. One of its own until rateLimiter() hands it over, which nothing transfers by. */
     std::shared_ptr<RemoteIo::TransferRateLimiter> rateLimiter_{RemoteIo::TransferRateLimiter::create()};
     SharedData::TransferRateLimits transferRateLimits_{};
+    /** @brief See writtenFiles(). */
+    Operation::FileLine fileLine_{};
+    /** @brief The operations the frontend shows as waiting for a file, with the source it was told. */
+    std::unordered_map<Ids::OperationId, std::string, Ids::IdHash> waitingForFiles_{};
     std::function<void(OperationCompleted const&)> completionObserver_{};
     std::unordered_map<Ids::OperationId, std::function<void(OperationCompleted const&)>, Ids::IdHash>
         completionCallbacks_{};

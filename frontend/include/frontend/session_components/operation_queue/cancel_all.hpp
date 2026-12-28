@@ -153,8 +153,8 @@ namespace CancelAll
             }
             if (!before.ended.contains(card.operationId))
                 continue;
-            const auto hasPartialFiles = card.unfinished != SharedData::UnfinishedState::None;
-            takeAway(result, variant, card, hasPartialFiles && before.kept.contains(card.operationId));
+            const auto isUnfinished = card.unfinished != SharedData::UnfinishedState::None;
+            takeAway(result, variant, card, isUnfinished && before.kept.contains(card.operationId));
         }
         return result;
     }

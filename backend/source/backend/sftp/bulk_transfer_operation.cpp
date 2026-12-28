@@ -226,13 +226,14 @@ BulkTransferOperation::step(RemoteIo::IRemoteFileSystem& fileSystem)
             return slot.finished;
         }
     );
+    setWaitingAside();
     // Waiting only while every file waits for its transfer or a buffer, which wake the queue when they move on.
     // Counted after the erase: an entry deferred again for want of a buffer did not start.
     const bool progressed = *stepped || slots_.size() > slotsBefore || completedEntries_ != completedBefore;
     if (!progressed && !deferred_.empty())
         wakeOnBufferRelease(fileSystem, releasesBefore);
 
-    if (slots_.empty() && deferred_.empty() && cursor_ == entries_.size())
+    if (slots_.empty() && deferred_.empty() && waiting_.empty() && cursor_ == entries_.size())
     {
         if (const auto finished = finishInStrand(); !finished.has_value())
             return enterErrorState<WorkStatus>(finished.error());
@@ -242,7 +243,8 @@ BulkTransferOperation::step(RemoteIo::IRemoteFileSystem& fileSystem)
         return WorkStatus::Complete;
     }
 
-    emitProgress(false);
+    // No step follows for a while that would replace the last one.
+    emitProgress(progressed && waitsForFile());
     return progressed ? WorkStatus::MoreWork : WorkStatus::Waiting;
 }
 
@@ -255,6 +257,11 @@ BulkTransferOperation::fillSlots(RemoteIo::IRemoteFileSystem& fileSystem)
     std::size_t directoriesCreated = 0;
     while (static_cast<int>(slots_.size()) < budget_)
     {
+        if (auto ready = takeReady(); ready)
+        {
+            slots_.push_back(*std::move(ready));
+            continue;
+        }
         // While buffers are short, only probe with a deferred entry once nothing else runs;
         // fresh entries would just burn their prepare round trips and get deferred as well.
         std::size_t index = 0;
@@ -323,6 +330,11 @@ BulkTransferOperation::fillSlots(RemoteIo::IRemoteFileSystem& fileSystem)
             );
             child->setWake(wake_);
             child->setWakeAt(wakeAt_);
+            // The options of the bulk say for all files whether they overwrite.
+            child->fileLine(
+                {.files = fileLine().files, .server = fileLine().server, .overwritesAwaited = false}
+            );
+            handOverWhatIsLeft(*child);
             slots_.push_back(
                 Slot{.entryIndex = index, .paths = *paths, .child = std::move(child), .totalBytes = entry.size}
             );
@@ -369,6 +381,8 @@ std::expected<bool, BulkTransferOperation::Error> BulkTransferOperation::stepSlo
             }
             deferred_.push_back(slot.entryIndex);
             retryDeferred_ = false;
+            // It may have opened its partial file already.
+            rememberWhatIsLeftOf(*slot.child);
             slot.child.reset();
             slot.finished = true;
             continue;
@@ -405,12 +419,77 @@ std::expected<bool, BulkTransferOperation::Error> BulkTransferOperation::stepSlo
     return progressed;
 }
 
+void BulkTransferOperation::setWaitingAside()
+{
+    const auto waits = std::ranges::stable_partition(
+        slots_,
+        [](Slot const& slot)
+        {
+            return !slot.child->waitsForFile();
+        }
+    );
+    std::ranges::move(waits, std::back_inserter(waiting_));
+    slots_.erase(waits.begin(), waits.end());
+}
+
+std::optional<BulkTransferOperation::Slot> BulkTransferOperation::takeReady()
+{
+    const auto ready = std::ranges::find_if_not(
+        waiting_,
+        [](Slot const& slot)
+        {
+            return slot.child->waitsForFile();
+        }
+    );
+    if (ready == waiting_.end())
+        return std::nullopt;
+    auto slot = std::move(*ready);
+    waiting_.erase(ready);
+    return slot;
+}
+
+bool BulkTransferOperation::waitsForFile() const
+{
+    return !waiting_.empty() && slots_.empty() && deferred_.empty() && cursor_ == entries_.size() &&
+        std::ranges::all_of(
+            waiting_,
+            [](Slot const& slot)
+            {
+                return slot.child->waitsForFile();
+            }
+        );
+}
+
+std::string BulkTransferOperation::awaitedSource() const
+{
+    return waiting_.empty() ? std::string{} : waiting_.front().child->awaitedSource();
+}
+
 void BulkTransferOperation::wakeOnBufferRelease(RemoteIo::IRemoteFileSystem& fileSystem, std::size_t since)
 {
     if (!wake_ || awaitedRelease_ == since)
         return;
     awaitedRelease_ = since;
     fileSystem.bufferProvider().notifyOnRelease(since, wake_);
+}
+
+void BulkTransferOperation::rememberWhatIsLeftOf(Operation const& child)
+{
+    leftPartialFiles_.append(child.partialFilesAfterLoss());
+    std::ranges::move(child.turnsForLater(), std::back_inserter(leftTurns_));
+}
+
+void BulkTransferOperation::handOverWhatIsLeft(Operation& child)
+{
+    if (auto partialFiles = child.partialFilesInUse(); leftPartialFiles_.leaveOut(partialFiles) > 0u)
+        child.inheritPartialFiles(std::move(partialFiles));
+    std::erase_if(
+        leftTurns_,
+        [&child](auto const& turn)
+        {
+            return child.continuesTurn(*turn);
+        }
+    );
 }
 
 void BulkTransferOperation::finishSlot(Slot& slot, bool transferred)
@@ -422,7 +501,7 @@ void BulkTransferOperation::finishSlot(Slot& slot, bool transferred)
     completedBytes_ += entries_[slot.entryIndex].size;
     ++completedEntries_;
     if (!transferred)
-        failedPartialFiles_.append(slot.child->partialFilesAfterLoss());
+        rememberWhatIsLeftOf(*slot.child);
     slot.child.reset();
     slot.finished = true;
     retryDeferred_ = true;
@@ -482,7 +561,7 @@ void BulkTransferOperation::emitProgress(bool force)
         indexedFailures_, std::back_inserter(update.failedEntryIndices), &SharedData::IndexedFailure::index
     );
     update.bytesPerSecond = rate_.sample(update.bytesCurrent, now);
-    update.inFlight.reserve(slots_.size() + deferred_.size());
+    update.inFlight.reserve(slots_.size() + deferred_.size() + waiting_.size());
     for (auto const& slot : slots_)
     {
         if (slot.finished)
@@ -496,8 +575,8 @@ void BulkTransferOperation::emitProgress(bool force)
             }
         );
     }
-    // Deferred entries stay listed so consumers do not take their absence for completion.
-    for (const auto entryIndex : deferred_)
+    // Deferred and waiting entries stay listed so consumers do not take their absence for completion.
+    const auto listIdle = [this, &update](std::size_t entryIndex)
     {
         update.inFlight.push_back(
             SharedData::BulkFileProgress{
@@ -507,7 +586,9 @@ void BulkTransferOperation::emitProgress(bool force)
                 .totalBytes = entries_[entryIndex].size,
             }
         );
-    }
+    };
+    std::ranges::for_each(deferred_, listIdle);
+    std::ranges::for_each(waiting_, listIdle, &Slot::entryIndex);
     common_.overallProgressCallback(std::move(update));
 }
 
@@ -520,7 +601,8 @@ bool BulkTransferOperation::isBufferShortage(Error const& error) noexcept
 int BulkTransferOperation::parallelWorkDoable(int parallel) const noexcept
 {
     const auto pending = static_cast<std::int64_t>(entries_.size() - std::min(cursor_, entries_.size())) +
-        static_cast<std::int64_t>(deferred_.size()) + static_cast<std::int64_t>(slots_.size());
+        static_cast<std::int64_t>(deferred_.size()) + static_cast<std::int64_t>(slots_.size()) +
+        static_cast<std::int64_t>(waiting_.size());
     const auto wanted = std::min<std::int64_t>({parallel, common_.concurrency, pending});
     return static_cast<int>(std::clamp<std::int64_t>(wanted, 1, std::max(1, parallel)));
 }
@@ -712,23 +794,37 @@ std::string BulkTransferOperation::describeEntry(std::size_t entryIndex) const
 
 void BulkTransferOperation::cancelChildrenInStrand(bool adoptCancelState)
 {
-    for (auto& slot : slots_)
+    const auto cancelChild = [this, adoptCancelState](Slot& slot)
     {
         if (!slot.child)
-            continue;
+            return;
         if (childrenKeepPartialFiles_ == true)
             slot.child->keepPartialFiles();
         else if (childrenKeepPartialFiles_ == false)
             slot.child->deletePartialFiles();
+        // A lost connection may have made the bulk fail, it goes on later.
+        if (!adoptCancelState)
+            rememberWhatIsLeftOf(*slot.child);
         std::ignore = slot.child->cancel(adoptCancelState);
-    }
+    };
+    std::ranges::for_each(slots_, cancelChild);
+    std::ranges::for_each(waiting_, cancelChild);
     slots_.clear();
+    waiting_.clear();
     deferred_.clear();
 }
 
 void BulkTransferOperation::keepPartialFiles()
 {
     childrenKeepPartialFiles_ = true;
+    // Asked for what they leave before they are canceled.
+    const auto keep = [](Slot const& slot)
+    {
+        if (slot.child)
+            slot.child->keepPartialFiles();
+    };
+    std::ranges::for_each(slots_, keep);
+    std::ranges::for_each(waiting_, keep);
 }
 
 void BulkTransferOperation::deletePartialFiles()
@@ -738,27 +834,48 @@ void BulkTransferOperation::deletePartialFiles()
 
 Operation::KeptPartialFiles BulkTransferOperation::partialFilesAfterLoss() const
 {
-    auto left = inheritedPartialFiles_;
-    left.append(failedPartialFiles_);
-    for (auto const& slot : slots_)
+    auto left = leftPartialFiles_;
+    const auto addFiles = [&left](Slot const& slot)
     {
         if (slot.child)
             left.append(slot.child->partialFilesAfterLoss());
-    }
+    };
+    std::ranges::for_each(slots_, addFiles);
+    std::ranges::for_each(waiting_, addFiles);
     return left;
+}
+
+WrittenFiles::Turns BulkTransferOperation::turnsForLater() const
+{
+    auto turns = leftTurns_;
+    const auto addTurns = [&turns](Slot const& slot)
+    {
+        if (slot.child)
+            std::ranges::move(slot.child->turnsForLater(), std::back_inserter(turns));
+    };
+    std::ranges::for_each(slots_, addTurns);
+    std::ranges::for_each(waiting_, addTurns);
+    return turns;
+}
+
+void BulkTransferOperation::inheritTurns(WrittenFiles::Turns turns)
+{
+    leftTurns_ = std::move(turns);
 }
 
 void BulkTransferOperation::inheritPartialFiles(KeptPartialFiles partialFiles)
 {
-    inheritedPartialFiles_ = std::move(partialFiles);
+    leftPartialFiles_ = std::move(partialFiles);
 }
 
-void BulkTransferOperation::deleteInheritedPartialFiles()
+void BulkTransferOperation::deleteLeftPartialFiles()
 {
-    const auto inherited = std::exchange(inheritedPartialFiles_, {});
-    removeLocalPartialFiles(inherited.local);
+    auto left = std::exchange(leftPartialFiles_, {});
+    left.leaveOut(partialFilesOfOthers());
+    left.leaveOut(partialFilesOthersWrote(leftTurns_));
+    removeLocalPartialFiles(left.local);
     if (const auto fileSystem = openSession(fileSystem_); fileSystem)
-        removeRemotePartialFiles(fileSystem, inherited.remote);
+        removeRemotePartialFiles(fileSystem, left.remote);
 }
 
 bool BulkTransferOperation::keepsPartialFiles() const
@@ -774,7 +891,7 @@ std::expected<void, BulkTransferOperation::Error> BulkTransferOperation::cancel(
     // Each child's cancel and destructor would block on the processing thread separately;
     // hop once and do all of them there.
     const auto fileSystem = openSession(fileSystem_);
-    if (!slots_.empty() && fileSystem && !fileSystem->strand()->withinProcessingThread())
+    if (!(slots_.empty() && waiting_.empty()) && fileSystem && !fileSystem->strand()->withinProcessingThread())
     {
         // Only wait, never get(): a finalized strand hands back an exceptional future and this
         // runs from the destructor too.
@@ -799,7 +916,7 @@ std::expected<void, BulkTransferOperation::Error> BulkTransferOperation::cancel(
     if (adoptCancelState)
     {
         if (childrenKeepPartialFiles_ == false)
-            deleteInheritedPartialFiles();
+            deleteLeftPartialFiles();
         enterState(OperationState::Canceled);
     }
     return {};

@@ -32,6 +32,8 @@ struct SessionConnection
     std::unique_ptr<RemoteIo::IConnection> connection;
     /** @brief The SSH session behind the connection, which hosts terminals. Nothing for a protocol without them. */
     SecureShell::Session* terminalHost{nullptr};
+    /** @brief See serverIdentity(). */
+    std::string server{};
 
     /**
      * @brief An SSH session, which is the connection and hosts terminals as well.
@@ -65,6 +67,7 @@ class Session
         Persistence::SftpOptions const& sftpOptions,
         std::shared_ptr<Workspace> workspace,
         std::shared_ptr<ConnectionCuts> connectionCuts,
+        std::shared_ptr<WrittenFiles> writtenFiles,
         FileTracking::TrackerServices fileTracking = {}
     );
 

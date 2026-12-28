@@ -91,6 +91,8 @@ class BulkTransferOperation : public Operation
     void deletePartialFiles() override;
     KeptPartialFiles partialFilesAfterLoss() const override;
     void inheritPartialFiles(KeptPartialFiles partialFiles) override;
+    WrittenFiles::Turns turnsForLater() const override;
+    void inheritTurns(WrittenFiles::Turns turns) override;
     RemoteIo::ProcessingStrand* strand() const override;
 
     // The scan phase blocks on SFTP futures, so it runs off the strand like a standalone scan.
@@ -109,6 +111,13 @@ class BulkTransferOperation : public Operation
      *        and the amount of remaining work, never below 1.
      */
     int parallelWorkDoable(int parallel) const noexcept override;
+
+    /**
+     * @brief Whether every entry that is left waits for another transfer to its destination. While only some do, the
+     *        others go on.
+     */
+    bool waitsForFile() const override;
+    std::string awaitedSource() const override;
     void setParallelBudget(int slots) override;
 
     /**
@@ -376,6 +385,16 @@ class BulkTransferOperation : public Operation
     std::expected<bool, Error> stepSlots();
 
     /**
+     * @brief Puts the slots whose files another transfer writes aside, so other entries get their place.
+     */
+    void setWaitingAside();
+
+    /**
+     * @brief Takes the first slot set aside whose turn came, none when every one still waits.
+     */
+    std::optional<Slot> takeReady();
+
+    /**
      * @brief Wakes the queue once a transfer buffer is returned, for deferred entries that wait for one.
      *
      * @param since The buffer provider's release count before the step that found no buffer.
@@ -385,13 +404,23 @@ class BulkTransferOperation : public Operation
      * @brief Counts the entry of @p slot as done, as @p transferred or as a failure recorded for the user.
      */
     void finishSlot(Slot& slot, bool transferred);
+
+    /**
+     * @brief Notes what @p child leaves behind, whose entry did not finish and may start again. Before its cancel.
+     */
+    void rememberWhatIsLeftOf(Operation const& child);
+
+    /**
+     * @brief The new @p child of an entry goes on with what an earlier one left. It is its own from now on.
+     */
+    void handOverWhatIsLeft(Operation& child);
     void cancelChildrenInStrand(bool adoptCancelState);
 
     /**
-     * @brief Deletes the partial files of an earlier connection. Some of their entries did not start again, a cancel of
-     *        the children deletes only what those opened.
+     * @brief Deletes the partial files of the entries that have no child now, a cancel of the children deletes only
+     *        theirs. Those that another transfer writes or wrote since stay.
      */
-    void deleteInheritedPartialFiles();
+    void deleteLeftPartialFiles();
     Slot* slotFor(std::size_t entryIndex) noexcept;
     std::uint64_t fileCount() const noexcept;
     std::uint64_t bytesNow() const noexcept;
@@ -418,10 +447,14 @@ class BulkTransferOperation : public Operation
     // Index aligned with entries_ in prescanned mode, empty in tree mode.
     std::vector<EntryPaths> prescannedPaths_{};
     std::vector<Slot> slots_{};
-    /** @brief Those of an earlier connection, see inheritPartialFiles. */
-    KeptPartialFiles inheritedPartialFiles_{};
-    /** @brief What the children that failed left behind. */
-    KeptPartialFiles failedPartialFiles_{};
+    /** @brief Entries whose destination another transfer writes, each in the line for it. They take no slot. */
+    std::deque<Slot> waiting_{};
+    /**
+     * @brief The turns and partial files of the entries that have no child now but had one: before an earlier
+     *        connection was lost, one that failed or one that was put back.
+     */
+    WrittenFiles::Turns leftTurns_{};
+    KeptPartialFiles leftPartialFiles_{};
     // Entries whose child could not get a transfer buffer; retried once a slot frees up.
     std::deque<std::size_t> deferred_{};
     bool retryDeferred_{true};

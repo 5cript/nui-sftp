@@ -1,4 +1,5 @@
 #include <backend/sftp/archive_download_operation.hpp>
+#include <backend/sftp/compared_state_check.hpp>
 #include <utility/error_message.hpp>
 #include <utility/download_mark.hpp>
 #include <paths/native.hpp>
@@ -202,8 +203,16 @@ ArchiveDownloadOperation::workInStrand()
                 return enterErrorState<WorkStatus>(
                     {.type = ErrorType::ImplementationError, .extraInfo = "archive has no roots"}
                 );
-            if (std::error_code existsError{}; std::filesystem::exists(localArchiveNativePath_, existsError) && !options_.mayOverwrite)
+            if (const auto waiting = awaitTurn(); waiting)
+                return *waiting;
+            const auto rule = replaceRule();
+            if (std::error_code existsError{};
+                !rule.mayReplace && std::filesystem::exists(localArchiveNativePath_, existsError))
                 return enterErrorState<WorkStatus>({.type = ErrorType::FileExists});
+            if (const auto unchanged =
+                    ComparedStateCheck::requireUnchangedLocal(localArchiveNativePath_, rule.expected);
+                !unchanged)
+                return enterErrorState<WorkStatus>(rule.explain(unchanged.error()));
 
             const auto prepareResult = prepareInStrand(*fileSystem);
             if (!prepareResult.has_value())
@@ -262,6 +271,12 @@ ArchiveDownloadOperation::workInStrand()
             const auto finaliseResult = finaliseArchiveInStrand();
             if (!finaliseResult.has_value())
                 return enterErrorState<WorkStatus>(finaliseResult.error());
+            leaveArrived(
+                [this]()
+                {
+                    return ComparedStateCheck::knownLocalState(localArchiveNativePath_);
+                }
+            );
             state_ = Completed;
             return WorkStatus::Complete;
         }
@@ -320,6 +335,8 @@ std::expected<void, Operation::Error> ArchiveDownloadOperation::prepareInStrand(
         return std::unexpected(Error{.type = ErrorType::OpenFailure, .extraInfo = "The temporary file path is a symlink"});
     }
 
+    tempCreated_ = true;
+    writesPartialFile();
     auto sinkOrError =
         openArchiveSink(tempPath_, localArchiveNativePath_, options_.compression, options_.compressionOptions);
     if (!sinkOrError.has_value())
@@ -720,13 +737,13 @@ std::expected<void, Operation::Error> ArchiveDownloadOperation::finaliseArchiveI
             );
     }
 
-    if (const auto moved = Utility::moveIntoPlace(tempPath_, localArchiveNativePath_, options_.mayOverwrite); !moved)
-    {
-        Log::error(
-            "ArchiveDownloadOperation: Failed to move the archive into place: {}", Utility::errorMessage(moved.error())
+    const auto rule = replaceRule();
+    if (const auto moved = ComparedStateCheck::moveLocalIntoPlace(
+            tempPath_, localArchiveNativePath_, rule.mayReplace, rule.expected
         );
-        return std::unexpected(localMoveError(moved.error()));
-    }
+        !moved)
+        return std::unexpected(rule.explain(moved.error()));
+    tempCreated_ = false;
     return {};
 }
 
@@ -775,7 +792,7 @@ void ArchiveDownloadOperation::cleanup()
     currentStream_.reset();
     writer_.reset();
 
-    if (!tempPath_.empty())
+    if (std::exchange(tempCreated_, false))
     {
         std::error_code removeError{};
         std::filesystem::remove(tempPath_, removeError);
@@ -786,6 +803,24 @@ void ArchiveDownloadOperation::cleanup()
                 Utility::errorMessage(removeError)
             );
     }
+    leaveLine();
+}
+
+std::optional<WrittenFiles::Writer> ArchiveDownloadOperation::writer() const
+{
+    return WrittenFiles::Writer{
+        .destination = {.path = options_.localArchivePath.toUtf8()},
+        .partialFile = Paths::nativeToUtf8(tempPath_),
+        .source = {
+            .server = fileLine().server,
+            .path = options_.roots.size() == 1u ? options_.roots.front().path.value() : std::string{},
+        },
+    };
+}
+
+Operation::ReplaceRule ArchiveDownloadOperation::replaceRule() const
+{
+    return replaceRuleFor(options_.mayOverwrite, std::nullopt);
 }
 
 void ArchiveDownloadOperation::addScanRoot(std::unique_ptr<ScanOperation> scan)

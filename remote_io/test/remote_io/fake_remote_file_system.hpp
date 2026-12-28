@@ -57,10 +57,30 @@ namespace RemoteIo::Test
             return unsupported.get_future();
         }
         std::expected<void, RemoteError> writeInStrand(std::string_view data) override;
-        std::expected<std::shared_ptr<AsyncTransferContext>, RemoteError>
-        readAsyncInStrand(SignedSizeType, char*, SignedSizeType, std::function<bool(SignedSizeType)>) override
+        /**
+         * @brief Has read everything when it returns.
+         */
+        std::expected<std::shared_ptr<AsyncTransferContext>, RemoteError> readAsyncInStrand(
+            SignedSizeType totalFileSize,
+            char* buffer,
+            SignedSizeType bufferSize,
+            std::function<bool(SignedSizeType)> onRead
+        ) override
         {
-            return std::unexpected(RemoteError{.kind = RemoteErrorKind::Unsupported});
+            auto context = std::make_shared<AsyncTransferContext>();
+            for (auto left = totalFileSize; left > 0;)
+            {
+                const auto read = readSomeInStrand(buffer, static_cast<std::size_t>(std::min(left, bufferSize)));
+                if (!read)
+                    return std::unexpected(read.error());
+                const auto length = static_cast<SignedSizeType>(*read);
+                if (length == 0 || !onRead(length))
+                    return std::unexpected(RemoteError{.kind = RemoteErrorKind::Failure});
+                context->addBytesTransferred(length);
+                left -= length;
+            }
+            context->complete();
+            return context;
         }
         /**
          * @brief Writes everything before it returns, or fails as Options::truncatedAsyncWrite says.

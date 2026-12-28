@@ -181,7 +181,7 @@ struct DisplayedBulkOperation
             }(
                 totalProgressBar_()
             ),
-            cancelNote(totalProgressBar_),
+            note(totalProgressBar_),
             div{
                 class_ = "opq-bulk-files"
             }(

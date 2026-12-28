@@ -275,7 +275,7 @@ std::optional<Operation::KeptPartialFiles> BulkUploadOperation::keptPartialFiles
 {
     if (!keepsPartialFiles())
         return std::nullopt;
-    return partialFilesInUse();
+    return partialFilesAfterLoss();
 }
 
 Operation::KeptPartialFiles BulkUploadOperation::partialFilesInUse() const

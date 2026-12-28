@@ -7,6 +7,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <system_error>
 
@@ -515,7 +516,9 @@ void LocalCopyOperation::startFile(std::filesystem::path const& source, std::fil
 {
     auto partialName = std::filesystem::path{"."};
     partialName += destination.filename();
-    partialName += ".nui-sftp-copy";
+    // A number of its own: a copy of another tab may write to the same destination.
+    static std::atomic_uint64_t copies{0u};
+    partialName += fmt::format(".nui-sftp-copy-{}", ++copies);
 
     std::error_code error{};
     const auto size = std::filesystem::file_size(source, error);

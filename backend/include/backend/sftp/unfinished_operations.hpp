@@ -59,6 +59,8 @@ struct UnfinishedOperation
     Operation::KeptPartialFiles partialFiles{};
     /** @brief Nothing when it cannot continue. */
     std::optional<KeptContinuation> continuation{};
+    /** @brief They hear what other transfers do to its files until it is queued again. */
+    WrittenFiles::Turns turns{};
 };
 
 /**
@@ -97,8 +99,9 @@ class UnfinishedOperations
 
     /**
      * @brief Stores or replaces the operation @p operationId. @p state is Interrupted or Kept.
+     * @return What it is now: Stopped instead of Kept without partial files.
      */
-    void store(Ids::OperationId const& operationId, UnfinishedOperation operation, State state);
+    State store(Ids::OperationId const& operationId, UnfinishedOperation operation, State state);
 
     /** @brief None when nothing is left of @p operationId. */
     State state(Ids::OperationId const& operationId) const;
@@ -107,7 +110,8 @@ class UnfinishedOperations
 
     /**
      * @brief What to queue again for @p operationId, which is Resuming until resumed() or refused(). Nothing when it
-     *        cannot continue, or is not @p expected any more because the user canceled it.
+     *        cannot continue, or is not @p expected any more because the user canceled it. Kept stands for Stopped
+     *        too.
      */
     std::optional<UnfinishedOperation> beginResume(Ids::OperationId const& operationId, State expected);
 
@@ -123,9 +127,9 @@ class UnfinishedOperations
     State refused(Ids::OperationId const& operationId);
 
     /**
-     * @brief Cancels @p operationId. A transfer is Kept when @p partialFiles says so. Otherwise its local partial files
-     *        are deleted at once, and it is ToDelete when others are on a server. Files that are @p inUse, or that
-     *        another unfinished operation goes on with, stay and are not its own any more.
+     * @brief Cancels @p operationId. A transfer is Kept or Stopped when @p partialFiles says so. Otherwise its local
+     *        partial files are deleted at once, and it is ToDelete when others are on a server. Files that are
+     *        @p inUse, or that another unfinished operation goes on with, stay and are not its own any more.
      * @return What it is now. Resuming when a session is queueing it: that session cancels it.
      */
     State cancel(

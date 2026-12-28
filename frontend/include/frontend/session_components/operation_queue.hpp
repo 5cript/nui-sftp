@@ -18,6 +18,7 @@
 #include <shared_data/file_operations/operation_added.hpp>
 #include <shared_data/file_operations/operation_type.hpp>
 #include <shared_data/file_operations/operation_error_type.hpp>
+#include <shared_data/file_operations/operation_waits.hpp>
 #include <shared_data/file_operations/operation_error.hpp>
 #include <shared_data/file_operations/operation_state.hpp>
 #include <shared_data/file_operations/operation_completed.hpp>
@@ -112,6 +113,11 @@ class OperationQueue
      *        canceled transfer goes when nothing is left of it.
      */
     void onUnfinishedOperations(std::vector<SharedData::UnfinishedOperationState> const& operations);
+
+    /**
+     * @brief The card of a transfer shows that it waits for another one to its destination, or that it goes on.
+     */
+    void onOperationWaits(SharedData::OperationWaits const& waits);
 
     void closeMenus();
 

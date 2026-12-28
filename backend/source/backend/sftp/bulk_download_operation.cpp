@@ -272,7 +272,7 @@ std::optional<Operation::KeptPartialFiles> BulkDownloadOperation::keptPartialFil
 {
     if (!keepsPartialFiles())
         return std::nullopt;
-    return partialFilesInUse();
+    return partialFilesAfterLoss();
 }
 
 Operation::KeptPartialFiles BulkDownloadOperation::partialFilesInUse() const

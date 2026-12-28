@@ -38,6 +38,18 @@ namespace ComparedStateCheck
     remoteStateOfInStrand(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path);
 
     /**
+     * @brief localStateOf, nothing when it cannot be told.
+     */
+    std::optional<SharedData::ComparedState> knownLocalState(std::filesystem::path const& path);
+
+    /**
+     * @brief What is at the remote @p path now, asked the way requireUnchangedRemoteInStrand asks. Nothing when it
+     *        cannot be told.
+     */
+    std::optional<SharedData::ComparedState>
+    knownRemoteStateInStrand(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path);
+
+    /**
      * @brief Fails with ChangedSinceCompare when the local @p path no longer holds @p compared (see
      *        SharedData::unchangedSinceCompare), and with FileStatFailed when it cannot be inspected. Without
      *        @p compared there is nothing to check.

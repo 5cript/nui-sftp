@@ -170,6 +170,19 @@ class DownloadOperation : public Operation
     /// Runs the remote-heavy portion of prepare() under a single strand umbrella.
     std::expected<void, Error> prepareInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
 
+    std::optional<WrittenFiles::Writer> writer() const override;
+
+    /** @brief When an existing destination is replaced, see DownloadOperationOptions::mayOverwrite. */
+    ReplaceRule replaceRule() const;
+
+    /** @brief Fails with FileExists when a file is at the destination that replaceRule() protects. */
+    std::expected<void, Error> requireReplaceableDestination() const;
+
+    /** @brief Moves @p from to the destination, as replaceRule() allows. */
+    std::expected<void, Error> moveIntoPlace(std::filesystem::path const& from) const;
+
+    void leaveArrivedLocally();
+
     std::expected<void, Error> openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream);
 
     /**
@@ -263,7 +276,10 @@ class DownloadOperation : public Operation
     bool transferComplete_{false};
     /** @brief The file is written in the unsafe fast mode, decided when it is opened. */
     bool unsafeFast_{false};
-    /** @brief The download opened tempNativePath_ to write to it, or inherited it. */
+    /**
+     * @brief The download opened tempNativePath_ to write to it, found it complete or inherited it, and did not move
+     *        or delete it since.
+     */
     bool openedTemporaryFile_{false};
     /** @brief The unsafe fast mode opened the destination, which holds a partial file until the download completes. */
     bool openedDestination_{false};

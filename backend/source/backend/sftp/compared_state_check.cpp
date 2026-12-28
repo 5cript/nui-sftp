@@ -139,6 +139,24 @@ namespace ComparedStateCheck
         return stateOfInStrand(fileSystem, path, fileSystem.inStrand(RemoteIo::Lstat{.path = path}));
     }
 
+    std::optional<SharedData::ComparedState> knownLocalState(std::filesystem::path const& path)
+    {
+        if (const auto state = localStateOf(path); state)
+            return *state;
+        return std::nullopt;
+    }
+
+    std::optional<SharedData::ComparedState>
+    knownRemoteStateInStrand(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path)
+    {
+        const auto state = fileSystem.capabilities().probeEntries
+            ? stateOfInStrand(fileSystem, path, fileSystem.inStrand(RemoteIo::ProbeEntry{.path = path}))
+            : remoteStateOfInStrand(fileSystem, path);
+        if (state)
+            return *state;
+        return std::nullopt;
+    }
+
     bool probeMayMislead(SharedData::ComparedState const& compared, SharedData::ComparedState const& probed)
     {
         if (!compared.exists || !probed.exists)
