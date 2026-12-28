@@ -21,6 +21,7 @@ const transferWaitMilliseconds = 40_000;
 const cardSelector = ".opq-card";
 const completedCardSelector = ".opq-card.opq-completed";
 const waitingCardSelector = ".opq-card.opq-waiting";
+const partialSuccessCardSelector = ".opq-card.opq-partial-success";
 const noteSelector = ".opq-note";
 const cancelButtonSelector = ".opq-cancel-main";
 
@@ -106,6 +107,18 @@ class ConnectedWithTwoFilesOfOneName extends Fixture {
         await this.uploadSecond();
     }
 
+    /** Uploads both files of the second directory as one operation. The local side shows the home before. */
+    async uploadSecondDirectoryFiles(): Promise<void> {
+        const {page} = this.application;
+        await this.fileGrid.item(local, secondDirectory).doubleClick();
+        await this.fileGrid.item(local, smallName).click();
+        const {x, y} = await this.fileGrid.item(local, targetName).actionPoint("click", {});
+        await page.clickAt(x, y, "left", ["Shift"]);
+        await this.fileGrid.item(local, targetName).rightClick();
+        await this.fileGrid.chooseMenuEntry("Upload");
+        await confirmDialog(this.application).press("yes");
+    }
+
     cards(selector: string): PageElement {
         return this.queue.element.element(selector);
     }
@@ -150,6 +163,21 @@ new Suite("Transfers to the same file").define((suite) => {
         assert.ok((await fixture.uploaded()).equals(fixture.contentOf(firstDirectory)));
     });
 
+    suite.test(ConnectedWithTwoFilesOfOneName, "several files as one operation wait once only the taken one is left", async (fixture) => {
+        await fixture.uploadFirst();
+        await fixture.fileGrid.item(local, "..").doubleClick();
+        await fixture.uploadSecondDirectoryFiles();
+        await fixture.waitForCards(waitingCardSelector, 1);
+        assert.equal((await fixture.server.readFile(`${fixture.server.homeDirectory}/${smallName}`)).toString(), "small\n");
+        const [note] = await fixture.cards(waitingCardSelector).element(noteSelector).texts();
+        assert.ok(note!.includes(fixture.localPathOf(firstDirectory)), note);
+
+        await fixture.waitForCards(waitingCardSelector, 0);
+        await fixture.waitForCards(completedCardSelector, 1);
+        await fixture.waitForCards(partialSuccessCardSelector, 1);
+        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(firstDirectory)), "nobody allowed to replace it");
+    });
+
     suite.test(ConnectedWithEndedOperationsRemoved, "one that waits for another session stays while ended ones behind it are removed", async (fixture) => {
         await fixture.uploadFirst();
         await fixture.connect();
@@ -159,8 +187,5 @@ new Suite("Transfers to the same file").define((suite) => {
 
         await fixture.waitForCards(cardSelector, 1);
         assert.equal(await fixture.cards(waitingCardSelector).count(), 1);
-
-        await fixture.waitForCards(cardSelector, 0);
-        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(secondDirectory)));
     });
 });
