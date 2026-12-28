@@ -172,8 +172,16 @@ class DownloadOperation : public Operation
 
     std::optional<WrittenFiles::Writer> writer() const override;
 
-    /** @brief Whether an existing destination is replaced, see DownloadOperationOptions::mayOverwrite. */
-    bool replacesDestination() const;
+    /** @brief When an existing destination is replaced, see DownloadOperationOptions::mayOverwrite. */
+    ReplaceRule replaceRule() const;
+
+    /** @brief Fails with FileExists when a file is at the destination that replaceRule() protects. */
+    std::expected<void, Error> requireReplaceableDestination() const;
+
+    /** @brief Moves @p from to the destination, as replaceRule() allows. */
+    std::expected<void, Error> moveIntoPlace(std::filesystem::path const& from) const;
+
+    void leaveArrivedLocally();
 
     std::expected<void, Error> openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream);
 

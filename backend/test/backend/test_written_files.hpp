@@ -25,6 +25,11 @@ namespace Test
             };
         }
 
+        static SharedData::ComparedState someFile()
+        {
+            return {.exists = true, .type = SharedData::FileType::Regular, .size = 1u, .mtime = 1u};
+        }
+
         std::shared_ptr<WrittenFiles::Turn> lineUp(std::string source, std::string server = "server")
         {
             auto turn = files_->queue(writerOf(source, std::move(server)));
@@ -86,15 +91,15 @@ namespace Test
         auto arriving = lineUp("arriving");
         const auto waiting = lineUp("waiting");
         failing.reset();
-        EXPECT_FALSE(arriving->othersArrived());
+        EXPECT_FALSE(arriving->arrivedState().has_value());
 
-        arriving->arrived();
+        arriving->arrived(someFile());
         EXPECT_FALSE(arriving->hasCome());
         EXPECT_TRUE(waiting->hasCome());
-        EXPECT_TRUE(waiting->othersArrived());
+        EXPECT_TRUE(waiting->arrivedState().has_value());
 
         const auto later = lineUp("later");
-        EXPECT_FALSE(later->othersArrived());
+        EXPECT_FALSE(later->arrivedState().has_value());
     }
 
     TEST_F(WrittenFilesTests, AnArrivalStaysTrueWhenTheNextOneGivesUp)
@@ -102,10 +107,10 @@ namespace Test
         const auto arriving = lineUp("arriving");
         auto givingUp = lineUp("giving up");
         const auto waiting = lineUp("waiting");
-        arriving->arrived();
+        arriving->arrived(someFile());
         givingUp.reset();
         EXPECT_TRUE(waiting->hasCome());
-        EXPECT_TRUE(waiting->othersArrived());
+        EXPECT_TRUE(waiting->arrivedState().has_value());
     }
 
     TEST_F(WrittenFilesTests, OneThatIsOnlyQueuedHoldsNobodyUp)
@@ -122,9 +127,82 @@ namespace Test
         const auto earlier = files_->queue(writerOf("earlier"));
         const auto arriving = lineUp("arriving");
         const auto later = files_->queue(writerOf("later"));
-        arriving->arrived();
-        EXPECT_FALSE(earlier->othersArrived()) << "it would put back what the user replaced since";
-        EXPECT_TRUE(later->othersArrived());
+        arriving->arrived(someFile());
+        EXPECT_FALSE(earlier->arrivedState().has_value()) << "it would put back what the user replaced since";
+        EXPECT_TRUE(later->arrivedState().has_value());
+    }
+
+    TEST_F(WrittenFilesTests, AWrittenPartialFileIsNotTheOneOfTheOthersAnyMore)
+    {
+        auto writing = lineUp("writing");
+        const auto queued = files_->queue(writerOf("queued"));
+        const auto waiting = lineUp("waiting");
+        writing->writes();
+        writing.reset();
+        EXPECT_TRUE(queued->othersWrote());
+        EXPECT_TRUE(waiting->othersWrote());
+
+        waiting->writes();
+        EXPECT_FALSE(waiting->othersWrote());
+    }
+
+    TEST_F(WrittenFilesTests, OneThatOnlyWaitedLeavesThePartialFileToItsOwner)
+    {
+        const auto queued = files_->queue(writerOf("queued"));
+        lineUp("not writing").reset();
+        EXPECT_FALSE(queued->othersWrote());
+    }
+
+    TEST_F(WrittenFilesTests, OneThatStoppedHearsOfTheOthersButNotOfItself)
+    {
+        auto stopping = lineUp("stopping");
+        auto other = lineUp("other");
+        stopping->writes();
+        const auto successor = stopping->successor();
+        stopping.reset();
+        EXPECT_FALSE(successor->othersWrote());
+        EXPECT_TRUE(other->hasCome()) << "one that stopped holds nobody up";
+
+        other->writes();
+        other->arrived(someFile());
+        EXPECT_TRUE(successor->othersWrote());
+
+        const auto again = files_->queue(writerOf("stopping"));
+        EXPECT_FALSE(again->othersWrote());
+        EXPECT_TRUE(again->continues(*successor));
+        EXPECT_TRUE(again->othersWrote());
+        EXPECT_FALSE(again->arrivedState().has_value()) << "the other one was queued later";
+    }
+
+    TEST_F(WrittenFilesTests, OnlyTheSameSourceGoesOnWithWhatAStoppedOneLeft)
+    {
+        auto stopping = lineUp("stopping");
+        stopping->writes();
+        const auto successor = stopping->successor();
+        stopping.reset();
+        EXPECT_FALSE(files_->queue(writerOf("stopping"))->othersWrote());
+        EXPECT_TRUE(files_->queue(writerOf("other"))->othersWrote());
+    }
+
+    TEST_F(WrittenFilesTests, OneThatStoppedWhileItWaitedStillHearsOfTheArrival)
+    {
+        auto waiting = files_->queue(writerOf("waiting"));
+        const auto arriving = lineUp("arriving");
+        waiting->lineUp({});
+        const auto successor = waiting->successor();
+        waiting.reset();
+        arriving->arrived(someFile());
+        EXPECT_TRUE(successor->arrivedState().has_value());
+    }
+
+    TEST_F(WrittenFilesTests, NobodyHearsOfAnArrivalWithoutOthers)
+    {
+        const auto alone = lineUp("alone");
+        EXPECT_TRUE(alone->leaveUnnoticed());
+        const auto noticed = lineUp("noticed");
+        const auto queued = files_->queue(writerOf("queued"));
+        EXPECT_FALSE(noticed->leaveUnnoticed());
+        EXPECT_TRUE(noticed->hasCome());
     }
 
     TEST_F(WrittenFilesTests, PartialFilesAreThoseOfTheOnesWhoseTurnItIs)

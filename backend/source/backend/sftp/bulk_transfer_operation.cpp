@@ -336,6 +336,13 @@ BulkTransferOperation::fillSlots(RemoteIo::IRemoteFileSystem& fileSystem)
             child->fileLine(
                 {.files = fileLine().files, .server = fileLine().server, .overwritesAwaited = false}
             );
+            std::erase_if(
+                inheritedTurns_,
+                [&child](auto const& turn)
+                {
+                    return child->continuesTurn(*turn);
+                }
+            );
             slots_.push_back(
                 Slot{.entryIndex = index, .paths = *paths, .child = std::move(child), .totalBytes = entry.size}
             );
@@ -795,6 +802,14 @@ void BulkTransferOperation::cancelChildrenInStrand(bool adoptCancelState)
 void BulkTransferOperation::keepPartialFiles()
 {
     childrenKeepPartialFiles_ = true;
+    // Asked for what they leave before they are canceled.
+    const auto keep = [](Slot const& slot)
+    {
+        if (slot.child)
+            slot.child->keepPartialFiles();
+    };
+    std::ranges::for_each(slots_, keep);
+    std::ranges::for_each(waiting_, keep);
 }
 
 void BulkTransferOperation::deletePartialFiles()
@@ -814,6 +829,24 @@ Operation::KeptPartialFiles BulkTransferOperation::partialFilesAfterLoss() const
     return left;
 }
 
+WrittenFiles::Turns BulkTransferOperation::turnsForLater() const
+{
+    auto turns = inheritedTurns_;
+    const auto addTurns = [&turns](Slot const& slot)
+    {
+        if (slot.child)
+            std::ranges::move(slot.child->turnsForLater(), std::back_inserter(turns));
+    };
+    std::ranges::for_each(slots_, addTurns);
+    std::ranges::for_each(waiting_, addTurns);
+    return turns;
+}
+
+void BulkTransferOperation::inheritTurns(WrittenFiles::Turns turns)
+{
+    inheritedTurns_ = std::move(turns);
+}
+
 void BulkTransferOperation::inheritPartialFiles(KeptPartialFiles partialFiles)
 {
     inheritedPartialFiles_ = std::move(partialFiles);
@@ -823,6 +856,7 @@ void BulkTransferOperation::deleteInheritedPartialFiles()
 {
     auto inherited = std::exchange(inheritedPartialFiles_, {});
     inherited.leaveOut(partialFilesOfOthers());
+    inherited.leaveOut(partialFilesOthersWrote(inheritedTurns_));
     removeLocalPartialFiles(inherited.local);
     if (const auto fileSystem = openSession(fileSystem_); fileSystem)
         removeRemotePartialFiles(fileSystem, inherited.remote);

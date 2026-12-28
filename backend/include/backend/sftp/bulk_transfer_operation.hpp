@@ -91,6 +91,8 @@ class BulkTransferOperation : public Operation
     void deletePartialFiles() override;
     KeptPartialFiles partialFilesAfterLoss() const override;
     void inheritPartialFiles(KeptPartialFiles partialFiles) override;
+    WrittenFiles::Turns turnsForLater() const override;
+    void inheritTurns(WrittenFiles::Turns turns) override;
     RemoteIo::ProcessingStrand* strand() const override;
 
     // The scan phase blocks on SFTP futures, so it runs off the strand like a standalone scan.
@@ -437,6 +439,8 @@ class BulkTransferOperation : public Operation
     std::vector<Slot> slots_{};
     /** @brief Entries whose destination another transfer writes, each in the line for it. They take no slot. */
     std::deque<Slot> waiting_{};
+    /** @brief Those whose entry did not start again yet, see inheritTurns. */
+    WrittenFiles::Turns inheritedTurns_{};
     /** @brief Those of an earlier connection, see inheritPartialFiles. */
     KeptPartialFiles inheritedPartialFiles_{};
     /** @brief What the children that failed left behind. */

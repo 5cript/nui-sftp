@@ -1,11 +1,14 @@
 #pragma once
 
+#include <shared_data/file_operations/compared_state.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -80,10 +83,21 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         bool hasCome() const;
 
         /**
-         * @brief Whether another transfer put its file to the destination while this one waited in the line, or one that
-         *        was queued before while this one was queued.
+         * @brief The file another transfer put to the destination while this one waited in the line, or one that was
+         *        queued before while this one was queued. The latest, nothing when there was none.
          */
-        bool othersArrived() const;
+        std::optional<SharedData::ComparedState> arrivedState() const;
+
+        /**
+         * @brief This transfer writes the partial file from now on, what others did with it is over.
+         */
+        void writes();
+
+        /**
+         * @brief Whether another transfer wrote the partial file since this one was queued or wrote it itself, so that
+         *        what is there is not its own.
+         */
+        bool othersWrote() const;
 
         /**
          * @brief The source of the transfer that writes now.
@@ -91,15 +105,43 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         std::string currentSource() const;
 
         /**
-         * @brief Leaves the line of the destination, which has the file of this transfer now.
+         * @brief Leaves the line when no other transfer is in it or queued for it.
+         * @return Whether it left. Otherwise the others have to hear what arrived, see arrived().
          */
-        void arrived();
+        bool leaveUnnoticed();
+
+        /**
+         * @brief Leaves the line of the destination, which has the file of this transfer now.
+         * @param state What the file looks like. Nobody may replace it when that is unknown.
+         */
+        void arrived(std::optional<SharedData::ComparedState> state);
+
+        /**
+         * @brief The same place among the queued transfers, for the time after this one stopped. It hears of the others
+         *        from now on until the transfer is queued again, see continues().
+         */
+        std::shared_ptr<Turn> successor() const;
+
+        /**
+         * @brief Takes the place of @p earlier and what it heard, before this one lined up.
+         * @return Whether both have the same destination, does nothing otherwise.
+         */
+        bool continues(Turn const& earlier);
+
+        Place const& destination() const
+        {
+            return destination_;
+        }
+
+        std::string const& partialFile() const;
 
       private:
         std::shared_ptr<WrittenFiles> files_;
         Place destination_;
         std::shared_ptr<Waiter> waiter_;
     };
+
+    using Turns = std::vector<std::shared_ptr<Turn>>;
 
     WrittenFiles() = default;
     ~WrittenFiles() = default;
@@ -109,7 +151,8 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
     WrittenFiles& operator=(WrittenFiles&&) = delete;
 
     /**
-     * @brief Notes that @p writer is queued. It holds nobody up before it lines up.
+     * @brief Notes that @p writer is queued. It holds nobody up before it lines up. The partial file that a stopped
+     *        transfer of another source left counts as written by others, see Turn::othersWrote().
      */
     std::shared_ptr<Turn> queue(Writer writer);
 
@@ -129,9 +172,15 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         std::string partialFile{};
         std::string source{};
         std::function<void()> wake{};
-        /** @brief Grows with each transfer that is queued. */
+        /** @brief Grows with each transfer that is queued. Turns of the same transfer share it. */
         std::uint64_t number{0u};
-        bool othersArrived{false};
+        /** @brief Its transfer waited in the line when it stopped, see Turn::successor(). */
+        bool stoppedWaiting{false};
+        bool wrote{false};
+        /** @brief Its transfer stopped and may have left a partial file that is still its own. */
+        bool leftPartialFile{false};
+        bool othersWrote{false};
+        std::optional<SharedData::ComparedState> arrivedState{};
     };
 
     /**
@@ -145,8 +194,15 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         std::deque<std::shared_ptr<Waiter>> lined{};
     };
 
-    bool isLined(Place const& destination, std::shared_ptr<Waiter> const& waiter) const;
-    void leave(Place const& destination, std::shared_ptr<Waiter> const& waiter, bool arrived);
+    /**
+     * @brief Takes @p waiter out of its line and tells the others.
+     * @param arrived The file it put to the destination, nothing when it did not or when that is unknown.
+     */
+    void leave(
+        Place const& destination,
+        std::shared_ptr<Waiter> const& waiter,
+        std::optional<SharedData::ComparedState> const& arrived
+    );
 
     mutable std::mutex mutex_{};
     /** @brief None is empty. */

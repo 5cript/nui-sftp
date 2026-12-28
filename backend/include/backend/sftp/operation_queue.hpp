@@ -803,20 +803,19 @@ class OperationQueue
     void completeCancelled(Ids::OperationId const& id, Operation& operation);
 
     /**
-     * @brief Cancels @p operation for the user like completeCancelled, its partial files as @p partialFiles says.
+     * @brief Cancels @p operation for the user like completeCancelled, its partial files as @p onCancel says.
      *        The kept ones are remembered for continueKept and discardKept.
      */
-    void completeCancelledByUser(Ids::OperationId const& id, Operation& operation, PartialFilesOnCancel partialFiles);
+    void completeCancelledByUser(Ids::OperationId const& id, Operation& operation, PartialFilesOnCancel onCancel);
 
     /** @brief Tells the frontend what became of unfinished operations. From any thread. */
     void reportUnfinished(std::vector<SharedData::UnfinishedOperationState> operations) const;
 
     /**
-     * @brief Remembers the partial files the canceled @p operation kept, with how to continue it: what is left of its
-     *        bulk backup, or the transfer of a single file.
-     * @return Whether it kept them.
+     * @brief Remembers what the canceled @p operation @p kept, with how to continue it: what is left of its bulk
+     *        backup, or the transfer of a single file.
      */
-    bool rememberKeptPartialFiles(Ids::OperationId const& id, Operation const& operation);
+    void rememberKept(Ids::OperationId const& id, Operation const& operation, UnfinishedOperation kept);
 
     /**
      * @brief What a lost connection leaves of @p operation, nothing when no connection can go on with it and it leaves

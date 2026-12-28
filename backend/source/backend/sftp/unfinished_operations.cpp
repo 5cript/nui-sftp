@@ -166,6 +166,7 @@ Operation::KeptPartialFiles UnfinishedOperations::ownFiles(
         if (otherId != operationId && other.state != State::ToDelete)
             needed.append(other.operation.partialFiles);
     }
+    needed.append(Operation::partialFilesOthersWrote(entry.operation.turns));
     own.leaveOut(std::move(needed));
     return own;
 }

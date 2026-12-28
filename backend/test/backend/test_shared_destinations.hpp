@@ -1,5 +1,6 @@
 #pragma once
 
+#include "operation_runs.hpp"
 #include "test_operation_queue_batches.hpp"
 
 #include <backend/server_identity.hpp>
@@ -230,6 +231,91 @@ namespace Test
                 .get();
         }
 
+        /** @brief Has the start of an image of its own and an end like any other one. */
+        static std::string imageOf(char fill)
+        {
+            return std::string(20u * 1024u, fill) + std::string(100u * 1024u, '\0');
+        }
+
+        std::unique_ptr<UploadOperation> imageUpload(
+            char fill,
+            std::string const& target = "target",
+            std::optional<Paths::RemotePath> adoptPartialOf = std::nullopt
+        )
+        {
+            const auto path = localDirectory_.path() / std::string(1u, fill);
+            std::ofstream{path, std::ios::binary} << imageOf(fill);
+            auto operation = std::make_unique<UploadOperation>(
+                fake_,
+                UploadOperation::UploadOperationOptions{
+                    .localPath = toLocal(path),
+                    .remotePath = remote("/home/test/" + target),
+                    .bigFileOptimized = false,
+                    .adoptPartialOf = std::move(adoptPartialOf),
+                }
+            );
+            operation->fileLine({.files = files_, .server = "server"});
+            return operation;
+        }
+
+        std::unique_ptr<DownloadOperation> imageDownload(char fill)
+        {
+            const auto source = remote(std::string{"/home/test/"} + fill);
+            fake_->addFile(source, imageOf(fill));
+            auto operation = std::make_unique<DownloadOperation>(
+                fake_,
+                DownloadOperation::DownloadOperationOptions{
+                    .remotePath = source,
+                    .localPath = toLocal(localDirectory_.path() / "target"),
+                    .doCleanup = true,
+                    .bigFileOptimized = false,
+                }
+            );
+            operation->fileLine({.files = files_, .server = "server"});
+            return operation;
+        }
+
+        std::string remotePart() const
+        {
+            return fake_->contentOf(remote("/home/test/target.filepart")).value_or(std::string{});
+        }
+
+        /**
+         * @brief What a session leaves when its connection is lost.
+         */
+        void loseConnection(OperationQueue& queue)
+        {
+            runOnStrand(
+                [&queue]()
+                {
+                    queue.rememberInterrupted();
+                    queue.dropAll();
+                }
+            );
+        }
+
+        /**
+         * @brief Goes on with an interrupted upload to @p target in @p queue, the one of the next connection.
+         */
+        void resumeUpload(OperationQueue& queue, Ids::OperationId const& id, std::string const& target = "target")
+        {
+            runOnStrand(
+                [&]()
+                {
+                    const auto resumed = queue.resumeInterrupted(fake_, id);
+                    EXPECT_TRUE(resumed.has_value()) << resumed.error().toString();
+                }
+            );
+            noteEnd(
+                queue,
+                id,
+                [this, target]()
+                {
+                    return fake_->contentOf(remote("/home/test/" + target)).value_or(std::string{});
+                }
+            );
+        }
+
         struct End
         {
             SharedData::OperationCompleted completed;
@@ -238,6 +324,7 @@ namespace Test
 
         std::shared_ptr<WrittenFiles> files_{std::make_shared<WrittenFiles>()};
         std::vector<std::shared_ptr<OperationQueue>> queues_{};
+        std::optional<Ids::OperationId> firstKept_{};
         /** @brief Written on the strand, read once it is idle. */
         std::map<std::string, End> ends_{};
     };
@@ -510,6 +597,278 @@ namespace Test
         EXPECT_TRUE(fake_->exists(remote("/home/test/target.filepart")));
         work(other);
         expectArrived(id, "of the other tab");
+    }
+
+    TEST_F(SharedDestinationTests, AnUploadDoesNotContinueThePartOfTheOneItWaitedFor)
+    {
+        auto first = imageUpload('a');
+        auto second = imageUpload('b');
+        // Behind the start of its own, what both have from here on is the same.
+        ASSERT_TRUE(workUntil(*first, [this]() { return remotePart().size() > 90u * 1024u; }));
+        ASSERT_TRUE(second->work().has_value());
+        ASSERT_TRUE(second->waitsForFile());
+        first->keepPartialFiles();
+        std::ignore = first->cancel(true);
+
+        const auto result = runToEnd(*second);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_TRUE(fake_->contentOf(remote("/home/test/target")) == imageOf('b')) << "the file has parts of both";
+    }
+
+    TEST_F(SharedDestinationTests, ADownloadDoesNotContinueThePartOfTheOneItWaitedFor)
+    {
+        auto first = imageDownload('a');
+        auto second = imageDownload('b');
+        ASSERT_TRUE(workUntil(*first, [this]() { return readLocal("target.filepart").size() > 90u * 1024u; }));
+        ASSERT_TRUE(second->work().has_value());
+        ASSERT_TRUE(second->waitsForFile());
+        first->keepPartialFiles();
+        std::ignore = first->cancel(true);
+
+        const auto result = runToEnd(*second);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_TRUE(readLocal("target") == imageOf('b')) << "the file has parts of both";
+    }
+
+    TEST_F(SharedDestinationTests, AStoppedUploadDoesNotContinueThePartThatAnotherOneWroteSince)
+    {
+        auto stopped = imageUpload('a');
+        ASSERT_TRUE(workUntil(*stopped, [this]() { return remotePart().size() > 90u * 1024u; }));
+        stopped->keepPartialFiles();
+        const auto kept = stopped->keptPartialFiles();
+        ASSERT_TRUE(kept.has_value());
+        auto turns = stopped->turnsForLater();
+        std::ignore = stopped->cancel(true);
+
+        auto other = imageUpload('b');
+        ASSERT_TRUE(workUntil(*other, [this]() { return remotePart().starts_with('b') && remotePart().size() > 90u * 1024u; }));
+        other->keepPartialFiles();
+        std::ignore = other->cancel(true);
+
+        auto again = imageUpload('a');
+        again->inheritPartialFiles(*kept);
+        again->inheritTurns(std::move(turns));
+        const auto result = runToEnd(*again);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_TRUE(fake_->contentOf(remote("/home/test/target")) == imageOf('a')) << "the file has parts of both";
+    }
+
+    TEST_F(SharedDestinationTests, AnUploadLeavesThePartOfARenamedFileToTheOneThatWritesIt)
+    {
+        auto writing = imageUpload('w');
+        ASSERT_TRUE(workUntil(*writing, [this]() { return remotePart().size() > 30u * 1024u; }));
+        auto renamed = imageUpload('r', "moved", remote("/home/test/target"));
+        const auto renamedEnd = runToEnd(*renamed);
+        ASSERT_TRUE(renamedEnd.has_value()) << renamedEnd.error().toString();
+        const auto writingEnd = runToEnd(*writing);
+        ASSERT_TRUE(writingEnd.has_value()) << writingEnd.error().toString();
+        EXPECT_TRUE(fake_->contentOf(remote("/home/test/moved")) == imageOf('r'));
+        EXPECT_TRUE(fake_->contentOf(remote("/home/test/target")) == imageOf('w'));
+    }
+
+    TEST_F(SharedDestinationTests, OnlyTheFileOfTheOtherTransferIsReplaced)
+    {
+        for (const bool unsafeFast : {false, true})
+        {
+            auto& queue = addQueue();
+            queue.unsafeFast(unsafeFast);
+            queue.limitParallelism(1u);
+            const auto firstUpload = upload(queue, "first upload");
+            const auto secondUpload = upload(queue, "second upload");
+            for (int cycle = 0; cycle < 100 && !ended(firstUpload); ++cycle)
+                workCycle(queue);
+            expectArrived(firstUpload, "first upload");
+            ASSERT_FALSE(ended(secondUpload));
+            fake_->addFile(remote("/home/test/target"), "saved since");
+            work(queue);
+            expectFailedWithFileExists(secondUpload);
+            EXPECT_EQ(fake_->contentOf(remote("/home/test/target")), "saved since");
+
+            const auto firstDownload = download(queue, "first download");
+            const auto secondDownload = download(queue, "second download");
+            for (int cycle = 0; cycle < 100 && !ended(firstDownload); ++cycle)
+                workCycle(queue);
+            expectArrived(firstDownload, "first download");
+            ASSERT_FALSE(ended(secondDownload));
+            std::ofstream{localDirectory_.path() / "target"} << "saved since";
+            work(queue);
+            expectFailedWithFileExists(secondDownload);
+            EXPECT_EQ(readLocal("target"), "saved since");
+
+            removeRemote("/home/test/target");
+            std::filesystem::remove(localDirectory_.path() / "target");
+        }
+    }
+
+    TEST_F(SharedDestinationTests, OneThatWaitedStillReplacesTheOtherFileAfterALostConnection)
+    {
+        auto& one = addQueue();
+        auto& other = addQueue();
+        const auto first = upload(one, "first");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(one));
+        const auto second = upload(other, "second");
+        work(other);
+        work(one);
+        expectArrived(first, "first");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(other));
+        ASSERT_FALSE(ended(second));
+        loseConnection(other);
+
+        auto& again = addQueue();
+        resumeUpload(again, second);
+        work(again);
+        expectArrived(second, "second");
+    }
+
+    TEST_F(SharedDestinationTests, OneThatLostItsConnectionWhileItWaitedReplacesWhatArrivedMeanwhile)
+    {
+        auto& one = addQueue();
+        auto& other = addQueue();
+        const auto first = upload(one, "first");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(one));
+        const auto second = upload(other, "second");
+        work(other);
+        loseConnection(other);
+        // Lost once more before it could start again.
+        auto& lostToo = addQueue();
+        resumeUpload(lostToo, second);
+        loseConnection(lostToo);
+        work(one);
+        expectArrived(first, "first");
+
+        auto& again = addQueue();
+        resumeUpload(again, second);
+        work(again);
+        expectArrived(second, "second");
+    }
+
+    TEST_F(SharedDestinationTests, AContinuedOneStillReplacesTheFileItWaitedFor)
+    {
+        auto& one = addQueue();
+        auto& other = addQueue();
+        upload(one, "first");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(one));
+        const auto second = upload(other, "second");
+        work(other);
+        work(one);
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(other));
+        ASSERT_FALSE(ended(second));
+        runOnStrand(
+            [&]()
+            {
+                other.cancel(second, OperationQueue::PartialFilesOnCancel::Kept);
+            }
+        );
+        work(other);
+        runOnStrand(
+            [&]()
+            {
+                EXPECT_TRUE(other.continueKept(fake_, second).has_value());
+            }
+        );
+        noteEnd(
+            other,
+            second,
+            [this]()
+            {
+                return fake_->contentOf(remote("/home/test/target")).value_or(std::string{});
+            }
+        );
+        work(other);
+        expectArrived(second, "second");
+    }
+
+    TEST_F(SharedDestinationTests, AnInterruptedOneDoesNotReplaceALaterFileItNeverWaitedFor)
+    {
+        auto& one = addQueue();
+        const auto interrupted = upload(one, "interrupted");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(one));
+        loseConnection(one);
+        auto& other = addQueue();
+        const auto later = upload(other, "later");
+        work(other);
+        expectArrived(later, "later");
+
+        auto& again = addQueue();
+        resumeUpload(again, interrupted);
+        work(again);
+        expectFailedWithFileExists(interrupted);
+        EXPECT_EQ(fake_->contentOf(remote("/home/test/target")), contentOf("later"));
+    }
+
+    TEST_F(SharedDestinationTests, OneThatWaitedForALaterOneReplacesItsFile)
+    {
+        auto& one = addQueue();
+        const auto earlier = upload(one, "earlier");
+        auto& other = addQueue();
+        const auto later = upload(other, "later");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(other));
+        work(one);
+        work(other);
+        expectArrived(later, "later");
+        work(one);
+        expectArrived(earlier, "earlier");
+    }
+
+    TEST_F(SharedDestinationTests, DiscardingOneThatNeverWroteLeavesThePartThatAnotherTabKept)
+    {
+        auto& one = addQueue();
+        // Each tab has a list of its own.
+        unfinishedOperations_ = std::make_shared<UnfinishedOperations>();
+        auto& other = addQueue();
+        const auto writing = upload(one, "writing");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(one));
+        const auto waiting = upload(other, "waiting");
+        work(other);
+        runOnStrand(
+            [&]()
+            {
+                other.cancel(waiting, OperationQueue::PartialFilesOnCancel::Kept);
+                one.cancel(writing, OperationQueue::PartialFilesOnCancel::Kept);
+            }
+        );
+        work(one);
+        work(other);
+        ASSERT_TRUE(fake_->exists(remote("/home/test/target.filepart")));
+        runOnStrand(
+            [&]()
+            {
+                other.discardKept(fake_, waiting);
+            }
+        );
+        work(other);
+        EXPECT_TRUE(fake_->exists(remote("/home/test/target.filepart")));
+    }
+
+    TEST_F(SharedDestinationTests, DiscardingOneLeavesThePartThatAnotherTabWroteAndKeptSince)
+    {
+        auto& one = addQueue();
+        unfinishedOperations_ = std::make_shared<UnfinishedOperations>();
+        auto& other = addQueue();
+        for (auto* const queue : {&one, &other})
+        {
+            const auto id = upload(*queue, queue == &one ? "one" : "other");
+            ASSERT_NO_FATAL_FAILURE(workUntilWriting(*queue));
+            workCycle(*queue);
+            runOnStrand(
+                [&]()
+                {
+                    queue->cancel(id, OperationQueue::PartialFilesOnCancel::Kept);
+                }
+            );
+            work(*queue);
+            if (queue == &one)
+                firstKept_ = id;
+        }
+        ASSERT_TRUE(fake_->exists(remote("/home/test/target.filepart")));
+        runOnStrand(
+            [&]()
+            {
+                one.discardKept(fake_, *firstKept_);
+            }
+        );
+        work(one);
+        EXPECT_TRUE(fake_->exists(remote("/home/test/target.filepart")));
     }
 
     TEST_F(SharedDestinationTests, APriorityTransferThatWaitsLetsTheRegularOneItWaitsForGoOn)
