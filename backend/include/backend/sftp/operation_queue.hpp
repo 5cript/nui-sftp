@@ -684,13 +684,13 @@ class OperationQueue
     void afterBatch(std::function<void()> request);
 
     /**
-     * @brief Whether every operation of @p queue waits for a file, so none has anything to do.
+     * @brief Whether every operation of @p queue waits for another one, so none has anything to do.
      */
-    static bool allWaitForFiles(QueuedOperations const& queue);
+    static bool allWaitForOthers(QueuedOperations const& queue);
 
     /**
-     * @brief Tells the frontend when the operation @p id began or ended to wait for a file, or waits for another
-     *        transfer now.
+     * @brief Tells the frontend when the operation @p id began or ended to wait for another one, or waits for a
+     *        different one now.
      */
     void reportWaiting(Ids::OperationId const& id, Operation const& operation);
 
@@ -903,7 +903,7 @@ class OperationQueue
     /** @brief See writtenFiles(). */
     Operation::FileLine fileLine_{};
     /** @brief The operations the frontend shows as waiting for a file, with the source it was told. */
-    std::unordered_map<Ids::OperationId, std::string, Ids::IdHash> waitingForFiles_{};
+    std::unordered_map<Ids::OperationId, std::string, Ids::IdHash> shownWaitingFor_{};
     std::function<void(OperationCompleted const&)> completionObserver_{};
     std::unordered_map<Ids::OperationId, std::function<void(OperationCompleted const&)>, Ids::IdHash>
         completionCallbacks_{};

@@ -37,7 +37,11 @@ namespace Test
                 GTEST_SKIP() << "No display available; skipping workspace tests";
             auto& env = NuiEnv::instance();
             workspaces_ = std::make_shared<Workspaces>(
-                pool_.get_executor(), *env.window, *env.hub, std::make_shared<std::atomic_bool const>(false)
+                pool_.get_executor(),
+                *env.window,
+                *env.hub,
+                std::make_shared<std::atomic_bool const>(false),
+                std::make_shared<WrittenFiles>()
             );
         }
 

@@ -1,3 +1,4 @@
+#include <backend/sftp/path_claims.hpp>
 #include <backend/sftp/written_files.hpp>
 
 #include <algorithm>
@@ -136,6 +137,17 @@ bool WrittenFiles::Turn::continues(Turn const& earlier)
 std::string const& WrittenFiles::Turn::partialFile() const
 {
     return waiter_->partialFile;
+}
+
+WrittenFiles::WrittenFiles()
+    : claims_{std::make_shared<PathClaims>()}
+{}
+
+WrittenFiles::~WrittenFiles() = default;
+
+PathClaims& WrittenFiles::claims() const
+{
+    return *claims_;
 }
 
 std::shared_ptr<WrittenFiles::Turn> WrittenFiles::queue(Writer writer)

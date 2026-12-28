@@ -656,8 +656,28 @@ class OperationCard : public OperationCardInterface
     {
         auto const& source = *waitsFor_.value();
         if (source.empty())
-            return language->get("operationQueue", "waitsForTransfer");
-        return fmt::format(fmt::runtime(language->get("operationQueue", "waitsForTransferOf")), source);
+            return language->get("operationQueue", "waitsForOperation");
+        return fmt::format(fmt::runtime(language->get("operationQueue", "waitsForOperationOf")), source);
+    }
+
+    /**
+     * @brief The line that tells what a card without partial files waits for, else empty and so hidden.
+     */
+    Nui::ElementRenderer waitingNote() const
+    {
+        using namespace Nui::Elements;
+        using namespace Nui::Attributes;
+        using Nui::Elements::div;
+
+        // clang-format off
+        return div{
+            class_ = "opq-note"
+        }(
+            observe(state_, unfinished_, waitsFor_).generate([this]() -> std::string {
+                return waitsForFile() ? waitingText() : std::string{};
+            })
+        );
+        // clang-format on
     }
 
     /**

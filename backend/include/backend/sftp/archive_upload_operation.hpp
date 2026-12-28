@@ -81,6 +81,7 @@ class ArchiveUploadOperation : public Operation
     ArchiveUploadOperation(ArchiveUploadOperation&&) = delete;
     ArchiveUploadOperation& operator=(ArchiveUploadOperation&&) = delete;
 
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
 

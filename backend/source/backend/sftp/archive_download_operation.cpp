@@ -837,3 +837,12 @@ void ArchiveDownloadOperation::addScanRoot(std::unique_ptr<ScanOperation> scan)
     }
     scanPhase_->addRoot(std::move(scan));
 }
+
+PathClaims::Uses ArchiveDownloadOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    PathClaims::Uses uses{use(options_.localArchivePath, Write, false)};
+    for (auto const& root : options_.roots)
+        uses.push_back(use(root.path, Read, root.entry.isDirectory()));
+    return uses;
+}

@@ -5,6 +5,7 @@
 #include <shared_data/file_operations/bulk_delete_progress.hpp>
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/operation_added.hpp>
+#include <shared_data/file_operations/operation_waits.hpp>
 #include <shared_data/file_operations/scan_progress.hpp>
 #include <utility/localized_message.hpp>
 #include <paths/common_parent.hpp>
@@ -84,6 +85,11 @@ LocalOperationQueue::LocalOperationQueue(
     : RpcHelper::StrandRpc{executor, std::move(strand), wnd, hub}
     , localDeletionPrevented_{std::move(localDeletionPrevented)}
 {}
+
+void LocalOperationQueue::writtenFiles(std::shared_ptr<WrittenFiles> files)
+{
+    writtenFiles_ = std::move(files);
+}
 
 std::string LocalOperationQueue::rpcName(std::string_view event) const
 {
@@ -280,6 +286,20 @@ void LocalOperationQueue::enqueue(QueuedOperation queued)
         std::ignore = queued.base().cancel(true);
         return complete(queued, SharedData::OperationCompletionReason::Canceled, std::nullopt);
     }
+    queued.base().fileLine({.files = writtenFiles_});
+    queued.base().setWake(
+        [weak = weak_from_this(), strand = strand_]()
+        {
+            boost::asio::post(
+                *strand,
+                [weak]()
+                {
+                    if (const auto self = weak.lock())
+                        self->schedule();
+                }
+            );
+        }
+    );
     const auto position = queued.priority ? std::ranges::find_if(
                                                 operations_,
                                                 [](QueuedOperation const& other)
@@ -383,13 +403,42 @@ std::size_t LocalOperationQueue::operationCount() const
     return operations_.size();
 }
 
+auto LocalOperationQueue::nextToWork() -> std::deque<QueuedOperation>::iterator
+{
+    return std::ranges::find_if(
+        operations_,
+        [this](QueuedOperation& queued)
+        {
+            if (isHeld(queued))
+                return false;
+            queued.base().claimUses();
+            reportWaiting(queued);
+            return !queued.base().isHeldUp();
+        }
+    );
+}
+
+void LocalOperationQueue::reportWaiting(QueuedOperation& queued)
+{
+    auto const& operation = queued.base();
+    auto waitsFor = operation.waitsForOthers() ? std::optional{operation.awaitedPath()} : std::nullopt;
+    if (waitsFor == queued.shownWaitingFor)
+        return;
+    queued.shownWaitingFor = std::move(waitsFor);
+    RpcHelper::callRemoteSafely(
+        *hub_,
+        rpcName("onOperationWaits"),
+        SharedData::OperationWaits{
+            .operationId = queued.operationId,
+            .waits = queued.shownWaitingFor.has_value(),
+            .source = queued.shownWaitingFor.value_or(std::string{}),
+        }
+    );
+}
+
 bool LocalOperationQueue::work()
 {
-    const auto runnable = [this](QueuedOperation const& queued)
-    {
-        return !isHeld(queued);
-    };
-    const auto next = std::ranges::find_if(operations_, runnable);
+    const auto next = nextToWork();
     if (next == operations_.end())
         return false;
 
@@ -404,7 +453,7 @@ bool LocalOperationQueue::work()
         complete(*next, SharedData::OperationCompletionReason::Completed, std::nullopt);
         operations_.erase(next);
     }
-    return std::ranges::any_of(operations_, runnable);
+    return nextToWork() != operations_.end();
 }
 
 void LocalOperationQueue::schedule()

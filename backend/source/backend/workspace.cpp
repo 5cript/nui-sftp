@@ -52,10 +52,12 @@ Workspaces::Workspaces(
     boost::asio::any_io_executor executor,
     Nui::Window& wnd,
     Nui::RpcHub& hub,
-    std::shared_ptr<std::atomic_bool const> localDeletionPrevented
+    std::shared_ptr<std::atomic_bool const> localDeletionPrevented,
+    std::shared_ptr<WrittenFiles> writtenFiles
 )
     : RpcHelper::StrandRpc{executor, wnd, hub}
     , localDeletionPrevented_{std::move(localDeletionPrevented)}
+    , writtenFiles_{std::move(writtenFiles)}
 {}
 
 template <typename... ArgumentsT, typename HandlerT>
@@ -189,9 +191,10 @@ std::shared_ptr<Workspace> Workspaces::open(Ids::WorkspaceId const& id)
     auto& workspace = workspaces_[id];
     if (!workspace)
     {
-        workspace = std::make_shared<Workspace>(
-            id, std::make_shared<LocalOperationQueue>(executor_, strand_, *wnd_, *hub_, localDeletionPrevented_)
-        );
+        auto localOperations =
+            std::make_shared<LocalOperationQueue>(executor_, strand_, *wnd_, *hub_, localDeletionPrevented_);
+        localOperations->writtenFiles(writtenFiles_);
+        workspace = std::make_shared<Workspace>(id, std::move(localOperations));
     }
     return workspace;
 }

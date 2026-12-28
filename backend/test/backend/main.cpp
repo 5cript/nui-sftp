@@ -13,6 +13,7 @@
 #include "test_document_backups.hpp"
 #include "test_local_operation_queue.hpp"
 #include "test_shared_destinations.hpp"
+#include "test_path_claims.hpp"
 #include "test_stopped_transfers.hpp"
 #include "test_workspace.hpp"
 #include "test_written_files.hpp"

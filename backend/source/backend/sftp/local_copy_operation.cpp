@@ -776,3 +776,18 @@ std::expected<void, LocalCopyOperation::Error> LocalCopyOperation::cancel(bool a
         state_ = OperationState::Canceled;
     return {};
 }
+
+PathClaims::Uses LocalCopyOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    PathClaims::Uses uses{};
+    uses.reserve(2u * options_.entries.size());
+    for (auto const& entry : options_.entries)
+    {
+        uses.push_back(use(entry.source, options_.move ? Remove : Read, true));
+        // The other copy next to the source gets a name of its own.
+        if (entry.destination.toUtf8() != entry.source.toUtf8())
+            uses.push_back(use(entry.destination, Write, true));
+    }
+    return uses;
+}

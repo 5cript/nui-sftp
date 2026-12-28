@@ -100,3 +100,12 @@ std::expected<void, RenameOperation::Error> RenameOperation::cancel(bool adoptCa
     }
     return {};
 }
+
+PathClaims::Uses RenameOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    return {
+        use(sourcePath_, Remove, true),
+        use(destinationPath_, Remove, true),
+    };
+}
