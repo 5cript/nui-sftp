@@ -155,6 +155,42 @@ namespace Test
         EXPECT_EQ(progress_.back().bytesTotal, 3003u);
     }
 
+    TEST_F(LocalCopyOperationTests, TwoCopiesToOneDestinationAtTheSameTimeDoNotMix)
+    {
+        const std::string one(64u * 1024u, '1');
+        const std::string two(64u * 1024u, '2');
+        write(root_.path() / "one.txt", one);
+        write(root_.path() / "two.txt", two);
+        const auto target = root_.path() / "target.txt";
+        const auto smallSteps = [this, &target](std::string const& source)
+        {
+            auto stepping = options({entry(root_.path() / source, target)}, false);
+            stepping.chunkSize = 1024u;
+            stepping.stepBudget = std::chrono::milliseconds{0};
+            return stepping;
+        };
+        LocalCopyOperation first{smallSteps("one.txt")};
+        LocalCopyOperation second{smallSteps("two.txt")};
+        const auto step = [](LocalCopyOperation& operation, bool& ended)
+        {
+            const auto result = ended ? Operation::WorkStatus::Complete : operation.work();
+            ended = !result.has_value() || *result == Operation::WorkStatus::Complete;
+        };
+        bool firstEnded = false;
+        bool secondEnded = false;
+        for (int round = 0; round < 1000 && !(firstEnded && secondEnded); ++round)
+        {
+            step(first, firstEnded);
+            step(second, secondEnded);
+        }
+        ASSERT_TRUE(firstEnded && secondEnded);
+        EXPECT_TRUE(first.getFailed().empty());
+        EXPECT_TRUE(second.getFailed().empty());
+        const auto content = read(target);
+        EXPECT_TRUE(content == one || content == two) << "the target holds parts of both";
+        EXPECT_EQ(countEntries(root_.path()), 3u) << "no partial file is left behind";
+    }
+
     TEST_F(LocalCopyOperationTests, LinksAreCopiedAsLinks)
     {
         const auto outside = root_.path() / "outside";

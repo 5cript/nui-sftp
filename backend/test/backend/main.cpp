@@ -12,6 +12,7 @@
 #include "test_document_store.hpp"
 #include "test_document_backups.hpp"
 #include "test_local_operation_queue.hpp"
+#include "test_shared_destinations.hpp"
 #include "test_workspace.hpp"
 #include "test_written_files.hpp"
 #include "test_remote_delete_guard.hpp"

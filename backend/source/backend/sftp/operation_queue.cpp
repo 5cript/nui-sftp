@@ -908,6 +908,8 @@ Operation::KeptPartialFiles OperationQueue::partialFilesInUse() const
         for (auto const& [id, operation] : *queue)
             inUse.append(operation->partialFilesInUse());
     }
+    if (fileLine_.files)
+        inUse.append(Operation::partialFilesIn(*fileLine_.files, fileLine_.server));
     return inUse;
 }
 
@@ -1020,7 +1022,12 @@ void OperationQueue::discardPartialUpload(
         sftpOpts_.uploadOptions.value_or(Persistence::UploadOptions{}).tempFileSuffix
     );
     const auto partial = remotePath.withFilenameSuffix(suffix);
-    if (!partial)
+    const auto isWritten = [this, &partial]()
+    {
+        return fileLine_.files &&
+            std::ranges::contains(fileLine_.files->partialFiles(fileLine_.server), partial->value());
+    };
+    if (!partial || isWritten())
     {
         boost::asio::post(*strand_, std::move(onDone));
         return;
@@ -1217,6 +1224,7 @@ void OperationQueue::completeOperation(SharedData::OperationCompleted&& operatio
             // a backup for reconnect adoption.
             self->bulkResumeStash_.erase(operationCompleted.operationId);
             self->progressObservers_.erase(operationCompleted.operationId);
+            self->waitingForFiles_.erase(operationCompleted.operationId);
 
             if (self->completionObserver_)
                 self->completionObserver_(operationCompleted);
@@ -1650,6 +1658,8 @@ bool OperationQueue::applyResults(
         }
 
         const auto workStatus = item.result.value();
+        if (workStatus != Operation::WorkStatus::Complete)
+            reportWaiting(queue[item.index].first, *queue[item.index].second);
         if (workStatus == Operation::WorkStatus::Complete)
         {
             const auto [id, operation] = takeFinished(item.index);
@@ -1670,6 +1680,37 @@ bool OperationQueue::applyResults(
     }
     deliverHeldProgress();
     return moreWork;
+}
+
+bool OperationQueue::allWaitForFiles(QueuedOperations const& queue)
+{
+    return std::ranges::all_of(
+        queue,
+        [](auto const& queued)
+        {
+            return queued.second->waitsForFile();
+        }
+    );
+}
+
+void OperationQueue::reportWaiting(Ids::OperationId const& id, Operation const& operation)
+{
+    const auto known = waitingForFiles_.find(id);
+    SharedData::OperationWaits report{.operationId = id, .waits = operation.waitsForFile()};
+    if (report.waits)
+    {
+        report.source = operation.awaitedSource();
+        if (known != waitingForFiles_.end() && known->second == report.source)
+            return;
+        waitingForFiles_.insert_or_assign(id, report.source);
+    }
+    else
+    {
+        if (known == waitingForFiles_.end())
+            return;
+        waitingForFiles_.erase(known);
+    }
+    RpcHelper::callRemoteSafely(*hub_, rpcName("onOperationWaits"), report);
 }
 
 void OperationQueue::afterBatch(std::function<void()> request)
@@ -1810,8 +1851,9 @@ bool OperationQueue::work()
     }
 
     // Priority queue always runs, regardless of paused state.
-    // Regular queue is effectively paused while priority items are being processed.
-    if (!priorityOperations_.empty())
+    // Regular queue is effectively paused while priority items are being processed. It goes on while those wait for
+    // files, which one of its own operations may write.
+    if (!allWaitForFiles(priorityOperations_))
         return workQueue(priorityOperations_);
 
     if (paused_)
@@ -1898,6 +1940,11 @@ void OperationQueue::rateLimiter(std::shared_ptr<RemoteIo::TransferRateLimiter> 
     rateLimiter_ = std::move(limiter);
 }
 
+void OperationQueue::writtenFiles(std::shared_ptr<WrittenFiles> files, std::string server)
+{
+    fileLine_ = {.files = std::move(files), .server = std::move(server)};
+}
+
 SharedData::TransferRateLimits const& OperationQueue::transferRateLimits() const
 {
     return transferRateLimits_;
@@ -1978,6 +2025,7 @@ void OperationQueue::enqueue(
     std::unique_ptr<Operation> operation
 )
 {
+    operation->fileLine(fileLine_);
     auto& queue = queueFor(mode);
     if (mode != SharedData::OperationMode::PriorityQueued || !operation->queuesFirst())
     {
@@ -2120,8 +2168,7 @@ std::expected<void, Operation::Error> OperationQueue::addDownloadOperation(
             );
         };
 
-        auto& targetQueue = queueFor(mode);
-        targetQueue.emplace_back(operationId, std::make_unique<DownloadOperation>(fileSystem, std::move(opts)));
+        enqueue(mode, operationId, std::make_unique<DownloadOperation>(fileSystem, std::move(opts)));
 
         Log::info("Calling OperationQueue::{}::onOperationAdded", sessionId_.value());
         RpcHelper::callRemoteSafely(
@@ -2170,8 +2217,7 @@ std::expected<void, Operation::Error> OperationQueue::addDownloadOperation(
             )
         );
 
-        auto& targetQueue = queueFor(mode);
-        targetQueue.emplace_back(operationId, std::move(bulk));
+        enqueue(mode, operationId, std::move(bulk));
 
         RpcHelper::callRemoteSafely(
             *hub_,
@@ -2301,7 +2347,6 @@ std::expected<void, Operation::Error> OperationQueue::addArchiveDownloadOperatio
         );
     };
 
-    auto& targetQueue = queueFor(mode);
 
     // Directory roots are scanned by the archive operation itself before it packs.
     auto archive = std::make_unique<ArchiveDownloadOperation>(fileSystem, std::move(opts));
@@ -2319,7 +2364,7 @@ std::expected<void, Operation::Error> OperationQueue::addArchiveDownloadOperatio
         );
     }
     const auto scanPhase = archive->scanning();
-    targetQueue.emplace_back(operationId, std::move(archive));
+    enqueue(mode, operationId, std::move(archive));
 
     Log::info(
         "OperationQueue::{}::onOperationAdded (ArchiveDownload, {} entries, {} bytes, {} pre-scans)",
@@ -2430,7 +2475,6 @@ std::expected<void, Operation::Error> OperationQueue::addArchiveUploadOperation(
         );
     };
 
-    auto& targetQueue = queueFor(mode);
 
     // Directory roots are scanned by the archive operation itself before it packs.
     auto archive = std::make_unique<ArchiveUploadOperation>(fileSystem, std::move(opts));
@@ -2442,7 +2486,7 @@ std::expected<void, Operation::Error> OperationQueue::addArchiveUploadOperation(
         }));
     }
     const auto scanPhase = archive->scanning();
-    targetQueue.emplace_back(operationId, std::move(archive));
+    enqueue(mode, operationId, std::move(archive));
 
     Log::info(
         "OperationQueue::{}::onOperationAdded (ArchiveUpload, {} paths, ~{} bytes, {} pre-scans)",
@@ -2555,7 +2599,7 @@ std::size_t OperationQueue::addBulkDownloadOperation(
                 }
             );
             bulk->setPrescannedFileList(std::move(files));
-            queueFor(unit.mode).emplace_back(bulkCardId, std::move(bulk));
+            enqueue(unit.mode, bulkCardId, std::move(bulk));
             RpcHelper::callRemoteSafely(
                 *hub_,
                 rpcName("onOperationAdded"),
@@ -2637,8 +2681,7 @@ std::expected<void, Operation::Error> OperationQueue::addUploadOperation(
         opts.failureToast = failureToast;
         opts.progressCallback = makeUploadProgressCallback(operationId);
 
-        auto& targetQueue = queueFor(mode);
-        targetQueue.emplace_back(operationId, std::make_unique<UploadOperation>(fileSystem, std::move(opts)));
+        enqueue(mode, operationId, std::make_unique<UploadOperation>(fileSystem, std::move(opts)));
         rememberFailureToast(operationId, failureToast);
 
         RpcHelper::callRemoteSafely(
@@ -2685,8 +2728,7 @@ std::expected<void, Operation::Error> OperationQueue::addUploadOperation(
             })
         );
 
-        auto& targetQueue = queueFor(mode);
-        targetQueue.emplace_back(operationId, std::move(bulk));
+        enqueue(mode, operationId, std::move(bulk));
         rememberFailureToast(operationId, failureToast);
 
         RpcHelper::callRemoteSafely(
@@ -2866,7 +2908,7 @@ std::size_t OperationQueue::addBulkUploadOperation(
                 }
             );
             bulk->setPrescannedFileList(std::move(files));
-            queueFor(unit.mode).emplace_back(bulkCardId, std::move(bulk));
+            enqueue(unit.mode, bulkCardId, std::move(bulk));
             rememberFailureToast(bulkCardId, failureToast);
             RpcHelper::callRemoteSafely(
                 *hub_,
@@ -3110,7 +3152,6 @@ std::expected<void, Operation::Error> OperationQueue::addDeleteOperation(
 {
     const WakeOnReturn wakeOnReturn{*this};
     // Assumed in strand
-    auto& targetQueue = queueFor(mode);
 
     if (auto allowed = guard.check(remotePath); !allowed)
     {
@@ -3155,7 +3196,7 @@ std::expected<void, Operation::Error> OperationQueue::addDeleteOperation(
         );
     }
 
-    targetQueue.emplace_back(operationId, std::move(operation));
+    enqueue(mode, operationId, std::move(operation));
 
     RpcHelper::callRemoteSafely(
         *hub_,
@@ -3195,7 +3236,6 @@ std::size_t OperationQueue::addBulkDeleteOperation(
     const WakeOnReturn wakeOnReturn{*this};
     // Assumed in strand. One DeleteOperation, so one card and one completion for the whole request: files are
     // deleted as given, every real directory is scanned first and deleted with its content.
-    auto& targetQueue = queueFor(request.mode);
     const auto resolvedTimeout = sftpOpts_.operationTimeout.value_or(defaultFutureTimeout);
 
     auto operation = std::make_unique<DeleteOperation>(
@@ -3271,7 +3311,7 @@ std::size_t OperationQueue::addBulkDeleteOperation(
     const auto commonParent = commonParentOf(request.entries, &SharedData::BulkDeleteEntry::target);
     const auto fileCount = fileTargets.size();
     operation->setTargets(std::move(fileTargets));
-    targetQueue.emplace_back(bulkOperationId, std::move(operation));
+    enqueue(request.mode, bulkOperationId, std::move(operation));
 
     RpcHelper::callRemoteSafely(
         *hub_,
@@ -3316,8 +3356,7 @@ std::expected<void, Operation::Error> OperationQueue::addRenameOperation(
         }
     );
 
-    auto& targetQueue = queueFor(mode);
-    targetQueue.emplace_back(operationId, std::move(operation));
+    enqueue(mode, operationId, std::move(operation));
 
     RpcHelper::callRemoteSafely(
         *hub_,

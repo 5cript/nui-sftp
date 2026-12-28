@@ -1,6 +1,7 @@
 #pragma once
 
 #include <utility/describe.hpp>
+#include <backend/sftp/written_files.hpp>
 #include <shared_data/file_operations/operation_type.hpp>
 #include <shared_data/file_operations/operation_error_type.hpp>
 #include <shared_data/file_operations/operation_error.hpp>
@@ -104,6 +105,11 @@ class Operation
             leaveOutIn(remote, others.remote);
         }
     };
+
+    /**
+     * @brief The partial files on this machine and on @p server that @p files says are written now.
+     */
+    static KeptPartialFiles partialFilesIn(WrittenFiles const& files, std::string const& server);
 
     /**
      * @brief The temporary files this operation writes, or will write once it starts. Nobody else may delete them.
@@ -242,6 +248,52 @@ class Operation
     void setWakeAt(std::function<void(std::chrono::steady_clock::time_point)> wakeAt)
     {
         wakeAt_ = std::move(wakeAt);
+    }
+
+    /**
+     * @brief The list a transfer lines up in for its destination, and what it needs for that.
+     */
+    struct FileLine
+    {
+        std::shared_ptr<WrittenFiles> files{};
+        /** @brief See WrittenFiles::Place::server. */
+        std::string server{};
+        /**
+         * @brief A transfer that waited for its destination overwrites what the other one put there. It was added
+         *        while the destination was free, so nobody could ask. Off for the files of a bulk, which has an answer
+         *        for all of them.
+         */
+        bool overwritesAwaited{true};
+    };
+
+    /**
+     * @brief Sets the list of the files that are written, shared by all queues, when the operation is queued. Without it
+     *        nothing waits. Only the first call counts.
+     */
+    void fileLine(FileLine line)
+    {
+        if (fileLine_.files)
+            return;
+        fileLine_ = std::move(line);
+        if (auto writer = this->writer(); writer && fileLine_.files)
+            turn_ = fileLine_.files->queue(*std::move(writer));
+    }
+
+    /**
+     * @brief Whether the operation has nothing to do before another transfer to its destination ended. It needs no
+     *        transfer slot meanwhile, its wake is called then.
+     */
+    virtual bool waitsForFile() const
+    {
+        return turn_ && turn_->waits();
+    }
+
+    /**
+     * @brief The source of the transfer it waits for, see waitsForFile. Empty when no single path tells it.
+     */
+    virtual std::string awaitedSource() const
+    {
+        return turn_ ? turn_->currentSource() : std::string{};
     }
 
     /**
@@ -452,6 +504,92 @@ class Operation
         return awaitsConnection_ && connectionFreed_ && !connectionFreed_->load();
     }
 
+    FileLine const& fileLine() const
+    {
+        return fileLine_;
+    }
+
+    /**
+     * @brief The partial files of the transfers whose turn it is, on the server and on this machine.
+     */
+    KeptPartialFiles partialFilesOfOthers() const
+    {
+        return fileLine_.files ? partialFilesIn(*fileLine_.files, fileLine_.server) : KeptPartialFiles{};
+    }
+
+    /**
+     * @brief What the operation writes and where, for the line of its destination. Nothing for one that writes no
+     *        single file.
+     */
+    virtual std::optional<WrittenFiles::Writer> writer() const
+    {
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Lines up for the destination unless the operation did already.
+     * @return Nothing once it may write there. Else what the work step answers: MoreWork first, which lets the queue
+     *         give the slot to another operation, then Waiting.
+     */
+    std::optional<WorkStatus> awaitTurn()
+    {
+        if (!turn_)
+            return std::nullopt;
+        const bool linesUp = turn_->lineUp(wake_);
+        if (turn_->hasCome())
+            return std::nullopt;
+        return linesUp ? WorkStatus::MoreWork : WorkStatus::Waiting;
+    }
+
+    /**
+     * @brief Whether no other transfer writes to the destination. Lines up for it unless the operation did already, so
+     *        it stays that way until the line is left.
+     */
+    bool ownsDestination()
+    {
+        return !awaitTurn();
+    }
+
+    /**
+     * @brief Whether the destination may be replaced although the options do not allow it, see
+     *        FileLine::overwritesAwaited.
+     */
+    bool overwritesAwaited() const
+    {
+        return fileLine_.overwritesAwaited && turn_ && turn_->othersArrived();
+    }
+
+    /**
+     * @brief Lets the next one write, the destination has the file of this operation.
+     */
+    void leaveArrived()
+    {
+        if (const auto turn = std::exchange(turn_, nullptr); turn)
+            turn->arrived();
+    }
+
+    /**
+     * @brief Lets the next one write.
+     */
+    void leaveLine()
+    {
+        turn_.reset();
+    }
+
+    /**
+     * @brief Lets the next one write once everything queued on the strand of @p fileSystem ran, such as the removal of
+     *        a partial file.
+     */
+    void leaveLineBehindStrand(std::weak_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem)
+    {
+        auto turn = std::exchange(turn_, nullptr);
+        if (!turn || !turn->hasCome())
+            return;
+        // A strand that refuses the task drops it, which leaves the line too.
+        if (const auto session = openSession(fileSystem); session)
+            session->perform([turn = std::move(turn)]() {});
+    }
+
     void enterState(OperationState newState)
     {
         state_ = newState;
@@ -542,6 +680,9 @@ class Operation
     std::function<void(std::chrono::steady_clock::time_point)> wakeAt_{};
 
   private:
+    FileLine fileLine_{};
+    /** @brief The place in the line for the destination, none without a list and after the end. */
+    std::shared_ptr<WrittenFiles::Turn> turn_{};
     /** @brief The turn of this operation at the transfer rate limit, see permittedContent. */
     std::optional<RemoteIo::TransferThrottle> contentThrottle_{};
     /** @brief Set by the wake of the latest wakingOpen, from any thread. */

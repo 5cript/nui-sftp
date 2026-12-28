@@ -1,7 +1,7 @@
 #pragma once
 
-#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -48,7 +48,8 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
 
   public:
     /**
-     * @brief The place of a transfer in the line for its destination, which it leaves when this is destroyed.
+     * @brief What a transfer has to do with its destination, until this is destroyed: it is queued first, lines up once
+     *        it wants to write, and leaves the line at its end.
      */
     class Turn
     {
@@ -61,12 +62,26 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         Turn& operator=(Turn&&) = delete;
 
         /**
+         * @brief Goes to the end of the line, unless the transfer is in it already.
+         * @param wake Called whenever one before it left, from the thread that left. It may come late, when the turn
+         *        is gone already.
+         * @return Whether the transfer was not in the line yet.
+         */
+        bool lineUp(std::function<void()> wake);
+
+        /**
+         * @brief Whether the transfer waits in the line.
+         */
+        bool waits() const;
+
+        /**
          * @brief Whether the transfer is the first in line and may write.
          */
         bool hasCome() const;
 
         /**
-         * @brief Whether another transfer put its file to the destination while this one waited for it.
+         * @brief Whether another transfer put its file to the destination while this one waited in the line, or one that
+         *        was queued before while this one was queued.
          */
         bool othersArrived() const;
 
@@ -94,11 +109,9 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
     WrittenFiles& operator=(WrittenFiles&&) = delete;
 
     /**
-     * @brief Puts @p writer at the end of the line for its destination.
-     * @param wake Called whenever one before it left, from the thread that left. It may come late, when the
-     *        turn is gone already.
+     * @brief Notes that @p writer is queued. It holds nobody up before it lines up.
      */
-    std::shared_ptr<Turn> lineUp(Writer writer, std::function<void()> wake);
+    std::shared_ptr<Turn> queue(Writer writer);
 
     /**
      * @brief The partial files on @p server of the transfers whose turn it is.
@@ -116,13 +129,27 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         std::string partialFile{};
         std::string source{};
         std::function<void()> wake{};
-        std::atomic_bool first{false};
+        /** @brief Grows with each transfer that is queued. */
+        std::uint64_t number{0u};
         bool othersArrived{false};
     };
 
+    /**
+     * @brief The transfers to one destination.
+     */
+    struct Line
+    {
+        /** @brief They do not want to write yet. */
+        std::vector<std::shared_ptr<Waiter>> queued{};
+        /** @brief The first writes. */
+        std::deque<std::shared_ptr<Waiter>> lined{};
+    };
+
+    bool isLined(Place const& destination, std::shared_ptr<Waiter> const& waiter) const;
     void leave(Place const& destination, std::shared_ptr<Waiter> const& waiter, bool arrived);
 
     mutable std::mutex mutex_{};
-    /** @brief The first of each line writes. No line is empty. */
-    std::unordered_map<Place, std::deque<std::shared_ptr<Waiter>>, PlaceHash> lines_{};
+    /** @brief None is empty. */
+    std::unordered_map<Place, Line, PlaceHash> lines_{};
+    std::uint64_t queuedCount_{0u};
 };

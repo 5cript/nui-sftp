@@ -1,4 +1,5 @@
 #include <backend/ftp/ftp_connect.hpp>
+#include <backend/server_identity.hpp>
 #include <character_set/converter.hpp>
 #include <ftp/client/data_connection.hpp>
 #include <log/log.hpp>
@@ -698,7 +699,9 @@ namespace FtpConnect
                 return std::unexpected(loginFailureMessage(loggedIn.error(), session));
             }
             Log::info("FTP: Logged in to {}:{}.", session.host, session.effectivePort());
-            return SessionConnection{.connection = std::move(connection), .terminalHost = nullptr};
+            return SessionConnection{
+                .connection = std::move(connection), .terminalHost = nullptr, .server = serverIdentity(session)
+            };
         }
     }
 
