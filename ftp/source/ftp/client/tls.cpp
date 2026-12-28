@@ -356,12 +356,6 @@ namespace FileTransferProtocol
                 return std::unexpected(errorOf(RemoteErrorKind::Failure, "An authority holds no PEM certificate"));
             return {};
         }
-
-        bool isEndOfStream(boost::system::error_code error)
-        {
-            return error == boost::asio::error::eof || error == boost::asio::ssl::error::stream_truncated ||
-                error == boost::asio::error::connection_reset || error == boost::asio::error::connection_aborted;
-        }
     }
 
     std::string formatDigest(Sha256Digest const& digest)
@@ -568,6 +562,12 @@ namespace FileTransferProtocol
         if (!certificate)
             return std::nullopt;
         return certificateDigest(certificate.get());
+    }
+
+    bool isEndOfStream(boost::system::error_code error)
+    {
+        return error == boost::asio::error::eof || error == boost::asio::ssl::error::stream_truncated ||
+            error == boost::asio::error::connection_reset || error == boost::asio::error::connection_aborted;
     }
 
     RemoteIo::RemoteError handshakeError(SSL* handle, boost::system::error_code error, bool timedOut)

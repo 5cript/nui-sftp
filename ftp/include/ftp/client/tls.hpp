@@ -226,6 +226,9 @@ namespace FileTransferProtocol
      */
     RemoteIo::RemoteError handshakeError(SSL* handle, boost::system::error_code error, bool timedOut);
 
+    /** @brief @p error of a TLS stream says that the other side ended the connection. */
+    bool isEndOfStream(boost::system::error_code error);
+
     /**
      * @brief @p error as the reason a connection got no TLS: NoSecureConnection with its message and code. A
      *        TrustRequired, which the trust prompt answers, and a cancel keep their kind.

@@ -271,6 +271,11 @@ namespace FileTransferProtocol
             return line;
         }
 
+        bool receivedNothing() const
+        {
+            return received_.empty();
+        }
+
         SSL* tlsHandle()
         {
             return tls_ ? tls_->native_handle() : nullptr;
@@ -688,6 +693,7 @@ namespace FileTransferProtocol
         if (error)
         {
             untrustedCertificate_ = refusedCertificate(transport->tlsHandle());
+            endedBeforeTls_ = plaintextRefusal && isEndOfStream(error) && transport->receivedNothing();
             auto failure = handshakeError(transport->tlsHandle(), error, error == asio::error::operation_aborted);
             if (const auto refusal = plaintextRefusal ? transport->plaintextRefusal() : std::nullopt)
             {
@@ -895,6 +901,11 @@ namespace FileTransferProtocol
     std::optional<TrustedCertificate> const& ControlConnection::trustedCertificate() const
     {
         return trustedCertificate_;
+    }
+
+    bool ControlConnection::endedBeforeTls() const
+    {
+        return endedBeforeTls_;
     }
 
     std::optional<CertificateInfo> const& ControlConnection::untrustedCertificate() const

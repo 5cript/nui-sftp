@@ -678,6 +678,98 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(leaseFrom(run(pool->acquireCommand())).name(), "C0");
     }
 
+    /**
+     * @brief A server with implicit TLS that ends a connection over its limit before the handshake, as IIS does.
+     */
+    class PoolWithImplicitTlsTests : public PoolTests
+    {
+      protected:
+        static Script securedLogin()
+        {
+            Script script{};
+            return afterLogin(script.startTls()
+                    .reply("220 Ready")
+                    .expect("USER", "user")
+                    .reply("331 Please specify the password.")
+                    .expect("PASS", "password")
+                    .reply("230 Login successful.")
+                    .expect("PBSZ", "0")
+                    .reply("200 PBSZ set to 0.")
+                    .expect("PROT", "P")
+                    .reply("200 PROT now Private."));
+        }
+
+        static Script endedBeforeTls()
+        {
+            Script script{};
+            return script.closeControl();
+        }
+
+        static PoolOptions securedOptions()
+        {
+            auto context = TlsContext::create({.systemAuthorities = false, .authorities = {tlsTestPki().authority}});
+            if (!context)
+                throw std::runtime_error{context.error().toString()};
+            auto secured = options();
+            secured.login.tlsMode = TlsMode::Implicit;
+            secured.login.tls = TlsConnectionSettings{.context = std::move(context).value(), .serverName = "127.0.0.1"};
+            return secured;
+        }
+    };
+
+    TEST_F(PoolWithImplicitTlsTests, AnotherLoginEndedBeforeTlsLowersTheLimit)
+    {
+        server_->addConnection(securedLogin().expectDisconnect());
+        server_->addConnection(securedLogin().expectDisconnect());
+        server_->addConnection(endedBeforeTls());
+        auto poolOptions = securedOptions();
+        poolOptions.transferConnections = 3u;
+        const auto pool = startedPool(std::move(poolOptions));
+        const auto first = leaseFrom(run(pool->acquireTransfer()));
+        expectError(run(pool->acquireTransfer()), RemoteErrorKind::Busy);
+        EXPECT_EQ(pool->connectionLimit(), 2u);
+        EXPECT_EQ(connectionsAccepted(), 3u);
+    }
+
+    TEST_F(PoolWithImplicitTlsTests, C0EndedBeforeTlsOnceLogsInBesideARunningTransfer)
+    {
+        server_->addConnection(securedLogin().expect("NOOP").resetControl());
+        server_->addConnection(securedLogin().expectDisconnect());
+        server_->addConnection(endedBeforeTls());
+        server_->addConnection(securedLogin().expectDisconnect());
+        auto poolOptions = securedOptions();
+        poolOptions.reloginBackoff = 10ms;
+        const auto pool = startedPool(std::move(poolOptions));
+        const auto transfer = leaseFrom(run(pool->acquireTransfer()));
+        auto command = leaseFrom(run(pool->acquireCommand()));
+        ASSERT_FALSE(execute(command, Verb::Noop));
+        giveBack(command);
+
+        EXPECT_EQ(leaseFrom(run(pool->acquireCommand())).name(), "C0");
+        EXPECT_EQ(pool->health(), PoolHealth::Healthy);
+        EXPECT_EQ(connectionsAccepted(), 4u);
+    }
+
+    TEST_F(PoolWithImplicitTlsTests, TheFirstLoginEndedBeforeTlsHasNoSecureConnection)
+    {
+        server_->addConnection(endedBeforeTls());
+        const auto pool = makePool(securedOptions());
+        const auto login = run(pool->start());
+        ASSERT_FALSE(login);
+        EXPECT_EQ(login.error().kind, RemoteErrorKind::NoSecureConnection) << login.error().toString();
+        EXPECT_EQ(connectionsAccepted(), 1u);
+    }
+
+    TEST_F(PoolWithImplicitTlsTests, AHandshakeThatFailsIsNoLimit)
+    {
+        server_->addConnection(securedLogin().expectDisconnect());
+        Script refused{};
+        server_->addConnection(refused.startTls({.insteadOfHandshake = fatalAlert()}).closeControl());
+        const auto pool = startedPool(securedOptions());
+        expectError(run(pool->acquireTransfer()), RemoteErrorKind::NoSecureConnection);
+        EXPECT_EQ(pool->connectionLimit(), 3u);
+    }
+
     TEST_F(PoolTests, FirstLoginRefusedWithoutAReasonIsNoConnection)
     {
         server_->addConnection(refusedWithoutAReason());

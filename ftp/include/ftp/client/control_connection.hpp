@@ -305,6 +305,12 @@ namespace FileTransferProtocol
         std::optional<CertificateInfo> const& untrustedCertificate() const;
 
         /**
+         * @brief With implicit TLS the server ended the connection of connect() before it sent anything, as IIS does
+         *        over its connection limit: it sends its 421 only where the greeting comes without TLS.
+         */
+        bool endedBeforeTls() const;
+
+        /**
          * @brief A copy of the TLS session for one data connection to resume, see resumableSession(). Nothing without
          *        TLS and while no resumable session arrived.
          */
@@ -428,6 +434,7 @@ namespace FileTransferProtocol
         bool readerPaused_{false};
         std::optional<TrustedCertificate> trustedCertificate_{};
         std::optional<CertificateInfo> untrustedCertificate_{};
+        bool endedBeforeTls_{false};
         ControlState state_{ControlState::Unconnected};
         std::optional<RemoteIo::RemoteError> failure_{};
         EndHandler endHandler_{};

@@ -75,13 +75,14 @@ namespace FileTransferProtocol
      *        proxy the endpoints are the proxy's, and an answer of the proxy is no failed endpoint.
      *
      * A refused login (ConnectionLimit) lowers the number of connections to those the session has, for
-     * connectionLimitBackoff. A 421 without a reason as the greeting of a transfer connection counts as such while
-     * the session has another connection, as IIS does not name its limit. With only C0 left, transfers take C0 when it
+     * connectionLimitBackoff. A transfer connection that is ended without a reason counts as such while the session has
+     * another connection, as IIS does not name its limit: with a bare 421 as the greeting, or with nothing at all
+     * where implicit TLS comes before the greeting. With only C0 left, transfers take C0 when it
      * is idle. Once that time is over the kept wakes run, a transfer that waited may try another login.
      *
      * C0 lost during use makes the session Degraded: it logs in again in the background, a few times with a growing
      * wait, and waits for commands up to the connect timeout meanwhile. If that fails, the session is Lost and the
-     * lost handler runs, but where the limit or such a 421 refused C0 beside transfer connections, the next one free
+     * lost handler runs, but where the limit or such an end refused C0 beside transfer connections, the next one free
      * becomes C0. C0 that ends while idle, at the server's idle timeout say, logs in again at its next use.
      * Credentials and the pin of the start are used again, nothing asks the user.
      *
@@ -189,11 +190,20 @@ namespace FileTransferProtocol
         friend class Lease;
         struct Waiter;
         using ConnectionResult = std::expected<std::shared_ptr<PooledConnection>, RemoteIo::RemoteError>;
+        struct FailedLogin
+        {
+            RemoteIo::RemoteError error{};
+            /** @brief The server took the connection and ended it without a reason, one too many for IIS. */
+            bool endedWithoutReason{false};
+        };
+        using LoginAttempt = std::expected<std::shared_ptr<PooledConnection>, FailedLogin>;
 
         std::shared_ptr<PooledConnection> makeConnection(std::string name);
         boost::asio::awaitable<DestinationResult> lookUp();
-        boost::asio::awaitable<ConnectionResult> logInConnection(bool metadata);
-        boost::asio::awaitable<ConnectionResult> logInAs(std::string name, bool metadata);
+        /** @brief Another login may work after a failure like this one. */
+        static bool worthAnotherLogin(FailedLogin const& failed);
+        boost::asio::awaitable<LoginAttempt> logInConnection(bool metadata);
+        boost::asio::awaitable<LoginAttempt> logInAs(std::string name, bool metadata);
         /**
          * @return Nothing after a refusal that lowered the limit.
          */
@@ -204,7 +214,7 @@ namespace FileTransferProtocol
         boost::asio::awaitable<std::optional<LeaseResult>> leaseIfOpen(std::shared_ptr<PooledConnection> connection);
         boost::asio::awaitable<LeaseResult> waitForMetadata();
         boost::asio::awaitable<void> logInMetadataOnce();
-        boost::asio::awaitable<void> logInMetadataInBackground(RemoteIo::RemoteError failure);
+        boost::asio::awaitable<void> logInMetadataInBackground(FailedLogin failure);
         /**
          * @brief Makes an idle transfer connection C0, or else the next one that is released.
          */
