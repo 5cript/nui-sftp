@@ -21,6 +21,7 @@ const transferWaitMilliseconds = 40_000;
 const cardSelector = ".opq-card";
 const completedCardSelector = ".opq-card.opq-completed";
 const waitingCardSelector = ".opq-card.opq-waiting";
+const failedCardSelector = ".opq-card.opq-failed";
 const partialSuccessCardSelector = ".opq-card.opq-partial-success";
 const noteSelector = ".opq-note";
 const fileRowSelector = ".opq-bulk-file-row";
@@ -95,6 +96,19 @@ class ConnectedWithTwoFilesOfOneName extends Fixture {
         await confirmDialog(this.application).press("yes");
     }
 
+    /** Deletes the local directory the first upload reads from. The local side shows the home then. */
+    async deleteFirstDirectory(): Promise<void> {
+        await this.fileGrid.item(local, "..").doubleClick();
+        await this.fileGrid.openLocalMenu(firstDirectory);
+        await this.fileGrid.chooseMenuEntry("Delete");
+        await confirmDialog(this.application).press("yes");
+        await this.waitForCards(waitingCardSelector, 1);
+    }
+
+    async pressInQueue(text: string): Promise<void> {
+        await this.queue.element.element("button", text).click();
+    }
+
     async uploadFirst(): Promise<void> {
         await this.fileGrid.item(local, firstDirectory).doubleClick();
         await this.upload(targetName);
@@ -167,6 +181,90 @@ new Suite("Transfers to the same file").define((suite) => {
         await fixture.waitForCards(completedCardSelector, 2);
         assert.ok((await fixture.uploaded()).equals(fixture.contentOf(secondDirectory)));
         assert.equal((await confirmDialog(fixture.application).question()), null);
+    });
+
+    suite.test(ConnectedWithTwoFilesOfOneName, "a local folder is deleted once the upload from it is done, and says so meanwhile", async (fixture) => {
+        const source = fixture.localPathOf(firstDirectory);
+        await fixture.uploadFirst();
+        await fixture.deleteFirstDirectory();
+        const [note] = await fixture.cards(waitingCardSelector).element(noteSelector).texts();
+        assert.ok(note!.includes(source), note);
+        assert.ok(fs.existsSync(source));
+
+        await fixture.waitForCards(completedCardSelector, 2);
+        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(firstDirectory)));
+        assert.ok(!fs.existsSync(path.dirname(source)));
+    });
+
+    suite.test(ConnectedWithTwoFilesOfOneName, "a local folder is not deleted after a failed upload from it unless asked for anew", async (fixture) => {
+        const source = fixture.localPathOf(firstDirectory);
+        await fixture.uploadFirst();
+        await fixture.deleteFirstDirectory();
+        // Nobody allowed the upload to replace it.
+        await fixture.server.writeFile(`${fixture.server.homeDirectory}/${targetName}`, "from somebody else\n");
+
+        await fixture.waitForCards(failedCardSelector, 1);
+        const waiting = fixture.cards(waitingCardSelector);
+        await fixture.application.page.waitFor(
+            `document.querySelector("${waitingCardSelector} ${noteSelector}")?.textContent.includes("failed")`,
+            "the delete says that the upload failed",
+        );
+        const [note] = await waiting.element(noteSelector).texts();
+        assert.ok(note!.includes(source), note);
+
+        await waiting.element(cancelButtonSelector).click();
+        await fixture.waitForCards(waitingCardSelector, 0);
+        assert.ok(fs.existsSync(source));
+        await fixture.fileGrid.openLocalMenu(firstDirectory);
+        await fixture.fileGrid.chooseMenuEntry("Delete");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.waitForCards(completedCardSelector, 1);
+        assert.ok(!fs.existsSync(path.dirname(source)));
+    });
+
+    suite.test(ConnectedWithTwoFilesOfOneName, "a Cancel All also cancels the delete that waits for the upload", async (fixture) => {
+        const source = fixture.localPathOf(firstDirectory);
+        await fixture.uploadFirst();
+        await fixture.deleteFirstDirectory();
+        await fixture.pressInQueue("Cancel All");
+        await fixture.waitForCards(canceledCardSelector, 2);
+        await fixture.waitForCards(completedCardSelector, 0);
+        assert.ok(fs.existsSync(source));
+    });
+
+    suite.test(ConnectedWithTwoFilesOfOneName, "a local folder is deleted only after the upload from it that was queued while paused", async (fixture) => {
+        const source = fixture.localPathOf(firstDirectory);
+        await fixture.pressInQueue("Pause");
+        await fixture.uploadFirst();
+        await fixture.deleteFirstDirectory();
+        await fixture.pressInQueue("Continue");
+        await fixture.waitForCards(completedCardSelector, 2);
+        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(firstDirectory)));
+        assert.ok(!fs.existsSync(path.dirname(source)));
+    });
+
+    suite.test(ConnectedWithTwoFilesOfOneName, "a delete on the server says while paused that it waits for a download", async (fixture) => {
+        await fixture.uploadFirst();
+        await fixture.waitForCards(completedCardSelector, 1);
+        await fixture.fileGrid.item(local, "..").doubleClick();
+        await fixture.fileGrid.item(local, firstDirectory).waitForCount(1);
+        await fixture.pressInQueue("Pause");
+        await fixture.fileGrid.openRemoteMenu(targetName);
+        await fixture.fileGrid.chooseMenuEntry("Download");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.waitForCards(cardSelector, 2);
+        await fixture.fileGrid.openRemoteMenu(targetName);
+        await fixture.fileGrid.chooseMenuEntry("Delete");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.waitForCards(waitingCardSelector, 1);
+        const [note] = await fixture.cards(waitingCardSelector).element(noteSelector).texts();
+        assert.ok(note!.includes(`${fixture.server.homeDirectory}/${targetName}`), note);
+
+        await fixture.pressInQueue("Continue");
+        await fixture.waitForCards(completedCardSelector, 3);
+        const downloaded = fs.readFileSync(path.join(fixture.home.directory, targetName));
+        assert.ok(downloaded.equals(fixture.contentOf(firstDirectory)));
+        await assert.rejects(fixture.uploaded());
     });
 
     suite.test(ConnectedWithTwoFilesOfOneName, "canceling the one that waits leaves the other one alone", async (fixture) => {

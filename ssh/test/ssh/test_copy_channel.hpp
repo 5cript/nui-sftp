@@ -73,6 +73,21 @@ namespace SecureShell::Test
         }
 
         /**
+         * @brief A copy under a temporary name that is moved to @p finalPlace.
+         */
+        static RemoteIo::CopyFile copyVia(
+            std::string_view source,
+            std::string_view temporary,
+            std::string_view finalPlace,
+            bool mayReplace = false
+        )
+        {
+            auto operation = copyOf(source, temporary);
+            operation.finalPlace = {.path = remote(finalPlace), .mayReplace = mayReplace};
+            return operation;
+        }
+
+        /**
          * @brief Starts all of @p operations in one task and calls @p prepare with each before its first turn.
          * @param told Called with each copy whenever its observer is.
          */
@@ -865,6 +880,196 @@ namespace SecureShell::Test
         EXPECT_EQ(copy.outcome(), Outcome::Completed);
         EXPECT_TRUE(copy.settles());
         EXPECT_EQ(readRemote(*sftp, "/home/test/copy"), "Fake file content");
+    }
+
+    TEST_F(CopyChannelTests, ACompleteCopyIsMovedToItsFinalPlace)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        auto operation = copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/copy");
+        operation.permissions = std::filesystem::perms::owner_all;
+        auto copy = startCopy(*sftp, operation);
+        ASSERT_EQ(copy.outcome(), Outcome::Completed)
+            << copy.context->error().value_or(RemoteIo::RemoteError{}).toString();
+        ASSERT_TRUE(copy.settles());
+        EXPECT_TRUE(copy.context->arrived());
+        EXPECT_EQ(readRemote(*sftp, "/home/test/copy"), "Fake file content");
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/temporary"));
+        EXPECT_EQ(serverStartResult->query("modeAndTimeOf", {{"path", "/home/test/copy"}})->at("mode"), 0700);
+    }
+
+    TEST_F(CopyChannelTests, ManyCopiesAreMovedAtOnce)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        constexpr std::size_t count = CopyChannel::maximumCopiesAtOnce;
+        ASSERT_TRUE(serverStartResult->command("resetRequestCounts", nlohmann::json::object()));
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "RENAME"}}));
+        std::vector<RemoteIo::CopyFile> operations;
+        for (std::size_t index = 0u; index < count; ++index)
+            operations.push_back(copyVia(
+                "/home/test/file1.txt",
+                fmt::format("/home/test/temporary{}", index),
+                fmt::format("/home/test/copy{}", index)
+            ));
+        auto copies = startCopies(*sftp, operations);
+        // None is answered yet.
+        EXPECT_EQ(serverStartResult->query("waitForRequests", {{"name", "RENAME"}, {"count", count}}), count);
+
+        releaseHeldRequests(*serverStartResult);
+        for (auto& copy : copies)
+            ASSERT_EQ(copy.outcome(), Outcome::Completed);
+        for (std::size_t index = 0u; index < count; ++index)
+            EXPECT_TRUE(remoteExists(*sftp, fmt::format("/home/test/copy{}", index))) << index;
+    }
+
+    TEST_F(CopyChannelTests, ATakenFinalPlaceIsNoticedBeforeAnythingIsCopied)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/taken"}, {"content", "mine"}}));
+        auto copy = startCopy(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/taken"));
+        EXPECT_EQ(copy.outcome(), Outcome::Failed);
+        EXPECT_EQ(copy.errorKind(), ErrorKind::AlreadyExists);
+        ASSERT_TRUE(copy.settles());
+        EXPECT_FALSE(copy.context->arrived());
+        EXPECT_TRUE(serverStartResult->query("copies")->empty());
+        EXPECT_EQ(readRemote(*sftp, "/home/test/taken"), "mine");
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/temporary"));
+    }
+
+    TEST_F(CopyChannelTests, AFinalPlaceThatIsTakenMeanwhileStaysAsItIs)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "copy-data"}}));
+        auto copy = startCopy(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/taken"));
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/taken"}, {"content", "mine"}}));
+        ASSERT_TRUE(serverStartResult->command("resetRequestCounts", nlohmann::json::object()));
+
+        releaseHeldRequests(*serverStartResult);
+        EXPECT_EQ(copy.outcome(), Outcome::Failed);
+        EXPECT_EQ(copy.errorKind(), ErrorKind::AlreadyExists);
+        ASSERT_TRUE(copy.settles());
+        // Not every server refuses to rename to a taken name.
+        EXPECT_EQ(serverStartResult->query("requestCounts")->value("RENAME", 0), 0);
+        EXPECT_EQ(readRemote(*sftp, "/home/test/taken"), "mine");
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/temporary"));
+    }
+
+    TEST_F(CopyChannelTests, AFileIsReplacedInOneStepWhereThatIsAllowed)
+    {
+        CREATE_SERVER_AND_JOINER(Sftp);
+        ASSERT_TRUE(serverStartResult->command("advertise", {{"name", "copy-data"}}));
+        ASSERT_TRUE(serverStartResult->command("advertise", {{"name", "posix-rename@openssh.com"}}));
+        auto [owner, sftp] = createSftpSession(serverStartResult->port);
+        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/taken"}, {"content", "old"}}));
+        ASSERT_TRUE(serverStartResult->command("createDirectory", {{"path", "/home/test/directory"}}));
+
+        auto replacing =
+            startCopy(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/taken", true));
+        EXPECT_EQ(replacing.outcome(), Outcome::Completed);
+        EXPECT_EQ(readRemote(*sftp, "/home/test/taken"), "Fake file content");
+
+        auto refused =
+            startCopy(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/directory", true));
+        EXPECT_EQ(refused.outcome(), Outcome::Failed);
+        EXPECT_NE(refused.context->error()->message.find("is a directory"), std::string::npos);
+        ASSERT_TRUE(refused.settles());
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/temporary"));
+        EXPECT_EQ(serverStartResult->query("copies")->size(), 1u);
+    }
+
+    TEST_F(CopyChannelTests, AServerThatCannotReplaceInOneStepRefusesTheCopyAtOnce)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        const auto copy =
+            runLater(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/copy", true));
+        ASSERT_FALSE(copy.has_value());
+        EXPECT_EQ(copy.error().kind, ErrorKind::Unsupported);
+    }
+
+    TEST_F(CopyChannelTests, ARefusedMoveFailsTheCopyAndLeavesNothing)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("failRenames", nlohmann::json::object()));
+        auto copy = startCopy(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/copy"));
+        EXPECT_EQ(copy.outcome(), Outcome::Failed);
+        EXPECT_EQ(copy.errorKind(), ErrorKind::Failure);
+        ASSERT_TRUE(copy.settles());
+        EXPECT_FALSE(copy.context->arrived());
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/temporary"));
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/copy"));
+    }
+
+    TEST_F(CopyChannelTests, ACopyThatIsCanceledBeforeItsMoveNeverArrives)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "CLOSE"}}));
+        auto copy = startCopy(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/copy"));
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
+        copy.context->cancel();
+
+        releaseHeldRequests(*serverStartResult);
+        ASSERT_TRUE(copy.settles());
+        EXPECT_FALSE(copy.context->arrived());
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/temporary"));
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/copy"));
+    }
+
+    TEST_F(CopyChannelTests, ACopyThatIsCanceledWhileItIsMovedArrivesNonetheless)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("resetRequestCounts", nlohmann::json::object()));
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "RENAME"}}));
+        auto copy = startCopy(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/copy"));
+        ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
+        copy.context->cancel();
+        letTheThreadCatchUp(*sftp);
+        EXPECT_FALSE(copy.context->settled());
+
+        releaseHeldRequests(*serverStartResult);
+        ASSERT_TRUE(copy.settles());
+        EXPECT_EQ(copy.context->outcome(), Outcome::Canceled);
+        EXPECT_TRUE(copy.context->arrived());
+        EXPECT_EQ(readRemote(*sftp, "/home/test/copy"), "Fake file content");
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/temporary"));
+        // Nothing may remove the file at its final place.
+        EXPECT_EQ(serverStartResult->query("requestCounts")->value("REMOVE", 0), 0);
+    }
+
+    TEST_F(CopyChannelTests, ACopyThatWasNotMovedWhenTheChannelEndsIsNotCompleted)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        ASSERT_TRUE(serverStartResult->command("endChannelAfterCloses", {{"count", 2}}));
+        // One that is on its way when the channel ends may be done or not.
+        ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "RENAME"}}));
+        auto copy = startCopy(*sftp, copyVia("/home/test/file1.txt", "/home/test/temporary", "/home/test/copy"));
+        EXPECT_EQ(copy.outcome(), Outcome::Failed);
+        ASSERT_TRUE(copy.settles());
+        EXPECT_FALSE(copy.context->arrived());
+        EXPECT_FALSE(remoteExists(*sftp, "/home/test/copy"));
+        EXPECT_TRUE(copy.context->begun());
+        EXPECT_TRUE(copy.context->leftBehind());
+        EXPECT_TRUE(remoteExists(*sftp, "/home/test/temporary"));
+    }
+
+    TEST_F(CopyChannelTests, CopiesThatHadNoTurnWhenTheChannelEndsHaveNotBegun)
+    {
+        CREATE_COPYING_SERVER_AND_SESSION();
+        constexpr std::size_t count = CopyChannel::maximumCopiesAtOnce;
+        ASSERT_TRUE(serverStartResult->command("endChannelAfterCloses", {{"count", 1}}));
+        std::vector<RemoteIo::CopyFile> operations;
+        for (std::size_t index = 0u; index < 2u * count; ++index)
+            operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/copy{}", index)));
+        auto copies = startCopies(*sftp, operations);
+        for (std::size_t index = 0u; index < copies.size(); ++index)
+        {
+            std::ignore = copies[index].outcome();
+            ASSERT_TRUE(copies[index].settles());
+        }
+        EXPECT_TRUE(copies.front().context->begun());
+        EXPECT_EQ(copies.back().outcome(), Outcome::Failed);
+        EXPECT_FALSE(copies.back().context->begun());
+        EXPECT_FALSE(copies.back().context->leftBehind());
+        EXPECT_FALSE(remoteExists(*sftp, fmt::format("/home/test/copy{}", copies.size() - 1u)));
     }
 
     TEST_F(CopyChannelTests, CopiesGoOnWhileTheKeysAreExchanged)

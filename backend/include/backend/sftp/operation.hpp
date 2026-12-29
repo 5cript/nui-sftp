@@ -1,6 +1,7 @@
 #pragma once
 
 #include <utility/describe.hpp>
+#include <backend/sftp/path_claims.hpp>
 #include <backend/sftp/written_files.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
 #include <shared_data/file_operations/operation_type.hpp>
@@ -12,6 +13,7 @@
 #include <remote_io/remote_file_system.hpp>
 #include <remote_io/transfer_rate_limiter.hpp>
 #include <log/log.hpp>
+#include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
 
 #include <algorithm>
@@ -339,6 +341,95 @@ class Operation
     }
 
     /**
+     * @brief What the operation reads, writes and removes. Asked once, when it is queued.
+     */
+    virtual PathClaims::Uses uses() const
+    {
+        return {};
+    }
+
+    /**
+     * @brief Claims what the operation uses until it is destroyed. The queue does so at once when the operation is
+     *        queued, so the claims come in the order the user asked for them.
+     * @param wake Called when the operation may work or waits for another reason, see PathClaims::claim.
+     */
+    void claimUses(std::function<void()> wake)
+    {
+        if (fileLine_.files)
+            claim_ = fileLine_.files->claims().claim(uses(), std::move(wake));
+    }
+
+    /**
+     * @brief What the operation claimed, for the time after a lost connection until it is queued again. nullptr when it
+     *        claimed nothing.
+     */
+    std::shared_ptr<PathClaims::Claim> const& claimForLater() const noexcept
+    {
+        return claim_;
+    }
+
+    /**
+     * @brief The operation goes on with one that left @p claim, see claimForLater. Instead of claimUses().
+     */
+    void inheritClaim(std::shared_ptr<PathClaims::Claim> claim, std::function<void()> wake)
+    {
+        claim_ = std::move(claim);
+        claim_->wakeWith(std::move(wake));
+        claim_->interrupted(false);
+    }
+
+    /**
+     * @brief Ends the claim of an operation that failed, also in part, see PathClaims::Claim::fail.
+     */
+    void failClaim()
+    {
+        if (const auto claim = std::exchange(claim_, nullptr); claim)
+            claim->fail();
+    }
+
+    /**
+     * @brief Lets @p other wait for this operation instead of the other way round, see PathClaims::Claim::goAheadOf.
+     *        One that began its work does not wait any more.
+     */
+    void goAheadOf(Operation& other)
+    {
+        if (claim_ && other.claim_ && !other.hasBegun_)
+            claim_->goAheadOf(*other.claim_);
+    }
+
+    /**
+     * @brief The queue lets the operation work from now on.
+     */
+    void begin() noexcept
+    {
+        hasBegun_ = true;
+    }
+
+    /**
+     * @brief Whether the operation may not work yet, because an earlier one uses the same paths.
+     */
+    bool isHeldUp() const
+    {
+        return claim_ && claim_->waits();
+    }
+
+    /**
+     * @brief Whether the operation has nothing to do before another one ended, see waitsForFile and isHeldUp.
+     */
+    bool waitsForOthers() const
+    {
+        return isHeldUp() || waitsForFile();
+    }
+
+    /**
+     * @brief The operation it waits for, see waitsForOthers. Its path is empty when no single one tells it.
+     */
+    PathClaims::Awaited awaited() const
+    {
+        return isHeldUp() ? claim_->awaited() : PathClaims::Awaited{.path = awaitedSource()};
+    }
+
+    /**
      * @brief Performs work for the operation depending on the operation type.
      *
      * Call site is free to run this from any thread — implementations that need the SFTP
@@ -549,6 +640,25 @@ class Operation
     FileLine const& fileLine() const
     {
         return fileLine_;
+    }
+
+    PathClaims::Use use(Paths::RemotePath const& path, PathClaims::Purpose purpose, bool withContent) const
+    {
+        return {.server = fileLine_.server, .path = path.value(), .purpose = purpose, .withContent = withContent};
+    }
+
+    static PathClaims::Use use(Paths::LocalPath const& path, PathClaims::Purpose purpose, bool withContent)
+    {
+        return {.path = path.toUtf8(), .purpose = purpose, .withContent = withContent};
+    }
+
+    /**
+     * @brief Those that wait for the file at @p remote and @p local alone need not wait for the end of the operation.
+     */
+    void noLongerUses(Paths::RemotePath const& remote, Paths::LocalPath const& local)
+    {
+        if (claim_)
+            claim_->drop({{fileLine_.server, remote.value()}, {std::string{}, local.toUtf8()}});
     }
 
     /**
@@ -782,6 +892,8 @@ class Operation
     FileLine fileLine_{};
     /** @brief The place in the line for the destination, none without a list and after the end. */
     std::shared_ptr<WrittenFiles::Turn> turn_{};
+    bool hasBegun_{false};
+    std::shared_ptr<PathClaims::Claim> claim_{};
     /** @brief The successor of the turn of an operation that failed, see giveUpTurn(). */
     std::shared_ptr<WrittenFiles::Turn> stoppedTurn_{};
     /** @brief The turn of this operation at the transfer rate limit, see permittedContent. */

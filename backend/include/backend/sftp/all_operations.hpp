@@ -3,6 +3,7 @@
 #include <backend/sftp/upload_operation.hpp>
 #include <backend/sftp/delete_operation.hpp>
 #include <backend/sftp/local_delete_operation.hpp>
+#include <backend/sftp/remote_copy_operation.hpp>
 #include <backend/sftp/rename_operation.hpp>
 #include <backend/sftp/scan_operation.hpp>
 #include <backend/sftp/bulk_download_operation.hpp>
@@ -48,6 +49,10 @@ auto Operation::visit(FunctionT&& func) const
         case Rename:
         {
             return func(static_cast<RenameOperation const&>(*this));
+        }
+        case RemoteCopy:
+        {
+            return func(static_cast<RemoteCopyOperation const&>(*this));
         }
         case LocalDelete:
         {

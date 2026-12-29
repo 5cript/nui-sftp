@@ -100,6 +100,7 @@ class ArchiveDownloadOperation : public Operation
     ArchiveDownloadOperation(ArchiveDownloadOperation&&) = delete;
     ArchiveDownloadOperation& operator=(ArchiveDownloadOperation&&) = delete;
 
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
 

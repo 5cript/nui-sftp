@@ -29,6 +29,48 @@ namespace RemoteIo
         }
 
         /**
+         * @brief Whether the copy is at its CopyFile::finalPlace. Then it stays there, also when it was canceled while
+         *        the server moved it. Known once the copy settled.
+         */
+        bool arrived() const
+        {
+            return arrived_.load();
+        }
+
+        void arrive()
+        {
+            arrived_.store(true);
+        }
+
+        /**
+         * @brief Whether the server was asked for anything on behalf of the copy. One that failed without it can be
+         *        started again.
+         */
+        bool begun() const
+        {
+            return begun_.load();
+        }
+
+        void begin()
+        {
+            begun_.store(true);
+        }
+
+        /**
+         * @brief Whether something incomplete may be left at CopyFile::destination, because what copied it ended before
+         *        it could remove it. Known once the copy settled.
+         */
+        bool leftBehind() const
+        {
+            return leftBehind_.load();
+        }
+
+        void leaveBehind()
+        {
+            leftBehind_.store(true);
+        }
+
+        /**
          * @brief Marks the ended copy as settled and tells the observer.
          */
         void settle()
@@ -39,5 +81,8 @@ namespace RemoteIo
 
       private:
         std::atomic_bool settled_{false};
+        std::atomic_bool arrived_{false};
+        std::atomic_bool begun_{false};
+        std::atomic_bool leftBehind_{false};
     };
 }

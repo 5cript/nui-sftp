@@ -13,6 +13,8 @@
 #include <unordered_map>
 #include <vector>
 
+class PathClaims;
+
 /**
  * @brief The files the transfers of the whole app write right now, so no two of them write the same one.
  *
@@ -148,8 +150,8 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
 
     using Turns = std::vector<std::shared_ptr<Turn>>;
 
-    WrittenFiles() = default;
-    ~WrittenFiles() = default;
+    WrittenFiles();
+    ~WrittenFiles();
     WrittenFiles(WrittenFiles const&) = delete;
     WrittenFiles& operator=(WrittenFiles const&) = delete;
     WrittenFiles(WrittenFiles&&) = delete;
@@ -165,6 +167,11 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
      * @brief The partial files on @p server of the transfers whose turn it is.
      */
     std::vector<std::string> partialFiles(std::string const& server) const;
+
+    /**
+     * @brief What the operations use as a whole, next to the single files they write.
+     */
+    PathClaims& claims() const;
 
   private:
     struct PlaceHash
@@ -210,6 +217,7 @@ class WrittenFiles : public std::enable_shared_from_this<WrittenFiles>
         std::optional<SharedData::ComparedState> const& arrived
     );
 
+    std::shared_ptr<PathClaims> claims_;
     mutable std::mutex mutex_{};
     /** @brief None is empty. */
     std::unordered_map<Place, Line, PlaceHash> lines_{};

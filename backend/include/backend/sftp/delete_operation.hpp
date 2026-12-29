@@ -55,6 +55,7 @@ class DeleteOperation : public Operation
     DeleteOperation& operator=(DeleteOperation const&) = delete;
     DeleteOperation& operator=(DeleteOperation&&) = delete;
 
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
 
     /**
@@ -166,6 +167,7 @@ class DeleteOperation : public Operation
     std::optional<std::string> invalidScanEntry_{};
     std::vector<std::pair<std::string, Error>> failedEntries_{};
     std::unique_ptr<ScanPhase<ScanOperation>> scanPhase_{};
+    std::vector<Paths::RemotePath> scanRoots_{};
     bool scanDelivered_{false};
     bool recursive_{false};
 };

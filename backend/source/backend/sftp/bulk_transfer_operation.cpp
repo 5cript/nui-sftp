@@ -309,6 +309,7 @@ BulkTransferOperation::fillSlots(RemoteIo::IRemoteFileSystem& fileSystem)
             else
             {
                 finishedEntries_[index] = true;
+                releaseEntry(*paths);
             }
             ++completedEntries_;
             ++directoriesCreated;
@@ -495,7 +496,10 @@ void BulkTransferOperation::handOverWhatIsLeft(Operation& child)
 void BulkTransferOperation::finishSlot(Slot& slot, bool transferred)
 {
     if (transferred)
+    {
         finishedEntries_[slot.entryIndex] = true;
+        releaseEntry(slot.paths);
+    }
     // Advance by the entry's reported size, not the child's measured size: totalBytes_ is
     // summed from the same reported sizes, so the two converge exactly.
     completedBytes_ += entries_[slot.entryIndex].size;
@@ -937,4 +941,34 @@ void BulkTransferOperation::pause(bool doPause)
 RemoteIo::ProcessingStrand* BulkTransferOperation::strand() const
 {
     return strandOf(fileSystem_);
+}
+
+void BulkTransferOperation::releaseEntry(EntryPaths const& paths)
+{
+    // Otherwise the claim is that of the whole directory.
+    if (entrySource_ == EntrySource::Flat)
+        noLongerUses(paths.remote, paths.local);
+}
+
+PathClaims::Uses BulkTransferOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    const auto remotePurpose = sourceIsRemote() ? Read : Write;
+    const auto localPurpose = sourceIsRemote() ? Write : Read;
+    PathClaims::Uses uses{};
+    const auto add = [this, &uses, remotePurpose, localPurpose](auto const& remote, auto const& local, bool withContent)
+    {
+        uses.push_back(use(remote, remotePurpose, withContent));
+        uses.push_back(use(local, localPurpose, withContent));
+    };
+    if (entrySource_ != EntrySource::Flat)
+    {
+        add(common_.remotePath, common_.localPath, true);
+        return uses;
+    }
+    // A directory in the list comes without its content.
+    uses.reserve(2u * prescannedPaths_.size());
+    for (auto const& paths : prescannedPaths_)
+        add(paths.remote, paths.local, false);
+    return uses;
 }

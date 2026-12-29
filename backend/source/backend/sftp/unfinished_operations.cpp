@@ -4,6 +4,7 @@
 #include <utility/error_message.hpp>
 
 #include <system_error>
+#include <tuple>
 #include <utility>
 
 namespace
@@ -70,6 +71,8 @@ UnfinishedOperations::store(Ids::OperationId const& operationId, UnfinishedOpera
 {
     if (state == State::Kept)
         state = keptState(operation);
+    if (operation.claim)
+        operation.claim->interrupted(state == State::Interrupted);
     const std::lock_guard lock{mutex_};
     operations_.insert_or_assign(operationId, Entry{.operation = std::move(operation), .state = state});
     return state;
@@ -119,6 +122,7 @@ UnfinishedOperations::resumed(Ids::OperationId const& operationId)
 UnfinishedOperations::State UnfinishedOperations::refused(Ids::OperationId const& operationId)
 {
     std::vector<std::filesystem::path> localFiles{};
+    std::shared_ptr<PathClaims::Claim> claim{};
     auto state = State::None;
     {
         const std::lock_guard lock{mutex_};
@@ -128,7 +132,7 @@ UnfinishedOperations::State UnfinishedOperations::refused(Ids::OperationId const
         auto& entry = found->second;
         entry.state = entry.before;
         if (const auto canceled = std::exchange(entry.canceled, std::nullopt); canceled)
-            localFiles = cancelEntry(operationId, entry, *canceled, {});
+            std::tie(localFiles, claim) = cancelEntry(operationId, entry, *canceled, {});
         state = entry.state;
         if (state == State::None)
             operations_.erase(found);
@@ -144,6 +148,7 @@ UnfinishedOperations::State UnfinishedOperations::cancel(
 )
 {
     std::vector<std::filesystem::path> localFiles{};
+    std::shared_ptr<PathClaims::Claim> claim{};
     auto state = State::None;
     {
         const std::lock_guard lock{mutex_};
@@ -156,7 +161,7 @@ UnfinishedOperations::State UnfinishedOperations::cancel(
             entry.canceled = partialFiles;
             return State::Resuming;
         }
-        localFiles = cancelEntry(operationId, entry, partialFiles, inUse);
+        std::tie(localFiles, claim) = cancelEntry(operationId, entry, partialFiles, inUse);
         state = entry.state;
         if (state == State::None)
             operations_.erase(found);
@@ -185,21 +190,29 @@ Operation::KeptPartialFiles UnfinishedOperations::ownFiles(
     return own;
 }
 
-std::vector<std::filesystem::path> UnfinishedOperations::cancelEntry(
+std::pair<std::vector<std::filesystem::path>, std::shared_ptr<PathClaims::Claim>> UnfinishedOperations::cancelEntry(
     Ids::OperationId const& operationId,
     Entry& entry,
     PartialFilesOnCancel partialFiles,
     Operation::KeptPartialFiles const& inUse
 ) const
 {
+    auto claim = std::exchange(entry.operation.claim, nullptr);
     if (partialFiles == PartialFilesOnCancel::Kept && isTransfer(entry.operation))
     {
         entry.state = keptState(entry.operation);
-        return {};
+        return {{}, std::move(claim)};
     }
     entry.operation.partialFiles = ownFiles(operationId, entry, inUse);
     entry.state = entry.operation.partialFiles.remote.empty() ? State::None : State::ToDelete;
-    return std::exchange(entry.operation.partialFiles.local, {});
+    return {std::exchange(entry.operation.partialFiles.local, {}), std::move(claim)};
+}
+
+void UnfinishedOperations::giveUp(Ids::OperationId const& operationId)
+{
+    if (const auto operation = find(operationId); operation && operation->claim)
+        operation->claim->fail();
+    std::ignore = cancel(operationId, PartialFilesOnCancel::Deleted);
 }
 
 bool UnfinishedOperations::forget(Ids::OperationId const& operationId)

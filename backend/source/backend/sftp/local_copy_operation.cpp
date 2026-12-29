@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <deque>
 #include <system_error>
+#include <utility>
 
 namespace
 {
@@ -50,6 +52,100 @@ namespace
             return std::filesystem::equivalent(source, destination, error) && !error;
         return source.filename() == destination.filename() &&
             std::filesystem::equivalent(source.parent_path(), destination.parent_path(), error) && !error;
+    }
+
+    /**
+     * @brief Whether @p path lies somewhere below @p directory, also when that is reached by a link or a mount.
+     */
+    bool liesBelow(std::filesystem::path const& path, std::filesystem::path const& directory)
+    {
+        for (auto above = path.parent_path(); above.has_relative_path(); above = above.parent_path())
+        {
+            std::error_code error{};
+            if (std::filesystem::equivalent(above, directory, error) && !error)
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * @brief Whether the directory @p source would land on itself or on a part of it when it is merged with
+     *        @p destination, a directory it lies in: it contains the names that lead from there to it.
+     */
+    bool containsItsOwnPlace(std::filesystem::path const& source, std::filesystem::path const& destination)
+    {
+        std::error_code error{};
+        const auto names = std::filesystem::relative(source, destination, error);
+        if (error || names.empty() || *names.begin() == "..")
+            return true;
+        const auto kind = Utility::noFollowKindOf(source / names, error);
+        return error || kind != Utility::NoFollowKind::Missing;
+    }
+
+    /**
+     * @brief Whether the way along @p path goes through the entry @p other of a directory, by whatever links are on it.
+     *        Links count as themselves.
+     */
+    bool leadsThrough(std::filesystem::path const& path, std::filesystem::path const& other)
+    {
+        // No system follows more.
+        constexpr int maximumLinks = 64;
+        int links = 0;
+        auto place = path.root_path();
+        const auto relative = path.relative_path();
+        std::deque<std::filesystem::path> left{relative.begin(), relative.end()};
+        while (!left.empty() && links <= maximumLinks)
+        {
+            const auto name = std::move(left.front());
+            left.pop_front();
+            if (name.empty() || name == ".")
+                continue;
+            if (name == "..")
+            {
+                place = place.parent_path();
+                continue;
+            }
+            const auto directory = std::exchange(place, place / name);
+            std::error_code error{};
+            if (name == other.filename() &&
+                std::filesystem::equivalent(Utility::extendedLengthPath(directory), other.parent_path(), error) &&
+                !error)
+                return true;
+            const auto target = std::filesystem::read_symlink(Utility::extendedLengthPath(place), error);
+            if (error)
+                continue;
+            ++links;
+            const auto next = Utility::withoutExtendedLengthPrefix(target);
+            place = next.has_root_directory() ? (directory / next).root_path() : directory;
+            const auto names = next.relative_path();
+            left.insert(left.begin(), names.begin(), names.end());
+        }
+        return false;
+    }
+
+    /**
+     * @brief Whether the link @p source leads to @p destination, an existing file or link that it would replace, maybe
+     *        by further links. The destination would be lost and the link would lead to itself.
+     */
+    bool leadsToDestination(
+        std::filesystem::path const& source,
+        std::filesystem::path const& destination,
+        Utility::NoFollowKind destinationKind
+    )
+    {
+        std::error_code error{};
+        const auto target = Utility::withoutExtendedLengthPrefix(std::filesystem::read_symlink(source, error));
+        if (error)
+            return false;
+        // From the place of the copy a relative link may lead elsewhere.
+        for (auto const& link : {source, destination})
+        {
+            if (leadsThrough(Utility::withoutExtendedLengthPrefix(link.parent_path()) / target, destination))
+                return true;
+        }
+        // Two links to the same file may replace each other.
+        return destinationKind != Utility::NoFollowKind::Link &&
+            std::filesystem::equivalent(source, destination, error) && !error;
     }
 
     /**
@@ -237,7 +333,10 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
         }
         prepared.destination = *std::move(freeName);
     }
-    else if (prepared.kind == Utility::NoFollowKind::Directory && isSameOrBelow(prepared.destination, prepared.source))
+    else if (
+        prepared.kind == Utility::NoFollowKind::Directory &&
+        (isSameOrBelow(prepared.destination, prepared.source) || liesBelow(prepared.destination, prepared.source))
+    )
     {
         recordFailure(prepared.source, Error{.type = ErrorType::CopyIntoItself});
         return settle();
@@ -247,6 +346,17 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
     if (error)
     {
         recordFailure(prepared.destination, ErrorType::FileStatFailed, error);
+        return settle();
+    }
+    // Merged with the directory it lies in, a copy would replace its own files. What is moved up leaves its place.
+    if (prepared.kind == Utility::NoFollowKind::Directory && destinationKind == Utility::NoFollowKind::Directory &&
+        liesBelow(prepared.source, prepared.destination) &&
+        (!options_.move || containsItsOwnPlace(prepared.source, prepared.destination)))
+    {
+        recordFailure(
+            prepared.source,
+            Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is a directory it lies in"}
+        );
         return settle();
     }
     if (destinationKind != Utility::NoFollowKind::Missing)
@@ -267,6 +377,8 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
             );
             return settle();
         }
+        if (refusesLink(prepared.source, prepared.kind, prepared.destination, destinationKind))
+            return settle();
     }
 
     // A directory is merged into an existing one by copying, everything else can simply be renamed.
@@ -366,6 +478,26 @@ bool LocalCopyOperation::workCopy(std::chrono::steady_clock::time_point deadline
     return false;
 }
 
+bool LocalCopyOperation::refusesLink(
+    std::filesystem::path const& source,
+    Utility::NoFollowKind kind,
+    std::filesystem::path const& destination,
+    Utility::NoFollowKind destinationKind
+)
+{
+    if (kind != Utility::NoFollowKind::Link || destinationKind == Utility::NoFollowKind::Missing ||
+        !leadsToDestination(source, destination, destinationKind))
+        return false;
+    recordFailure(
+        source,
+        Error{
+            .type = ErrorType::OperationNotPossibleOnFileType,
+            .extraInfo = "the link leads to the file it would replace",
+        }
+    );
+    return true;
+}
+
 bool LocalCopyOperation::renameItem(
     std::filesystem::path const& source,
     std::filesystem::path const& destination,
@@ -380,6 +512,8 @@ bool LocalCopyOperation::renameItem(
         (destinationKind != NoFollowKind::Missing &&
          (kind == NoFollowKind::Directory || destinationKind == NoFollowKind::Directory)))
         return false;
+    if (refusesLink(source, kind, destination, destinationKind))
+        return true;
     const auto size = kind == NoFollowKind::Other ? std::filesystem::file_size(source, error) : 0u;
     const auto bytes = error ? 0u : size;
     std::filesystem::rename(source, destination, error);
@@ -470,6 +604,8 @@ void LocalCopyOperation::copyItem(
         {
             if (destinationKind == NoFollowKind::Directory)
                 return refuseReplacing();
+            if (refusesLink(source, kind, destination, destinationKind))
+                return;
             if (destinationKind != NoFollowKind::Missing && !Utility::removeNoFollow(destination, error) && error)
                 return recordFailure(destination, ErrorType::DeleteFailed, error);
             if (auto copied = Utility::copyLink(source, destination); !copied)
@@ -700,4 +836,24 @@ std::expected<void, LocalCopyOperation::Error> LocalCopyOperation::cancel(bool a
     if (adoptCancelState)
         state_ = OperationState::Canceled;
     return {};
+}
+
+PathClaims::Uses LocalCopyOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    PathClaims::Uses uses{};
+    uses.reserve(2u * options_.entries.size());
+    for (auto const& entry : options_.entries)
+    {
+        std::error_code error{};
+        const auto source = Utility::extendedLengthPath(withoutTrailingSeparator(entry.source.native()));
+        const auto kind = Utility::noFollowKindOf(source, error);
+        // A file is replaced in one step, its copy need not wait for who writes it.
+        const bool withContent = error || kind == Utility::NoFollowKind::Directory;
+        uses.push_back(use(entry.source, options_.move ? Move : Read, withContent));
+        // The other copy next to the source gets a name of its own.
+        if (entry.destination.toUtf8() != entry.source.toUtf8())
+            uses.push_back(use(entry.destination, Write, withContent));
+    }
+    return uses;
 }

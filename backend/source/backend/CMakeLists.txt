@@ -80,7 +80,10 @@ add_library(
         sftp/local_file_problem.cpp
         sftp/local_delete_operation.cpp
         sftp/local_copy_operation.cpp
+        sftp/path_claims.cpp
+        sftp/remote_copy_operation.cpp
         sftp/remote_delete_guard.cpp
+        sftp/remote_entry_lookup.cpp
         sftp/rename_operation.cpp
         sftp/archive_download_operation.cpp
         sftp/archive_upload_operation.cpp

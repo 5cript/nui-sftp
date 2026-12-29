@@ -1189,3 +1189,12 @@ void DownloadOperation::applyModificationTime(
         );
     }
 }
+
+PathClaims::Uses DownloadOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    return {
+        use(options_.remotePath, Read, false),
+        use(options_.localPath, Write, false),
+    };
+}

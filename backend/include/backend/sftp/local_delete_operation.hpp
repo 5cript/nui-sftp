@@ -93,6 +93,8 @@ class LocalDeleteOperation : public Operation
         return 1;
     }
 
+    PathClaims::Uses uses() const override;
+
     /**
      * @brief Deletes until the step budget is used. Completes as a partial success when some items could not be
      *        deleted, and fails only when not a single target could be deleted. An item that is already gone counts

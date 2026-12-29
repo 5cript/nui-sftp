@@ -200,3 +200,12 @@ std::expected<void, LocalDeleteOperation::Error> LocalDeleteOperation::cancel(bo
         state_ = OperationState::Canceled;
     return {};
 }
+
+PathClaims::Uses LocalDeleteOperation::uses() const
+{
+    PathClaims::Uses uses{};
+    uses.reserve(options_.targets.size());
+    for (auto const& target : options_.targets)
+        uses.push_back(use(target, PathClaims::Purpose::Remove, options_.recursive));
+    return uses;
+}

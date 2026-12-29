@@ -684,13 +684,13 @@ class OperationQueue
     void afterBatch(std::function<void()> request);
 
     /**
-     * @brief Whether every operation of @p queue waits for a file, so none has anything to do.
+     * @brief Whether every operation of @p queue waits for another one, so none has anything to do.
      */
-    static bool allWaitForFiles(QueuedOperations const& queue);
+    static bool allWaitForOthers(QueuedOperations const& queue);
 
     /**
-     * @brief Tells the frontend when the operation @p id began or ended to wait for a file, or waits for another
-     *        transfer now.
+     * @brief Tells the frontend when the operation @p id began or ended to wait for another one, or waits for a
+     *        different one now.
      */
     void reportWaiting(Ids::OperationId const& id, Operation const& operation);
 
@@ -725,6 +725,23 @@ class OperationQueue
      *        strand.
      */
     void reorder(Ids::OperationId const& operationId, std::size_t newIndex);
+
+    /**
+     * @brief Before the operation at @p oldIndex moves to @p newIndex: it and those it passes wait for each other in
+     * the new order.
+     */
+    void reorderClaims(std::size_t oldIndex, std::size_t newIndex);
+
+    /**
+     * @brief Claims what @p operation uses, which is about to be queued as @p id: its turn may be far away, but others
+     *        have to wait for it from now on.
+     */
+    void claimUses(Ids::OperationId const& id, Operation& operation);
+
+    /**
+     * @brief Sets what @p operation calls when it has work again, unless it has that.
+     */
+    void giveWake(Operation& operation);
 
     /**
      * @brief Tells the frontend whether the move of @p operationId to @p index was @p applied. Every move ends in one,
@@ -821,8 +838,8 @@ class OperationQueue
     rememberKept(Ids::OperationId const& id, Operation const& operation, UnfinishedOperation kept);
 
     /**
-     * @brief What a lost connection leaves of @p operation, nothing when no connection can go on with it and it leaves
-     *        no files.
+     * @brief What a lost connection leaves of @p operation, nothing when no connection can go on with it, it leaves
+     *        no files and holds nobody up.
      */
     std::optional<UnfinishedOperation> whatIsLeftOf(Ids::OperationId const& id, Operation const& operation);
 
@@ -902,8 +919,10 @@ class OperationQueue
     SharedData::TransferRateLimits transferRateLimits_{};
     /** @brief See writtenFiles(). */
     Operation::FileLine fileLine_{};
-    /** @brief The operations the frontend shows as waiting for a file, with the source it was told. */
-    std::unordered_map<Ids::OperationId, std::string, Ids::IdHash> waitingForFiles_{};
+    /** @brief The operations the frontend shows as waiting for another one, with what it was told of that. */
+    std::unordered_map<Ids::OperationId, PathClaims::Awaited, Ids::IdHash> shownWaitingFor_{};
+    /** @brief What the operation claimed before a lost connection that is queued again right now. */
+    std::optional<std::pair<Ids::OperationId, std::shared_ptr<PathClaims::Claim>>> claimToInherit_{};
     std::function<void(OperationCompleted const&)> completionObserver_{};
     std::unordered_map<Ids::OperationId, std::function<void(OperationCompleted const&)>, Ids::IdHash>
         completionCallbacks_{};

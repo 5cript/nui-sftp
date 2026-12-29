@@ -107,7 +107,7 @@ namespace SecureShell
             std::uint64_t size{0u};
             std::uint64_t copied{0u};
             std::uint64_t pieceInFlight{0u};
-            /** @brief The last requests of the copy were sent, there is nothing left to do once they are answered. */
+            /** @brief The last requests for the content were sent, once they are answered only the move is left. */
             bool finishing{false};
             std::size_t unanswered{0u};
             /** @brief The first thing that went wrong. */
@@ -127,11 +127,13 @@ namespace SecureShell
             OpenSource,
             OpenDestination,
             LookUpDestination,
+            LookUpFinalPlace,
             CopyPiece,
             StatDestination,
             SetAttributes,
             CloseSource,
             CloseDestination,
+            Move,
             RemoveDestination,
         };
 
@@ -179,6 +181,7 @@ namespace SecureShell
          * @brief applyAnswer() for the requests that are answered with a status only.
          */
         void applyStatus(Copy& copy, Purpose purpose, SftpStatusAnswer const& status);
+        void applyMove(Copy& copy, SftpStatusAnswer const& status);
         void applyPiece(Copy& copy, SftpStatusAnswer const& status);
         /**
          * @brief Drops the copies that were canceled before their turn.
@@ -192,8 +195,9 @@ namespace SecureShell
         bool isBeingWritten(Paths::RemotePath const& destination) const;
         void start(Copy& copy);
         /**
-         * @brief Goes on with a copy that waits for no answer. In this order: one that failed or was canceled is
-         *        cleaned up, one that is finishing is done, a paused one waits, any other copies its next piece.
+         * @brief Goes on with a copy that waits for no answer. In this order: one at its final place is done, one that
+         *        failed or was canceled is cleaned up, one that is finishing is moved or done, a paused one waits, any
+         *        other copies its next piece.
          * @return Whether there is nothing left to do for it.
          */
         bool advance(Copy& copy);
@@ -203,6 +207,15 @@ namespace SecureShell
          */
         bool sendNextPiece(Copy& copy);
         void sendFinish(Copy& copy);
+        void sendMove(Copy& copy);
+        /**
+         * @brief Why the copy cannot go to its final place, where @p existing is. Nothing when it may replace that.
+         */
+        static std::optional<Error> refusalOfPlace(Copy const& copy, SftpAttributesAnswer const& existing);
+        /**
+         * @brief Whether the copy is complete and where it belongs.
+         */
+        static bool isDone(Copy const& copy);
         /**
          * @brief Closes the files of a copy that failed or was canceled and removes the one it created.
          * @return Whether that is done.

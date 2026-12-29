@@ -79,6 +79,8 @@ class BulkTransferOperation : public Operation
     BulkTransferOperation& operator=(BulkTransferOperation const&) = delete;
     BulkTransferOperation& operator=(BulkTransferOperation&&) = delete;
 
+    PathClaims::Uses uses() const override;
+
     /**
      * @brief Off-strand entry point for tests and standalone callers. Hops onto the processing
      *        thread and runs one @ref workInStrand step.
@@ -404,6 +406,10 @@ class BulkTransferOperation : public Operation
      * @brief Counts the entry of @p slot as done, as @p transferred or as a failure recorded for the user.
      */
     void finishSlot(Slot& slot, bool transferred);
+    /**
+     * @brief The entry is at its destination, whoever waits for it alone may go on.
+     */
+    void releaseEntry(EntryPaths const& paths);
 
     /**
      * @brief Notes what @p child leaves behind, whose entry did not finish and may start again. Before its cancel.

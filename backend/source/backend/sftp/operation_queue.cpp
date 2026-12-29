@@ -305,6 +305,10 @@ namespace
                     completed.failedEntries = deletion.getFailed();
                 },
                 [](LocalDeleteOperation const&) {},
+                [&](RemoteCopyOperation const& copy)
+                {
+                    completed.failedEntries = copy.getFailed();
+                },
                 [&](RenameOperation const& rename)
                 {
                     completed.remotePath = unlessEmpty(rename.destinationPath());
@@ -817,6 +821,12 @@ std::expected<void, Operation::Error> OperationQueue::queueAgain(
     UnfinishedOperation unfinished
 )
 {
+    if (unfinished.claim)
+        claimToInherit_.emplace(id, std::move(unfinished.claim));
+    const Nui::ScopeExit noLongerInherits{[this]() noexcept
+        {
+            claimToInherit_.reset();
+        }};
     auto queued = queueContinuation(fileSystem, id, *std::move(unfinished.continuation));
     if (!queued)
     {
@@ -1189,6 +1199,7 @@ void OperationQueue::reorder(Ids::OperationId const& operationId, std::size_t ne
     if (oldIndex == newIndex)
         return reportReorder(operationId, newIndex, false);
 
+    reorderClaims(oldIndex, newIndex);
     auto entry = std::move(queue[oldIndex]);
     queue.erase(queue.begin() + static_cast<std::ptrdiff_t>(oldIndex));
     queue.insert(queue.begin() + static_cast<std::ptrdiff_t>(newIndex), std::move(entry));
@@ -1202,6 +1213,68 @@ void OperationQueue::reorder(Ids::OperationId const& operationId, std::size_t ne
     );
 
     reportReorder(operationId, newIndex, true);
+}
+
+void OperationQueue::reorderClaims(std::size_t oldIndex, std::size_t newIndex)
+{
+    const auto [first, last] = std::minmax(oldIndex, newIndex);
+    const auto range = std::ranges::subrange(
+        operations_.begin() + static_cast<std::ptrdiff_t>(first),
+        operations_.begin() + static_cast<std::ptrdiff_t>(last) + 1
+    );
+    auto& moved = *operations_[oldIndex].second;
+    for (auto& [id, passed] : range)
+    {
+        if (passed.get() == &moved)
+            continue;
+        if (newIndex < oldIndex)
+            moved.goAheadOf(*passed);
+        else
+            passed->goAheadOf(moved);
+    }
+    for (auto const& [id, operation] : range)
+        reportWaiting(id, *operation);
+}
+
+void OperationQueue::claimUses(Ids::OperationId const& id, Operation& operation)
+{
+    // From any thread.
+    auto look = [weak = weak_from_this(), strand = strand_, id]()
+    {
+        boost::asio::post(
+            *strand,
+            [weak, id]()
+            {
+                const auto self = weak.lock();
+                if (!self)
+                    return;
+                if (auto const* const queued = self->findOperation(id); queued)
+                    self->reportWaiting(id, *queued);
+                self->wake();
+            }
+        );
+    };
+    if (claimToInherit_ && claimToInherit_->first == id)
+        operation.inheritClaim(std::exchange(claimToInherit_, std::nullopt)->second, look);
+    else
+        operation.claimUses(look);
+    // The frontend has its card by then.
+    if (operation.isHeldUp())
+        look();
+}
+
+void OperationQueue::giveWake(Operation& operation)
+{
+    if (operation.hasWake())
+        return;
+    operation.setWake(wake_);
+    operation.setWakeAt(
+        [weak = weak_from_this()](std::chrono::steady_clock::time_point time)
+        {
+            if (const auto self = weak.lock(); self)
+                self->wakeAt(time);
+        }
+    );
 }
 
 void OperationQueue::completeOperation(SharedData::OperationCompleted&& operationCompleted)
@@ -1231,7 +1304,7 @@ void OperationQueue::completeOperation(SharedData::OperationCompleted&& operatio
             // a backup for reconnect adoption.
             self->bulkResumeStash_.erase(operationCompleted.operationId);
             self->progressObservers_.erase(operationCompleted.operationId);
-            self->waitingForFiles_.erase(operationCompleted.operationId);
+            self->shownWaitingFor_.erase(operationCompleted.operationId);
 
             if (self->completionObserver_)
                 self->completionObserver_(operationCompleted);
@@ -1283,13 +1356,14 @@ OperationQueue::whatIsLeftOf(Ids::OperationId const& id, Operation const& operat
         .partialFiles = operation.partialFilesAfterLoss(),
         .continuation = continuationOf(operation),
         .turns = operation.turnsForLater(),
+        .claim = operation.claimForLater(),
     };
     if (auto backup = bulkResumeStash_.extract(id); !backup.empty())
     {
         leaveOutFinished(operation, backup.mapped());
         left.continuation = std::move(backup.mapped());
     }
-    if (!left.continuation && left.partialFiles.empty())
+    if (!left.continuation && left.partialFiles.empty() && !left.claim)
         return std::nullopt;
     return left;
 }
@@ -1488,17 +1562,7 @@ bool OperationQueue::workQueue(QueuedOperations& queue)
     {
         auto* operation = queue[item.index].second.get();
         operation->setParallelBudget(item.slots);
-        if (!operation->hasWake())
-        {
-            operation->setWake(wake_);
-            operation->setWakeAt(
-                [weak = weak_from_this()](std::chrono::steady_clock::time_point time)
-                {
-                    if (const auto self = weak.lock(); self)
-                        self->wakeAt(time);
-                }
-            );
-        }
+        giveWake(*operation);
         if (operation->usesStrand() && !strand)
         {
             strand = operation->strand();
@@ -1538,6 +1602,12 @@ auto OperationQueue::workHead(QueuedOperations& operations, std::size_t count, s
             strand->waitForPushedTasks();
             waitedFor = strand;
         }
+        if (operation.isHeldUp())
+        {
+            results.push_back({index, Operation::WorkStatus::Waiting});
+            continue;
+        }
+        operation.begin();
         results.push_back({index, operation.usesStrand() ? operation.workInStrand() : operation.work()});
         // One completion per cycle: the others see the queue without the ended one on the next.
         if (endsOperation(results.back().result))
@@ -1651,6 +1721,7 @@ bool OperationQueue::applyResults(
         {
             const auto [id, operation] = takeFinished(item.index);
             deliverHeldProgress();
+            operation->failClaim();
             failSyncScan(
                 id,
                 Utility::localizedMessage(
@@ -1677,7 +1748,10 @@ bool OperationQueue::applyResults(
             const auto reason = operation->state() == SharedData::OperationState::Canceled
                 ? OperationQueue::CompletionReason::Canceled
                 : OperationQueue::CompletionReason::Completed;
-            completeOperation(makeCompletedOperation(reason, id, *operation));
+            auto completed = makeCompletedOperation(reason, id, *operation);
+            if (!completed.failedEntries.empty())
+                operation->failClaim();
+            completeOperation(std::move(completed));
             return true;
         }
         else if (workStatus == Operation::WorkStatus::MoreWork)
@@ -1690,33 +1764,35 @@ bool OperationQueue::applyResults(
     return moreWork;
 }
 
-bool OperationQueue::allWaitForFiles(QueuedOperations const& queue)
+bool OperationQueue::allWaitForOthers(QueuedOperations const& queue)
 {
     return std::ranges::all_of(
         queue,
         [](auto const& queued)
         {
-            return queued.second->waitsForFile();
+            return queued.second->waitsForOthers();
         }
     );
 }
 
 void OperationQueue::reportWaiting(Ids::OperationId const& id, Operation const& operation)
 {
-    const auto known = waitingForFiles_.find(id);
-    SharedData::OperationWaits report{.operationId = id, .waits = operation.waitsForFile()};
+    const auto known = shownWaitingFor_.find(id);
+    SharedData::OperationWaits report{.operationId = id, .waits = operation.waitsForOthers()};
     if (report.waits)
     {
-        report.source = operation.awaitedSource();
-        if (known != waitingForFiles_.end() && known->second == report.source)
+        const auto awaited = operation.awaited();
+        if (known != shownWaitingFor_.end() && known->second == awaited)
             return;
-        waitingForFiles_.insert_or_assign(id, report.source);
+        report.source = awaited.path;
+        report.state = awaited.state;
+        shownWaitingFor_.insert_or_assign(id, awaited);
     }
     else
     {
-        if (known == waitingForFiles_.end())
+        if (known == shownWaitingFor_.end())
             return;
-        waitingForFiles_.erase(known);
+        shownWaitingFor_.erase(known);
     }
     RpcHelper::callRemoteSafely(*hub_, rpcName("onOperationWaits"), report);
 }
@@ -1859,9 +1935,9 @@ bool OperationQueue::work()
     }
 
     // Priority queue always runs, regardless of paused state.
-    // Regular queue is effectively paused while priority items are being processed. It goes on while those wait for
-    // files, which one of its own operations may write.
-    if (!allWaitForFiles(priorityOperations_))
+    // Regular queue is effectively paused while priority items are being processed. It goes on while those wait, maybe
+    // for one of its own operations.
+    if (!allWaitForOthers(priorityOperations_))
         return workQueue(priorityOperations_);
 
     if (paused_)
@@ -2034,6 +2110,7 @@ void OperationQueue::enqueue(
 )
 {
     operation->fileLine(fileLine_);
+    claimUses(operationId, *operation);
     auto& queue = queueFor(mode);
     if (mode != SharedData::OperationMode::PriorityQueued || !operation->queuesFirst())
     {

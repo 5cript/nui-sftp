@@ -55,7 +55,8 @@ class DisplayedRenameOperation : public OperationCard<DisplayedRenameOperation>
                 [this]() -> std::string {
                     return isInterrupted() ? interruptedText() : std::string{};
                 }
-            )
+            ),
+            waitingNote()
         );
         // clang-format on
     }

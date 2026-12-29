@@ -9,6 +9,7 @@
 #include <shared_data/file_operations/operation_error.hpp>
 #include <shared_data/file_operations/operation_state.hpp>
 #include <shared_data/file_operations/operation_completed.hpp>
+#include <shared_data/file_operations/operation_waits.hpp>
 #include <shared_data/file_operations/unfinished_operations.hpp>
 #include <shared_data/file_operations/operation_error.hpp>
 #include <shared_data/is_paused.hpp>
@@ -91,10 +92,19 @@ class OperationCardInterface
     virtual SharedData::UnfinishedState unfinished() const = 0;
 
     /**
-     * @brief The operation waits for another transfer to its destination, one of @p source. Nothing once it goes on, an
-     *        empty text when no single path tells what the other one transfers.
+     * @brief What the operation waits for that uses the same files.
      */
-    virtual void waitsFor(std::optional<std::string> source) = 0;
+    struct Awaited
+    {
+        /** @brief What it works on, empty when no single path tells it. */
+        std::string source{};
+        SharedData::AwaitedState state{SharedData::AwaitedState::Running};
+    };
+
+    /**
+     * @brief The operation waits for @p awaited, nothing once it goes on.
+     */
+    virtual void waitsFor(std::optional<Awaited> awaited) = 0;
     virtual bool waitsForFile() const = 0;
 
     /**

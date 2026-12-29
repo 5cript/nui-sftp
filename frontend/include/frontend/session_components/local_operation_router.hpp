@@ -4,6 +4,7 @@
 #include <shared_data/file_operations/bulk_delete_progress.hpp>
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/operation_added.hpp>
+#include <shared_data/file_operations/operation_waits.hpp>
 #include <shared_data/file_operations/scan_progress.hpp>
 
 #include <nui/frontend/val.hpp>
@@ -68,12 +69,14 @@ class LocalOperationRouter
         std::optional<SharedData::ScanProgress> scanProgress{};
         std::optional<SharedData::BulkDeleteProgress> deleteProgress{};
         std::optional<SharedData::BulkProgress> copyProgress{};
+        std::optional<SharedData::OperationWaits> waits{};
     };
 
     void onOperationAdded(SharedData::OperationAdded const& added);
     void onScanProgress(SharedData::ScanProgress const& progress);
     void onDeleteProgress(SharedData::BulkDeleteProgress const& progress);
     void onCopyProgress(SharedData::BulkProgress const& progress);
+    void onOperationWaits(SharedData::OperationWaits const& waits);
     void onOperationCompleted(Nui::val val);
 
     /**

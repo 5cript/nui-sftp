@@ -1127,7 +1127,10 @@ const server = new Server({
                     // the visible file size to 0. Only copy the fields we actually care about.
                     if (attrs.atime !== undefined) result.stat.atime = attrs.atime;
                     if (attrs.mtime !== undefined) result.stat.mtime = attrs.mtime;
-                    if (attrs.mode !== undefined) result.stat.mode = attrs.mode;
+                    // The type of a file never changes.
+                    const typeBits = 0o170000;
+                    if (attrs.mode !== undefined)
+                        result.stat.mode = (attrs.mode & ~typeBits) | (result.stat.mode & typeBits);
                     if (attrs.uid !== undefined) result.stat.uid = attrs.uid;
                     if (attrs.gid !== undefined) result.stat.gid = attrs.gid;
 

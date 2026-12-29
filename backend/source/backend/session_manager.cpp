@@ -167,7 +167,7 @@ SessionManager::SessionManager(
     : RpcHelper::StrandRpc{executor, wnd, hub}
     , stateHolder_{&stateHolder}
     , ftpEngine_{&ftpEngine}
-    , workspaces_{std::make_shared<Workspaces>(executor_, wnd, hub, localDeletionPrevented_)}
+    , workspaces_{std::make_shared<Workspaces>(executor_, wnd, hub, localDeletionPrevented_, writtenFiles_)}
     , remoteDocuments_{std::make_shared<Documents::RemoteDocuments>(
           *strand_,
           Persistence::editorSizeLimitOf(Persistence::EditorOptions{}),
