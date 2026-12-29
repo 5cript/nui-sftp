@@ -650,15 +650,6 @@ class OperationCard : public OperationCardInterface
         return isCompletedState() && unfinished_.value() != SharedData::UnfinishedState::None;
     }
 
-    /**
-     * @brief How many of @p total entries arrived when the operation ended with failures, @p processed as told last.
-     */
-    std::uint64_t arrivedEntries(std::uint64_t processed, std::uint64_t total) const
-    {
-        const auto failed = std::min<std::uint64_t>(failedEntries_.value().size(), total);
-        return std::min(processed, total - failed);
-    }
-
     std::string interruptedText() const
     {
         if (isRefused())

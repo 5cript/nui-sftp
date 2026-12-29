@@ -9,6 +9,7 @@
 #include <paths/remote_path.hpp>
 #include <remote_io/remote_file_system.hpp>
 #include <shared_data/directory_entry.hpp>
+#include <shared_data/file_operations/operation_completed.hpp>
 #include <shared_data/file_operations/remote_copy_request.hpp>
 
 #include <chrono>
@@ -133,6 +134,11 @@ class RemoteCopyOperation : public Operation
     std::vector<std::pair<std::string, Error>> const& getFailed() const noexcept
     {
         return failedEntries_;
+    }
+
+    SharedData::EntryCount entryCount() const noexcept
+    {
+        return {.arrived = entriesDone_ - sourcesLeft_, .total = entriesTotal_};
     }
 
   private:
@@ -483,6 +489,8 @@ class RemoteCopyOperation : public Operation
     bool paused_{false};
     std::uint64_t entriesTotal_{0u};
     std::uint64_t entriesDone_{0u};
+    /** @brief The entries that arrived but could not be removed from where they were. */
+    std::uint64_t sourcesLeft_{0u};
     std::uint64_t bytesTotal_{0u};
     std::uint64_t bytesDone_{0u};
     TransferRate rate_{};

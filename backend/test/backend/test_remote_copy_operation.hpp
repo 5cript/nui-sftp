@@ -185,6 +185,12 @@ namespace Test
             );
         }
 
+        static std::pair<std::uint64_t, std::uint64_t> countOf(RemoteCopyOperation const& operation)
+        {
+            const auto count = operation.entryCount();
+            return {count.arrived, count.total};
+        }
+
         static std::set<Paths::RemotePath> unfinishedFilesOf(RemoteCopyOperation const& operation)
         {
             const auto left = operation.partialFilesAfterLoss();
@@ -779,6 +785,46 @@ namespace Test
         EXPECT_TRUE(failuresOf(*operation).contains("/from/tree/vanishing"));
         EXPECT_EQ(contentOf("/to/tree/a"), "a");
         expectNoTemporaryFile();
+    }
+
+    TEST_F(RemoteCopyOperationTests, WhatArrivedIsCountedWithWhatWasRefusedBefore)
+    {
+        fake_->addFile(remote("/from/a"), "a");
+        fake_->addFile(remote("/from/b"), "b");
+        fake_->addFile(remote("/from/tree/c"), "c");
+        fake_->addFile(remote("/from/tree/secret/d"), "d");
+        fake_->addFile(remote("/from/taken/e"), "e");
+        fake_->addDirectory(remote("/to/taken"));
+        fake_->failWhen<RemoteIo::ListDirectory>(
+            [](auto const& operation)
+            {
+                return operation.path == remote("/from/tree/secret");
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::PermissionDenied}
+        );
+        for (const bool move : {false, true})
+        {
+            const auto missing = makeOperation(
+                {entry("/from/a", "/to/a", true),
+                    entry("/from/missing", "/to/missing"),
+                    entry("/from/b", "/to/b", true)},
+                move
+            );
+            EXPECT_TRUE(runToEnd(*missing).has_value());
+            EXPECT_EQ(countOf(*missing), (std::pair<std::uint64_t, std::uint64_t>{2u, 3u})) << move;
+            fake_->addFile(remote("/from/a"), "a");
+
+            const auto refused =
+                makeOperation({entry("/from/taken", "/to/taken"), entry("/from/a", "/to/a", true)}, true);
+            EXPECT_TRUE(runToEnd(*refused).has_value());
+            EXPECT_EQ(countOf(*refused), (std::pair<std::uint64_t, std::uint64_t>{1u, 2u})) << move;
+            fake_->addFile(remote("/from/a"), "a");
+        }
+        // The tree, a file and a directory whose content is unknown, which is one more.
+        const auto unreadable = makeOperation({entry("/from/tree", "/to/tree")});
+        EXPECT_TRUE(runToEnd(*unreadable).has_value());
+        EXPECT_EQ(unreadable->getFailed().size(), 1u);
+        EXPECT_EQ(countOf(*unreadable), (std::pair<std::uint64_t, std::uint64_t>{3u, 4u}));
     }
 
     TEST_F(RemoteCopyOperationTests, TheOperationFailsWhenNothingWasCopied)
@@ -2295,10 +2341,12 @@ namespace Test
             },
             RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::PermissionDenied, .message = "denied"}
         );
+        const auto operation = makeOperation({entry("/from/tree", "/other/tree")}, true);
+        EXPECT_TRUE(runToEnd(*operation).has_value());
         EXPECT_EQ(
-            move({entry("/from/tree", "/other/tree")}),
-            (std::map<std::string, ErrorType>{{"/from/tree/deep/a", ErrorType::DeleteFailed}})
+            failuresOf(*operation), (std::map<std::string, ErrorType>{{"/from/tree/deep/a", ErrorType::DeleteFailed}})
         );
+        EXPECT_EQ(countOf(*operation), (std::pair<std::uint64_t, std::uint64_t>{3u, 4u}));
         EXPECT_EQ(contentOf("/from/tree/deep/a"), "a");
         EXPECT_FALSE(fake_->exists(remote("/from/tree/deep/b")));
         EXPECT_EQ(contentOf("/other/tree/deep/a"), "a");

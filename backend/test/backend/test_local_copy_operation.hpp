@@ -808,6 +808,71 @@ namespace Test
         }
     }
 
+    TEST_F(LocalCopyOperationTests, WhatArrivedIsCountedWithWhatWasRefusedBefore)
+    {
+        for (const bool move : {false, true})
+        {
+            const auto from = root_.path() / (move ? "moved" : "copied");
+            const auto target = root_.path() / "target" / from.filename();
+            for (auto const* const name : {"a", "b", "folder/taken/1", "folder/taken/2"})
+                write(from / name, name);
+            write(target / "folder" / "taken", "a file");
+            LocalCopyOperation operation{options(
+                {entry(from / "a", target / "a"),
+                    entry(from / "missing", target / "missing"),
+                    entry(from / "b", target / "b"),
+                    entry(from / "folder", target / "folder", true)},
+                move
+            )};
+            ASSERT_TRUE(workToEnd(operation).has_value());
+            EXPECT_EQ(operation.getFailed().size(), 2u);
+            // Two files and the folder, but neither the directory in it nor its two files.
+            EXPECT_EQ(operation.entryCount().arrived, 3u) << move;
+            EXPECT_EQ(operation.entryCount().total, 7u) << move;
+        }
+    }
+
+    TEST_F(LocalCopyOperationTests, WhatCannotBeRemovedFromItsPlaceDidNotArrive)
+    {
+        const auto locked = root_.path() / "folder" / "locked";
+        write(locked / "file", "content");
+        std::filesystem::create_directories(root_.path() / "target" / "folder" / "locked");
+        if (!preventRenames(locked))
+            GTEST_SKIP() << "Files cannot be kept from being removed here";
+        LocalCopyOperation operation{
+            options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, true)
+        };
+        const auto result = workToEnd(operation);
+        std::filesystem::permissions(locked, std::filesystem::perms::owner_all);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::DeleteFailed);
+        EXPECT_EQ(operation.entryCount().arrived, 2u);
+        EXPECT_EQ(operation.entryCount().total, 3u);
+        EXPECT_EQ(read(root_.path() / "target" / "folder" / "locked" / "file"), "content");
+        EXPECT_EQ(read(locked / "file"), "content");
+    }
+
+    TEST_F(LocalCopyOperationTests, WhatIsInARenamedDirectoryCountsAsArrived)
+    {
+        const auto folder = root_.path() / "folder";
+        for (auto const* const name : {"1", "2", "3"})
+            write(folder / "deep" / name, name);
+        write(folder / "blocked", "file");
+        std::filesystem::create_directories(root_.path() / "target" / "folder" / "blocked");
+        write(root_.path() / "other", "other");
+        LocalCopyOperation operation{options(
+            {entry(folder, root_.path() / "target" / "folder", true),
+                entry(root_.path() / "other", root_.path() / "target" / "other")},
+            true
+        )};
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        EXPECT_EQ(operation.getFailed().size(), 1u);
+        // The other file, the folder itself, the directory in it and its three files.
+        EXPECT_EQ(operation.entryCount().arrived, 6u);
+        EXPECT_EQ(operation.entryCount().total, 7u);
+    }
+
     TEST_F(LocalCopyOperationTests, AFileWrittenToWhileItIsCopiedStaysAtTheSource)
     {
         const auto source = root_.path() / "folder" / "big";
@@ -830,6 +895,9 @@ namespace Test
         ASSERT_TRUE(workToEnd(operation).has_value());
         ASSERT_EQ(operation.getFailed().size(), 1u);
         EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::ChangedSinceCompare);
+        // The folder arrived, the file is at both places.
+        EXPECT_EQ(operation.entryCount().arrived, 1u);
+        EXPECT_EQ(operation.entryCount().total, 2u);
         EXPECT_EQ(read(source), changed);
         EXPECT_EQ(read(root_.path() / "target" / "folder" / "big"), content);
     }
@@ -1018,6 +1086,9 @@ namespace Test
                 {"time", ChangedSinceCompare},
             })
         );
+        // Of nine three are at both places, and two came later.
+        EXPECT_EQ(operation.entryCount().arrived, 6u);
+        EXPECT_EQ(operation.entryCount().total, 11u);
         EXPECT_EQ(read(source / "size"), "more content");
         EXPECT_EQ(read(source / "new"), "new");
         EXPECT_EQ(read(source / "new directory" / "new"), "new");

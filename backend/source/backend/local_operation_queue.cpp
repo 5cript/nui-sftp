@@ -77,6 +77,12 @@ std::vector<std::pair<std::string, Operation::Error>> const& LocalOperationQueue
     );
 }
 
+std::optional<SharedData::EntryCount> LocalOperationQueue::QueuedOperation::entryCount() const
+{
+    auto const* const copy = std::get_if<std::unique_ptr<LocalCopyOperation>>(&operation);
+    return copy ? std::optional{(*copy)->entryCount()} : std::nullopt;
+}
+
 LocalOperationQueue::LocalOperationQueue(
     boost::asio::any_io_executor executor,
     std::shared_ptr<boost::asio::strand<boost::asio::any_io_executor>> strand,
@@ -494,6 +500,8 @@ void LocalOperationQueue::complete(
         .error = std::move(error),
         .failedEntries = queued.failed(),
     };
+    if (reason == SharedData::OperationCompletionReason::Completed)
+        completed.entryCount = queued.entryCount();
     if (completionObserver_)
         completionObserver_(completed);
     RpcHelper::callRemoteSafely(*hub_, rpcName("onOperationCompleted"), completed);

@@ -159,6 +159,7 @@ class LocalOperationQueue
 
         Operation& base() const;
         std::vector<std::pair<std::string, Operation::Error>> const& failed() const;
+        std::optional<SharedData::EntryCount> entryCount() const;
     };
 
     /**

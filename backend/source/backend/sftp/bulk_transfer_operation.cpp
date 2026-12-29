@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <iterator>
 #include <optional>
+#include <ranges>
 
 namespace
 {
@@ -699,6 +700,18 @@ std::vector<std::pair<std::string, BulkTransferOperation::Error>> BulkTransferOp
     return failed;
 }
 
+SharedData::EntryCount BulkTransferOperation::entryCount() const
+{
+    // Without the root of a tree, see fileCount().
+    const auto finished = finishedEntries_ | std::views::drop(prescanned() ? 0 : 1);
+    const auto arrived = earlierProgress_.arrived + static_cast<std::uint64_t>(std::ranges::count(finished, true));
+    // Every other entry is listed once.
+    return {
+        .arrived = arrived,
+        .total = arrived + earlierProgress_.leftOut.size() + leftOut_.size() + failedEntries_.size(),
+    };
+}
+
 void BulkTransferOperation::countEarlierProgress(BulkResumeProgress progress)
 {
     completedEntries_ += progress.entries;
@@ -717,6 +730,7 @@ BulkResumeProgress BulkTransferOperation::finishedProgress() const
         if (finishedEntries_[index])
         {
             ++progress.entries;
+            ++progress.arrived;
             progress.bytes += entries_[index].isRegularFile() ? entries_[index].size : 0u;
         }
         else if (const auto paths = transferablePaths(index); !paths)

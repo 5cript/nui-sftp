@@ -272,6 +272,8 @@ namespace
         {
             completed.failedEntries = bulk.getFailed();
             completed.indexedFailures = bulk.indexedFailures();
+            if (completed.reason == OperationQueue::CompletionReason::Completed)
+                completed.entryCount = bulk.entryCount();
         };
         operation.visit(
             Utility::overloaded(
@@ -308,6 +310,8 @@ namespace
                 [&](RemoteCopyOperation const& copy)
                 {
                     completed.failedEntries = copy.getFailed();
+                    if (completed.reason == OperationQueue::CompletionReason::Completed)
+                        completed.entryCount = copy.entryCount();
                 },
                 [&](RenameOperation const& rename)
                 {

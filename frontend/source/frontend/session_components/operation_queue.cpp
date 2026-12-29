@@ -1188,6 +1188,8 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
         );
         operation->failedEntries(std::move(completed.failedEntries));
     }
+    if (auto* const card = operation->getCardSpecifically<DisplayedBulkOperation>(); card && completed.entryCount)
+        card->setEntryCount(*completed.entryCount);
     // A card that a cancel showed as ended already was revealed then, or belongs to a Cancel All.
     const bool endsNow = !operation->isCompletedState();
     // A cancel may have shown the card as keeping its partial files. Only now it is known whether there are any.

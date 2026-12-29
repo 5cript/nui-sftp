@@ -312,7 +312,12 @@ std::expected<LocalCopyOperation::WorkStatus, LocalCopyOperation::Error> LocalCo
 bool LocalCopyOperation::workPrepare(std::chrono::steady_clock::time_point)
 {
     if (entryIndex_ < options_.entries.size())
+    {
+        const auto failuresBefore = failureCount_;
         prepare(options_.entries[entryIndex_++]);
+        // Nothing else counts what was refused.
+        countedEntries_ += failureCount_ - failuresBefore;
+    }
     if (entryIndex_ < options_.entries.size())
         return false;
     entryIndex_ = 0;
@@ -470,6 +475,9 @@ bool LocalCopyOperation::workCopy(std::chrono::steady_clock::time_point deadline
 {
     if (entryIndex_ >= prepared_.size())
     {
+        // Without a failure everything arrived.
+        if (failureCount_ > 0 && !countRenamed(deadline))
+            return false;
         phase_ = Phase::Done;
         return true;
     }
@@ -611,14 +619,19 @@ void LocalCopyOperation::rememberSource(std::filesystem::path const& source, Uti
 
 bool LocalCopyOperation::mayRemoveSource(std::filesystem::path const& source, Utility::NoFollowKind kind)
 {
-    const auto keep = [this, &source](std::string reason)
+    const auto list = [this, &source](std::string reason)
     {
         recordFailure(source, Error{.type = ErrorType::ChangedSinceCompare, .extraInfo = std::move(reason)});
         return false;
     };
+    const auto keep = [this, &list](std::string reason)
+    {
+        ++entriesFailedLater_;
+        return list(std::move(reason));
+    };
     const auto copied = copiedSources_.find(source.native());
     if (copied == copiedSources_.end())
-        return keep("it was added while the others were moved");
+        return list("it was added while the others were moved");
     const auto current = inspectSource(source, kind);
     if (!copied->second || !current)
     {
@@ -683,7 +696,33 @@ bool LocalCopyOperation::renameItem(
     lastItem_ = shownPath(source);
     ++entriesDone_;
     bytesDone_ += bytes;
+    if (kind == NoFollowKind::Directory)
+        renamedDirectories_.push_back(destination);
     return true;
+}
+
+bool LocalCopyOperation::countRenamed(std::chrono::steady_clock::time_point deadline)
+{
+    if (!walk_)
+    {
+        if (renamedDirectories_.empty())
+            return true;
+        walk_.emplace(std::move(renamedDirectories_.back()), Utility::NoFollowTreeWalk::Mode::Count);
+        renamedDirectories_.pop_back();
+    }
+    if (!walk_->step(deadline))
+        return false;
+    // The directory itself is counted already.
+    entriesDone_ += std::max<std::uint64_t>(walk_->entries(), 1u) - 1u;
+    walk_.reset();
+    return renamedDirectories_.empty();
+}
+
+SharedData::EntryCount LocalCopyOperation::entryCount() const noexcept
+{
+    const auto arrived = entriesDone_ - std::min(entriesDone_, entriesFailedLater_);
+    // What appeared since the scan is listed at most.
+    return {.arrived = arrived, .total = std::max<std::uint64_t>(countedEntries_, arrived + failureCount_)};
 }
 
 bool LocalCopyOperation::leftItsName(std::filesystem::path const& source, std::filesystem::path const& destination)
@@ -720,6 +759,7 @@ void LocalCopyOperation::flushDirectory(std::filesystem::path const& directory)
     // One that may be written to but not listed cannot be opened for this.
     if (flushed || isFlushUnsupported(flushed.error()) || flushed.error() == std::errc::permission_denied)
         return;
+    ++entriesFailedLater_;
     recordFailure(directory, ErrorType::CopyFailed, flushed.error());
 }
 
@@ -739,6 +779,7 @@ bool LocalCopyOperation::workRemoveSource(std::chrono::steady_clock::time_point 
 {
     if (!walk_->step(deadline))
         return false;
+    entriesFailedLater_ += walk_->failures().size();
     for (auto const& failure : walk_->failures())
         recordFailure(failure.path, ErrorType::DeleteFailed, failure.error);
     walk_.reset();
