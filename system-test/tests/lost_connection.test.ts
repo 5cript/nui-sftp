@@ -766,6 +766,7 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.startUpload(uploadName);
         await fixture.cancelKeepingPart();
         await fixture.loseConnection();
+        await fixture.dismissFailedListing();
         await fixture.queue.element.element(discardButtonSelector).click();
         await fixture.application.page.evaluate(`(() => {
             const functions = globalThis.nui_rpc.frontend;
@@ -883,6 +884,8 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.chooseInMenu("Cancel and keep partial files");
         await fixture.waitForCards(keptCardSelector, 1);
         await fixture.loseConnection();
+        // The end of the upload lists the directory again.
+        await fixture.dismissFailedListing();
 
         await fixture.queue.element.element(discardButtonSelector).click();
 
