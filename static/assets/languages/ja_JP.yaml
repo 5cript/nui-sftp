@@ -180,6 +180,7 @@ operationQueue:
   waitsForInterruptedOperationOf: "同じファイルに対する別の操作の接続を待機中: {}"
   waitsForFailedOperationOf: "同じファイルに対する別の操作が完了しなかったため待機中: {}"
   couldNotGoOn: "再開できませんでした"
+  interruptedForGood: "中断されました。再開できません"
   deleteNeedsConfirmation: "接続が切断されました。削除を再開しますか？"
   archiveCannotGoOn: "接続が失われたアーカイブ転送は再開できません"
   serverCopyCannotGoOn: "接続が失われたサーバー上のコピーまたは移動は再開できません。残りの項目についてもう一度実行してください"
@@ -352,6 +353,8 @@ remoteSideModel:
   archiveDownloadFailed: "アーカイブのダウンロードに失敗"
   downloadItemsQuestion: "項目をダウンロードしますか？"
   serverCannotCopy: "このサーバーは自身でファイルをコピーできません。"
+  capabilitiesUnknown: "サーバーがファイルを移動およびコピーできるかどうか、まだ応答がありません。この状態が続く場合は一覧を更新してください。"
+  copyNotConfirmed: "コピーまたは移動が確認される前に接続が失われました。項目が届いていない場合は、再接続後にもう一度貼り付けてください。"
 localSideModel:
   newDirectory: "新しいディレクトリ"
   enterNewDirectoryName: "新しいディレクトリの名前を入力してください"

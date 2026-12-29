@@ -189,6 +189,8 @@ remoteSideModel:
   archiveDownloadFailed: "Archiv-Download fehlgeschlagen"
   downloadItemsQuestion: "Elemente herunterladen?"
   serverCannotCopy: "Dieser Server kann Dateien nicht selbst kopieren."
+  capabilitiesUnknown: "Der Server hat noch nicht mitgeteilt, ob er Dateien verschieben und kopieren kann. Aktualisieren Sie die Ansicht, falls das so bleibt."
+  copyNotConfirmed: "Die Verbindung wurde unterbrochen, bevor das Kopieren oder Verschieben bestätigt war. Fügen Sie die Elemente nach der Wiederverbindung erneut ein, falls sie nicht angekommen sind."
 localSideModel:
   newDirectory: "Neues Verzeichnis"
   enterNewDirectoryName: "Geben Sie den Namen des neuen Verzeichnisses ein"
@@ -267,6 +269,7 @@ operationQueue:
   waitsForInterruptedOperationOf: "Wartet auf die Verbindung eines anderen Vorgangs mit denselben Dateien: {}"
   waitsForFailedOperationOf: "Wartet, weil ein anderer Vorgang mit denselben Dateien nicht abgeschlossen wurde: {}"
   couldNotGoOn: "Konnte nicht fortgesetzt werden"
+  interruptedForGood: "Unterbrochen, kann nicht fortgesetzt werden"
   deleteNeedsConfirmation: "Die Verbindung war unterbrochen. Löschen fortsetzen?"
   archiveCannotGoOn: "Eine Archivübertragung kann nach einem Verbindungsabbruch nicht fortgesetzt werden"
   serverCopyCannotGoOn: "Kopieren oder Verschieben auf dem Server kann nach einem Verbindungsabbruch nicht fortgesetzt werden. Starten Sie es für die übrigen Elemente erneut"

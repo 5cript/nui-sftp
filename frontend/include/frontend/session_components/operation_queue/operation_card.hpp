@@ -41,6 +41,8 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -387,7 +389,10 @@ class OperationCard : public OperationCardInterface
     std::string makeError() const
     {
         std::string error;
-        if (!error_.value().has_value())
+        // The list next to it has the reasons already.
+        const auto isListed = !failedEntries_.value().empty() && error_.value() &&
+            error_.value()->type == SharedData::OperationErrorType::CopyFailed;
+        if (!error_.value().has_value() || isListed)
         {
             if (failedEntries_.value().empty())
                 return language->get("operationQueue", "noError");
@@ -645,10 +650,21 @@ class OperationCard : public OperationCardInterface
         return isCompletedState() && unfinished_.value() != SharedData::UnfinishedState::None;
     }
 
+    /**
+     * @brief How many of @p total entries arrived when the operation ended with failures, @p processed as told last.
+     */
+    std::uint64_t arrivedEntries(std::uint64_t processed, std::uint64_t total) const
+    {
+        const auto failed = std::min<std::uint64_t>(failedEntries_.value().size(), total);
+        return std::min(processed, total - failed);
+    }
+
     std::string interruptedText() const
     {
         if (isRefused())
             return language->get("operationQueue", "couldNotGoOn");
+        if (SharedData::isTransferWithinServer(type_) || SharedData::isArchiveTransfer(type_))
+            return language->get("operationQueue", "interruptedForGood");
         return language->get(
             "operationQueue", waitsForConfirmation() ? "deleteNeedsConfirmation" : "waitsForConnection"
         );

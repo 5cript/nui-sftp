@@ -180,6 +180,7 @@ operationQueue:
   waitsForInterruptedOperationOf: "Esperando la conexión de otra operación con los mismos archivos: {}"
   waitsForFailedOperationOf: "En espera porque otra operación con los mismos archivos no terminó: {}"
   couldNotGoOn: "No se pudo continuar"
+  interruptedForGood: "Interrumpido, no puede continuar"
   deleteNeedsConfirmation: "Se perdió la conexión. ¿Continuar con la eliminación?"
   archiveCannotGoOn: "Una transferencia de archivo comprimido no puede continuar tras perderse la conexión"
   serverCopyCannotGoOn: "Una copia o un movimiento en el servidor no puede continuar tras perderse la conexión. Inícielo de nuevo para los elementos restantes"
@@ -352,6 +353,8 @@ remoteSideModel:
   archiveDownloadFailed: "Error al descargar el archivo comprimido"
   downloadItemsQuestion: "¿Descargar los elementos?"
   serverCannotCopy: "Este servidor no puede copiar archivos por sí mismo."
+  capabilitiesUnknown: "El servidor aún no ha indicado si puede mover y copiar archivos. Actualice la lista si esto no cambia."
+  copyNotConfirmed: "Se perdió la conexión antes de que se confirmara la copia o el movimiento. Pegue los elementos de nuevo tras la reconexión si no han llegado."
 localSideModel:
   newDirectory: "Nuevo directorio"
   enterNewDirectoryName: "Escriba el nombre del nuevo directorio"

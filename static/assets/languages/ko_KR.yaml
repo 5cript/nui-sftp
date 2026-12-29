@@ -180,6 +180,7 @@ operationQueue:
   waitsForInterruptedOperationOf: "같은 파일에 대한 다른 작업의 연결을 기다리는 중: {}"
   waitsForFailedOperationOf: "같은 파일에 대한 다른 작업이 완료되지 않아 대기 중: {}"
   couldNotGoOn: "이어서 할 수 없었습니다"
+  interruptedForGood: "중단됨, 이어서 할 수 없음"
   deleteNeedsConfirmation: "연결이 끊어졌습니다. 삭제를 계속할까요?"
   archiveCannotGoOn: "연결이 끊어진 압축 파일 전송은 이어서 할 수 없습니다"
   serverCopyCannotGoOn: "연결이 끊어진 서버 내 복사 또는 이동은 이어서 할 수 없습니다. 남은 항목에 대해 다시 시작하세요"
@@ -352,6 +353,8 @@ remoteSideModel:
   archiveDownloadFailed: "압축 파일 다운로드 실패"
   downloadItemsQuestion: "항목을 다운로드할까요?"
   serverCannotCopy: "이 서버는 파일을 자체적으로 복사할 수 없습니다."
+  capabilitiesUnknown: "서버가 파일을 이동하고 복사할 수 있는지 아직 알려 주지 않았습니다. 이 상태가 계속되면 목록을 새로 고치세요."
+  copyNotConfirmed: "복사 또는 이동이 확인되기 전에 연결이 끊어졌습니다. 항목이 도착하지 않았다면 다시 연결한 후 다시 붙여넣으세요."
 localSideModel:
   newDirectory: "새 디렉터리"
   enterNewDirectoryName: "새 디렉터리의 이름을 입력하세요"

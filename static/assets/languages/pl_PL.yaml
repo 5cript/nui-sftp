@@ -180,6 +180,7 @@ operationQueue:
   waitsForInterruptedOperationOf: "Oczekuje na połączenie innej operacji na tych samych plikach: {}"
   waitsForFailedOperationOf: "Oczekuje, ponieważ inna operacja na tych samych plikach nie została ukończona: {}"
   couldNotGoOn: "Nie udało się kontynuować"
+  interruptedForGood: "Przerwano, nie można kontynuować"
   deleteNeedsConfirmation: "Połączenie zostało utracone. Kontynuować usuwanie?"
   archiveCannotGoOn: "Transferu archiwum nie można kontynuować po utracie połączenia"
   serverCopyCannotGoOn: "Kopiowania lub przenoszenia na serwerze nie można kontynuować po utracie połączenia. Uruchom je ponownie dla pozostałych elementów"
@@ -352,6 +353,8 @@ remoteSideModel:
   archiveDownloadFailed: "Nie udało się pobrać archiwum"
   downloadItemsQuestion: "Pobrać elementy?"
   serverCannotCopy: "Ten serwer nie może samodzielnie kopiować plików."
+  capabilitiesUnknown: "Serwer nie poinformował jeszcze, czy może przenosić i kopiować pliki. Odśwież listę, jeśli to się nie zmieni."
+  copyNotConfirmed: "Połączenie zostało utracone przed potwierdzeniem kopiowania lub przenoszenia. Wklej elementy ponownie po przywróceniu połączenia, jeśli nie dotarły."
 localSideModel:
   newDirectory: "Nowy katalog"
   enterNewDirectoryName: "Wpisz nazwę nowego katalogu"
