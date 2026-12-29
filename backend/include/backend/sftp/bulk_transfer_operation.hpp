@@ -188,6 +188,11 @@ class BulkTransferOperation : public Operation
     std::vector<std::pair<std::string, Error>> getFailed() const;
 
     /**
+     * @brief Of the completed bulk, with what an earlier connection finished.
+     */
+    SharedData::EntryCount entryCount() const;
+
+    /**
      * @brief The entries that were skipped by their index, and why.
      */
     std::vector<SharedData::IndexedFailure> const& indexedFailures() const noexcept

@@ -380,6 +380,8 @@ namespace Test
         ASSERT_EQ(runBulkToCompletion(operation), BulkUploadOperation::WorkStatus::Complete);
         EXPECT_TRUE(remoteHasEntry(*sftp, remoteRoot, "file1.txt"));
         EXPECT_FALSE(remoteHasEntry(*sftp, remoteRoot, "weird"));
+        EXPECT_EQ(operation.entryCount().arrived, 1u);
+        EXPECT_EQ(operation.entryCount().total, 2u);
         ASSERT_EQ(operation.getFailed().size(), 1u);
         EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::OperationNotPossibleOnFileType);
     }
@@ -597,7 +599,9 @@ namespace Test
             .destination = remote("/home/test/rest.txt"),
             .sizeBytes = 4,
         }});
-        operation.countEarlierProgress({.entries = 2, .bytes = 10});
+        operation.countEarlierProgress(
+            {.entries = 2, .bytes = 10, .arrived = 1, .leftOut = {{"pipe", {}}, {"link", {}}}}
+        );
 
         ASSERT_EQ(runBulkToCompletion(operation), BulkUploadOperation::WorkStatus::Complete);
         ASSERT_FALSE(updates.empty());
@@ -610,6 +614,10 @@ namespace Test
         const auto finished = operation.finishedProgress();
         EXPECT_EQ(finished.entries, 3u);
         EXPECT_EQ(finished.bytes, 14u);
+        EXPECT_EQ(finished.arrived, 2u);
+        EXPECT_EQ(operation.entryCount().arrived, 2u);
+        // The pipe is one of the earlier entries, the link was never one.
+        EXPECT_EQ(operation.entryCount().total, 4u);
     }
 
     TEST_F(BulkUploadOperationTests, DirectoriesAreCreatedBeforeTheirFilesWithConcurrency)

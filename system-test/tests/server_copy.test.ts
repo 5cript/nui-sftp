@@ -341,6 +341,26 @@ new Suite("Copies and moves within the server").define((suite) => {
         assert.deepEqual(await fixture.queue.element.element(countSelector).texts(), ["1/2"]);
     });
 
+    suite.test(ConnectedToServer, "the card of a move counts what arrived when one of the files is gone", async (fixture) => {
+        const {application, fileGrid, server} = fixture;
+        const names = ["one.txt", "two.txt", "gone.txt"];
+        for (const name of names)
+            await server.writeFile(fixture.onServer(name), "content\n");
+        await fileGrid.remoteItem(file).click();
+        await application.page.press("F5");
+        await fileGrid.remoteItem("gone.txt").waitForCount(1);
+        const requests = await application.page.holdFutureBackendCalls(addCopyCall);
+        await fixture.select(...names);
+        await application.page.press("Control+x");
+        await fixture.pasteOnto(target);
+        await requests.waitForHeld(1);
+        await server.run(["rm", fixture.onServer("gone.txt")]);
+        await requests.release();
+
+        await fixture.waitForCards(partialSuccessCardSelector, 1);
+        assert.deepEqual(await fixture.queue.element.element(countSelector).texts(), ["2/3"]);
+    });
+
     suite.test(ConnectedToServer, "a directory is not pasted into itself", async (fixture) => {
         await fixture.take(directory, "c");
         await fixture.fileGrid.doubleClickRemote(directory);

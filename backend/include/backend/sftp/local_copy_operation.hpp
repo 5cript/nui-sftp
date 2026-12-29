@@ -3,6 +3,7 @@
 #include <backend/sftp/operation.hpp>
 #include <paths/local_path.hpp>
 #include <shared_data/file_operations/local_copy_request.hpp>
+#include <shared_data/file_operations/operation_completed.hpp>
 #include <utility/link_copy.hpp>
 #include <utility/link_safe_remove.hpp>
 #include <utility/no_follow_tree_walk.hpp>
@@ -120,6 +121,8 @@ class LocalCopyOperation : public Operation
     {
         return failedEntries_;
     }
+
+    SharedData::EntryCount entryCount() const noexcept;
 
   private:
     enum class Phase
@@ -297,6 +300,11 @@ class LocalCopyOperation : public Operation
         Utility::ReplaceByLinkError const& error
     );
     void recordFailure(std::filesystem::path const& path, ErrorType type, std::error_code const& error);
+    /**
+     * @brief Counts what is in the directories that were renamed as a whole, as the scan did.
+     * @return True once all are counted.
+     */
+    bool countRenamed(std::chrono::steady_clock::time_point deadline);
     void reportProgress(bool final);
 
   private:
@@ -325,6 +333,10 @@ class LocalCopyOperation : public Operation
     std::uint64_t countedEntries_{0};
     std::uint64_t countedBytes_{0};
     std::uint64_t entriesDone_{0};
+    /** @brief The entries that arrived and failed later on, most could not be removed from where they were. */
+    std::uint64_t entriesFailedLater_{0};
+    /** @brief Where they are now. Each is only one of @ref entriesDone_. */
+    std::vector<std::filesystem::path> renamedDirectories_{};
     std::uint64_t bytesDone_{0};
     std::string lastItem_{};
     std::chrono::steady_clock::time_point lastProgress_{};

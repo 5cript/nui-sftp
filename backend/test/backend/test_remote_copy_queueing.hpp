@@ -95,6 +95,10 @@ namespace Test
             auto const& failed = ends_.at(id.value()).completed.failedEntries;
             ASSERT_EQ(failed.size(), 1u);
             EXPECT_EQ(failed.front().first, "/home/test/missing");
+            auto const& count = ends_.at(id.value()).completed.entryCount;
+            ASSERT_TRUE(count.has_value());
+            EXPECT_EQ(count->arrived, 2u);
+            EXPECT_EQ(count->total, 3u);
             ASSERT_FALSE(progress_.empty());
             EXPECT_EQ(progress_.back().operationId, id);
         }

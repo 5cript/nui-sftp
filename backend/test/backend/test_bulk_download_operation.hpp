@@ -409,12 +409,16 @@ namespace Test
         );
 
         BulkDownloadOperation operation{sftp, {.remotePath = remote("/home/test"), .localPath = toLocal(localRoot)}};
+        operation.addRejectedEntries({"/home/test/unreadable name"});
         operation.setScanResult(std::move(entries), 0);
         ASSERT_EQ(runBulkToCompletion(operation), BulkDownloadOperation::WorkStatus::Complete);
 
         const auto failed = operation.getFailed();
-        ASSERT_EQ(failed.size(), 1u);
-        EXPECT_EQ(failed.front().second.type, SharedData::OperationErrorType::InvalidName);
+        ASSERT_EQ(failed.size(), 2u);
+        for (auto const& [path, error] : failed)
+            EXPECT_EQ(error.type, SharedData::OperationErrorType::InvalidName) << path;
+        EXPECT_EQ(operation.entryCount().arrived, 1u);
+        EXPECT_EQ(operation.entryCount().total, 3u);
         EXPECT_EQ(readLocalFile(localRoot / "file1.txt"), "Fake file content");
         EXPECT_EQ(
             std::distance(

@@ -380,7 +380,10 @@ RemoteCopyOperation::step(RemoteIo::IRemoteFileSystem& fileSystem)
                 ));
             while (entryIndex_ < options_.entries.size() && !fatalError_)
             {
+                const auto failuresBefore = failureCount_;
                 prepare(fileSystem, options_.entries[entryIndex_++]);
+                // Nothing else counts what was refused.
+                entriesTotal_ += failureCount_ - failuresBefore;
                 if (std::chrono::steady_clock::now() >= deadline)
                     break;
             }
@@ -704,6 +707,7 @@ void RemoteCopyOperation::scanTrees()
         [this, takeScanned](ScanOperation& scan, Error const& error)
         {
             takeScanned().entries.clear();
+            ++entriesTotal_;
             recordFailure(scan.remotePath().value(), error);
         }
     );
@@ -833,6 +837,8 @@ bool RemoteCopyOperation::startNext(
         auto& tree = trees_[treeIndex_];
         if (entryIndex_ == tree.entries.size())
         {
+            // The scan did not count them, nor what is in them.
+            entriesTotal_ += tree.unread.size();
             for (auto const& [path, error] : tree.unread)
                 recordFailure(path, error);
             // Its entries may be many.
@@ -1340,7 +1346,10 @@ void RemoteCopyOperation::removeSource(RemoteIo::IRemoteFileSystem& fileSystem, 
             return;
         // Why something in it stays is listed already.
         if (tree.isComplete || concernsEveryItem(removed.error()))
+        {
+            ++sourcesLeft_;
             recordFailure(source.value(), removed.error());
+        }
     }
     if (entry.parent)
         tree.outcomes[*entry.parent].keepsContent = true;

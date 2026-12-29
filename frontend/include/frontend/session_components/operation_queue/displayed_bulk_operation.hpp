@@ -107,6 +107,16 @@ struct DisplayedBulkOperation
         Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
+    /**
+     * @brief What arrived, told when the operation completed. The progress counts what failed as done in some
+     * transfers.
+     */
+    void setEntryCount(SharedData::EntryCount const& count)
+    {
+        fileCurrentIndex = count.arrived;
+        fileCount = count.total;
+    }
+
     Nui::ElementRenderer body() const override
     {
         using namespace Nui::Elements;
@@ -154,11 +164,6 @@ struct DisplayedBulkOperation
                         // can't leave the card stuck at (N-1)/N.
                         if (state_.value() == SharedData::OperationState::Completed && fileCount.value() > 0)
                             return fmt::format("{}/{}", fileCount.value(), fileCount.value());
-                        if (state_.value() == SharedData::OperationState::PartialSuccess)
-                        {
-                            const auto arrived = arrivedEntries(fileCurrentIndex.value(), fileCount.value());
-                            return fmt::format("{}/{}", arrived, fileCount.value());
-                        }
                         return fmt::format("{}/{}", fileCurrentIndex.value(), fileCount.value());
                     }
                 ),
@@ -216,9 +221,7 @@ struct DisplayedBulkOperation
                 bytesPerSecond = 0;
                 totalProgressBar_.setTextMode(ScriptNuiComponents::ProgressBarTextMode::Counts);
                 totalProgressBar_.setMaximum(static_cast<long long>(fileCount.value()));
-                totalProgressBar_.setProgress(
-                    static_cast<long long>(arrivedEntries(fileCurrentIndex.value(), fileCount.value()))
-                );
+                totalProgressBar_.setProgress(static_cast<long long>(fileCurrentIndex.value()));
             }
             if (totalProgressBar_.textMode() == ScriptNuiComponents::ProgressBarTextMode::Percent)
                 totalProgressBar_.setTextMode(ScriptNuiComponents::ProgressBarTextMode::Bytes);
