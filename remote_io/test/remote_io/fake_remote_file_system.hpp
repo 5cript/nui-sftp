@@ -2,6 +2,7 @@
 
 #include <remote_io/async/buffer_provider.hpp>
 #include <remote_io/remote_file_system.hpp>
+#include <utility/algorithm/case_convert.hpp>
 
 #include <fmt/format.h>
 
@@ -203,6 +204,15 @@ namespace RemoteIo::Test
             addDirectory(path);
             std::scoped_lock lock{mutex_};
             mounts_.push_back(path);
+        }
+
+        /**
+         * @brief Below the directory @p path names count as the same when they differ only in ASCII case.
+         */
+        void foldCaseBelow(Paths::RemotePath const& path)
+        {
+            std::scoped_lock lock{mutex_};
+            foldedDirectories_.push_back(path);
         }
 
         /**
@@ -591,7 +601,7 @@ namespace RemoteIo::Test
             }
             if constexpr (requires { run(operation); })
             {
-                auto result = run(operation);
+                auto result = run(spelled(operation));
                 showTwins();
                 return result;
             }
@@ -625,6 +635,52 @@ namespace RemoteIo::Test
                     mount = candidate.value();
             }
             return mount;
+        }
+
+        /**
+         * @brief @p path as what is there is spelled, see @ref foldCaseBelow.
+         */
+        Paths::RemotePath spelled(Paths::RemotePath const& path) const
+        {
+            const auto isFolded = [&path](Paths::RemotePath const& directory)
+            {
+                return path != directory && path.isWithin(directory);
+            };
+            const auto parent = path.parent();
+            if (!parent || std::ranges::none_of(foldedDirectories_, isFolded))
+                return path;
+            const auto wanted = spelled(*parent) / *path.filename();
+            if (nodes_.contains(wanted.value()))
+                return wanted;
+            const auto folded = Utility::Algorithm::toLowerCase(wanted.value());
+            const auto same = std::ranges::find_if(
+                nodes_,
+                [&folded](auto const& entry)
+                {
+                    return Utility::Algorithm::toLowerCase(entry.first) == folded;
+                }
+            );
+            return same == nodes_.end() ? wanted : Paths::RemotePath::make(same->first).value();
+        }
+
+        template <typename OperationT>
+        OperationT spelled(OperationT operation) const
+        {
+            if constexpr (requires { operation.path = spelled(operation.path); })
+                operation.path = spelled(operation.path);
+            if constexpr (requires { operation.linkPath = spelled(operation.linkPath); })
+                operation.linkPath = spelled(operation.linkPath);
+            if constexpr (requires { operation.source = spelled(operation.source); })
+            {
+                operation.source = spelled(operation.source);
+                operation.destination = spelled(operation.destination);
+            }
+            if constexpr (requires { operation.finalPlace->path; })
+            {
+                if (operation.finalPlace)
+                    operation.finalPlace->path = spelled(operation.finalPlace->path);
+            }
+            return operation;
         }
 
         /**
@@ -966,15 +1022,15 @@ namespace RemoteIo::Test
             streams_.push_back(stream);
             return stream;
         }
-        /**
-         * @brief Follows absolute links up to a chain of 8, as a server resolves a path. A relative one fails.
-         */
         OperationResult<CanonicalHomeDirectory> run(CanonicalHomeDirectory const&)
         {
             if (!options_.home)
                 return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "No home directory"));
             return *options_.home;
         }
+        /**
+         * @brief Follows absolute links up to a chain of 8, as a server resolves a path. A relative one fails.
+         */
         OperationResult<CanonicalPath> run(CanonicalPath const& operation)
         {
             auto path = operation.path;
@@ -1089,9 +1145,10 @@ namespace RemoteIo::Test
         /**
          * @return Why the file cannot be copied.
          */
-        std::optional<RemoteError> copyNow(CopyFile const& operation, CopyContext& context)
+        std::optional<RemoteError> copyNow(CopyFile const& asked, CopyContext& context)
         {
             std::scoped_lock lock{mutex_};
+            const auto operation = spelled(asked);
             if (isLost())
                 return errorOf(RemoteErrorKind::ConnectionLost, "The connection is lost");
             if (copiesToEnd_ != 0u)
@@ -1161,6 +1218,7 @@ namespace RemoteIo::Test
         mutable std::mutex mutex_{};
         std::map<std::string, Node> nodes_{};
         std::vector<Paths::RemotePath> mounts_{};
+        std::vector<Paths::RemotePath> foldedDirectories_{};
         std::vector<Paths::RemotePath> twins_{};
         std::map<std::string, Node> twinContent_{};
         std::optional<std::size_t> operationsLeft_{};

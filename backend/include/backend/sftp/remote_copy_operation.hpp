@@ -193,6 +193,11 @@ class RemoteCopyOperation : public Operation
         std::vector<EntryOutcome> outcomes{};
         /** @brief What the scan could not read. It is no failure when a directory above it is renamed. */
         std::vector<std::pair<std::string, Error>> unread{};
+        /**
+         * @brief Entries whose name differs from earlier ones in the same directory only in a way that some file
+         * systems ignore, with those.
+         */
+        std::unordered_map<std::size_t, std::vector<std::size_t>> lookalikes{};
         /** @brief Known once everything is copied: nothing of it failed. */
         bool isComplete{false};
         /** @brief Set for a copy onto itself. */
@@ -207,9 +212,8 @@ class RemoteCopyOperation : public Operation
         Paths::RemotePath destination{};
         /** @brief Its place among all entries, for the progress. */
         std::uint64_t number{0u};
-        bool isLink{false};
-        /** @brief Neither a file nor a link, it can only be renamed. */
-        bool isSpecial{false};
+        /** @brief Anything but a file or a link can only be renamed. */
+        SharedData::FileType type{SharedData::FileType::Regular};
         bool mayReplace{false};
         std::uint64_t size{0u};
         std::filesystem::perms permissions{};
@@ -240,15 +244,21 @@ class RemoteCopyOperation : public Operation
         Paths::RemotePath const& canonicalSource
     );
     /**
-     * @brief Renames the directory @p source when nothing is at @p destination.
-     * @return Whether it was renamed. Otherwise something is there or it is on another file system, and its content has
-     *         to be gone through.
+     * @brief Renames the directory @p source when nothing is at @p destination. Fails when something is there that it
+     *        may not be merged with.
+     * @return Whether it was renamed. Otherwise it is merged or on another file system, and its content has to be gone
+     *         through.
      */
     std::expected<bool, Error> renameDirectory(
         RemoteIo::IRemoteFileSystem& fileSystem,
         Paths::RemotePath const& source,
-        Paths::RemotePath const& destination
+        Paths::RemotePath const& destination,
+        bool mayMerge
     );
+    /**
+     * @brief Renames the item, which may not replace anything.
+     */
+    std::expected<bool, Error> renameToFreePlace(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
     /**
      * @return Whether it was renamed. Otherwise it has to be copied.
      */
@@ -355,7 +365,8 @@ class RemoteCopyOperation : public Operation
         Paths::RemotePath const& destination
     );
     /**
-     * @brief Removes the source of a file or link that was copied, unless it changed or the copy is gone.
+     * @brief Removes the source of a file or link that was copied. Not when it changed up to now, nor when the copy was
+     *        gone or another one when its directory was last listed.
      */
     std::expected<void, Error> removeCopied(
         RemoteIo::IRemoteFileSystem& fileSystem,
@@ -376,6 +387,25 @@ class RemoteCopyOperation : public Operation
         Paths::RemotePath const& destination
     );
     /**
+     * @brief Whether a directory that is created at @p marker for this shows up at @p other as well.
+     */
+    std::expected<bool, Error>
+    showsUpAt(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& marker, Paths::RemotePath const& other);
+    /**
+     * @brief Fails when the server takes the destinations @p earlier and @p destination for one, as where it ignores
+     *        case. The second item would replace the first.
+     */
+    std::expected<void, Error> requireTwoPlaces(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Paths::RemotePath const& earlier,
+        Paths::RemotePath const& destination
+    );
+    /**
+     * @brief requireTwoPlaces for the entry @p index and those of its tree it looks like.
+     */
+    std::expected<void, Error>
+    requirePlaceOfItsOwn(RemoteIo::IRemoteFileSystem& fileSystem, Tree const& tree, std::size_t index);
+    /**
      * @brief Fails when the directories @p source and @p destination are one and the same, mounted at two places. What
      *        replaced something there may have replaced its own source.
      */
@@ -389,6 +419,10 @@ class RemoteCopyOperation : public Operation
 
     /** @brief Nothing is left to start. */
     bool startedAll() const;
+    /**
+     * @param inner Becomes part of the name.
+     */
+    std::expected<Paths::PathSegment, Error> markerName(std::string_view inner, std::uint64_t number) const;
     Paths::PathSegment temporaryName();
     /**
      * @brief Lists the failure of an item. One that every other item would meet as well ends the operation.
@@ -409,6 +443,8 @@ class RemoteCopyOperation : public Operation
     /** @brief Asked once for a move. */
     std::optional<std::expected<Paths::RemotePath, RemoteIo::RemoteError>> home_{};
     std::vector<Tree> trees_{};
+    /** @brief Where the entries go, by their folded path. */
+    std::unordered_multimap<std::string, Paths::RemotePath> places_{};
     std::unique_ptr<ScanPhase<ScanOperation>> scanPhase_{};
     /** @brief The trees that are not scanned yet, in the order of the scans. */
     std::deque<std::size_t> unscanned_{};
