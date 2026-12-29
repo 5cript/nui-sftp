@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cassert>
 #include <memory>
+#include <random>
 #include <span>
 #include <utility>
 #include <vector>
@@ -58,19 +59,53 @@ namespace RemoteIo
         }
 
         /**
-         * @brief Renames @p destination to @p aside, removing a file left at @p aside first when the rename fails.
+         * @brief A name for @p destination while it is replaced that nothing had before.
          */
-        std::expected<void, RemoteError>
-        moveAside(IRemoteFileSystem& fileSystem, Paths::RemotePath const& destination, Paths::RemotePath const& aside)
+        std::expected<Paths::RemotePath, RemoteError>
+        asideNameOf(Paths::RemotePath const& destination, std::string_view asideSuffix)
         {
-            const auto movedAside = fileSystem.inStrand(Rename{.source = destination, .destination = aside});
-            if (movedAside.has_value() || !probeEntryInStrand(fileSystem, aside).has_value())
-                return movedAside;
+            std::random_device device{};
+            return destination.withFilenameSuffix(fmt::format(".{:08x}{}", device(), asideSuffix))
+                .transform_error(
+                    [&](Paths::PathError const&)
+                    {
+                        return RemoteError{
+                            .kind = RemoteErrorKind::Failure,
+                            .message = fmt::format("Invalid suffix '{}' for '{}'", asideSuffix, destination.value()),
+                            .wrapperError = WrapperErrors::InvalidPath,
+                        };
+                    }
+                );
+        }
 
-            // A leftover of an earlier replace holds the name.
-            if (auto removed = fileSystem.inStrand(RemoveFile{.path = aside}); !removed.has_value())
-                return removed;
-            return fileSystem.inStrand(Rename{.source = destination, .destination = aside});
+        /**
+         * @brief Gives @p aside its name @p destination back after renaming @p source to it failed. Only when the
+         *        server says that @p source did not move and nothing is at @p destination: the rename may have worked
+         *        despite its error, and this one may replace what it put there.
+         * @return Whether it did.
+         */
+        bool putBack(
+            IRemoteFileSystem& fileSystem,
+            Paths::RemotePath const& aside,
+            Paths::RemotePath const& source,
+            Paths::RemotePath const& destination
+        )
+        {
+            if (!probeEntryInStrand(fileSystem, source).has_value())
+                return false;
+            if (const auto there = probeEntryInStrand(fileSystem, destination); there || !isMissing(there.error()))
+                return false;
+            const auto restored = fileSystem.inStrand(Rename{.source = aside, .destination = destination});
+            if (!restored)
+            {
+                Log::error(
+                    "RemoteIo: Could not restore '{}' from '{}': {}",
+                    destination.value(),
+                    aside.value(),
+                    restored.error().toString()
+                );
+            }
+            return restored.has_value();
         }
     }
 
@@ -131,26 +166,14 @@ namespace RemoteIo
             return fileSystem.inStrand(Rename{.source = source, .destination = destination});
 
         // A rename that may refuse an existing destination moves it aside instead of deleting it first.
-        const auto aside = destination.withFilenameSuffix(asideSuffix);
+        const auto aside = asideNameOf(destination, asideSuffix);
         if (!aside)
-        {
-            return std::unexpected(
-                RemoteError{
-                    .kind = RemoteErrorKind::Failure,
-                    .message = fmt::format("Invalid suffix '{}' for '{}'", asideSuffix, destination.value()),
-                    .wrapperError = WrapperErrors::InvalidPath,
-                }
-            );
-        }
+            return std::unexpected(aside.error());
 
         const auto destinationInformation = probeEntryInStrand(fileSystem, destination);
         if (!destinationInformation.has_value())
-        {
-            // A destination that only exists aside, from a rollback that failed, is put back if the rename fails.
-            if (!isMissing(destinationInformation.error()) || !probeEntryInStrand(fileSystem, *aside).has_value())
-                return fileSystem.inStrand(Rename{.source = source, .destination = destination});
-        }
-        else if (destinationInformation->isDirectory())
+            return fileSystem.inStrand(Rename{.source = source, .destination = destination});
+        if (destinationInformation->isDirectory())
         {
             return std::unexpected(
                 RemoteError{
@@ -159,30 +182,26 @@ namespace RemoteIo
                 }
             );
         }
-        else if (auto movedAside = moveAside(fileSystem, destination, *aside); !movedAside.has_value())
+        const auto namingAside = [&](RemoteError error) -> std::unexpected<RemoteError>
         {
+            error.message = fmt::format(
+                "{}. The previous '{}' is kept as '{}'", error.message, destination.value(), aside->value()
+            );
+            return std::unexpected(std::move(error));
+        };
+        if (auto movedAside = fileSystem.inStrand(Rename{.source = destination, .destination = *aside}); !movedAside)
+        {
+            // It may have moved despite the error.
+            if (probeEntryInStrand(fileSystem, *aside).has_value())
+                return namingAside(std::move(movedAside.error()));
             return movedAside;
         }
 
-        if (auto renamed = fileSystem.inStrand(Rename{.source = source, .destination = destination});
-            !renamed.has_value())
+        if (auto renamed = fileSystem.inStrand(Rename{.source = source, .destination = destination}); !renamed)
         {
-            if (auto restored = fileSystem.inStrand(Rename{.source = *aside, .destination = destination});
-                !restored.has_value())
-            {
-                Log::error(
-                    "RemoteIo: Could not restore '{}' from '{}': {}",
-                    destination.value(),
-                    aside->value(),
-                    restored.error().toString()
-                );
-                auto error = renamed.error();
-                error.message = fmt::format(
-                    "{}. The previous '{}' is kept as '{}'", error.message, destination.value(), aside->value()
-                );
-                return std::unexpected(std::move(error));
-            }
-            return renamed;
+            if (putBack(fileSystem, *aside, source, destination))
+                return renamed;
+            return namingAside(std::move(renamed.error()));
         }
         if (auto removed = fileSystem.inStrand(RemoveFile{.path = *aside}); !removed.has_value())
             Log::warn("RemoteIo: Could not remove '{}': {}", aside->value(), removed.error().toString());

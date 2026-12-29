@@ -47,10 +47,10 @@ namespace RemoteIo
      * @brief Renames over an existing @p destination. Must be called on the processing thread of the file system's
      *        strand.
      *
-     * One rename where the file system's rename replaces. Otherwise the destination is moved aside to
-     * @p asideSuffix first and moved back when the rename fails; if moving it back fails too, the error names where
-     * it is kept. A leftover aside is removed when the destination exists, and put back when it does not and the
-     * rename fails. Checks are ProbeEntry where the file system answers one, else Lstat.
+     * One rename where the file system's rename replaces. Otherwise the destination is moved aside first, to a name of
+     * its own that ends in @p asideSuffix. When the rename fails it is moved back, but only while @p source is still
+     * there and nothing is at @p destination. If it is not moved back, the error names where it is kept. What an
+     * earlier replace left aside is never touched. Checks are ProbeEntry where the file system answers one, else Lstat.
      */
     std::expected<void, RemoteError> renameReplaceInStrand(
         IRemoteFileSystem& fileSystem,
