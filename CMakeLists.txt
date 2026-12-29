@@ -303,7 +303,8 @@ else()
         add_subdirectory(shared_data/benchmark/shared_data)
         add_subdirectory(tar-archive/test/tar_archive)
         add_subdirectory(command-store/test/command-store)
-        add_subdirectory(frontend/test/frontend)
+        # Not into frontend/ of the build tree, which the release workflow packs as the built frontend.
+        add_subdirectory(frontend/test/frontend frontend-test)
         add_test(
             NAME NarrowPathConversions
             COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/_cmake/check_narrow_path_text.cmake"
