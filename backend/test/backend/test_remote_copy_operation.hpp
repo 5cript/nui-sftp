@@ -97,6 +97,7 @@ namespace Test
                     },
                     .entries = std::move(entries),
                     .move = move,
+                    .stepBudget = stepBudget_,
                 }
             );
             operation->setWake(
@@ -178,6 +179,7 @@ namespace Test
         std::vector<SharedData::BulkProgress> progress_{};
         std::pair<std::uint64_t, std::uint64_t> scanned_{};
         std::shared_ptr<std::atomic_int> wakes_{std::make_shared<std::atomic_int>(0)};
+        std::chrono::milliseconds stepBudget_{20};
     };
 
     TEST_F(RemoteCopyOperationTests, ATreeIsCopiedWithItsContentPermissionsTimesAndLinks)
@@ -1337,13 +1339,401 @@ namespace Test
         EXPECT_EQ(uses.back().purpose, PathClaims::Purpose::Write);
     }
 
+    TEST_F(RemoteCopyOperationTests, AMoveToAnotherFileSystemCopiesAndRemoves)
+    {
+        for (const auto semantics : {RemoteIo::RenameSemantics::Replaces, RemoteIo::RenameSemantics::Refuses})
+        {
+            useFileSystem(semantics);
+            fake_->mount(remote("/other"));
+            fake_->addFile(remote("/from/tree/a"), "a");
+            fake_->addFile(remote("/from/tree/deep/er/b"), "bb");
+            fake_->addDirectory(remote("/from/tree/empty"));
+            fake_->addSymlink(remote("/from/tree/link"), "a");
+            fake_->setModificationTime(remote("/from/tree/a"), 1'600'000'000u);
+            fake_->setOwner(remote("/from/tree/a"), 33u, 34u);
+            fake_->setOwner(remote("/from/tree/deep"), 33u, 34u);
+            fake_->setOwner(remote("/from/tree/link"), 33u, 34u);
+            fake_->addFile(remote("/from/file"), "file");
+
+            EXPECT_TRUE(move({entry("/from/tree", "/other/tree"), entry("/from/file", "/other/file")}).empty());
+            EXPECT_EQ(pathsBelow("/from"), std::vector<std::string>{});
+            EXPECT_EQ(
+                pathsBelow("/other"),
+                (std::vector<std::string>{
+                    "/other/file",
+                    "/other/tree",
+                    "/other/tree/a",
+                    "/other/tree/deep",
+                    "/other/tree/deep/er",
+                    "/other/tree/deep/er/b",
+                    "/other/tree/empty",
+                    "/other/tree/link",
+                })
+            );
+            EXPECT_EQ(contentOf("/other/tree/a"), "a");
+            EXPECT_EQ(contentOf("/other/tree/deep/er/b"), "bb");
+            EXPECT_EQ(fake_->linkTargetOf(remote("/other/tree/link")), "a");
+            EXPECT_EQ(fake_->modificationTimeOf(remote("/other/tree/a")), 1'600'000'000u);
+            EXPECT_EQ(fake_->ownerOf(remote("/other/tree/a")), (std::pair{33u, 34u}));
+            EXPECT_EQ(fake_->ownerOf(remote("/other/tree/deep")), (std::pair{33u, 34u}));
+            // Setting the owner of a link sets the one of the file it leads to.
+            EXPECT_EQ(fake_->started<RemoteIo::CopyOwner>(), 2u);
+        }
+    }
+
+    TEST_F(RemoteCopyOperationTests, AMoveToAnotherFileSystemFailsOnAServerThatCannotCopy)
+    {
+        useFileSystem(RemoteIo::RenameSemantics::Replaces, false);
+        fake_->mount(remote("/other"));
+        fake_->addFile(remote("/from/tree/a"), "a");
+        fake_->addFile(remote("/from/merged/a"), "a");
+        fake_->addFile(remote("/from/merged/deep/b"), "b");
+        fake_->addFile(remote("/from/file"), "file");
+        fake_->addFile(remote("/from/fine"), "fine");
+        fake_->addDirectory(remote("/other/merged"));
+        const auto before = pathsBelow("/from/merged");
+
+        const auto operation = makeOperation(
+            {
+                entry("/from/tree", "/other/tree"),
+                entry("/from/merged", "/other/merged", true),
+                entry("/from/file", "/other/file"),
+                entry("/from/fine", "/to/fine"),
+            },
+            true
+        );
+        ASSERT_TRUE(runToEnd(*operation).has_value());
+        EXPECT_EQ(
+            failuresOf(*operation),
+            (std::map<std::string, ErrorType>{
+                {"/from/file", ErrorType::RenameFailure},
+                {"/from/merged/a", ErrorType::RenameFailure},
+                {"/from/merged/deep", ErrorType::RenameFailure},
+                {"/from/tree", ErrorType::RenameFailure},
+            })
+        );
+        for (auto const& [path, error] : operation->getFailed())
+            EXPECT_TRUE(error.extraInfo.value_or("").contains("another file system")) << path;
+        EXPECT_EQ(pathsBelow("/from/merged"), before);
+        EXPECT_EQ(contentOf("/from/tree/a"), "a");
+        EXPECT_EQ(contentOf("/from/file"), "file");
+        EXPECT_EQ(pathsBelow("/other"), std::vector<std::string>{"/other/merged"});
+    }
+
+    TEST_F(RemoteCopyOperationTests, NothingIsRemovedWhenSomethingBelowFailed)
+    {
+        fake_->mount(remote("/other"));
+        const auto fill = [this](std::string const& tree)
+        {
+            fake_->addFile(remote(tree + "/a"), "a");
+            fake_->addFile(remote(tree + "/deep/b"), "b");
+            fake_->addDirectory(remote(tree + "/empty"));
+        };
+        for (auto const* const tree : {"/from/copy", "/from/pipe", "/from/list", "/from/taken", "/from/fine"})
+            fill(tree);
+        fake_->addFile(remote("/from/pipe/deep/pipe"), "");
+        fake_->setType(remote("/from/pipe/deep/pipe"), SharedData::FileType::Fifo);
+        fake_->addDirectory(remote("/other/taken/a"));
+        fake_->failWhen<RemoteIo::CopyFile>(
+            [](RemoteIo::CopyFile const& copy)
+            {
+                return copy.source.value() == "/from/copy/deep/b";
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::PermissionDenied, .message = "denied"}
+        );
+        fake_->failWhen<RemoteIo::ListDirectory>(
+            [](RemoteIo::ListDirectory const& list)
+            {
+                return list.path.value() == "/from/list/deep";
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::PermissionDenied, .message = "denied"}
+        );
+        auto before = pathsBelow("/from");
+        std::erase_if(
+            before,
+            [](std::string const& path)
+            {
+                return path.starts_with("/from/fine");
+            }
+        );
+
+        const auto failures = move({
+            entry("/from/copy", "/other/copy"),
+            entry("/from/pipe", "/other/pipe"),
+            entry("/from/list", "/other/list"),
+            entry("/from/taken", "/other/taken", true),
+            entry("/from/fine", "/other/fine"),
+        });
+        EXPECT_EQ(failures.size(), 4u);
+        for (auto const* const path : {"/from/copy/deep/b", "/from/pipe/deep/pipe", "/from/list/deep", "/from/taken/a"})
+            EXPECT_TRUE(failures.contains(path)) << path;
+        EXPECT_EQ(pathsBelow("/from"), before);
+        EXPECT_EQ(contentOf("/other/fine/deep/b"), "b");
+    }
+
+    TEST_F(RemoteCopyOperationTests, AMergeWithADirectoryOfAnotherFileSystemInItRenamesTheRest)
+    {
+        fake_->addFile(remote("/from/tree/a"), "new");
+        fake_->mount(remote("/from/tree/disk"));
+        fake_->addFile(remote("/from/tree/disk/b"), "new");
+        fake_->addFile(remote("/from/tree/z/c"), "new");
+        fake_->addFile(remote("/to/tree/a"), "old");
+        fake_->mount(remote("/to/tree/z"));
+        for (int index = 0; index < 50; ++index)
+        {
+            fake_->addFile(remote(fmt::format("/from/tree/z/{}", index)), "new");
+            fake_->addFile(remote(fmt::format("/to/tree/z/{}", index)), "old");
+        }
+        EXPECT_TRUE(move({entry("/from/tree", "/to/tree", true)}).empty());
+        for (auto const* const path : {"/to/tree/a", "/to/tree/disk/b", "/to/tree/z/c", "/to/tree/z/49"})
+            EXPECT_EQ(contentOf(path), "new") << path;
+        EXPECT_EQ(pathsBelow("/from"), std::vector<std::string>{});
+        // One is enough to know that the others cannot be renamed either: a, disk, z, one file in z.
+        EXPECT_LE(fake_->started<RemoteIo::Rename>(), 4u);
+        EXPECT_EQ(fake_->started<RemoteIo::CopyFile>(), 52u);
+    }
+
+    TEST_F(RemoteCopyOperationTests, ACanceledMoveKeepsEverySourceItCopied)
+    {
+        fake_->mount(remote("/other"));
+        fake_->addFile(remote("/from/first"), "first");
+        for (int index = 0; index < 20; ++index)
+            fake_->addFile(remote(fmt::format("/from/tree/{:02}", index)), "content");
+        const auto before = pathsBelow("/from");
+        const auto operation =
+            makeOperation({entry("/from/first", "/other/first"), entry("/from/tree", "/other/tree")}, true);
+        auto last = files_->queue({
+            .destination = {.server = "server", .path = "/other/tree/19"},
+            .partialFile = "/other/tree/19.filepart",
+            .source = {.path = "/local/other"},
+        });
+        last->lineUp({});
+        operation->fileLine({.files = files_, .server = "server"});
+        ASSERT_TRUE(workUntil(
+            *operation,
+            [&operation]()
+            {
+                return operation->waitsForFile();
+            }
+        ));
+        EXPECT_EQ(contentOf("/other/tree/18"), "content");
+        ASSERT_TRUE(operation->cancel(true).has_value());
+        letTheThreadCatchUp();
+        EXPECT_EQ(pathsBelow("/from"), before);
+    }
+
+    /**
+     * @brief Moves a tree with files to replace, new ones, links and directories, and stops the move at one point after
+     *        the other until it completes.
+     */
+    class InterruptedRemoteMoveTests : public RemoteCopyOperationTests
+    {
+      protected:
+        InterruptedRemoteMoveTests()
+        {
+            // One thing at a time.
+            stepBudget_ = std::chrono::milliseconds{0};
+        }
+
+        /**
+         * @return How many points there were.
+         */
+        int interruptEverywhere(
+            bool isOtherFileSystem,
+            RemoteIo::RenameSemantics semantics,
+            std::function<bool(RemoteCopyOperation&, int point)> const& completes
+        )
+        {
+            constexpr int maximumPoints = 2000;
+            for (int point = 0; point < maximumPoints; ++point)
+            {
+                useFileSystem(semantics);
+                if (isOtherFileSystem)
+                    fake_->mount(remote("/to"));
+                for (auto const& name : names_)
+                    fake_->addFile(remote("/from/tree/" + name), "new " + name);
+                fake_->addSymlink(remote("/from/tree/link"), "elsewhere");
+                fake_->addDirectory(remote("/from/tree/empty"));
+                for (auto const* const name : {"/to/tree/a", "/to/tree/deep/c", "/to/tree/kept"})
+                    fake_->addFile(remote(name), "old");
+                const auto operation = makeOperation({entry("/from/tree", "/to/tree", true)}, true);
+                const bool completed = completes(*operation, point);
+                letTheThreadCatchUp();
+                for (auto const& name : names_)
+                {
+                    const auto source = contentOf("/from/tree/" + name);
+                    EXPECT_TRUE(source == "new " + name || contentOf("/to/tree/" + name) == "new " + name)
+                        << name << " is lost at " << point;
+                }
+                EXPECT_TRUE(fake_->isSymlink(remote("/from/tree/link")) || fake_->isSymlink(remote("/to/tree/link")))
+                    << "The link is lost at " << point;
+                EXPECT_EQ(contentOf("/to/tree/kept"), "old");
+                if (completed)
+                {
+                    EXPECT_EQ(pathsBelow("/from"), std::vector<std::string>{});
+                    expectNoTemporaryFile();
+                    return point;
+                }
+                if (HasFailure())
+                    break;
+            }
+            return maximumPoints;
+        }
+
+        std::vector<std::string> names_{"a", "b", "deep/c", "deep/d", "new/e", "new/f/g"};
+    };
+
+    TEST_F(InterruptedRemoteMoveTests, NothingIsLostWhenTheConnectionIs)
+    {
+        for (const bool isOtherFileSystem : {false, true})
+        {
+            for (const auto semantics : {RemoteIo::RenameSemantics::Replaces, RemoteIo::RenameSemantics::Refuses})
+            {
+                const auto points = interruptEverywhere(
+                    isOtherFileSystem,
+                    semantics,
+                    [this](RemoteCopyOperation& operation, int point)
+                    {
+                        fake_->loseConnectionAfter(static_cast<std::size_t>(point));
+                        const auto result = runToEnd(operation);
+                        return result.has_value() && operation.getFailed().empty();
+                    }
+                );
+                EXPECT_GT(points, 10);
+                EXPECT_LT(points, 2000);
+            }
+        }
+    }
+
+    TEST_F(InterruptedRemoteMoveTests, NothingIsLostWhenItIsCanceled)
+    {
+        for (const bool isOtherFileSystem : {false, true})
+        {
+            const auto points = interruptEverywhere(
+                isOtherFileSystem,
+                RemoteIo::RenameSemantics::Replaces,
+                [](RemoteCopyOperation& operation, int point)
+                {
+                    for (int step = 0; step < point; ++step)
+                    {
+                        const auto result = operation.work();
+                        EXPECT_TRUE(result.has_value());
+                        if (!result || *result == Operation::WorkStatus::Complete)
+                            return true;
+                    }
+                    EXPECT_TRUE(operation.cancel(true).has_value());
+                    return false;
+                }
+            );
+            EXPECT_GT(points, 10);
+            EXPECT_LT(points, 2000);
+        }
+    }
+
+    TEST_F(RemoteCopyOperationTests, ASourceThatChangedStaysAndSoDoesOneWhoseCopyIsGone)
+    {
+        fake_->mount(remote("/other"));
+        for (auto const* const tree : {"/from/size", "/from/time", "/from/gone", "/from/late"})
+            fake_->addFile(remote(std::string{tree} + "/a"), "a");
+        fake_->failWhen<RemoteIo::Lstat>(
+            [](RemoteIo::Lstat const& lstat)
+            {
+                return lstat.path.value() == "/other/gone/a";
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::NoSuchFile, .message = "gone"}
+        );
+        const auto operation = makeOperation(
+            {
+                entry("/from/size", "/other/size"),
+                entry("/from/time", "/other/time"),
+                entry("/from/gone", "/other/gone"),
+                entry("/from/late", "/other/late"),
+            },
+            true
+        );
+        ASSERT_TRUE(workUntil(
+            *operation,
+            [this]()
+            {
+                return scanned_.second != 0u;
+            }
+        ));
+        fake_->addFile(remote("/from/size/a"), "changed");
+        fake_->setModificationTime(remote("/from/time/a"), 7u);
+        fake_->addFile(remote("/from/late/b"), "b");
+        ASSERT_TRUE(runToEnd(*operation).has_value());
+        EXPECT_EQ(
+            failuresOf(*operation),
+            (std::map<std::string, ErrorType>{
+                {"/from/gone/a", ErrorType::FileStatFailed},
+                {"/from/late", ErrorType::DeleteFailed},
+                {"/from/size/a", ErrorType::ChangedSinceCompare},
+                {"/from/time/a", ErrorType::ChangedSinceCompare},
+            })
+        );
+        EXPECT_EQ(contentOf("/from/size/a"), "changed");
+        EXPECT_EQ(contentOf("/from/time/a"), "a");
+        EXPECT_EQ(contentOf("/from/gone/a"), "a");
+        EXPECT_EQ(pathsBelow("/from/late"), std::vector<std::string>{"/from/late/b"});
+    }
+
+    TEST_F(RemoteCopyOperationTests, WhatIsMountedTwiceIsNotLostWhenItIsMovedOntoItself)
+    {
+        fake_->addFile(remote("/first/file"), "file");
+        fake_->addFile(remote("/first/tree/a"), "a");
+        fake_->addFile(remote("/first/tree/deep/b"), "b");
+        fake_->mountTwice(remote("/first"), remote("/second"));
+        ASSERT_EQ(contentOf("/second/tree/deep/b"), "b");
+        fake_->addFile(remote("/from/other"), "other");
+        const auto before = pathsBelow("/first");
+
+        const auto failures = move({
+            entry("/first/tree", "/second/tree", true),
+            entry("/first/file", "/second/file", true),
+            entry("/from/other", "/to/other"),
+        });
+        EXPECT_EQ(
+            failures,
+            (std::map<std::string, ErrorType>{
+                {"/first/file", ErrorType::CopyIntoItself},
+                {"/first/tree/a", ErrorType::CopyIntoItself},
+                {"/first/tree/deep/b", ErrorType::CopyIntoItself},
+            })
+        );
+        EXPECT_EQ(pathsBelow("/first"), before);
+        EXPECT_EQ(contentOf("/first/file"), "file");
+        EXPECT_EQ(contentOf("/first/tree/deep/b"), "b");
+    }
+
+    TEST_F(RemoteCopyOperationTests, ASourceThatCannotBeRemovedIsListed)
+    {
+        fake_->mount(remote("/other"));
+        fake_->addFile(remote("/from/tree/deep/a"), "a");
+        fake_->addFile(remote("/from/tree/deep/b"), "b");
+        fake_->failWhen<RemoteIo::RemoveFile>(
+            [](RemoteIo::RemoveFile const& remove)
+            {
+                return remove.path.value() == "/from/tree/deep/a";
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::PermissionDenied, .message = "denied"}
+        );
+        EXPECT_EQ(
+            move({entry("/from/tree", "/other/tree")}),
+            (std::map<std::string, ErrorType>{{"/from/tree/deep/a", ErrorType::DeleteFailed}})
+        );
+        EXPECT_EQ(contentOf("/from/tree/deep/a"), "a");
+        EXPECT_FALSE(fake_->exists(remote("/from/tree/deep/b")));
+        EXPECT_EQ(contentOf("/other/tree/deep/a"), "a");
+    }
+
     /**
      * @brief Copies through the channel of a server that speaks SFTP.
      */
     class RemoteCopyOnServerTests : public RealServerTests
     {
       protected:
-        static RemoteCopyOperation treeCopy(std::shared_ptr<SecureShell::SftpSession> const& sftp, bool mayOverwrite)
+        static RemoteCopyOperation
+        treeCopy(std::shared_ptr<SecureShell::SftpSession> const& sftp, bool mayOverwrite, bool move = false)
         {
             return RemoteCopyOperation{
                 sftp,
@@ -1353,6 +1743,7 @@ namespace Test
                         .destination = remote("/home/test/copy"),
                         .mayOverwrite = mayOverwrite,
                     }},
+                    .move = move,
                 }
             };
         }
@@ -1420,6 +1811,48 @@ namespace Test
             EXPECT_TRUE(second.getFailed().empty());
             EXPECT_EQ(contentOf(*sftp, "/home/test/copy/sub/7"), "changed");
             EXPECT_EQ(namesIn(*sftp, "/home/test/copy/sub").size(), namesIn(*sftp, "/home/test/tree/sub").size());
+        }
+    }
+
+    TEST_F(RemoteCopyOnServerTests, ATreeIsMovedByRenamingAndByCopying)
+    {
+        enum class Way
+        {
+            Renamed,
+            Copied,
+            Impossible,
+        };
+        for (const auto way : {Way::Renamed, Way::Copied, Way::Impossible})
+        {
+            CREATE_SERVER_AND_JOINER(sftpServer);
+            if (way != Way::Impossible)
+                ASSERT_TRUE(serverStartResult->command("advertise", {{"name", "copy-data"}}));
+            ASSERT_TRUE(serverStartResult->command("advertise", {{"name", "posix-rename@openssh.com"}}));
+            auto [_, sftp] = createSftpSession(serverStartResult->port);
+            createTree(*serverStartResult);
+            const auto names = namesIn(*sftp, "/home/test/tree/sub").size();
+            // How a server answers a rename to another file system.
+            if (way != Way::Renamed)
+                ASSERT_TRUE(serverStartResult->command("failRenames", {{"after", 0}, {"count", 1}}));
+
+            auto operation = treeCopy(sftp, false, true);
+            const auto result = runToEnd(operation);
+            const bool isMoved = way != Way::Impossible;
+            EXPECT_EQ(result.has_value(), isMoved);
+            EXPECT_EQ(operation.getFailed().empty(), isMoved);
+            const auto isThere = [&sftp](std::string_view path)
+            {
+                return sftp->later(RemoteIo::Lstat{.path = remote(path)}).get().has_value();
+            };
+            EXPECT_EQ(isThere("/home/test/tree"), !isMoved);
+            EXPECT_EQ(isThere("/home/test/copy"), isMoved);
+            const std::string place = isMoved ? "/home/test/copy" : "/home/test/tree";
+            EXPECT_EQ(namesIn(*sftp, place + "/sub").size(), names);
+            EXPECT_EQ(contentOf(*sftp, place + "/sub/199"), "content 199");
+            EXPECT_EQ(
+                sftp->later(RemoteIo::ReadLink{.path = remote(place + "/link")}).get().value_or("(no link)"),
+                "/home/test/tree/sub/1"
+            );
         }
     }
 
