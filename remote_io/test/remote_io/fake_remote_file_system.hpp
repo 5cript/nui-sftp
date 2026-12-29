@@ -206,6 +206,18 @@ namespace RemoteIo::Test
         }
 
         /**
+         * @brief Mounts @p first at @p second as well: both show the same, but nothing is renamed between them.
+         */
+        void mountTwice(Paths::RemotePath const& first, Paths::RemotePath const& second)
+        {
+            mount(first);
+            mount(second);
+            std::scoped_lock lock{mutex_};
+            twins_ = {first, second};
+            showTwins();
+        }
+
+        /**
          * @brief Sets the owner and group of the entry at @p path, which Lstat tells.
          */
         void setOwner(Paths::RemotePath const& path, std::uint32_t owner, std::uint32_t group)
@@ -487,6 +499,15 @@ namespace RemoteIo::Test
         }
 
         /**
+         * @brief The connection is lost after @p count more operations: every later one fails with ConnectionLost.
+         */
+        void loseConnectionAfter(std::size_t count)
+        {
+            std::scoped_lock lock{mutex_};
+            operationsLeft_ = count;
+        }
+
+        /**
          * @brief Copies on the server that have not ended wait from now on, with false they go on.
          */
         void holdCopies(bool hold)
@@ -536,6 +557,8 @@ namespace RemoteIo::Test
             std::string linkTarget{};
             std::uint32_t owner{1000u};
             std::uint32_t group{1000u};
+
+            bool operator==(Node const&) const = default;
         };
 
         static RemoteError errorOf(RemoteErrorKind kind, std::string message)
@@ -559,13 +582,19 @@ namespace RemoteIo::Test
             std::scoped_lock lock{mutex_};
             constexpr auto index = RemoteFileSystemOperations::indexOf<OperationT>();
             ++started_[index];
+            if (isLost())
+                return std::unexpected(errorOf(RemoteErrorKind::ConnectionLost, "The connection is lost"));
             for (auto const& failure : failures_[index])
             {
                 if (auto error = failure(&operation))
                     return std::unexpected(std::move(*error));
             }
             if constexpr (requires { run(operation); })
-                return run(operation);
+            {
+                auto result = run(operation);
+                showTwins();
+                return result;
+            }
             else
                 return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "Not in the fake"));
         }
@@ -596,6 +625,62 @@ namespace RemoteIo::Test
                     mount = candidate.value();
             }
             return mount;
+        }
+
+        /**
+         * @brief Counts an operation, see @ref loseConnectionAfter.
+         */
+        bool isLost()
+        {
+            if (!operationsLeft_)
+                return false;
+            if (*operationsLeft_ == 0u)
+                return true;
+            --*operationsLeft_;
+            return false;
+        }
+
+        /**
+         * @brief Everything below @p directory by its path from there.
+         */
+        std::map<std::string, Node> contentBelow(Paths::RemotePath const& directory) const
+        {
+            std::map<std::string, Node> content{};
+            const auto prefix = directory.value() + "/";
+            for (auto const& [path, node] : nodes_)
+            {
+                if (path.starts_with(prefix))
+                    content.emplace(path.substr(prefix.size()), node);
+            }
+            return content;
+        }
+
+        /**
+         * @brief Brings what changed at one of the twins to the other.
+         */
+        void showTwins()
+        {
+            if (twins_.empty())
+                return;
+            const auto first = contentBelow(twins_.front());
+            const auto second = contentBelow(twins_.back());
+            if (first == second)
+                return;
+            auto const& changed = first == twinContent_ ? second : first;
+            for (auto const& twin : twins_)
+            {
+                const auto prefix = twin.value() + "/";
+                std::erase_if(
+                    nodes_,
+                    [&prefix](auto const& entry)
+                    {
+                        return entry.first.starts_with(prefix);
+                    }
+                );
+                for (auto const& [path, node] : changed)
+                    nodes_.emplace(prefix + path, node);
+            }
+            twinContent_ = changed;
         }
 
         /**
@@ -1007,6 +1092,8 @@ namespace RemoteIo::Test
         std::optional<RemoteError> copyNow(CopyFile const& operation, CopyContext& context)
         {
             std::scoped_lock lock{mutex_};
+            if (isLost())
+                return errorOf(RemoteErrorKind::ConnectionLost, "The connection is lost");
             if (copiesToEnd_ != 0u)
             {
                 --copiesToEnd_;
@@ -1045,6 +1132,7 @@ namespace RemoteIo::Test
             nodes_.insert_or_assign(
                 finalPlace ? finalPlace->path.value() : operation.destination.value(), std::move(copy)
             );
+            showTwins();
             if (finalPlace)
                 context.arrive();
             return std::nullopt;
@@ -1073,6 +1161,9 @@ namespace RemoteIo::Test
         mutable std::mutex mutex_{};
         std::map<std::string, Node> nodes_{};
         std::vector<Paths::RemotePath> mounts_{};
+        std::vector<Paths::RemotePath> twins_{};
+        std::map<std::string, Node> twinContent_{};
+        std::optional<std::size_t> operationsLeft_{};
         std::vector<std::shared_ptr<FakeRemoteFileStream>> streams_{};
         std::array<std::size_t, RemoteFileSystemOperations::size> started_{};
         std::array<std::vector<FailureRule>, RemoteFileSystemOperations::size> failures_{};

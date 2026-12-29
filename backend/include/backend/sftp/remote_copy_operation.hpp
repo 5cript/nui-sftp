@@ -36,6 +36,8 @@
  *        the others go on, a lost connection fails the operation.
  *
  *        A move renames. A directory that is merged with an existing one is gone through, everything in it is renamed.
+ *        What the server cannot rename, as between two of its file systems, is copied. Those sources are removed at the
+ *        end, and only when all of the entry they belong to has arrived.
  *        The root, the home directory and what it lies in are not moved.
  */
 class RemoteCopyOperation : public Operation
@@ -134,12 +136,12 @@ class RemoteCopyOperation : public Operation
         Copy,
         /** @brief The new directories get the permissions of their sources, which may forbid to write there. */
         DirectoryPermissions,
-        /** @brief Only a move: the directories whose content is gone. */
+        /** @brief Only a move: what was copied, and the directories whose content is gone. */
         RemoveSources,
         Done,
     };
 
-    /** @brief What became of an entry. Files that are copied stay pending. */
+    /** @brief What became of an entry. */
     enum class EntryState : std::uint8_t
     {
         Pending,
@@ -147,6 +149,8 @@ class RemoteCopyOperation : public Operation
         Created,
         /** @brief The directory existed. */
         Merged,
+        /** @brief Anything but a directory, its source is still there. */
+        Copied,
         /** @brief Renamed, a directory with everything in it. */
         Moved,
         Unavailable,
@@ -159,6 +163,10 @@ class RemoteCopyOperation : public Operation
         bool handsOnGroup{false};
         /** @brief Something in it is still at its source. */
         bool keepsContent{false};
+        /** @brief What is in it cannot be renamed to its destination, it is on another file system. */
+        bool isElsewhere{false};
+        /** @brief Whether the directory and its destination are one and the same, once asked. */
+        std::optional<std::expected<bool, Error>> isItsDestination{};
     };
 
     /** @brief A free name next to an item that is copied onto itself, see @ref duplicateName. */
@@ -182,6 +190,8 @@ class RemoteCopyOperation : public Operation
         std::vector<EntryOutcome> outcomes{};
         /** @brief What the scan could not read. It is no failure when a directory above it is renamed. */
         std::vector<std::pair<std::string, Error>> unread{};
+        /** @brief Known once everything is copied: nothing of it failed. */
+        bool isComplete{false};
         /** @brief Set for a copy onto itself. */
         std::optional<int> duplicateNumber{};
     };
@@ -228,14 +238,18 @@ class RemoteCopyOperation : public Operation
     );
     /**
      * @brief Renames the directory @p source when nothing is at @p destination.
-     * @return Whether it was renamed. Otherwise its content has to be gone through.
+     * @return Whether it was renamed. Otherwise something is there or it is on another file system, and its content has
+     *         to be gone through.
      */
     std::expected<bool, Error> renameDirectory(
         RemoteIo::IRemoteFileSystem& fileSystem,
         Paths::RemotePath const& source,
         Paths::RemotePath const& destination
     );
-    std::expected<void, Error> renameItem(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
+    /**
+     * @return Whether it was renamed. Otherwise it has to be copied.
+     */
+    std::expected<bool, Error> renameItem(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
     /**
      * @brief Looks from the name with @p firstNumber on.
      */
@@ -314,7 +328,7 @@ class RemoteCopyOperation : public Operation
     /**
      * @brief The item is at its destination, the next transfer may write there.
      */
-    void arrive(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
+    void arrive(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item, EntryState state = EntryState::Copied);
     std::expected<void, Error> moveIntoPlace(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
     /**
      * @return Whether every directory has its permissions.
@@ -322,11 +336,34 @@ class RemoteCopyOperation : public Operation
     bool
     setDirectoryPermissions(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
     /**
+     * @brief Turns to the sources of the tree @p treeIndex, all of them left.
+     */
+    void beginRemoving(std::size_t treeIndex);
+    /**
      * @brief Goes through the entries from the last to the first, so that a directory comes after its content.
      * @return Whether it is through.
      */
     bool removeSources(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
     void removeSource(RemoteIo::IRemoteFileSystem& fileSystem, Tree& tree, std::size_t index);
+    /**
+     * @brief Removes the source of a file or link that was copied, unless it changed or the copy is gone.
+     */
+    std::expected<void, Error> removeCopied(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Tree& tree,
+        std::size_t index,
+        Paths::RemotePath const& source,
+        Paths::RemotePath const& destination
+    );
+    /**
+     * @brief Whether the directories @p source and @p destination lie in are one and the same, as with a directory that
+     *        is mounted twice. What replaced something there may have replaced its own source.
+     */
+    std::expected<bool, Error> lieInSameDirectory(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Paths::RemotePath const& source,
+        Paths::RemotePath const& destination
+    );
     std::expected<WorkStatus, Error> finish();
     void cancelCopies();
 

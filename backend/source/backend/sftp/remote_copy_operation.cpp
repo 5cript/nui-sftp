@@ -68,9 +68,52 @@ namespace
         };
     }
 
-    Error renameErrorOf(RemoteIo::RemoteError error)
+    /**
+     * @brief What a rename that failed with @p error means: false when the item has to be copied instead.
+     */
+    std::expected<bool, Error> notRenamed(RemoteIo::IRemoteFileSystem const& fileSystem, RemoteIo::RemoteError error)
     {
-        return remoteErrorOf(ErrorType::RenameFailure, std::move(error));
+        // A server tells no more of a rename between two of its file systems, so any other reason may be behind it.
+        const bool mayBeElsewhere = error.kind == RemoteIo::RemoteErrorKind::Failure;
+        if (mayBeElsewhere && fileSystem.capabilities().serverSideCopy)
+            return false;
+        auto failure = remoteErrorOf(ErrorType::RenameFailure, std::move(error));
+        if (mayBeElsewhere)
+            failure.extraInfo =
+                "the destination may be on another file system, and this server cannot copy files itself";
+        return std::unexpected(std::move(failure));
+    }
+
+    /**
+     * @brief Gives @p destination the owner and group of @p source where the server allows it, as another user may have
+     *        copied it.
+     */
+    void keepOwner(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        SharedData::DirectoryEntry const& entry,
+        SharedData::DirectoryEntry const& copy,
+        Paths::RemotePath const& source,
+        Paths::RemotePath const& destination
+    )
+    {
+        // The server would give the file a link leads to away.
+        if (entry.isSymlink() || (entry.uid == copy.uid && entry.gid == copy.gid))
+            return;
+        const auto kept = fileSystem.inStrand(RemoteIo::CopyOwner{.source = source, .destination = destination});
+        if (!kept)
+            Log::warn(
+                "RemoteCopyOperation: Cannot keep the owner of '{}': {}", destination.value(), kept.error().toString()
+            );
+    }
+
+    /**
+     * @brief What is gone already counts as removed.
+     */
+    std::expected<void, Error> removedOrGone(std::expected<void, RemoteIo::RemoteError> const& removed)
+    {
+        if (removed || RemoteIo::isMissing(removed.error()))
+            return {};
+        return std::unexpected(remoteErrorOf(ErrorType::DeleteFailed, removed.error()));
     }
 
     /**
@@ -381,9 +424,10 @@ RemoteCopyOperation::step(RemoteIo::IRemoteFileSystem& fileSystem)
         {
             if (!setDirectoryPermissions(fileSystem, deadline))
                 break;
-            treeIndex_ = 0u;
-            entryIndex_ = trees_.empty() ? 0u : trees_.front().entries.size();
             phase_ = options_.move ? Phase::RemoveSources : Phase::Done;
+            // Of what is there now.
+            lookup_ = {};
+            beginRemoving(0u);
             break;
         }
         case Phase::RemoveSources:
@@ -524,17 +568,12 @@ std::expected<bool, RemoteCopyOperation::Error> RemoteCopyOperation::renameDirec
         return false;
     if (!RemoteIo::isMissing(existing.error()))
         return std::unexpected(remoteErrorOf(ErrorType::FileStatFailed, existing.error()));
-    return fileSystem.inStrand(RemoteIo::Rename{.source = source, .destination = destination})
-        .transform(
-            []()
-            {
-                return true;
-            }
-        )
-        .transform_error(renameErrorOf);
+    if (auto renamed = fileSystem.inStrand(RemoteIo::Rename{.source = source, .destination = destination}); !renamed)
+        return notRenamed(fileSystem, std::move(renamed).error());
+    return true;
 }
 
-std::expected<void, RemoteCopyOperation::Error>
+std::expected<bool, RemoteCopyOperation::Error>
 RemoteCopyOperation::renameItem(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item)
 {
     // Only a link can lose what it replaces, any other goes without the lookup.
@@ -560,7 +599,7 @@ RemoteCopyOperation::renameItem(RemoteIo::IRemoteFileSystem& fileSystem, Item co
           )
         : fileSystem.inStrand(RemoteIo::Rename{.source = item.source, .destination = item.destination});
     if (renamed)
-        return {};
+        return true;
     if (const auto existing = fileSystem.inStrand(RemoteIo::Lstat{.path = item.destination}))
     {
         if (existing->isDirectory())
@@ -568,7 +607,7 @@ RemoteCopyOperation::renameItem(RemoteIo::IRemoteFileSystem& fileSystem, Item co
         if (!item.mayReplace)
             return std::unexpected(Error{.type = ErrorType::FileExists});
     }
-    return std::unexpected(renameErrorOf(renamed.error()));
+    return notRenamed(fileSystem, renamed.error());
 }
 
 std::expected<Paths::RemotePath, RemoteCopyOperation::Error>
@@ -865,7 +904,7 @@ void RemoteCopyOperation::copyDirectory(
     const bool mayMerge = tree.mayOverwrite && parent.state == EntryState::Merged;
 
     // The entry itself was tried before the scan.
-    if (options_.move && !isRoot && parent.state == EntryState::Merged)
+    if (options_.move && !isRoot && !parent.isElsewhere)
     {
         const auto renamed = renameDirectory(fileSystem, source, destination);
         if (!renamed)
@@ -905,6 +944,8 @@ void RemoteCopyOperation::copyDirectory(
     {
         ++entriesDone_;
         tree.outcomes[index] = *created;
+        // It was created because it could not be renamed.
+        tree.outcomes[index].isElsewhere = created->state == EntryState::Created;
         // Only the root has a name to choose.
         if (isRoot)
             tree.duplicateNumber.reset();
@@ -981,10 +1022,21 @@ void RemoteCopyOperation::start(RemoteIo::IRemoteFileSystem& fileSystem, Item it
 {
     if (options_.move)
     {
-        if (auto renamed = renameItem(fileSystem, item); !renamed)
-            return failItem(fileSystem, std::move(item), std::move(renamed).error());
-        trees_[item.treeIndex].outcomes[item.entryIndex].state = EntryState::Moved;
-        return arrive(fileSystem, item);
+        auto& tree = trees_[item.treeIndex];
+        const auto parent = tree.entries[item.entryIndex].parent;
+        if (!parent || !tree.outcomes[*parent].isElsewhere)
+        {
+            const auto renamed = renameItem(fileSystem, item);
+            if (!renamed)
+                return failItem(fileSystem, std::move(item), renamed.error());
+            if (*renamed)
+                return arrive(fileSystem, item, EntryState::Moved);
+            // The others next to it need not try.
+            if (parent)
+                tree.outcomes[*parent].isElsewhere = true;
+        }
+        if (item.isSpecial)
+            return failItem(fileSystem, std::move(item), cannotCopyError());
     }
     if (!item.isLink)
         return startFile(fileSystem, std::move(item));
@@ -1149,8 +1201,11 @@ RemoteCopyOperation::moveIntoPlace(RemoteIo::IRemoteFileSystem& fileSystem, Item
         );
 }
 
-void RemoteCopyOperation::arrive(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item)
+void RemoteCopyOperation::arrive(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item, EntryState state)
 {
+    // A copy is done with its tree already.
+    if (options_.move)
+        trees_[item.treeIndex].outcomes[item.entryIndex].state = state;
     ++entriesDone_;
     bytesDone_ += item.size;
     if (item.turn && !item.turn->leaveUnnoticed())
@@ -1177,6 +1232,23 @@ bool RemoteCopyOperation::setDirectoryPermissions(
     return createdDirectories_.empty();
 }
 
+void RemoteCopyOperation::beginRemoving(std::size_t treeIndex)
+{
+    treeIndex_ = treeIndex;
+    if (treeIndex_ >= trees_.size())
+        return;
+    auto& tree = trees_[treeIndex_];
+    entryIndex_ = tree.entries.size();
+    tree.isComplete = tree.unread.empty() &&
+        std::ranges::none_of(
+            tree.outcomes,
+            [](EntryOutcome const& outcome)
+            {
+                return outcome.state == EntryState::Pending || outcome.state == EntryState::Unavailable;
+            }
+        );
+}
+
 bool RemoteCopyOperation::removeSources(
     RemoteIo::IRemoteFileSystem& fileSystem,
     std::chrono::steady_clock::time_point deadline
@@ -1186,8 +1258,8 @@ bool RemoteCopyOperation::removeSources(
     {
         if (entryIndex_ == 0u)
         {
-            trees_[treeIndex_++] = {};
-            entryIndex_ = treeIndex_ < trees_.size() ? trees_[treeIndex_].entries.size() : 0u;
+            trees_[treeIndex_] = {};
+            beginRemoving(treeIndex_ + 1u);
             continue;
         }
         removeSource(fileSystem, trees_[treeIndex_], --entryIndex_);
@@ -1204,18 +1276,86 @@ void RemoteCopyOperation::removeSource(RemoteIo::IRemoteFileSystem& fileSystem, 
     if (outcome.state == EntryState::Moved)
         return;
     const auto relative = SharedData::relativePath(tree.entries, entry);
-    if (relative && outcome.state == EntryState::Merged && !outcome.keepsContent)
+    // Even of an entry that failed in part a directory is done with whose content was renamed.
+    if (relative && !outcome.keepsContent && (tree.isComplete || outcome.state == EntryState::Merged))
     {
-        const auto path = tree.source / *relative;
-        const auto removed = fileSystem.inStrand(RemoteIo::RemoveEmptyDirectory{.path = path});
-        if (removed || RemoteIo::isMissing(removed.error()))
+        const auto source = tree.source / *relative;
+        const auto destination = tree.destination / *relative;
+        if (outcome.state == EntryState::Created)
+        {
+            if (const auto copy = lookup_.find(fileSystem, destination))
+                keepOwner(fileSystem, entry, *copy, source, destination);
+        }
+        const auto removed = entry.isDirectory()
+            ? removedOrGone(fileSystem.inStrand(RemoteIo::RemoveEmptyDirectory{.path = source}))
+            : removeCopied(fileSystem, tree, index, source, destination);
+        if (removed)
             return;
-        // What the scan could not read is listed already.
-        if (tree.unread.empty())
-            recordFailure(path.value(), remoteErrorOf(ErrorType::DeleteFailed, removed.error()));
+        // Why something in it stays is listed already.
+        if (tree.isComplete)
+            recordFailure(source.value(), removed.error());
     }
     if (entry.parent)
         tree.outcomes[*entry.parent].keepsContent = true;
+}
+
+std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::removeCopied(
+    RemoteIo::IRemoteFileSystem& fileSystem,
+    Tree& tree,
+    std::size_t index,
+    Paths::RemotePath const& source,
+    Paths::RemotePath const& destination
+)
+{
+    auto const& entry = tree.entries[index];
+    const auto current = lookup_.find(fileSystem, source);
+    if (!current)
+        return removedOrGone(std::unexpected(current.error()));
+    if (current->type != entry.type || current->size != entry.size || current->mtime != entry.mtime)
+        return std::unexpected(
+            Error{.type = ErrorType::ChangedSinceCompare, .extraInfo = "it changed while it was moved"}
+        );
+    // The server compared the size when it copied. Another transfer may have replaced the copy since.
+    const auto copy = lookup_.find(fileSystem, destination);
+    if (!copy)
+        return std::unexpected(remoteErrorOf(ErrorType::FileStatFailed, copy.error()));
+
+    // In a new directory nothing was replaced.
+    if (tree.mayOverwrite && (!entry.parent || tree.outcomes[*entry.parent].state == EntryState::Merged))
+    {
+        auto& known = tree.outcomes[entry.parent.value_or(index)].isItsDestination;
+        if (!known)
+            known = lieInSameDirectory(fileSystem, source, destination);
+        if (!*known)
+            return std::unexpected(known->error());
+        if (**known)
+            return std::unexpected(
+                Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is the item itself"}
+            );
+    }
+    keepOwner(fileSystem, entry, *copy, source, destination);
+    return removedOrGone(fileSystem.inStrand(RemoteIo::RemoveFile{.path = source}));
+}
+
+std::expected<bool, RemoteCopyOperation::Error> RemoteCopyOperation::lieInSameDirectory(
+    RemoteIo::IRemoteFileSystem& fileSystem,
+    Paths::RemotePath const& source,
+    Paths::RemotePath const& destination
+)
+{
+    // What is created in one of them shows in the other.
+    const auto marker = temporaryNextTo(destination);
+    const auto created = fileSystem.inStrand(
+        RemoteIo::CreateNewDirectory{.path = marker, .permissions = std::filesystem::perms::owner_all}
+    );
+    if (!created)
+        return std::unexpected(remoteErrorOf(ErrorType::CannotCreateDirectory, created.error()));
+    const auto found = fileSystem.inStrand(RemoteIo::Lstat{.path = *source.parent() / *marker.filename()});
+    if (const auto removed = fileSystem.inStrand(RemoteIo::RemoveEmptyDirectory{.path = marker}); !removed)
+        Log::warn("RemoteCopyOperation: Cannot remove '{}': {}", marker.value(), removed.error().toString());
+    if (!found && !RemoteIo::isMissing(found.error()))
+        return std::unexpected(remoteErrorOf(ErrorType::FileStatFailed, found.error()));
+    return found.has_value();
 }
 
 std::expected<RemoteCopyOperation::WorkStatus, RemoteCopyOperation::Error> RemoteCopyOperation::finish()
