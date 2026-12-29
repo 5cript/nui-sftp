@@ -770,6 +770,64 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(pool->connectionLimit(), 3u);
     }
 
+    TEST_F(PoolWithImplicitTlsTests, AHandshakeCutShortIsNoLimit)
+    {
+        // The header of a record and the first byte of its ServerHello.
+        const std::string startOfServerHello{"\x16\x03\x03\x00\x7a\x02", 6u};
+        server_->addConnection(securedLogin().expectDisconnect());
+        Script cut{};
+        server_->addConnection(cut.startTls({.insteadOfHandshake = startOfServerHello}).closeControl());
+        const auto pool = startedPool(securedOptions());
+        expectError(run(pool->acquireTransfer()), RemoteErrorKind::NoSecureConnection);
+        EXPECT_EQ(pool->connectionLimit(), 3u);
+    }
+
+    TEST_F(PoolWithImplicitTlsTests, TransferConnectionBecomesC0WhenEveryLoginEndsBeforeTls)
+    {
+        server_->addConnection(securedLogin().expect("NOOP").resetControl());
+        server_->addConnection(securedLogin().expectDisconnect());
+        server_->addConnection(endedBeforeTls());
+        server_->addConnection(endedBeforeTls());
+        auto poolOptions = securedOptions();
+        poolOptions.reloginAttempts = 2u;
+        poolOptions.reloginBackoff = 10ms;
+        const auto pool = startedPool(std::move(poolOptions));
+        auto transfer = leaseFrom(run(pool->acquireTransfer()));
+        auto command = leaseFrom(run(pool->acquireCommand()));
+        ASSERT_FALSE(execute(command, Verb::Noop));
+        giveBack(command);
+        auto waiting = spawn(pool->acquireCommand());
+        ASSERT_TRUE(eventually(
+            [this]()
+            {
+                return connectionsAccepted() == 4u;
+            }
+        ));
+
+        giveBack(transfer);
+        EXPECT_EQ(leaseFrom(waitFor(waiting)).name(), "C1");
+        EXPECT_EQ(pool->health(), PoolHealth::Healthy);
+        EXPECT_TRUE(losses_->recorded().empty());
+    }
+
+    TEST_F(PoolWithImplicitTlsTests, ACommandWhoseLoginBesideATransferEndsBeforeTlsMeetsTheLimit)
+    {
+        server_->addConnection(securedLogin().awaitRelease("idle").unsolicited("421 Timeout.").expectDisconnect());
+        server_->addConnection(securedLogin().expectDisconnect());
+        server_->addConnection(endedBeforeTls());
+        server_->addConnection(securedLogin().expectDisconnect());
+        auto poolOptions = securedOptions();
+        poolOptions.reloginBackoff = 10ms;
+        const auto pool = startedPool(std::move(poolOptions));
+        const auto transfer = leaseFrom(run(pool->acquireTransfer()));
+        ASSERT_NO_FATAL_FAILURE(endIdleMetadata());
+
+        expectError(run(pool->acquireCommand()), RemoteErrorKind::ConnectionLimit);
+        EXPECT_EQ(leaseFrom(run(pool->acquireCommand())).name(), "C0");
+        EXPECT_EQ(pool->health(), PoolHealth::Healthy);
+        EXPECT_TRUE(losses_->recorded().empty());
+    }
+
     TEST_F(PoolTests, FirstLoginRefusedWithoutAReasonIsNoConnection)
     {
         server_->addConnection(refusedWithoutAReason());

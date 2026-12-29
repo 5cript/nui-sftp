@@ -558,7 +558,10 @@ namespace FileTransferProtocol
         }
         if (closed_)
             co_return;
-        auto const& error = connection.error().error;
+        auto& error = connection.error().error;
+        // The server serves the transfers, so it is neither gone nor without TLS.
+        if (connection.error().endedWithoutReason && !transfers_.empty())
+            error.kind = RemoteErrorKind::ConnectionLimit;
         Log::info("FTP: Logging in C0 again failed: {}", RemoteIo::toString(error.kind));
         failCommandWaiters(error);
         if (worthAnotherLogin(connection.error()))
