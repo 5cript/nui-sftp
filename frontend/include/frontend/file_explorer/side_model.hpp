@@ -400,12 +400,12 @@ class SideModel
             auto destination = FileExplorer::childOf(destinationDirectory, *name);
             if (!destination)
                 return std::unexpected(destination.error());
-            EntryT entry{
-                .source = *std::move(source),
-                .destination = *std::move(destination),
-                .sizeBytes = item.size,
-                .isDirectory = item.isDirectory(),
-            };
+            EntryT entry{};
+            entry.source = *std::move(source);
+            entry.destination = *std::move(destination);
+            entry.isDirectory = item.isDirectory();
+            if constexpr (requires { entry.sizeBytes; })
+                entry.sizeBytes = item.size;
             if constexpr (requires { entry.mtime; })
             {
                 entry.mtime = item.mtime;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <frontend/file_explorer/side_model.hpp>
+#include <frontend/file_explorer/moving_side_model.hpp>
 #include <frontend/session_components/editor_opening.hpp>
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/local_copy_request.hpp>
@@ -30,7 +30,7 @@ class RemoteOperationQueue;
 class DocumentTabs;
 
 class LocalSideModel
-    : public SideModel
+    : public MovingSideModel<SharedData::LocalCopyRequest>
     , public NuiFileExplorer::IPlacesProvider
     , public NuiFileExplorer::IDrivesProvider
 {
@@ -106,28 +106,6 @@ class LocalSideModel
         return {.move = true, .copy = true};
     }
 
-    /**
-     * @brief Asks whether to move or copy @p items into the listed directory, or its subdirectory @p subDir, the
-     *        button of @p suggested first in focus. Items dropped where they already are need no question for a
-     *        move, nothing happens.
-     */
-    void onDropOnSide(
-        std::vector<NuiFileExplorer::Item> const& items,
-        std::optional<std::string> const& subDir,
-        NuiFileExplorer::DropAction suggested
-    ) override;
-
-    /**
-     * @brief Moves or copies @p items into the listed directory, or its subdirectory @p subDir, asking only about
-     *        destinations that exist. @p onQueued runs once the backend queued them.
-     */
-    void onPasteOnSide(
-        std::vector<NuiFileExplorer::Item> const& items,
-        std::optional<std::string> const& subDir,
-        NuiFileExplorer::DropAction action,
-        std::function<void()> onQueued
-    ) override;
-
     std::optional<NuiFileExplorer::DropHint> dropHint(NuiFileExplorer::DraggedItems const& dragged) const override;
     void onRename(NuiFileExplorer::Item const& item) override;
     void onProperties(NuiFileExplorer::Item const& item) override;
@@ -197,6 +175,16 @@ class LocalSideModel
      */
     std::expected<Paths::LocalPath, Paths::PathError> localPathOf(NuiFileExplorer::Item const& item) const;
 
+    std::expected<Paths::LocalPath, Paths::PathError> pathOf(NuiFileExplorer::Item const& item) const override
+    {
+        return localPathOf(item);
+    }
+
+    void enqueueCopy(
+        SharedData::LocalCopyRequest request,
+        std::function<void(std::optional<std::string> const& error)> onAck
+    ) override;
+
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override;
 
     FileEngine* serverFiles() const override;
@@ -247,39 +235,6 @@ class LocalSideModel
     void enqueueUploads(std::vector<SharedData::BulkUploadEntry> accepted);
 
     void enqueueSingleUpload(SharedData::BulkUploadEntry const& entry, bool allowOverwrite, bool insertRefresh);
-
-    /**
-     * @brief The entries that copy or move @p items into the listed directory, or its subdirectory @p subDir.
-     */
-    std::expected<std::vector<SharedData::LocalCopyEntry>, Paths::PathError>
-    localCopyCandidates(std::vector<NuiFileExplorer::Item> const& items, std::optional<std::string> const& subDir) const;
-
-    /**
-     * @brief Whether every one of @p candidates is already where it would go.
-     */
-    static bool areInPlace(std::vector<SharedData::LocalCopyEntry> const& candidates);
-
-    /**
-     * @brief The first directory among @p candidates that would go into itself, the end when none would.
-     */
-    static std::vector<SharedData::LocalCopyEntry>::const_iterator
-    findIntoItself(std::vector<SharedData::LocalCopyEntry> const& candidates);
-
-    /**
-     * @brief Copies or moves @p candidates in the local operation queue after asking about each existing
-     *        destination. A move of an item to where it is does nothing, a copy of it is put next to it under a free
-     *        name. @p onQueued runs once the backend queued them.
-     */
-    void copyOrMove(
-        std::vector<SharedData::LocalCopyEntry> candidates,
-        NuiFileExplorer::DropAction action,
-        std::function<void()> onQueued = {}
-    );
-
-    /**
-     * @brief Shows why copying or moving local items did not start.
-     */
-    void showCopyFailed(std::string const& reason);
 
     /**
      * @brief Creates the item at @p path through the backend @p function, which takes the path as @p pathArgument,

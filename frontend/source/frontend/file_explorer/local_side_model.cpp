@@ -3,7 +3,6 @@
 #include <frontend/file_explorer/remote_side_model.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/place_names.hpp>
-#include <frontend/dialog/localized_button_labels.hpp>
 #include <frontend/session_components/remote_operation_queue.hpp>
 #include <frontend/session_components/file_tracking.hpp>
 #include <frontend/session_components/document_tabs.hpp>
@@ -14,7 +13,6 @@
 
 #include <ui5-sap-icons/icons/database.hpp>
 #include <ui5-sap-icons/icons/download.hpp>
-#include <ui5-sap-icons/icons/move.hpp>
 #include <ui5-sap-icons/icons/upload.hpp>
 #include <ui5-sap-icons/icons/open-folder.hpp>
 #include <ui5-sap-icons/icons/document-text.hpp>
@@ -46,14 +44,10 @@ LocalSideModel::LocalSideModel(
     ArchiveTransferDialog* archiveTransferDialog,
     LocalSideModel const* firstSide
 )
-    : SideModel{
-          std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
-      }
+    : MovingSideModel{std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog}
     , pathSuggestionCache_{
-          [](
-              std::filesystem::path const& dirPath,
-              std::function<void(std::vector<std::filesystem::path> const&)> onResultsAvailable
-          )
+          [](std::filesystem::path const& dirPath,
+              std::function<void(std::vector<std::filesystem::path> const&)> onResultsAvailable)
           {
               Nui::val args = Nui::val::object();
               args.set("path", dirPath.generic_string());
@@ -661,239 +655,38 @@ void LocalSideModel::onDropExternal(
     onDropOnSide(items, subDir, suggested);
 }
 
-std::expected<std::vector<SharedData::LocalCopyEntry>, Paths::PathError> LocalSideModel::localCopyCandidates(
-    std::vector<NuiFileExplorer::Item> const& items,
-    std::optional<std::string> const& subDir
-) const
-{
-    return currentLocalPath()
-        .and_then(
-            [&subDir](Paths::LocalPath const& directory)
-            {
-                return FileExplorer::targetDirectoryOf(directory, subDir);
-            }
-        )
-        .and_then(
-            [this, &items](Paths::LocalPath const& directory)
-            {
-                return transferCandidates<SharedData::LocalCopyEntry>(
-                    items,
-                    [this](NuiFileExplorer::Item const& item)
-                    {
-                        return localPathOf(item);
-                    },
-                    directory
-                );
-            }
-        );
-}
-
-bool LocalSideModel::areInPlace(std::vector<SharedData::LocalCopyEntry> const& candidates)
-{
-    return std::ranges::all_of(
-        candidates,
-        [](SharedData::LocalCopyEntry const& candidate)
-        {
-            return candidate.source == candidate.destination;
-        }
-    );
-}
-
-std::vector<SharedData::LocalCopyEntry>::const_iterator
-LocalSideModel::findIntoItself(std::vector<SharedData::LocalCopyEntry> const& candidates)
-{
-    return std::ranges::find_if(
-        candidates,
-        [](SharedData::LocalCopyEntry const& candidate)
-        {
-            return candidate.isDirectory && candidate.source != candidate.destination &&
-                candidate.destination.isWithin(candidate.source);
-        }
-    );
-}
-
 std::optional<NuiFileExplorer::DropHint>
 LocalSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
 {
     using Origin = NuiFileExplorer::DraggedItems::Origin;
 
-    if (dragged.origin == Origin::NoItem)
-        return refusedDropHint();
-    const auto directory = currentLocalPath().and_then(
-        [&dragged](Paths::LocalPath const& listed)
-        {
-            return FileExplorer::targetDirectoryOf(listed, dragged.subDir);
-        }
-    );
+    switch (dragged.origin)
+    {
+        case Origin::NoItem:
+            return refusedDropHint();
+        case Origin::SameKind:
+            return dropHintWithinSide(dragged);
+        case Origin::Desktop:
+            return moveOrCopyHint(dragged.subDir);
+        case Origin::OtherKind:
+            break;
+    }
+    const auto directory = targetDirectory(dragged.subDir);
     if (!directory)
         return std::nullopt;
-    if (dragged.origin == Origin::OtherKind)
-    {
-        return dropHintTo(
-            Ui5Icons::download(), language->get("fileExplorer", "contextMenu", "downloadTarget"), directory->toUtf8()
-        );
-    }
-    if (dragged.origin == Origin::SameKind)
-    {
-        // See onDropOnSide() and copyOrMove().
-        const auto candidates = localCopyCandidates(dragged.items, dragged.subDir);
-        if (!candidates || findIntoItself(*candidates) != candidates->end())
-            return refusedDropHint();
-        if (dragged.suggested == NuiFileExplorer::DropAction::Move && areInPlace(*candidates))
-            return std::nullopt;
-    }
-    return dropHintTo(Ui5Icons::move(), language->get("fileExplorer", "moveOrCopyTarget"), directory->toUtf8());
-}
-
-void LocalSideModel::onDropOnSide(
-    std::vector<NuiFileExplorer::Item> const& items,
-    std::optional<std::string> const& subDir,
-    NuiFileExplorer::DropAction suggested
-)
-{
-    using NuiFileExplorer::DropAction;
-
-    auto candidates = localCopyCandidates(items, subDir);
-    if (!candidates)
-        return showPathRefused(language->get("localSideModel", "copyFailedTitle"), candidates.error());
-    if (candidates->empty())
-        return;
-    // Items let go where they already are were most likely dropped by accident, a move would not change anything.
-    const auto inPlace = areInPlace(*candidates);
-    if (inPlace && suggested == DropAction::Move)
-        return;
-
-    const auto destinationDirectory = candidates->front().destination.parent().value_or(Paths::LocalPath{});
-    const auto text = candidates->size() > 1
-        ? fmt::format(
-              fmt::runtime(language->get("localSideModel", "dropMultipleConfirmText")),
-              candidates->size(),
-              destinationDirectory.toUtf8()
-          )
-        : fmt::format(
-              fmt::runtime(language->get("localSideModel", "dropSingleConfirmText")),
-              candidates->front().destination.filename()->view(),
-              destinationDirectory.toUtf8()
-          );
-    auto buttonLabels = localizedButtonLabels();
-    buttonLabels.yes = language->get("localSideModel", "moveButton");
-    buttonLabels.no = language->get("localSideModel", "copyButton");
-
-    confirmDialog_->open({
-        .styleVariant = ScriptNuiComponents::StyleVariant::Primary,
-        .headerText = language->get("localSideModel", "dropConfirmTitle"),
-        .text = text,
-        .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No | ConfirmDialog::Button::Cancel,
-        .focusButton = suggested == DropAction::Copy ? ConfirmDialog::Button::No : ConfirmDialog::Button::Yes,
-        .buttonLabels = std::move(buttonLabels),
-        .listItems = pathList(items),
-        .askedBy = this,
-        .onClose = lifetime_.guarded(
-            [this, candidates = *std::move(candidates)](std::optional<ConfirmDialog::Button> button) mutable
-            {
-                if (button == ConfirmDialog::Button::Yes)
-                    return copyOrMove(std::move(candidates), DropAction::Move);
-                if (button == ConfirmDialog::Button::No)
-                    return copyOrMove(std::move(candidates), DropAction::Copy);
-                Log::info("Local drop cancelled");
-            }
-        ),
-    });
-}
-
-void LocalSideModel::onPasteOnSide(
-    std::vector<NuiFileExplorer::Item> const& items,
-    std::optional<std::string> const& subDir,
-    NuiFileExplorer::DropAction action,
-    std::function<void()> onQueued
-)
-{
-    auto candidates = localCopyCandidates(items, subDir);
-    if (!candidates)
-        return showPathRefused(language->get("localSideModel", "copyFailedTitle"), candidates.error());
-    copyOrMove(*std::move(candidates), action, std::move(onQueued));
-}
-
-void LocalSideModel::copyOrMove(
-    std::vector<SharedData::LocalCopyEntry> candidates,
-    NuiFileExplorer::DropAction action,
-    std::function<void()> onQueued
-)
-{
-    using NuiFileExplorer::DropAction;
-
-    const auto intoItself = findIntoItself(candidates);
-    if (intoItself != candidates.end())
-        return showCopyFailed(
-            fmt::format(
-                fmt::runtime(language->get("localSideModel", "copyIntoItself")), intoItself->source.toUtf8()
-            )
-        );
-
-    // A copy onto its own source is put next to it under a free name, nothing can be replaced.
-    std::vector<SharedData::LocalCopyEntry> duplicates;
-    std::vector<SharedData::LocalCopyEntry> checked;
-    for (auto& candidate : candidates)
-    {
-        if (candidate.source != candidate.destination)
-            checked.push_back(std::move(candidate));
-        else if (action == DropAction::Copy)
-            duplicates.push_back(std::move(candidate));
-    }
-
-    auto enqueue = lifetime_.guarded(
-        [this, duplicates = std::move(duplicates), action, onQueued = std::move(onQueued)](
-            std::vector<SharedData::LocalCopyEntry> accepted
-        )
-        {
-            accepted.insert(accepted.end(), duplicates.begin(), duplicates.end());
-            if (accepted.empty())
-                return;
-            if (!operationQueue_)
-            {
-                Log::warn("Cannot queue the copy of local items: no operation queue is set");
-                return showCopyFailed(language->get("operationQueue", "unknownError"));
-            }
-            operationQueue_->enqueueLocalCopy(
-                {.entries = std::move(accepted), .move = action == DropAction::Move},
-                lifetime_.guarded(
-                    [this, onQueued](std::optional<std::string> const& error)
-                    {
-                        if (!error)
-                        {
-                            if (onQueued)
-                                onQueued();
-                            return;
-                        }
-                        const auto reason = language->translate(*error);
-                        Log::error("Failed to queue the copy of local items: {}", reason);
-                        showCopyFailed(reason);
-                    }
-                )
-            );
-        }
-    );
-    if (checked.empty())
-        return enqueue({});
-    checkDestinations<SharedData::LocalCopyEntry>(
-        std::move(checked),
-        {
-            .overwriteHeaderText = language->get("localSideModel", "copyOverwriteHeader"),
-            .overwriteText = language->get("localSideModel", "copyOverwriteText"),
-        },
-        {},
-        std::move(enqueue)
+    return dropHintTo(
+        Ui5Icons::download(), language->get("fileExplorer", "contextMenu", "downloadTarget"), directory->toUtf8()
     );
 }
 
-void LocalSideModel::showCopyFailed(std::string const& reason)
+void LocalSideModel::enqueueCopy(
+    SharedData::LocalCopyRequest request,
+    std::function<void(std::optional<std::string> const& error)> onAck
+)
 {
-    confirmDialog_->open({
-        .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-        .headerText = language->get("localSideModel", "copyFailedTitle"),
-        .text = reason,
-        .buttons = ConfirmDialog::Button::Ok,
-    });
+    if (!operationQueue_)
+        return onAck(language->get("operationQueue", "unknownError"));
+    operationQueue_->enqueueLocalCopy(std::move(request), std::move(onAck));
 }
 
 void LocalSideModel::onRename(NuiFileExplorer::Item const& item)
