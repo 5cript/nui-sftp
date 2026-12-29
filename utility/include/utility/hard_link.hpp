@@ -12,4 +12,10 @@ namespace Utility
      */
     std::expected<bool, std::error_code>
     areHardLinksOfOneFile(std::filesystem::path const& path, std::filesystem::path const& other);
+
+    /**
+     * @brief Whether the file at @p path has another name as well, so that writing to it changes what is there too.
+     *        False for a link, a directory and when nothing is there.
+     */
+    std::expected<bool, std::error_code> hasOtherNames(std::filesystem::path const& path);
 }

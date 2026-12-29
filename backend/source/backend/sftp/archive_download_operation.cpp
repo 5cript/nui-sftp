@@ -1,4 +1,5 @@
 #include <backend/sftp/archive_download_operation.hpp>
+#include <backend/sftp/resume_check.hpp>
 #include <backend/sftp/compared_state_check.hpp>
 #include <utility/error_message.hpp>
 #include <utility/download_mark.hpp>
@@ -334,6 +335,9 @@ std::expected<void, Operation::Error> ArchiveDownloadOperation::prepareInStrand(
         Log::error("ArchiveDownloadOperation: temp path '{}' is a symlink.", Paths::nativeToUtf8(tempPath_));
         return std::unexpected(Error{.type = ErrorType::OpenFailure, .extraInfo = "The temporary file path is a symlink"});
     }
+
+    if (const auto refused = ResumeCheck::refuseSharedPartialFile(tempPath_); !refused)
+        return refused;
 
     tempCreated_ = true;
     writesPartialFile();

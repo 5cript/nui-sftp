@@ -1,5 +1,6 @@
 #pragma once
 
+#include <backend/sftp/operation.hpp>
 #include <remote_io/remote_error.hpp>
 #include <remote_io/remote_file_stream.hpp>
 
@@ -21,4 +22,10 @@ namespace ResumeCheck
      */
     std::expected<bool, RemoteIo::RemoteError>
     tailsMatchInStrand(RemoteIo::IRemoteFileStream& remote, std::filesystem::path const& local, std::uint64_t size);
+
+    /**
+     * @brief Refuses to write to the partial file @p path when it has another name as well. That can be the finished
+     *        file of an earlier download whose partial name could not be removed. Nothing is deleted.
+     */
+    std::expected<void, Operation::Error> refuseSharedPartialFile(std::filesystem::path const& path);
 }

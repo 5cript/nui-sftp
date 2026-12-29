@@ -518,6 +518,9 @@ DownloadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream)
     if (const auto created = createMissingParents(tempPath); !created)
         return created;
 
+    if (const auto refused = ResumeCheck::refuseSharedPartialFile(tempPath); !refused)
+        return refused;
+
     std::error_code existsError{};
     if (options_.tryContinue && !otherSourceWrotePartialFile() && std::filesystem::exists(tempPath, existsError))
     {

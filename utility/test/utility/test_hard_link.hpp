@@ -34,4 +34,17 @@ namespace Test
         EXPECT_FALSE(Utility::areHardLinksOfOneFile(file, root.path() / "link").value()) << "a link is not followed";
 #endif
     }
+
+    TEST(HardLinkTests, OnlyAFileWithTwoNamesHasOtherNames)
+    {
+        const Utility::TemporaryDirectory root{temporaryRoot, true};
+        const auto file = root.path() / "file";
+        std::ofstream{file} << "content";
+        std::filesystem::create_directories(root.path() / "directory" / "inside");
+        EXPECT_FALSE(Utility::hasOtherNames(file).value());
+        EXPECT_FALSE(Utility::hasOtherNames(root.path() / "missing").value());
+        EXPECT_FALSE(Utility::hasOtherNames(root.path() / "directory").value());
+        std::filesystem::create_hard_link(file, root.path() / "linked");
+        EXPECT_TRUE(Utility::hasOtherNames(file).value());
+    }
 }

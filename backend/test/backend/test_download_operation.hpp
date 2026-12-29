@@ -396,6 +396,40 @@ namespace Test
         EXPECT_FALSE(std::filesystem::exists(localPath.generic_string() + ".filepart"));
     }
 
+    TEST_F(DownloadOperationTests, AFinishedFileThatStillHasItsPartialNameIsNotWrittenTo)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+
+        const auto finished = downloadDir_.path() / "file1.txt";
+        const auto partial = downloadDir_.path() / "file1.txt.filepart";
+        std::ofstream{finished} << "finished";
+        std::filesystem::create_hard_link(finished, partial);
+        const auto permissions = std::filesystem::status(finished).permissions();
+        for (const bool tryContinue : {false, true})
+        {
+            DownloadOperation operation{
+                sftp,
+                {
+                    .remotePath = remote("/home/test/file1.txt"),
+                    .localPath = toLocal(finished),
+                    .mayOverwrite = true,
+                    .tryContinue = tryContinue,
+                    .doCleanup = true,
+                }
+            };
+            const auto prepared = operation.prepare();
+            ASSERT_FALSE(prepared.has_value());
+            EXPECT_TRUE(prepared.error().toString().contains("file1.txt.filepart")) << prepared.error().toString();
+            std::ignore = operation.cancel(true);
+            std::string content{};
+            std::getline(std::ifstream{finished}, content);
+            EXPECT_EQ(content, "finished");
+            EXPECT_EQ(std::filesystem::status(finished).permissions(), permissions);
+            EXPECT_TRUE(std::filesystem::exists(partial));
+        }
+    }
+
     TEST_F(DownloadOperationTests, NoCleanupKeepsFilepartOnCancel)
     {
         CREATE_SERVER_AND_JOINER(sftpServer);
