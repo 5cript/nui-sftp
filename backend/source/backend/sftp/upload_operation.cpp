@@ -59,13 +59,15 @@ namespace
     }
 
     /**
-     * @brief Whether @p error tells of the connection, not of the file: Busy, a lost, missing or refused connection, a
-     *        timeout, a cancel or a session that is gone.
+     * @brief Whether @p error tells of the connection, not of the file: Busy, a lost, missing, refused or unsecured
+     *        connection, a timeout, a cancel or a session that is gone.
      */
     bool isConnectionFailure(RemoteIo::RemoteError const& error)
     {
         using enum RemoteIo::RemoteErrorKind;
-        constexpr std::array connectionKinds{Busy, NoConnection, ConnectionLost, ConnectionLimit, TimedOut, Cancelled};
+        constexpr std::array connectionKinds{
+            Busy, NoConnection, NoSecureConnection, ConnectionLost, ConnectionLimit, TimedOut, Cancelled
+        };
         return std::ranges::contains(connectionKinds, error.kind) ||
             error.wrapperError == RemoteIo::WrapperErrors::OwnerNull ||
             error.wrapperError == RemoteIo::WrapperErrors::SharedPtrDestroyed;
@@ -783,7 +785,8 @@ UploadOperation::tailMatchesInStrand(RemoteIo::IRemoteFileSystem& fileSystem, st
         return std::unexpected(Error{.type = ErrorType::SftpError, .remoteError = matches.error()});
     if (!finished && isConnectionFailure(finished.error()))
         return std::unexpected(Error{.type = ErrorType::SftpError, .remoteError = finished.error()});
-    return finished.has_value() && matches.value_or(false);
+    // Another failure of the end does not make the ends differ. A file still in use refuses the upload and stays.
+    return matches.value_or(false);
 }
 
 std::expected<void, UploadOperation::Error> UploadOperation::ensureRemoteDirectoryExistsInStrand(
