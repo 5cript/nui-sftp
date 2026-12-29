@@ -1698,16 +1698,21 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::cancel(bool
 
 void RemoteCopyOperation::cancelCopies()
 {
-    for (auto const& item : std::exchange(copying_, {}))
+    for (auto& item : std::exchange(copying_, {}))
     {
         item.context->cancel();
-        // Any other is looked after once it settled, see startFile.
-        if (item.context->outcome() != Outcome::Completed)
-            continue;
-        if (item.movedHere)
-            removeLater(fileSystem_, item.turn, item.temporary);
-        else
+        const bool isComplete = item.context->outcome() == Outcome::Completed;
+        if (isComplete && !item.movedHere)
+        {
             tellArrived(fileSystem_, item.turn, item.destination);
+            continue;
+        }
+        // Any other is looked after once it settled, see startFile.
+        if (isComplete)
+            removeLater(fileSystem_, item.turn, item.temporary);
+        // The connection may be what failed, then neither removes anything.
+        if (state_ == OperationState::Failed)
+            cutOff_.push_back(std::move(item.temporary));
     }
     waiting_.clear();
 }

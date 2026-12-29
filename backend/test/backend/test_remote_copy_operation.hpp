@@ -170,6 +170,28 @@ namespace Test
                 strand_->pushPromiseTask([]() {}).wait();
         }
 
+        /**
+         * @brief Adds the temporary file of every copy that is asked for to @p begun.
+         */
+        void noteCopiesIn(std::shared_ptr<std::set<Paths::RemotePath>> begun)
+        {
+            fake_->failWhen<RemoteIo::CopyFile>(
+                [begun = std::move(begun)](RemoteIo::CopyFile const& copy)
+                {
+                    begun->insert(copy.destination);
+                    return false;
+                },
+                {}
+            );
+        }
+
+        static std::set<Paths::RemotePath> unfinishedFilesOf(RemoteCopyOperation const& operation)
+        {
+            const auto left = operation.partialFilesAfterLoss();
+            EXPECT_TRUE(left.local.empty());
+            return {left.remote.begin(), left.remote.end()};
+        }
+
         std::string contentOf(std::string_view path) const
         {
             return fake_->contentOf(remote(path)).value_or("(no file)");
@@ -970,13 +992,7 @@ namespace Test
                 return fake_->started<RemoteIo::CopyFile>() == 20u;
             }
         ));
-        const auto unfinished = [&operation]()
-        {
-            const auto left = operation->partialFilesAfterLoss();
-            EXPECT_TRUE(left.local.empty());
-            return std::set<Paths::RemotePath>{left.remote.begin(), left.remote.end()};
-        };
-        const auto underWay = unfinished();
+        const auto underWay = unfinishedFilesOf(*operation);
         EXPECT_EQ(underWay.size(), 20u);
         for (auto const& path : underWay)
         {
@@ -989,9 +1005,66 @@ namespace Test
         ASSERT_TRUE(result.error().remoteError.has_value());
         EXPECT_EQ(result.error().remoteError->kind, RemoteIo::RemoteErrorKind::ConnectionLost);
         // Also that of the file that told of the loss and is not under way any more.
-        EXPECT_EQ(unfinished(), underWay);
+        EXPECT_EQ(unfinishedFilesOf(*operation), underWay);
         // It is no fault of the files.
         EXPECT_TRUE(operation->getFailed().empty());
+    }
+
+    TEST_F(RemoteCopyOperationTests, TheUnfinishedFilesAreKnownWhenTheOperationItselfMeetsTheLoss)
+    {
+        const auto begun = std::make_shared<std::set<Paths::RemotePath>>();
+        noteCopiesIn(begun);
+        for (auto const* const name : {"a", "b", "c"})
+            fake_->addFile(remote(fmt::format("/from/tree/{}", name)), "content");
+        fake_->addDirectory(remote("/from/tree/z"));
+        fake_->failWhen<RemoteIo::CreateNewDirectory>(
+            [](RemoteIo::CreateNewDirectory const& create)
+            {
+                return create.path == remote("/to/tree/z");
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::ConnectionLost, .message = "lost"}
+        );
+        fake_->holdCopies(true);
+        const auto operation = makeOperation({entry("/from/tree", "/to/tree")});
+        EXPECT_FALSE(runToEnd(*operation).has_value());
+        EXPECT_EQ(begun->size(), 3u);
+        EXPECT_EQ(unfinishedFilesOf(*operation), *begun);
+    }
+
+    TEST_F(RemoteCopyOperationTests, ACompleteCopyThatIsNotAtItsPlaceYetIsKnownAfterTheLoss)
+    {
+        useFileSystem(RemoteIo::RenameSemantics::Refuses);
+        const auto begun = std::make_shared<std::set<Paths::RemotePath>>();
+        noteCopiesIn(begun);
+        for (auto const* const name : {"a", "b", "c"})
+        {
+            fake_->addFile(remote(fmt::format("/from/tree/{}", name)), "new");
+            fake_->addFile(remote(fmt::format("/to/tree/{}", name)), "old");
+        }
+        fake_->failWhen<RemoteIo::Rename>(
+            [](RemoteIo::Rename const&)
+            {
+                return true;
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::ConnectionLost, .message = "lost"}
+        );
+        fake_->holdCopies(true);
+        // The first that is moved into place tells of the loss, the others are complete as well then.
+        stepBudget_ = std::chrono::milliseconds{0};
+        const auto operation = makeOperation({entry("/from/tree", "/to/tree", true)});
+        ASSERT_TRUE(workUntil(
+            *operation,
+            [this]()
+            {
+                return fake_->started<RemoteIo::CopyFile>() == 3u;
+            }
+        ));
+        fake_->holdCopies(false);
+        letTheThreadCatchUp();
+        EXPECT_FALSE(runToEnd(*operation).has_value());
+        EXPECT_EQ(unfinishedFilesOf(*operation), *begun);
+        for (auto const* const name : {"a", "b", "c"})
+            EXPECT_EQ(contentOf(fmt::format("/from/tree/{}", name)), "new");
     }
 
     TEST_F(RemoteCopyOperationTests, AServerThatCannotCopyRefusesTheOperation)
