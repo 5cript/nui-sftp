@@ -69,17 +69,20 @@ bool PathClaims::isInTheWay(Usage const& earlier, Usage const& later, Relation r
         (later.read.value_or(false) && usesMeet(earlier.write, later.read));
 }
 
-bool PathClaims::deletesSource(Usage const& earlier, Usage const& later, Relation relation)
+template <PathClaims::Taking TakingV, bool WasMovedV>
+bool PathClaims::takesUndone(Usage const& earlier, Usage const& later, Relation relation)
 {
-    if (later.move)
+    if (later.move.has_value() != (TakingV == Taking::Moves))
         return false;
-    const auto isDeleted = [&later, relation](std::optional<bool> const& source)
+    const auto isTaken = [&later, relation](std::optional<bool> const& use)
     {
         const bool isSame = relation == Relation::Same;
-        return relation == Relation::LaterAbove ? meet(later.remove, source, isSame)
-                                                : meet(source, later.remove, isSame);
+        return relation == Relation::LaterAbove ? meet(later.remove, use, isSame) : meet(use, later.remove, isSame);
     };
-    return isDeleted(earlier.read) || isDeleted(earlier.move);
+    if constexpr (WasMovedV)
+        return isTaken(earlier.write) || (!earlier.move && isTaken(earlier.remove));
+    else
+        return isTaken(earlier.read) || isTaken(earlier.move);
 }
 
 auto PathClaims::findInTheWay(Usages const& earlier, Usages const& later, Meets meets, Blocker const* last)
@@ -182,27 +185,47 @@ void PathClaims::leave(std::uint64_t number, bool hasFailed, Wakes& wakes)
     if (own.mapped()->isInterrupted)
         --interruptedCount_;
     if (hasFailed)
+        holdUpDeletes(number, *own.mapped(), wakes);
+    holdNobodyUp(number, wakes);
+}
+
+void PathClaims::holdUpDeletes(std::uint64_t number, Holder const& failed, Wakes& wakes)
+{
+    using enum Taking;
+    // With those that move it, each after the one it waits for.
+    std::vector<std::pair<std::uint64_t, Holder const*>> havingIt{{number, &failed}};
+    std::set<std::uint64_t> stuck{};
+    for (std::size_t index = 0u; index < havingIt.size(); ++index)
     {
-        std::vector<std::uint64_t> stuck{};
+        const auto [earlierNumber, earlier] = havingIt[index];
+        const bool wasMoved = index != 0u;
         for (auto const& [otherNumber, other] : holders_)
         {
-            const auto blocker = other->heldUpBy.find(number);
-            if (blocker == other->heldUpBy.end())
+            if (!other->heldUpBy.contains(earlierNumber) || stuck.contains(otherNumber))
                 continue;
-            auto source = findInTheWay(own.mapped()->usages, other->usages, &deletesSource);
-            if (!source)
+            auto deleted = findInTheWay(
+                earlier->usages, other->usages, wasMoved ? &takesUndone<Deletes, true> : &takesUndone<Deletes, false>
+            );
+            if (deleted)
+            {
+                deleted->hasFailed = true;
+                other->heldUpBy.insert_or_assign(number, *std::move(deleted));
+                other->isStuck = true;
+                stuck.insert(otherNumber);
+                if (other->wake)
+                    wakes.push_back(other->wake);
                 continue;
-            blocker->second = *std::move(source);
-            blocker->second.hasFailed = true;
-            other->isStuck = true;
-            stuck.push_back(otherNumber);
-            if (other->wake)
-                wakes.push_back(other->wake);
+            }
+            const bool moves = findInTheWay(
+                earlier->usages, other->usages, wasMoved ? &takesUndone<Moves, true> : &takesUndone<Moves, false>
+            )
+                                   .has_value();
+            if (moves && !std::ranges::contains(havingIt, otherNumber, &decltype(havingIt)::value_type::first))
+                havingIt.emplace_back(otherNumber, other.get());
         }
-        for (auto const stuckNumber : stuck)
-            holdNobodyUp(stuckNumber, wakes);
     }
-    holdNobodyUp(number, wakes);
+    for (auto const stuckNumber : stuck)
+        holdNobodyUp(stuckNumber, wakes);
 }
 
 void PathClaims::holdNobodyUp(std::uint64_t number, Wakes& wakes)

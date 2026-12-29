@@ -287,19 +287,19 @@ void LocalOperationQueue::enqueue(QueuedOperation queued)
         return complete(queued, SharedData::OperationCompletionReason::Canceled, std::nullopt);
     }
     queued.base().fileLine({.files = writtenFiles_});
-    queued.base().setWake(
-        [weak = weak_from_this(), strand = strand_]()
-        {
-            boost::asio::post(
-                *strand,
-                [weak]()
-                {
-                    if (const auto self = weak.lock())
-                        self->schedule();
-                }
-            );
-        }
-    );
+    const auto wake = [weak = weak_from_this(), strand = strand_]()
+    {
+        boost::asio::post(
+            *strand,
+            [weak]()
+            {
+                if (const auto self = weak.lock())
+                    self->schedule();
+            }
+        );
+    };
+    queued.base().setWake(wake);
+    queued.base().claimUses(wake);
     const auto position = queued.priority ? std::ranges::find_if(
                                                 operations_,
                                                 [](QueuedOperation const& other)
@@ -382,17 +382,6 @@ void LocalOperationQueue::cancel(Ids::OperationId const& operationId)
     operations_.erase(found);
 }
 
-void LocalOperationQueue::goOnAfterFailure(Ids::OperationId const& operationId)
-{
-    const auto found = std::ranges::find(operations_, operationId, &QueuedOperation::operationId);
-    if (found == operations_.end() || !found->base().awaitsFailed())
-        return;
-    Log::info("LocalOperationQueue: '{}' goes on although the one before it failed.", operationId.value());
-    found->base().claimAnew();
-    reportWaiting(*found);
-    schedule();
-}
-
 void LocalOperationQueue::cancelAll()
 {
     // Taken out first: who hears of the cancel may queue anew.
@@ -416,14 +405,8 @@ std::size_t LocalOperationQueue::operationCount() const
 
 auto LocalOperationQueue::nextToWork() -> std::deque<QueuedOperation>::iterator
 {
-    // All of them, one that waits for another has to know when that fails.
     for (auto& queued : operations_)
-    {
-        if (isHeld(queued))
-            continue;
-        std::ignore = queued.base().claimUses();
         reportWaiting(queued);
-    }
     return std::ranges::find_if(
         operations_,
         [this](QueuedOperation const& queued)
