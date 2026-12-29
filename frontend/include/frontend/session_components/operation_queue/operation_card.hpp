@@ -461,29 +461,6 @@ class OperationCard : public OperationCardInterface
     }
 
     /**
-     * @brief Lets the operation delete what the one that failed did not get done.
-     */
-    Nui::ElementRenderer goOnButton() const
-    {
-        using namespace Nui::Attributes;
-
-        // clang-format off
-        return ScriptNuiComponents::button({
-            .text = language->get("operationQueue", "goOnAnyway"),
-            .icon = Ui5Icons::media_play(),
-            .attributes = {
-                Nui::Attributes::title = language->get("operationQueue", "goOnAnyway"),
-                onClick = [this](){
-                    if (partialFileHandlers_.goOnAfterFailure)
-                        partialFileHandlers_.goOnAfterFailure();
-                }
-            },
-            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-        });
-        // clang-format on
-    }
-
-    /**
      * @brief Deletes the partial files with the card, with the menu to remove the card alone next to it.
      */
     Nui::ElementRenderer discardButtons() const
@@ -579,8 +556,6 @@ class OperationCard : public OperationCardInterface
             return removeButton();
         if (isRefused())
             return fragment(continueButton(), cancelButtons());
-        if (waitsForFile() && waitsFor_.value()->state == SharedData::AwaitedState::Failed)
-            return fragment(goOnButton(), cancelButtons());
         return cancelButtons();
         // clang-format on
     }

@@ -60,8 +60,6 @@ class OperationCardInterface
         /** @brief Opens the cancel menu next to the element with the given id. */
         std::function<void(std::string const& anchorId)> openCancelMenu{};
         std::function<void()> continueTransfer{};
-        /** @brief Lets an operation go on that waits for one that failed. */
-        std::function<void()> goOnAfterFailure{};
         std::function<void()> discardPartialFiles{};
         /** @brief Opens the menu of the ways to remove a card that kept its partial files. */
         std::function<void(std::string const& anchorId)> openRemoveMenu{};

@@ -178,7 +178,6 @@ operationQueue:
   waitsForOperationOf: "Oczekuje na inną operację na tych samych plikach: {}"
   waitsForInterruptedOperationOf: "Oczekuje na połączenie innej operacji na tych samych plikach: {}"
   waitsForFailedOperationOf: "Oczekuje, ponieważ inna operacja na tych samych plikach nie powiodła się: {}"
-  goOnAnyway: "Kontynuuj mimo to"
   couldNotGoOn: "Nie udało się kontynuować"
   archiveCannotGoOn: "Transferu archiwum nie można kontynuować po utracie połączenia"
   cancelledAtKept: "Anulowano przy {:.0f} %, pliki częściowe zachowano"
