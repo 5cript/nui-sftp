@@ -153,6 +153,17 @@ class LocalCopyOperation : public Operation
         std::unordered_set<std::filesystem::path::string_type> names{};
     };
 
+    /** @brief A source as it was right before it was copied. */
+    struct CopiedSource
+    {
+        Utility::NoFollowKind kind{Utility::NoFollowKind::Missing};
+        std::uint64_t size{0};
+        std::filesystem::file_time_type modified{};
+        std::filesystem::path linkTarget{};
+
+        bool operator==(CopiedSource const&) const = default;
+    };
+
     struct DirectoryFrame
     {
         std::filesystem::path source;
@@ -221,6 +232,16 @@ class LocalCopyOperation : public Operation
      * @param listing Renewed when it does not tell.
      */
     static bool isSameEntry(std::filesystem::path const& path, std::filesystem::path const& other, Listing& listing);
+    static std::expected<CopiedSource, std::error_code>
+    inspectSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
+    /**
+     * @brief For a move, remembers @p source as it is now, before it is copied.
+     */
+    void rememberSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
+    /**
+     * @brief Whether @p source was copied and is still the same. Lists it as failed otherwise.
+     */
+    bool mayRemoveSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
     /**
      * @brief Lists @p source as failed when it is a link to what is at @p destination, which it would replace.
      * @return Whether it did.
@@ -250,6 +271,8 @@ class LocalCopyOperation : public Operation
     /** @brief Of the entries themselves. */
     Places places_{};
     Listing listing_{};
+    /** @brief Of the current entry of a move. */
+    std::unordered_map<std::filesystem::path::string_type, CopiedSource> copiedSources_{};
     std::optional<FileCopy> file_{};
     std::vector<char> buffer_{};
     std::optional<Utility::NoFollowTreeWalk> walk_{};

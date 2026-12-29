@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -103,6 +104,17 @@ namespace Test
             std::size_t count = 0;
             for ([[maybe_unused]] auto const& item : std::filesystem::directory_iterator{directory})
                 ++count;
+            return count;
+        }
+
+        /**
+         * @brief How many finished items are below @p directory.
+         */
+        static std::size_t progressedEntries(std::filesystem::path const& directory)
+        {
+            std::size_t count = 0;
+            for (auto const& item : std::filesystem::recursive_directory_iterator{directory})
+                count += item.path().filename().string().starts_with(".") ? 0u : 1u;
             return count;
         }
 
@@ -727,6 +739,66 @@ namespace Test
         EXPECT_EQ(read(root_.path() / "target" / "a.txt"), "one");
         EXPECT_EQ(read(root_.path() / "two" / "a.txt"), "two");
         EXPECT_EQ(read(root_.path() / "other" / "a.txt"), "three") << "the same name elsewhere is no obstacle";
+    }
+
+    TEST_F(LocalCopyOperationTests, WhatChangedOrCameSinceTheCopyStaysAtTheSource)
+    {
+#ifdef _WIN32
+        GTEST_SKIP() << "Makes a directory read-only so that its files are copied instead of renamed";
+#else
+        const auto source = root_.path() / "folder" / "sub";
+        const auto target = root_.path() / "target" / "folder" / "sub";
+        for (auto const* const name : {"size", "time", "same", "deep/same"})
+            write(source / name, "content");
+        std::filesystem::create_symlink("first", source / "link");
+        std::filesystem::create_symlink("first", source / "kept link");
+        std::filesystem::create_directories(target);
+        std::filesystem::permissions(source, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+        {
+            std::ofstream probe{source / "probe"};
+            if (probe)
+                GTEST_SKIP() << "Runs as a user that permissions do not stop";
+        }
+
+        auto settings = options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, true);
+        settings.stepBudget = std::chrono::milliseconds{0};
+        LocalCopyOperation operation{std::move(settings)};
+        for (int step = 0; step < 1000 && progressedEntries(target) < 7u; ++step)
+            ASSERT_TRUE(operation.work().has_value());
+        ASSERT_EQ(progressedEntries(target), 7u);
+        std::filesystem::permissions(source, std::filesystem::perms::owner_all);
+        const auto modified = std::filesystem::last_write_time(source / "size");
+        write(source / "size", "more content");
+        std::filesystem::last_write_time(source / "size", modified);
+        std::filesystem::last_write_time(source / "time", modified + std::chrono::hours{1});
+        std::filesystem::remove(source / "link");
+        std::filesystem::create_symlink("second", source / "link");
+        write(source / "new", "new");
+        write(source / "new directory" / "new", "new");
+
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        std::map<std::string, Operation::ErrorType> failures;
+        for (auto const& [path, error] : operation.getFailed())
+            failures.emplace(std::filesystem::path{path}.filename().string(), error.type);
+        using enum Operation::ErrorType;
+        EXPECT_EQ(
+            failures,
+            (std::map<std::string, Operation::ErrorType>{
+                {"link", ChangedSinceCompare},
+                {"new", ChangedSinceCompare},
+                {"new directory", ChangedSinceCompare},
+                {"size", ChangedSinceCompare},
+                {"time", ChangedSinceCompare},
+            })
+        );
+        EXPECT_EQ(read(source / "size"), "more content");
+        EXPECT_EQ(read(source / "new"), "new");
+        EXPECT_EQ(read(source / "new directory" / "new"), "new");
+        EXPECT_FALSE(std::filesystem::exists(source / "same"));
+        EXPECT_FALSE(std::filesystem::exists(source / "deep"));
+        EXPECT_FALSE(std::filesystem::is_symlink(source / "kept link"));
+        EXPECT_EQ(read(target / "size"), "content");
+#endif
     }
 
     /**

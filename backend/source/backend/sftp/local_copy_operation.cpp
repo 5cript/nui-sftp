@@ -556,6 +556,48 @@ bool LocalCopyOperation::isSameEntry(
     return !areBothListed();
 }
 
+std::expected<LocalCopyOperation::CopiedSource, std::error_code>
+LocalCopyOperation::inspectSource(std::filesystem::path const& source, Utility::NoFollowKind kind)
+{
+    CopiedSource inspected{.kind = kind};
+    std::error_code error{};
+    if (kind == Utility::NoFollowKind::Link)
+        inspected.linkTarget = std::filesystem::read_symlink(source, error);
+    if (kind == Utility::NoFollowKind::Other)
+        inspected.size = std::filesystem::file_size(source, error);
+    if (kind == Utility::NoFollowKind::Other && !error)
+        inspected.modified = std::filesystem::last_write_time(source, error);
+    if (error)
+        return std::unexpected(error);
+    return inspected;
+}
+
+void LocalCopyOperation::rememberSource(std::filesystem::path const& source, Utility::NoFollowKind kind)
+{
+    if (!options_.move)
+        return;
+    // One that cannot be inspected stays in the end.
+    if (auto inspected = inspectSource(source, kind))
+        copiedSources_.insert_or_assign(source.native(), *std::move(inspected));
+}
+
+bool LocalCopyOperation::mayRemoveSource(std::filesystem::path const& source, Utility::NoFollowKind kind)
+{
+    const auto copied = copiedSources_.find(source.native());
+    const auto current = inspectSource(source, kind);
+    if (copied != copiedSources_.end() && current && *current == copied->second)
+        return true;
+    recordFailure(
+        source,
+        Error{
+            .type = ErrorType::ChangedSinceCompare,
+            .extraInfo = copied == copiedSources_.end() ? "it was not there yet when the others were copied"
+                                                        : "it changed while it was moved",
+        }
+    );
+    return false;
+}
+
 bool LocalCopyOperation::refusesLink(
     std::filesystem::path const& source,
     Utility::NoFollowKind kind,
@@ -620,6 +662,7 @@ void LocalCopyOperation::startEntryCopy()
     auto const& entry = prepared_[entryIndex_];
     walkingEntry_ = true;
     entryHadFailure_ = false;
+    copiedSources_.clear();
     if (meetsEarlierItem(entry.source, entry.destination, places_, listing_))
         return;
     places_.emplace(placeKey(entry.destination), entry.destination);
@@ -645,7 +688,14 @@ void LocalCopyOperation::finishEntryCopy()
         ++entryIndex_;
         return;
     }
-    walk_.emplace(prepared_[entryIndex_].source, Utility::NoFollowTreeWalk::Mode::Remove);
+    walk_.emplace(
+        prepared_[entryIndex_].source,
+        Utility::NoFollowTreeWalk::Mode::Remove,
+        [this](std::filesystem::path const& path, Utility::NoFollowKind kind)
+        {
+            return mayRemoveSource(path, kind);
+        }
+    );
     phase_ = Phase::RemoveSource;
 }
 
@@ -689,6 +739,7 @@ void LocalCopyOperation::copyItem(
                 return;
             if (destinationKind != NoFollowKind::Missing && !Utility::removeNoFollow(destination, error) && error)
                 return recordFailure(destination, ErrorType::DeleteFailed, error);
+            rememberSource(source, kind);
             if (auto copied = Utility::copyLink(source, destination); !copied)
                 return recordFailure(source, ErrorType::CannotCreateSymlink, copied.error());
             ++entriesDone_;
@@ -701,6 +752,7 @@ void LocalCopyOperation::copyItem(
             if (destinationKind == NoFollowKind::Missing && !std::filesystem::create_directory(destination, error) &&
                 error)
                 return recordFailure(destination, ErrorType::CannotCreateDirectory, error);
+            rememberSource(source, kind);
             std::filesystem::directory_iterator iterator{source, error};
             if (error)
                 return recordFailure(source, ErrorType::DirectoryUnreadable, error);
@@ -724,6 +776,7 @@ void LocalCopyOperation::copyItem(
                         .extraInfo = "only files, directories and links are copied",
                     }
                 );
+            rememberSource(source, kind);
             return startFile(source, destination);
         }
     }

@@ -23,10 +23,21 @@ namespace Utility
         }
     }
 
-    NoFollowTreeWalk::NoFollowTreeWalk(std::filesystem::path root, Mode mode)
+    NoFollowTreeWalk::NoFollowTreeWalk(std::filesystem::path root, Mode mode, MayRemove mayRemove)
         : root_{std::move(root)}
         , mode_{mode}
+        , mayRemove_{std::move(mayRemove)}
     {}
+
+    bool NoFollowTreeWalk::keeps(std::filesystem::path const& path, NoFollowKind kind)
+    {
+        if (mode_ != Mode::Remove || !mayRemove_ || mayRemove_(path, kind))
+            return false;
+        lastPath_ = path;
+        if (!stack_.empty())
+            stack_.back().keepsContent = true;
+        return true;
+    }
 
     bool NoFollowTreeWalk::step(std::chrono::steady_clock::time_point deadline)
     {
@@ -69,6 +80,8 @@ namespace Utility
         const auto inspection = Detail::inspectNoFollow(root_, error);
         if (error)
             return fail(root_, error);
+        if (inspection.kind != NoFollowKind::Missing && keeps(root_, inspection.kind))
+            return;
         switch (inspection.kind)
         {
             case NoFollowKind::Missing:
@@ -92,6 +105,8 @@ namespace Utility
         const auto inspection = inspectEntry(entry, error);
         if (error)
             return fail(entry.path(), error);
+        if (inspection.kind != NoFollowKind::Missing && keeps(entry.path(), inspection.kind))
+            return;
         switch (inspection.kind)
         {
             case NoFollowKind::Missing:
