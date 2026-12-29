@@ -41,4 +41,19 @@ namespace Utility
             status.st_nlink >= 2u;
     }
 #endif
+
+    std::expected<bool, std::error_code> hasOtherNames(std::filesystem::path const& path)
+    {
+        std::error_code error{};
+        const auto status = std::filesystem::symlink_status(path, error);
+        if (status.type() == std::filesystem::file_type::none)
+            return std::unexpected(error);
+        if (!std::filesystem::is_regular_file(status))
+            return false;
+        error.clear();
+        const auto names = std::filesystem::hard_link_count(path, error);
+        if (error)
+            return std::unexpected(error);
+        return names >= 2u;
+    }
 }

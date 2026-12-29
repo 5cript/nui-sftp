@@ -1,4 +1,5 @@
 #include <utility/rename.hpp>
+#include <utility/hard_link.hpp>
 
 #ifdef _WIN32
 #    include <windows.h>
@@ -88,7 +89,9 @@ namespace Utility
         if (std::filesystem::is_regular_file(std::filesystem::symlink_status(from, statusError)))
         {
             const auto linked = Detail::renameByLink(from, to);
-            if (linked || !Detail::isNoReplaceUnsupported(linked.error()))
+            // Once the link is there, the error is that of removing the old name.
+            if (linked || !Detail::isNoReplaceUnsupported(linked.error()) ||
+                areHardLinksOfOneFile(from, to).value_or(false))
                 return linked;
         }
         return Detail::renameUnlessExists(from, to);

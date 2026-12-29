@@ -716,8 +716,11 @@ void LocalCopyOperation::flushDirectory(std::filesystem::path const& directory)
 {
     if (!options_.move)
         return;
-    if (const auto flushed = Utility::flushDirectoryToDisk(directory); !flushed && !isFlushUnsupported(flushed.error()))
-        recordFailure(directory, ErrorType::CopyFailed, flushed.error());
+    const auto flushed = Utility::flushDirectoryToDisk(directory);
+    // One that may be written to but not listed cannot be opened for this.
+    if (flushed || isFlushUnsupported(flushed.error()) || flushed.error() == std::errc::permission_denied)
+        return;
+    recordFailure(directory, ErrorType::CopyFailed, flushed.error());
 }
 
 bool LocalCopyOperation::flushFile()

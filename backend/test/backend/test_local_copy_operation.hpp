@@ -895,6 +895,30 @@ namespace Test
         EXPECT_EQ(read(target / "good"), "content");
     }
 
+    TEST_F(LocalCopyOperationTests, AMoveIntoADirectoryThatCannotBeListedWorks)
+    {
+        using std::filesystem::perms;
+        const auto source = root_.path() / "folder";
+        const auto target = root_.path() / "target" / "folder";
+        write(source / "file", "content");
+        std::filesystem::create_directories(target);
+        if (!preventRenames(source))
+            GTEST_SKIP() << "Files cannot be kept from being renamed here";
+        auto settings = options({entry(source, target, true)}, true);
+        settings.stepBudget = std::chrono::milliseconds{0};
+        LocalCopyOperation operation{std::move(settings)};
+        std::filesystem::permissions(target, perms::owner_write | perms::owner_exec);
+        for (int step = 0; step < 1000 && !std::filesystem::exists(target / "file"); ++step)
+            ASSERT_TRUE(operation.work().has_value());
+        std::filesystem::permissions(source, perms::owner_all);
+        const auto ended = workToEnd(operation);
+        std::filesystem::permissions(target, perms::owner_all);
+        EXPECT_TRUE(ended.has_value()) << ended.error().toString();
+        EXPECT_TRUE(operation.getFailed().empty());
+        EXPECT_EQ(read(target / "file"), "content");
+        EXPECT_FALSE(std::filesystem::exists(source));
+    }
+
     /**
      * @brief Needs one directory at two places. The environment variable NUI_SFTP_TEST_MOUNTED_TWICE names a directory
      *        whose "from/tree/Sub" and "to/tree/Sub" are the same, as after mount --bind.

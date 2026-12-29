@@ -1,4 +1,9 @@
 #include <backend/sftp/resume_check.hpp>
+#include <fmt/format.h>
+#include <log/log.hpp>
+#include <paths/paths.hpp>
+#include <utility/error_message.hpp>
+#include <utility/hard_link.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -32,5 +37,25 @@ namespace ResumeCheck
             filled += *read;
         }
         return localTail == remoteTail;
+    }
+
+    std::expected<void, Operation::Error> refuseSharedPartialFile(std::filesystem::path const& path)
+    {
+        const auto shared = Utility::hasOtherNames(path);
+        if (shared && !*shared)
+            return {};
+        const auto name = Paths::nativeToUtf8(path);
+        if (!shared)
+        {
+            Log::error("Cannot inspect the partial file '{}': {}", name, Utility::errorMessage(shared.error()));
+            return std::unexpected(Operation::Error{.type = Operation::ErrorType::FileStatFailed, .extraInfo = name});
+        }
+        Log::error("The partial file '{}' is another name of a file, it is not written to.", name);
+        return std::unexpected(
+            Operation::Error{
+                .type = Operation::ErrorType::OpenFailure,
+                .extraInfo = fmt::format("'{}' is another name of a file that may be complete. Remove that name", name),
+            }
+        );
     }
 }
