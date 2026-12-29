@@ -3,6 +3,7 @@
 #include <backend/sftp/operation.hpp>
 #include <paths/local_path.hpp>
 #include <shared_data/file_operations/local_copy_request.hpp>
+#include <utility/link_copy.hpp>
 #include <utility/link_safe_remove.hpp>
 #include <utility/no_follow_tree_walk.hpp>
 
@@ -24,10 +25,10 @@
  *        canceled and shows progress. Links and junctions are copied as links and never followed.
  *
  * A move renames each item first, merges into an existing directory by renaming its items, and copies only what cannot
- * be renamed, across file systems, then removes the source unless something of it could not be moved. What changed or
- * was added meanwhile stays. A copy onto its own source duplicates the item next to itself under a free name. A file is
- * written to a hidden sibling and renamed over its destination once complete, so a failed copy never leaves a half
- * written file in place of an existing one.
+ * be renamed, across file systems, then removes the source unless something of it could not be moved. What it copied is
+ * on the disk by then and is looked at once more. What changed or was added meanwhile stays. A copy onto its own source
+ * duplicates the item next to itself under a free name. A file is written to a hidden sibling and renamed over its
+ * destination once complete, so a failed copy never leaves a half written file in place of an existing one.
  */
 class LocalCopyOperation : public Operation
 {
@@ -172,6 +173,8 @@ class LocalCopyOperation : public Operation
         std::filesystem::directory_iterator iterator;
         /** @brief The destination did not exist before, it takes the permissions of the source. */
         bool created;
+        /** @brief Something was copied into the destination, not only renamed. */
+        bool holdsCopies{false};
         Places places{};
         Listing listing{};
     };
@@ -185,6 +188,8 @@ class LocalCopyOperation : public Operation
         std::ofstream output{};
         std::uint64_t copied{0};
         std::uint64_t total{0};
+        /** @brief Not yet known to be on the disk. */
+        std::uint64_t unflushed{0};
     };
 
     bool workPrepare(std::chrono::steady_clock::time_point deadline);
@@ -240,7 +245,7 @@ class LocalCopyOperation : public Operation
      */
     void rememberSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
     /**
-     * @brief Whether @p source was copied and is still the same. Lists it as failed otherwise.
+     * @brief Whether @p source was copied, is still the same and its copy is there. Lists it as failed otherwise.
      */
     bool mayRemoveSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
     /**
@@ -254,10 +259,28 @@ class LocalCopyOperation : public Operation
         Utility::NoFollowKind destinationKind
     );
     /**
-     * @brief To be called after @p source was renamed to @p destination, where something was. When both are names of
-     *        one file, a rename does nothing. Then this removes the name @p source.
+     * @brief Lists @p source as failed when it is still there after it was renamed to @p destination, where something
+     *        was: both are names of one file, a rename does nothing then.
+     * @return Whether it is.
      */
-    void removeLeftName(std::filesystem::path const& source, std::filesystem::path const& destination);
+    bool leftItsName(std::filesystem::path const& source, std::filesystem::path const& destination);
+    /**
+     * @brief Where the current entry puts what is at @p source below it.
+     */
+    std::filesystem::path destinationOf(std::filesystem::path const& source) const;
+    /**
+     * @brief Something was copied into the directory that is worked on, or into the one of the entry itself.
+     */
+    void noteCopied();
+    /**
+     * @brief For a move, waits until the entries of @p directory are on the disk. Lists it as failed otherwise.
+     */
+    void flushDirectory(std::filesystem::path const& directory);
+    /**
+     * @brief Waits until what was written of the current file is on the disk. Gives the file up otherwise.
+     * @return Whether it is, or its file system cannot tell.
+     */
+    bool flushFile();
     void startFile(std::filesystem::path const& source, std::filesystem::path const& destination);
     bool continueFile(std::chrono::steady_clock::time_point deadline);
     void finishFile();
@@ -265,6 +288,14 @@ class LocalCopyOperation : public Operation
     void leaveDirectory();
 
     void recordFailure(std::filesystem::path const& path, Error error);
+    /**
+     * @brief Lists the link @p source as failed, which could not take the place of @p destination.
+     */
+    void recordNotReplaced(
+        std::filesystem::path const& source,
+        std::filesystem::path const& destination,
+        Utility::ReplaceByLinkError const& error
+    );
     void recordFailure(std::filesystem::path const& path, ErrorType type, std::error_code const& error);
     void reportProgress(bool final);
 
@@ -285,6 +316,8 @@ class LocalCopyOperation : public Operation
     std::optional<Utility::NoFollowTreeWalk> walk_{};
     /** @brief Something of the current entry could not be copied, so a move keeps its source. */
     bool entryHadFailure_{false};
+    /** @brief The current entry itself was copied, not only things below it. */
+    bool entryWasCopied_{false};
     bool walkingEntry_{false};
     std::vector<std::pair<std::string, Error>> failedEntries_{};
     std::size_t failureCount_{0};
