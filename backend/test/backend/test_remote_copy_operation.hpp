@@ -417,6 +417,41 @@ namespace Test
         EXPECT_EQ(fake_->linkTargetOf(remote("/to/directory")), "/data");
     }
 
+    TEST_F(RemoteCopyOperationTests, ALinkNeverReplacesALinkToADirectoryOnItsWay)
+    {
+        fake_->addFile(remote("/data/sub/file"), "content");
+        fake_->addSymlink(remote("/to/link"), "/data");
+        fake_->addSymlink(remote("/between/link"), "/to/link/sub");
+        fake_->addSymlink(remote("/from/link"), "/between/link/file");
+        const auto failures = copy({entry("/from/link", "/to/link", true), entry("/data/sub/file", "/to/other")});
+        EXPECT_EQ(
+            failures, (std::map<std::string, ErrorType>{{"/from/link", ErrorType::OperationNotPossibleOnFileType}})
+        );
+        EXPECT_EQ(fake_->linkTargetOf(remote("/to/link")), "/data");
+    }
+
+    TEST_F(RemoteCopyOperationTests, ALinkNeverReplacesAFileItLeadsToFromItsNewPlace)
+    {
+        fake_->addFile(remote("/to/report"), "content");
+        fake_->addSymlink(remote("/to/latest"), "report");
+        fake_->addFile(remote("/from/latest"), "other");
+        fake_->addSymlink(remote("/from/report"), "latest");
+        const auto failures = copy({entry("/from/report", "/to/report", true), entry("/from/latest", "/to/other")});
+        EXPECT_EQ(
+            failures, (std::map<std::string, ErrorType>{{"/from/report", ErrorType::OperationNotPossibleOnFileType}})
+        );
+        EXPECT_EQ(fake_->contentOf(remote("/to/report")), "content");
+    }
+
+    TEST_F(RemoteCopyOperationTests, ARelativeLinkReplacesAFileItLeadsPast)
+    {
+        fake_->addFile(remote("/to/report"), "old");
+        fake_->addFile(remote("/to/latest"), "content");
+        fake_->addSymlink(remote("/from/report"), "../from/../to/./latest");
+        EXPECT_TRUE(copy({entry("/from/report", "/to/report", true)}).empty());
+        EXPECT_EQ(fake_->linkTargetOf(remote("/to/report")), "../from/../to/./latest");
+    }
+
     TEST_F(RemoteCopyOperationTests, LinksThatLeadToEachOtherAreCopied)
     {
         fake_->addSymlink(remote("/from/first"), "second");

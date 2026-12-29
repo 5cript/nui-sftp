@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <deque>
 #include <system_error>
+#include <utility>
 
 namespace
 {
@@ -81,16 +83,42 @@ namespace
     }
 
     /**
-     * @brief Whether @p path is the entry @p other of a directory, or leads through it. Links count as themselves.
+     * @brief Whether the way along @p path goes through the entry @p other of a directory, by whatever links are on it.
+     *        Links count as themselves.
      */
-    bool isOrLeadsThrough(std::filesystem::path const& path, std::filesystem::path const& other)
+    bool leadsThrough(std::filesystem::path const& path, std::filesystem::path const& other)
     {
-        for (auto place = withoutTrailingSeparator(path); place.has_relative_path(); place = place.parent_path())
+        // No system follows more.
+        constexpr int maximumLinks = 64;
+        int links = 0;
+        auto place = path.root_path();
+        const auto relative = path.relative_path();
+        std::deque<std::filesystem::path> left{relative.begin(), relative.end()};
+        while (!left.empty() && links <= maximumLinks)
         {
+            const auto name = std::move(left.front());
+            left.pop_front();
+            if (name.empty() || name == ".")
+                continue;
+            if (name == "..")
+            {
+                place = place.parent_path();
+                continue;
+            }
+            const auto directory = std::exchange(place, place / name);
             std::error_code error{};
-            if (place.filename() == other.filename() &&
-                std::filesystem::equivalent(place.parent_path(), other.parent_path(), error) && !error)
+            if (name == other.filename() &&
+                std::filesystem::equivalent(Utility::extendedLengthPath(directory), other.parent_path(), error) &&
+                !error)
                 return true;
+            const auto target = std::filesystem::read_symlink(Utility::extendedLengthPath(place), error);
+            if (error)
+                continue;
+            ++links;
+            const auto next = Utility::withoutExtendedLengthPrefix(target);
+            place = next.has_root_directory() ? (directory / next).root_path() : directory;
+            const auto names = next.relative_path();
+            left.insert(left.begin(), names.begin(), names.end());
         }
         return false;
     }
@@ -105,19 +133,14 @@ namespace
         Utility::NoFollowKind destinationKind
     )
     {
-        // No system follows more.
-        constexpr int maximumLinks = 64;
         std::error_code error{};
-        auto place = source;
-        for (int links = 0; links < maximumLinks; ++links)
+        const auto target = Utility::withoutExtendedLengthPrefix(std::filesystem::read_symlink(source, error));
+        if (error)
+            return false;
+        // From the place of the copy a relative link may lead elsewhere.
+        for (auto const& link : {source, destination})
         {
-            const auto target = std::filesystem::read_symlink(place, error);
-            if (error)
-                break;
-            place = Utility::extendedLengthPath(
-                target.is_absolute() ? target : Utility::withoutExtendedLengthPrefix(place.parent_path()) / target
-            );
-            if (isOrLeadsThrough(place, destination))
+            if (leadsThrough(Utility::withoutExtendedLengthPrefix(link.parent_path()) / target, destination))
                 return true;
         }
         // Two links to the same file may replace each other.
