@@ -119,6 +119,10 @@ class BulkTransferOperation : public Operation
      *        others go on.
      */
     bool waitsForFile() const override;
+    bool leftSomethingOut() const noexcept override
+    {
+        return leftSomethingOut_ || earlierProgress_.leftSomethingOut;
+    }
     std::string awaitedSource() const override;
     void setParallelBudget(int slots) override;
 
@@ -144,6 +148,8 @@ class BulkTransferOperation : public Operation
                     addUnreadableDirectories(finished.unreadableDirectories());
                 if constexpr (requires { finished.skippedLinks(); })
                     addSkippedLinks(finished.skippedLinks());
+                if constexpr (requires { finished.skippedSpecialFiles(); })
+                    addSkippedSpecialFiles(finished.skippedSpecialFiles());
                 setScanResult(finished.ejectEntries(), scannedBytes);
             }
         );
@@ -167,12 +173,17 @@ class BulkTransferOperation : public Operation
     void addSkippedLinks(std::vector<std::string> const& paths);
 
     /**
+     * @brief Records pipes, sockets and devices the scan left out as failed, they are not transferred.
+     */
+    void addSkippedSpecialFiles(std::vector<std::string> const& paths);
+
+    /**
      * @brief Records directories the scan could not list as failed, their content is not transferred.
      */
     void addUnreadableDirectories(std::vector<std::string> const& paths);
 
     /**
-     * @brief The entries that were skipped, by their source path.
+     * @brief What was skipped, by its source path, also on an earlier connection when it is not tried again.
      */
     std::vector<std::pair<std::string, Error>> getFailed() const;
 
@@ -198,8 +209,8 @@ class BulkTransferOperation : public Operation
     }
 
     /**
-     * @brief The indices of the entries a resume has to do again: every entry that was neither transferred, nor
-     *        created as a directory, nor skipped for its type. Failed and in flight entries are among them.
+     * @brief The indices of the entries that were neither transferred nor created as a directory. Failed and in flight
+     *        entries are among them, a resume tries those again for which there are @ref transferablePaths.
      */
     std::vector<std::size_t> unfinishedEntryIndices() const;
 
@@ -210,15 +221,15 @@ class BulkTransferOperation : public Operation
     void countEarlierProgress(BulkResumeProgress progress);
 
     /**
-     * @brief What a resume of this bulk leaves out: the entries it finished, without the root of a tree, and the
-     *        bytes of their files, with what an earlier connection finished.
+     * @brief What a resume of this bulk leaves out: the entries it finished or that cannot be transferred, without
+     *        the root of a tree, and the bytes of the finished files, with what an earlier connection finished.
      */
     BulkResumeProgress finishedProgress() const;
 
     /**
      * @brief What an earlier connection finished of this bulk, see @ref countEarlierProgress.
      */
-    BulkResumeProgress earlierProgress() const noexcept
+    BulkResumeProgress const& earlierProgress() const noexcept
     {
         return earlierProgress_;
     }
@@ -261,6 +272,16 @@ class BulkTransferOperation : public Operation
      *        with @ref BulkTransferDetail::treeEntryPaths.
      */
     std::expected<EntryPaths, Error> entryPaths(std::size_t entryIndex) const;
+
+    /**
+     * @brief The @ref entryPaths of a file, link or directory. Why it cannot be transferred for anything else.
+     */
+    std::expected<EntryPaths, Error> transferablePaths(std::size_t entryIndex) const;
+
+    /**
+     * @brief Whether the scan already told that @p source cannot be transferred.
+     */
+    bool isLeftOut(std::string const& source) const;
 
     /**
      * @brief Path shown to the user for the entry, the remote side for both directions.
@@ -478,7 +499,11 @@ class BulkTransferOperation : public Operation
     std::uint64_t totalBytes_{0};
     int budget_{1};
     BulkResumeProgress earlierProgress_{};
-    /** @brief Per entry: transferred, created or skipped for its type, so a resume leaves it out. */
+    /** @brief What the scan left out, by its source path. */
+    std::vector<std::pair<std::string, Error>> leftOut_{};
+    /** @brief A child left something out, see Operation::leftSomethingOut. */
+    bool leftSomethingOut_{false};
+    /** @brief Per entry: transferred or created, so a resume leaves it out. */
     std::vector<bool> finishedEntries_{};
     std::vector<std::pair<std::string, Error>> failedEntries_{};
     std::vector<SharedData::IndexedFailure> indexedFailures_{};

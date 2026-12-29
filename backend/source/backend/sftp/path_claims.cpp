@@ -349,7 +349,10 @@ void PathClaims::Claim::drop(std::vector<Place> const& places)
         for (auto const& place : places)
         {
             const auto usage = holder_->usages.find(place);
-            if (usage != holder_->usages.end() && --usage->second.count == 0u)
+            // One entry that is done says nothing about the rest of a directory.
+            if (usage == holder_->usages.end() || usage->second.withContent())
+                continue;
+            if (--usage->second.count == 0u)
                 holder_->usages.erase(usage);
         }
         for (auto const& [number, other] : claims_->holders_)

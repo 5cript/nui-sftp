@@ -147,6 +147,11 @@ class DownloadOperation : public Operation
     std::expected<void, Error> finalize();
     std::expected<void, Error> finalizeInStrand();
 
+    bool leftSomethingOut() const noexcept override
+    {
+        return leftSomethingOut_;
+    }
+
   private:
     /// Returns true if there is more data to read, false if the operation is complete.
     std::expected<bool, Error> readOnce();
@@ -275,6 +280,8 @@ class DownloadOperation : public Operation
     std::uint64_t bytesInFile_{0u};
     /** @brief An adopted partial file already holds the whole content. */
     bool transferComplete_{false};
+    /** @brief The link was skipped, as the options want it. */
+    bool leftSomethingOut_{false};
     /** @brief The file is written in the unsafe fast mode, decided when it is opened. */
     bool unsafeFast_{false};
     /**

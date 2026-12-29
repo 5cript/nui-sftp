@@ -838,6 +838,7 @@ void ArchiveDownloadOperation::addScanRoot(std::unique_ptr<ScanOperation> scan)
             [this](ScanOperation& finished)
             {
                 const auto scannedBytes = finished.totalBytes();
+                leftSomethingOut_ = leftSomethingOut_ || !finished.rejectedPaths().empty();
                 setScanResultForRoot(finished.remotePath(), finished.ejectEntries(), scannedBytes);
             }
         );

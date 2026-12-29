@@ -567,6 +567,7 @@ namespace Test
         LocalScanOperation flat{{.localPath = toLocal(scanRoot_.path()), .recursive = true}};
         ASSERT_EQ(runScanToCompletion(flat), LocalScanOperation::WorkStatus::Complete);
         EXPECT_FALSE(hasEntryNamed(flat.ejectEntries(), "pipe")) << "transfers never see untransferable entries";
+        EXPECT_EQ(flat.skippedSpecialFiles(), std::vector{toLocal(fifo).toUtf8()});
     }
 #endif
 

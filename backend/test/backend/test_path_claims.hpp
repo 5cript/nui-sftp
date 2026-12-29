@@ -18,6 +18,11 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#    include <sys/stat.h>
+#    include <unistd.h>
+#endif
+
 namespace Test
 {
     class PathClaimsTests : public ::testing::Test
@@ -221,11 +226,21 @@ namespace Test
         EXPECT_TRUE(std::ranges::contains(woken_, "waiting"));
         EXPECT_EQ(unrelated->awaited().state, Running);
         EXPECT_EQ(reads->awaited().state, Running);
-        moved->drop({{"server", "/a"}, {"server", "/b"}});
+        moved->complete();
         EXPECT_FALSE(movedAgain->waits());
-        movedAgain->drop({{"server", "/b"}, {"server", "/c"}});
+        movedAgain->complete();
         EXPECT_TRUE(waiting->waits());
         EXPECT_FALSE(reads->waits());
+    }
+
+    TEST_F(PathClaimsTests, AnEntryThatIsDoneSaysNothingAboutTheWholeDirectory)
+    {
+        const auto tree = claim({this->tree("/a", Read)});
+        const auto waiting = claim({this->tree("/a", Remove)});
+        tree->drop({{"server", "/a"}});
+        EXPECT_TRUE(waiting->waits());
+        tree->complete();
+        EXPECT_FALSE(waiting->waits());
     }
 
     TEST_F(PathClaimsTests, MovesInACircleEndTheSearchForDeletes)
@@ -507,6 +522,105 @@ namespace Test
             return bulk;
         }
 
+        /**
+         * @brief Queues the upload of the local directory @p directory to one of the same name in /home/test.
+         */
+        Ids::OperationId uploadTree(OperationQueue& queue, std::filesystem::path const& directory)
+        {
+            const SharedData::BulkUploadRequest request{
+                .entries = {
+                    {.source = toLocal(directory),
+                        .destination = remote("/home/test/" + directory.filename().string()),
+                        .isDirectory = true}
+                },
+            };
+            return addTree(
+                queue,
+                [&](auto const& idFor, Ids::OperationId const& bulk)
+                {
+                    return queue.addBulkUploadOperation(fake_, request, idFor, bulk);
+                }
+            );
+        }
+
+        /**
+         * @brief Queues the download of the directory @p source to the local directory @p directory.
+         */
+        Ids::OperationId
+        downloadTree(OperationQueue& queue, std::string const& source, std::filesystem::path const& directory)
+        {
+            const SharedData::BulkDownloadRequest request{
+                .entries = {{.source = remote(source), .destination = toLocal(directory), .isDirectory = true}},
+            };
+            return addTree(
+                queue,
+                [&](auto const& idFor, Ids::OperationId const& bulk)
+                {
+                    return queue.addBulkDownloadOperation(fake_, request, idFor, bulk);
+                }
+            );
+        }
+
+        template <typename AddT>
+        Ids::OperationId addTree(OperationQueue& queue, AddT const& add)
+        {
+            const auto bulk = Ids::generateOperationId();
+            runOnStrand(
+                [&]()
+                {
+                    return add(
+                        [&bulk](std::size_t)
+                        {
+                            return bulk;
+                        },
+                        bulk
+                    );
+                }
+            );
+            noteEndOnly(queue, bulk);
+            return bulk;
+        }
+
+        void noteEndOnly(OperationQueue& queue, Ids::OperationId const& id)
+        {
+            noteEnd(
+                queue,
+                id,
+                []()
+                {
+                    return std::string{};
+                }
+            );
+        }
+
+        /**
+         * @brief Loses the connection of @p queue and goes on with @p id if it had not ended.
+         */
+        void loseAndResume(OperationQueue& queue, Ids::OperationId const& id)
+        {
+            if (ended(id))
+                return;
+            loseConnection(queue);
+            const auto resumed = runOnStrand(
+                [&]()
+                {
+                    return queue.resumeInterrupted(fake_, id);
+                }
+            );
+            EXPECT_TRUE(resumed.has_value()) << resumed.error().toString();
+            noteEndOnly(queue, id);
+        }
+
+        std::vector<std::string> failedPaths(Ids::OperationId const& id) const
+        {
+            std::vector<std::string> paths{};
+            if (!ended(id))
+                return paths;
+            for (auto const& [path, error] : ends_.at(id.value()).completed.failedEntries)
+                paths.push_back(path);
+            return paths;
+        }
+
         void pauseQueue(OperationQueue& queue, bool pause)
         {
             runOnStrand(
@@ -706,16 +820,23 @@ namespace Test
 
     TEST_F(HeldUpOperationTests, AnArchiveWithoutTheLinksKeepsTheDeleteOfItsSourceWaiting)
     {
-        for (std::string const kind : {"link inside", "link selected", "plain"})
+        for (std::string const kind : {"link inside", "link selected", "pipe inside", "plain"})
         {
-            const bool hasLink = kind != "plain";
+            const bool isIncomplete = kind != "plain";
             auto& queue = addSharingQueue();
             const auto directory = localDirectory_.path() / kind;
             std::filesystem::create_directory(directory);
             std::filesystem::rename(writeLocal("content").native(), directory / "content");
             std::error_code error{};
-            if (hasLink)
+            if (kind.starts_with("link"))
                 std::filesystem::create_symlink("content", directory / "link", error);
+#ifndef _WIN32
+            if (kind.starts_with("pipe"))
+                ASSERT_EQ(::mkfifo((directory / "pipe").c_str(), 0600), 0);
+#else
+            if (kind.starts_with("pipe"))
+                continue;
+#endif
             if (error)
                 GTEST_SKIP() << "Links cannot be created here: " << error.message();
             const auto id = Ids::generateOperationId();
@@ -748,11 +869,11 @@ namespace Test
             const auto removed = removeLocally(directory);
             work(queue);
             expectCompleted(id);
-            if (hasLink)
+            if (isIncomplete)
                 expectWaitsLocally(directory);
             else
                 waitForLocalEnd(removed);
-            EXPECT_EQ(std::filesystem::exists(directory), hasLink);
+            EXPECT_EQ(std::filesystem::exists(directory), isIncomplete);
             runOnStrand(
                 [&]()
                 {
@@ -1113,6 +1234,199 @@ namespace Test
         expectCompleted(bulk);
         work(other);
         expectCompleted(removed);
+    }
+
+    TEST_F(HeldUpOperationTests, AllOfAFolderIsUploadedBeforeItIsDeletedWheneverTheConnectionIsLost)
+    {
+        constexpr int fileCount = 6;
+        for (int lostAfter = 0; lostAfter < 16; ++lostAfter)
+        {
+            auto& queue = addSharingQueue();
+            const auto directory = localDirectory_.path() / "tree";
+            std::filesystem::create_directories(directory / "deeper");
+            for (int index = 0; index < fileCount; ++index)
+                std::filesystem::rename(
+                    writeLocal(std::to_string(index)).native(),
+                    directory / (index % 2 == 0 ? "." : "deeper") / std::to_string(index)
+                );
+            const auto uploaded = uploadTree(queue, directory);
+            const auto removed = removeLocally(directory);
+            for (int cycle = 0; cycle < lostAfter; ++cycle)
+                workCycle(queue);
+            loseAndResume(queue, uploaded);
+            for (int cycle = 0; cycle < 100 && !ended(uploaded); ++cycle)
+            {
+                ASSERT_TRUE(std::filesystem::exists(directory)) << "lost after " << lostAfter;
+                workCycle(queue);
+            }
+            expectCompleted(uploaded);
+            for (int index = 0; index < fileCount; ++index)
+                EXPECT_EQ(
+                    fake_->contentOf(remote(
+                        "/home/test/tree/" + std::string{index % 2 == 0 ? "" : "deeper/"} + std::to_string(index)
+                    )),
+                    contentOf(std::to_string(index))
+                ) << "lost after "
+                  << lostAfter;
+            waitForLocalEnd(removed);
+            EXPECT_FALSE(std::filesystem::exists(directory));
+            const auto cleared = removeOnServer(queue, "/home/test/tree");
+            work(queue);
+            expectCompleted(cleared);
+        }
+    }
+
+    TEST_F(HeldUpOperationTests, AllOfAFolderIsDownloadedBeforeItIsDeletedWheneverTheConnectionIsLost)
+    {
+        constexpr int fileCount = 6;
+        for (int lostAfter = 0; lostAfter < 16; ++lostAfter)
+        {
+            auto& queue = addSharingQueue();
+            auto& other = addSharingQueue();
+            const auto source = "/home/test/source " + std::to_string(lostAfter);
+            const auto directory = localDirectory_.path() / ("copy " + std::to_string(lostAfter));
+            for (int index = 0; index < fileCount; ++index)
+                fake_->addFile(remote(source + "/" + std::to_string(index)), contentOf(std::to_string(index)));
+            const auto downloaded = downloadTree(queue, source, directory);
+            const auto removed = removeOnServer(other, source);
+            for (int cycle = 0; cycle < lostAfter; ++cycle)
+                workCycle(queue);
+            loseAndResume(queue, downloaded);
+            for (int cycle = 0; cycle < 100 && !ended(downloaded); ++cycle)
+            {
+                workCycle(other);
+                ASSERT_TRUE(fake_->exists(remote(source))) << "lost after " << lostAfter;
+                workCycle(queue);
+            }
+            expectCompleted(downloaded);
+            for (int index = 0; index < fileCount; ++index)
+                EXPECT_EQ(readLocal(directory.filename() / std::to_string(index)), contentOf(std::to_string(index)))
+                    << "lost after " << lostAfter;
+            work(other);
+            expectCompleted(removed);
+            EXPECT_FALSE(fake_->exists(remote(source)));
+        }
+    }
+
+    TEST_F(HeldUpOperationTests, WhatCannotBeDownloadedIsListedWheneverTheConnectionIsLost)
+    {
+        for (int lostAfter = 0; lostAfter < 12; ++lostAfter)
+        {
+            auto& queue = addSharingQueue();
+            auto& other = addSharingQueue();
+            const auto source = "/home/test/source " + std::to_string(lostAfter);
+            for (auto const* const name : {"first", "unknown", "z last"})
+                fake_->addFile(remote(source + "/" + name), contentOf(name));
+            fake_->setType(remote(source + "/unknown"), SharedData::FileType::Unknown);
+            const auto downloaded =
+                downloadTree(queue, source, localDirectory_.path() / ("copy " + std::to_string(lostAfter)));
+            const auto removed = removeOnServer(other, source);
+            for (int cycle = 0; cycle < lostAfter; ++cycle)
+                workCycle(queue);
+            loseAndResume(queue, downloaded);
+            work(queue);
+            EXPECT_EQ(failedPaths(downloaded), std::vector{source + "/unknown"}) << "lost after " << lostAfter;
+            work(other);
+            EXPECT_FALSE(ended(removed));
+            EXPECT_TRUE(fake_->exists(remote(source + "/unknown")));
+        }
+    }
+
+#ifndef _WIN32
+    TEST_F(HeldUpOperationTests, WhatCannotBeUploadedIsListedWheneverTheConnectionIsLost)
+    {
+        for (int lostAfter = 0; lostAfter < 12; ++lostAfter)
+        {
+            auto& queue = addSharingQueue();
+            const auto directory = localDirectory_.path() / ("tree " + std::to_string(lostAfter));
+            const auto unreadable = directory / "unreadable";
+            std::filesystem::create_directories(unreadable);
+            for (auto const* const name : {"first", "second"})
+                std::filesystem::rename(writeLocal(name).native(), directory / name);
+            ASSERT_EQ(::mkfifo((directory / "pipe").c_str(), 0600), 0);
+            std::filesystem::permissions(unreadable, std::filesystem::perms::none);
+            const bool isRefused = ::access(unreadable.c_str(), R_OK) != 0;
+            const auto uploaded = uploadTree(queue, directory);
+            for (int cycle = 0; cycle < lostAfter; ++cycle)
+                workCycle(queue);
+            const auto removed = removeLocally(directory);
+            const bool hadEnded = ended(uploaded);
+            loseAndResume(queue, uploaded);
+            work(queue);
+            std::filesystem::permissions(unreadable, std::filesystem::perms::owner_all);
+            auto failed = failedPaths(uploaded);
+            std::ranges::sort(failed);
+            std::vector expected{toLocal(directory / "pipe").toUtf8()};
+            if (isRefused)
+                expected.push_back(toLocal(unreadable).toUtf8());
+            EXPECT_EQ(failed, expected) << "lost after " << lostAfter;
+            if (!hadEnded)
+                expectWaitsLocally(directory);
+            runOnStrand(
+                [&]()
+                {
+                    localQueue_->cancel(removed);
+                }
+            );
+            waitForLocalEnd(removed);
+        }
+    }
+#endif
+
+    TEST_F(HeldUpOperationTests, LinksThatAreSkippedKeepTheDeleteOfTheirFolderWaiting)
+    {
+        using Persistence::SymlinkHandling;
+        Persistence::SftpOptions options{};
+        options.uploadOptions = Persistence::UploadOptions{};
+        options.uploadOptions->symlinkHandling = SymlinkHandling::SkipSymlink;
+        options.downloadOptions = Persistence::DownloadOptions{};
+        options.downloadOptions->symlinkHandling = SymlinkHandling::SkipSymlink;
+        for (int lostAfter = 0; lostAfter < 12; ++lostAfter)
+        {
+            const auto number = std::to_string(lostAfter);
+            // One after the other, so that the link is done while the file is not.
+            auto& queue = addSharingQueue(options, 1);
+            auto& other = addSharingQueue();
+            const auto source = "/home/test/source " + number;
+            fake_->addFile(remote(source + "/z file"), "file");
+            fake_->addSymlink(remote(source + "/link"), "z file");
+            const auto downloaded = downloadTree(queue, source, localDirectory_.path() / ("copy " + number));
+            const auto removed = removeOnServer(other, source);
+            for (int cycle = 0; cycle < lostAfter; ++cycle)
+                workCycle(queue);
+            loseAndResume(queue, downloaded);
+            work(queue);
+            expectCompleted(downloaded);
+            work(other);
+            EXPECT_FALSE(ended(removed)) << "lost after " << lostAfter;
+            EXPECT_TRUE(fake_->exists(remote(source + "/link")));
+        }
+        for (int lostAfter = 0; lostAfter < 12; ++lostAfter)
+        {
+            auto& queue = addSharingQueue(options, 1);
+            const auto directory = localDirectory_.path() / ("tree " + std::to_string(lostAfter));
+            std::filesystem::create_directory(directory);
+            std::filesystem::rename(writeLocal("content").native(), directory / "z file");
+            std::error_code error{};
+            std::filesystem::create_symlink("z file", directory / "link", error);
+            if (error)
+                GTEST_SKIP() << "Links cannot be created here: " << error.message();
+            const auto uploaded = uploadTree(queue, directory);
+            const auto removed = removeLocally(directory);
+            for (int cycle = 0; cycle < lostAfter; ++cycle)
+                workCycle(queue);
+            loseAndResume(queue, uploaded);
+            work(queue);
+            expectCompleted(uploaded);
+            expectWaitsLocally(directory);
+            runOnStrand(
+                [&]()
+                {
+                    localQueue_->cancel(removed);
+                }
+            );
+            waitForLocalEnd(removed);
+        }
     }
 
     TEST_F(HeldUpOperationTests, AnUploadThatFailedKeepsTheDeleteOfItsSourceWaiting)

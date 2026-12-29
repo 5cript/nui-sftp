@@ -253,8 +253,8 @@ BulkUploadOperation::resumeRequest(SharedData::BulkUploadRequest request) const
     for (const auto index : unfinishedEntryIndices())
     {
         auto const& entry = entries()[index];
-        const auto paths = entryPaths(index);
-        if (!paths || (!entry.isRegularFile() && !entry.isSymlink() && !entry.isDirectory()))
+        const auto paths = transferablePaths(index);
+        if (!paths)
             continue;
         request.entries.push_back({
             .source = paths->local,

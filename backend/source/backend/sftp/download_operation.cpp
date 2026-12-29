@@ -297,6 +297,7 @@ DownloadOperation::handleSymlinkInStrand(RemoteIo::IRemoteFileSystem& fileSystem
     if (options_.symlinkHandling == Persistence::SymlinkHandling::SkipSymlink)
     {
         Log::info("DownloadOperation: Skipping symlink as per options: {}.", options_.remotePath.value());
+        leftSomethingOut_ = true;
         return {};
     }
 

@@ -1,12 +1,16 @@
 #pragma once
 
+#include <backend/sftp/operation.hpp>
 #include <ids/ids.hpp>
 #include <shared_data/file_operations/bulk_delete_request.hpp>
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/operation_mode.hpp>
 
 #include <cstdint>
+#include <string>
+#include <utility>
 #include <variant>
+#include <vector>
 
 /**
  * @brief The request a backup re-issues, its type picks the addBulk* path.
@@ -22,6 +26,13 @@ struct BulkResumeProgress
 {
     std::uint64_t entries{0};
     std::uint64_t bytes{0};
+    /**
+     * @brief What cannot be transferred at all, by its source path. The resumed bulk does not find it again and lists
+     *        it as failed.
+     */
+    std::vector<std::pair<std::string, Operation::Error>> leftOut{};
+    /** @brief See Operation::leftSomethingOut. */
+    bool leftSomethingOut{false};
 };
 
 /**
