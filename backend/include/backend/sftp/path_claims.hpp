@@ -1,5 +1,8 @@
 #pragma once
 
+#include <shared_data/file_operations/operation_waits.hpp>
+
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -13,9 +16,13 @@
 /**
  * @brief What the operations of the whole app read, write and remove, from their start to their end. A later one waits
  *        for those before it that would get in its way: a delete for the copy that still reads the files, a copy for
- * the upload that still fills the directory. From any thread.
+ *        the upload that still fills the directory. From any thread.
  *
- * Two that write to the same place do not hold each other up here, their files wait one by one in WrittenFiles.
+ * Two that write to the same place do not hold each other up here. The files of transfers wait one by one in
+ * WrittenFiles, of local copies the last one wins.
+ *
+ * One that failed keeps holding up whoever waits to delete what it did not get done, until that is given up or claims
+ * anew.
  *
  * Paths are '/' separated and compared as they are, see WrittenFiles.
  */
@@ -26,8 +33,10 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
     {
         Read,
         Write,
-        /** @brief Deletes it, or moves it away. */
+        /** @brief Deletes or replaces it. */
         Remove,
+        /** @brief Moves it away. */
+        Move,
     };
 
     struct Use
@@ -44,6 +53,21 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
     };
 
     using Uses = std::vector<Use>;
+
+    /** @brief A server and a path on it, see Use. */
+    using Place = std::pair<std::string, std::string>;
+
+    /**
+     * @brief What an operation waits for.
+     */
+    struct Awaited
+    {
+        /** @brief A path of the other operation. */
+        std::string path{};
+        SharedData::AwaitedState state{SharedData::AwaitedState::Running};
+
+        bool operator==(Awaited const&) const = default;
+    };
 
   private:
     struct Holder;
@@ -68,9 +92,36 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
         bool waits() const;
 
         /**
-         * @brief The path of the first claim that is in the way, empty without one.
+         * @brief The claim that is in the way: one that failed before one that was interrupted, before any other.
          */
-        std::string awaitedPath() const;
+        Awaited awaited() const;
+
+        /**
+         * @brief Replaces what is called, see PathClaims::claim. Look at waits() afterwards.
+         */
+        void wakeWith(std::function<void()> wake);
+
+        /**
+         * @brief Tells those that wait whether the operation lost its connection.
+         */
+        void interrupted(bool isInterrupted);
+
+        /**
+         * @brief Gives the claim up because the operation failed, also in part. Those that wait to delete what it still
+         *        reads or moves stay held up. They hold up nobody themselves then, they may never go on.
+         */
+        void fail();
+
+        /**
+         * @brief The operation is done with one use of each of @p places.
+         */
+        void drop(std::vector<Place> const& places);
+
+        /**
+         * @brief Lets @p other, which has not begun, wait for this one instead of the other way round. Nothing changes
+         *        when this one waits for a third one that waits for @p other.
+         */
+        void goAheadOf(Claim& other);
 
       private:
         std::shared_ptr<PathClaims> claims_;
@@ -86,8 +137,8 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
     PathClaims& operator=(PathClaims&&) = delete;
 
     /**
-     * @param wake Called once nothing is in the way any more, from the thread that left last. It may come late, when
-     *        the claim is gone already.
+     * @param wake Called once nothing is in the way any more or awaited() changed, from the thread that did it. It may
+     *        come late, when the claim is gone already.
      * @return nullptr without @p uses.
      */
     std::shared_ptr<Claim> claim(Uses const& uses, std::function<void()> wake);
@@ -98,7 +149,11 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
     {
         std::optional<bool> read{};
         std::optional<bool> write{};
+        /** @brief Deleted or moved. */
         std::optional<bool> remove{};
+        std::optional<bool> move{};
+        /** @brief How often it was named, it takes as many drops. */
+        std::size_t count{0u};
 
         bool withContent() const;
     };
@@ -111,8 +166,25 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
         LaterAbove,
     };
 
-    /** @brief By server and path. */
-    using Usages = std::map<std::pair<std::string, std::string>, Usage>;
+    using Usages = std::map<Place, Usage>;
+
+    /**
+     * @brief Whether a use of an earlier claim is in the way of one of a later claim.
+     */
+    using Meets = bool (*)(Usage const& earlier, Usage const& later, Relation relation);
+
+    /**
+     * @brief The first use of an earlier claim that is in the way of a later one.
+     */
+    struct Blocker
+    {
+        Place place{};
+        /** @brief Where the search found it, and in the uses of which claim. It goes on from there. */
+        Place searchedTo{};
+        bool searchedEarlier{false};
+        /** @brief The earlier claim is gone, see Claim::fail. */
+        bool hasFailed{false};
+    };
 
     struct Holder
     {
@@ -120,10 +192,15 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
         bool removes{false};
         bool writes{false};
         bool readsContent{false};
+        bool isInterrupted{false};
         std::function<void()> wake{};
-        /** @brief The numbers of the earlier claims in the way, with the path of each. */
-        std::map<std::uint64_t, std::string> heldUpBy{};
+        /** @brief By the numbers of the other claims. */
+        std::map<std::uint64_t, Blocker> heldUpBy{};
+        /** @brief It waits for one that failed, so it may never go on. */
+        bool isStuck{false};
     };
+
+    using Wakes = std::vector<std::function<void()>>;
 
     /**
      * @brief Whether the two can be in each other's way at all. Transfers alone never are, however many files they
@@ -134,14 +211,33 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
     static bool isInTheWay(Usage const& earlier, Usage const& later, Relation relation);
 
     /**
-     * @return The path of @p earlier that is in the way of @p later.
+     * @brief Whether the later one deletes what the earlier one reads or moves.
      */
-    static std::optional<std::string> pathInTheWay(Usages const& earlier, Usages const& later);
+    static bool deletesSource(Usage const& earlier, Usage const& later, Relation relation);
 
-    void leave(std::uint64_t number);
+    /**
+     * @param last What was found before @p earlier dropped some of its uses.
+     */
+    static std::optional<Blocker>
+    findInTheWay(Usages const& earlier, Usages const& later, Meets meets, Blocker const* last = nullptr);
+
+    /**
+     * @brief Ends the claim @p number. Assumes the lock, as those below do.
+     * @param hasFailed See Claim::fail.
+     */
+    void leave(std::uint64_t number, bool hasFailed, Wakes& wakes);
+    /**
+     * @brief Nobody waits for the claim @p number any more, but those for which it failed.
+     */
+    void holdNobodyUp(std::uint64_t number, Wakes& wakes);
+    /**
+     * @brief Whether the claim @p number waits for @p other, maybe by others.
+     */
+    bool waitsFor(std::uint64_t number, std::uint64_t other) const;
 
     mutable std::mutex mutex_{};
     /** @brief By their number, which grows. */
     std::map<std::uint64_t, std::shared_ptr<Holder>> holders_{};
     std::uint64_t claimCount_{0u};
+    std::size_t interruptedCount_{0u};
 };

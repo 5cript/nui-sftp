@@ -349,16 +349,80 @@ class Operation
     }
 
     /**
-     * @brief Claims what the operation uses until it is destroyed. Only the first call does, so a queue has to make it
-     *        in the order of its operations.
+     * @brief Claims what the operation uses until it is destroyed, unless it goes on with the claim of an earlier one.
+     *        Only the first call does, so a queue has to make it in the order of its operations.
      * @return Whether the operation has to wait from now on, its wake is called once it may work.
      */
     bool claimUses()
     {
-        if (!fileLine_.files || std::exchange(hasClaimed_, true))
+        if (std::exchange(hasClaimed_, true) || !fileLine_.files)
             return false;
-        claim_ = fileLine_.files->claims().claim(uses(), wake_);
+        if (claim_)
+            claim_->wakeWith(wake_);
+        else
+            claim_ = fileLine_.files->claims().claim(uses(), wake_);
         return isHeldUp();
+    }
+
+    bool hasClaimed() const noexcept
+    {
+        return hasClaimed_;
+    }
+
+    /**
+     * @brief Gives the claim back, the next claimUses() makes one behind all others.
+     */
+    void claimAnew()
+    {
+        claim_.reset();
+        hasClaimed_ = false;
+    }
+
+    /**
+     * @brief What the operation claimed, for the time after a lost connection until it is queued again. nullptr when it
+     *        claimed nothing.
+     */
+    std::shared_ptr<PathClaims::Claim> const& claimForLater() const noexcept
+    {
+        return claim_;
+    }
+
+    /**
+     * @brief The operation goes on with one that left @p claim, see claimForLater. Called before claimUses().
+     */
+    void inheritClaim(std::shared_ptr<PathClaims::Claim> claim)
+    {
+        if (!claim)
+            return;
+        claim_ = std::move(claim);
+        claim_->interrupted(false);
+    }
+
+    /**
+     * @brief Ends the claim of an operation that failed, also in part, see PathClaims::Claim::fail.
+     */
+    void failClaim()
+    {
+        if (const auto claim = std::exchange(claim_, nullptr); claim)
+            claim->fail();
+    }
+
+    /**
+     * @brief Lets @p other wait for this operation instead of the other way round, see PathClaims::Claim::goAheadOf.
+     *        One that began its work does not wait any more.
+     */
+    void goAheadOf(Operation& other)
+    {
+        if (claim_ && other.claim_ && !other.hasBegun_)
+            claim_->goAheadOf(*other.claim_);
+    }
+
+    /**
+     * @brief The queue lets the operation work from now on.
+     */
+    void begin() noexcept
+    {
+        hasBegun_ = true;
     }
 
     /**
@@ -378,11 +442,19 @@ class Operation
     }
 
     /**
-     * @brief A path of the operation it waits for, see waitsForOthers. Empty when no single path tells it.
+     * @brief The operation it waits for, see waitsForOthers. Its path is empty when no single one tells it.
      */
-    std::string awaitedPath() const
+    PathClaims::Awaited awaited() const
     {
-        return isHeldUp() ? claim_->awaitedPath() : awaitedSource();
+        return isHeldUp() ? claim_->awaited() : PathClaims::Awaited{.path = awaitedSource()};
+    }
+
+    /**
+     * @brief Whether the operation waits for one that failed. Only the user can let it go on, see claimAnew().
+     */
+    bool awaitsFailed() const
+    {
+        return claim_ && claim_->awaited().state == SharedData::AwaitedState::Failed;
     }
 
     /**
@@ -606,6 +678,15 @@ class Operation
     static PathClaims::Use use(Paths::LocalPath const& path, PathClaims::Purpose purpose, bool withContent)
     {
         return {.path = path.toUtf8(), .purpose = purpose, .withContent = withContent};
+    }
+
+    /**
+     * @brief Those that wait for the file at @p remote and @p local alone need not wait for the end of the operation.
+     */
+    void noLongerUses(Paths::RemotePath const& remote, Paths::LocalPath const& local)
+    {
+        if (claim_)
+            claim_->drop({{fileLine_.server, remote.value()}, {std::string{}, local.toUtf8()}});
     }
 
     /**
@@ -840,6 +921,7 @@ class Operation
     /** @brief The place in the line for the destination, none without a list and after the end. */
     std::shared_ptr<WrittenFiles::Turn> turn_{};
     bool hasClaimed_{false};
+    bool hasBegun_{false};
     std::shared_ptr<PathClaims::Claim> claim_{};
     /** @brief The successor of the turn of an operation that failed, see giveUpTurn(). */
     std::shared_ptr<WrittenFiles::Turn> stoppedTurn_{};

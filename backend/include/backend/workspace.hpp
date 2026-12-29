@@ -84,8 +84,8 @@ class Workspaces
      *        "Workspace::forgetUnfinished" (operation ids), forgets operations, whose partial files stay,
      *        "LocalOperationQueue::addDelete" (operation id, local paths), the delete of explorer items,
      *        "LocalOperationQueue::addCopy" (operation id, SharedData::LocalCopyRequest), their copy or move,
-     *        "LocalOperationQueue::cancel" (operation id), "LocalOperationQueue::cancelAll" and
-     *        "LocalOperationQueue::pause" (whether to pause).
+     *        "LocalOperationQueue::goOnAfterFailure" and "LocalOperationQueue::cancel" (operation id),
+     *        "LocalOperationQueue::cancelAll" and "LocalOperationQueue::pause" (whether to pause).
      */
     void registerRpc();
 

@@ -384,6 +384,17 @@ void LocalOperationQueue::cancel(Ids::OperationId const& operationId)
     operations_.erase(found);
 }
 
+void LocalOperationQueue::goOnAfterFailure(Ids::OperationId const& operationId)
+{
+    const auto found = std::ranges::find(operations_, operationId, &QueuedOperation::operationId);
+    if (found == operations_.end() || !found->base().awaitsFailed())
+        return;
+    Log::info("LocalOperationQueue: '{}' goes on although the one before it failed.", operationId.value());
+    found->base().claimAnew();
+    reportWaiting(*found);
+    schedule();
+}
+
 void LocalOperationQueue::cancelAll()
 {
     // Taken out first: who hears of the cancel may queue anew.
@@ -407,15 +418,19 @@ std::size_t LocalOperationQueue::operationCount() const
 
 auto LocalOperationQueue::nextToWork() -> std::deque<QueuedOperation>::iterator
 {
+    // All of them, one that waits for another has to know when that fails.
+    for (auto& queued : operations_)
+    {
+        if (isHeld(queued))
+            continue;
+        std::ignore = queued.base().claimUses();
+        reportWaiting(queued);
+    }
     return std::ranges::find_if(
         operations_,
-        [this](QueuedOperation& queued)
+        [this](QueuedOperation const& queued)
         {
-            if (isHeld(queued))
-                return false;
-            queued.base().claimUses();
-            reportWaiting(queued);
-            return !queued.base().isHeldUp();
+            return !isHeld(queued) && !queued.base().isHeldUp();
         }
     );
 }
@@ -423,17 +438,19 @@ auto LocalOperationQueue::nextToWork() -> std::deque<QueuedOperation>::iterator
 void LocalOperationQueue::reportWaiting(QueuedOperation& queued)
 {
     auto const& operation = queued.base();
-    auto waitsFor = operation.waitsForOthers() ? std::optional{operation.awaitedPath()} : std::nullopt;
+    auto waitsFor = operation.waitsForOthers() ? std::optional{operation.awaited()} : std::nullopt;
     if (waitsFor == queued.shownWaitingFor)
         return;
     queued.shownWaitingFor = std::move(waitsFor);
+    const auto shown = queued.shownWaitingFor.value_or(PathClaims::Awaited{});
     RpcHelper::callRemoteSafely(
         *hub_,
         rpcName("onOperationWaits"),
         SharedData::OperationWaits{
             .operationId = queued.operationId,
             .waits = queued.shownWaitingFor.has_value(),
-            .source = queued.shownWaitingFor.value_or(std::string{}),
+            .source = shown.path,
+            .state = shown.state,
         }
     );
 }
@@ -447,11 +464,14 @@ bool LocalOperationQueue::work()
     const auto result = next->base().work();
     if (!result)
     {
+        next->base().failClaim();
         complete(*next, SharedData::OperationCompletionReason::Failed, result.error());
         operations_.erase(next);
     }
     else if (*result == Operation::WorkStatus::Complete)
     {
+        if (!next->failed().empty())
+            next->base().failClaim();
         complete(*next, SharedData::OperationCompletionReason::Completed, std::nullopt);
         operations_.erase(next);
     }
