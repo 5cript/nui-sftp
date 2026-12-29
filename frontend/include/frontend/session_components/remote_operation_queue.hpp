@@ -266,8 +266,7 @@ class RemoteOperationQueue : public ServerOperations
     /**
      * @brief Asks the backend to go on with the interrupted operations @p operationIds and to delete the partial files
      *        that waited for a connection.
-     */
-    /**
+     *
      * @param isAskedFor Whether the user continues these, or a new connection goes on with all it can.
      */
     void askToResume(std::vector<Ids::OperationId> const& operationIds, bool isAskedFor);

@@ -249,8 +249,8 @@ BulkDownloadOperation::resumeRequest(SharedData::BulkDownloadRequest request) co
     for (const auto index : unfinished)
     {
         auto const& entry = entries()[index];
-        const auto paths = entryPaths(index);
-        if (!paths || (!entry.isRegularFile() && !entry.isDirectory()))
+        const auto paths = transferablePaths(index);
+        if (!paths)
             continue;
         request.entries.push_back({
             .source = paths->remote,

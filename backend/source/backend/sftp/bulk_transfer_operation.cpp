@@ -38,6 +38,14 @@ namespace
             .remoteMessage = remoteMessage,
         };
     }
+
+    Operation::Error unsupportedType()
+    {
+        return Operation::Error{
+            .type = Operation::ErrorType::OperationNotPossibleOnFileType,
+            .extraInfo = "Only files, directories and links are transferred",
+        };
+    }
 }
 
 BulkTransferOperation::BulkTransferOperation(
@@ -284,12 +292,15 @@ BulkTransferOperation::fillSlots(RemoteIo::IRemoteFileSystem& fileSystem)
         }
 
         auto const& entry = entries_[index];
-        const auto paths = entryPaths(index);
+        const auto paths = transferablePaths(index);
         if (!paths)
         {
             Log::warn("{}: Skipping '{}': {}", logName(), displayPath(index), paths.error().toString());
-            failedEntries_.emplace_back(failureSource(index), paths.error());
-            indexedFailures_.push_back(indexedFailureOf(index, paths.error()));
+            if (auto source = failureSource(index); !isLeftOut(source))
+            {
+                failedEntries_.emplace_back(std::move(source), paths.error());
+                indexedFailures_.push_back(indexedFailureOf(index, paths.error()));
+            }
             completedBytes_ += entry.isRegularFile() ? entry.size : 0u;
             ++completedEntries_;
             continue;
@@ -317,35 +328,26 @@ BulkTransferOperation::fillSlots(RemoteIo::IRemoteFileSystem& fileSystem)
             ++directoriesCreated;
             continue;
         }
-        if (entry.isRegularFile() || entry.isSymlink())
-        {
-            auto child = makeChild(
-                index,
-                *paths,
-                [this, index](std::uint64_t current, std::uint64_t max)
+        auto child = makeChild(
+            index,
+            *paths,
+            [this, index](std::uint64_t current, std::uint64_t max)
+            {
+                if (auto* slot = slotFor(index); slot)
                 {
-                    if (auto* slot = slotFor(index); slot)
-                    {
-                        slot->bytes = current;
-                        slot->totalBytes = max;
-                    }
+                    slot->bytes = current;
+                    slot->totalBytes = max;
                 }
-            );
-            child->setWake(wake_);
-            child->setWakeAt(wakeAt_);
-            // The options of the bulk say for all files whether they overwrite.
-            child->fileLine(
-                {.files = fileLine().files, .server = fileLine().server, .overwritesAwaited = false}
-            );
-            handOverWhatIsLeft(*child);
-            slots_.push_back(
-                Slot{.entryIndex = index, .paths = *paths, .child = std::move(child), .totalBytes = entry.size}
-            );
-            continue;
-        }
-        Log::warn("{}: Skipping unsupported file type for entry: {}.", logName(), displayPath(index));
-        finishedEntries_[index] = true;
-        ++completedEntries_;
+            }
+        );
+        child->setWake(wake_);
+        child->setWakeAt(wakeAt_);
+        // The options of the bulk say for all files whether they overwrite.
+        child->fileLine({.files = fileLine().files, .server = fileLine().server, .overwritesAwaited = false});
+        handOverWhatIsLeft(*child);
+        slots_.push_back(
+            Slot{.entryIndex = index, .paths = *paths, .child = std::move(child), .totalBytes = entry.size}
+        );
     }
     return {};
 }
@@ -500,7 +502,10 @@ void BulkTransferOperation::finishSlot(Slot& slot, bool transferred)
     if (transferred)
     {
         finishedEntries_[slot.entryIndex] = true;
-        releaseEntry(slot.paths);
+        if (slot.child->leftSomethingOut())
+            leftSomethingOut_ = true;
+        else
+            releaseEntry(slot.paths);
     }
     // Advance by the entry's reported size, not the child's measured size: totalBytes_ is
     // summed from the same reported sizes, so the two converge exactly.
@@ -645,7 +650,7 @@ void BulkTransferOperation::addRejectedEntries(std::vector<std::string> const& p
     for (auto const& path : paths)
     {
         Log::warn("{}: Skipping '{}', its name is not a valid path segment.", logName(), path);
-        failedEntries_.emplace_back(
+        leftOut_.emplace_back(
             path, Error{.type = ErrorType::InvalidName, .extraInfo = "The name is not a valid path segment"}
         );
     }
@@ -656,7 +661,7 @@ void BulkTransferOperation::addSkippedLinks(std::vector<std::string> const& path
     for (auto const& path : paths)
     {
         Log::warn("{}: Skipping the link '{}', links are not transferred from here.", logName(), path);
-        failedEntries_.emplace_back(
+        leftOut_.emplace_back(
             path,
             Error{
                 .type = ErrorType::OperationNotPossibleOnFileType,
@@ -666,12 +671,21 @@ void BulkTransferOperation::addSkippedLinks(std::vector<std::string> const& path
     }
 }
 
+void BulkTransferOperation::addSkippedSpecialFiles(std::vector<std::string> const& paths)
+{
+    for (auto const& path : paths)
+    {
+        Log::warn("{}: Skipping '{}', it is neither a file nor a directory.", logName(), path);
+        leftOut_.emplace_back(path, unsupportedType());
+    }
+}
+
 void BulkTransferOperation::addUnreadableDirectories(std::vector<std::string> const& paths)
 {
     for (auto const& path : paths)
     {
         Log::warn("{}: Skipping the content of '{}', it cannot be listed.", logName(), path);
-        failedEntries_.emplace_back(
+        leftOut_.emplace_back(
             path, Error{.type = ErrorType::DirectoryUnreadable, .extraInfo = "The directory cannot be listed"}
         );
     }
@@ -679,26 +693,39 @@ void BulkTransferOperation::addUnreadableDirectories(std::vector<std::string> co
 
 std::vector<std::pair<std::string, BulkTransferOperation::Error>> BulkTransferOperation::getFailed() const
 {
-    return failedEntries_;
+    auto failed = earlierProgress_.leftOut;
+    failed.insert(failed.end(), leftOut_.begin(), leftOut_.end());
+    failed.insert(failed.end(), failedEntries_.begin(), failedEntries_.end());
+    return failed;
 }
 
 void BulkTransferOperation::countEarlierProgress(BulkResumeProgress progress)
 {
-    earlierProgress_ = progress;
     completedEntries_ += progress.entries;
     completedBytes_ += progress.bytes;
     totalBytes_ += progress.bytes;
+    earlierProgress_ = std::move(progress);
 }
 
 BulkResumeProgress BulkTransferOperation::finishedProgress() const
 {
     auto progress = earlierProgress_;
+    progress.leftSomethingOut = leftSomethingOut();
+    progress.leftOut.insert(progress.leftOut.end(), leftOut_.begin(), leftOut_.end());
     for (std::size_t index = prescanned() ? 0 : 1; index < finishedEntries_.size(); ++index)
     {
-        if (!finishedEntries_[index])
-            continue;
-        ++progress.entries;
-        progress.bytes += entries_[index].isRegularFile() ? entries_[index].size : 0u;
+        if (finishedEntries_[index])
+        {
+            ++progress.entries;
+            progress.bytes += entries_[index].isRegularFile() ? entries_[index].size : 0u;
+        }
+        else if (const auto paths = transferablePaths(index); !paths)
+        {
+            // Not in the list of the resumed bulk, whether its turn came or not.
+            ++progress.entries;
+            if (auto source = failureSource(index); !isLeftOut(source))
+                progress.leftOut.emplace_back(std::move(source), paths.error());
+        }
     }
     return progress;
 }
@@ -720,6 +747,20 @@ BulkTransferOperation::entryPaths(std::size_t entryIndex) const
     if (prescanned())
         return prescannedPaths_[entryIndex];
     return BulkTransferDetail::treeEntryPaths(entries_, entryIndex, common_.remotePath, common_.localPath);
+}
+
+std::expected<BulkTransferOperation::EntryPaths, BulkTransferOperation::Error>
+BulkTransferOperation::transferablePaths(std::size_t entryIndex) const
+{
+    auto const& entry = entries_[entryIndex];
+    if (entry.isRegularFile() || entry.isSymlink() || entry.isDirectory())
+        return entryPaths(entryIndex);
+    return std::unexpected(unsupportedType());
+}
+
+bool BulkTransferOperation::isLeftOut(std::string const& source) const
+{
+    return std::ranges::contains(leftOut_, source, &std::pair<std::string, Error>::first);
 }
 
 bool BulkTransferOperation::childTakesAsynchronousPath(std::uint64_t size) const

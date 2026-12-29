@@ -123,6 +123,29 @@ namespace Test
         EXPECT_FALSE(std::filesystem::exists(archiveDir_.path() / "root.tar"));
     }
 
+    TEST_F(ArchiveDownloadOperationTests, KnowsThatItLeftOutAFileWithoutAValidName)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(serverStartResult->command("rawName", {{"directory", "/home/test/Documents"}, {"name", "x/.."}}));
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+
+        ArchiveDownloadOperation operation{
+            sftp,
+            {
+                .roots = {makeDirectoryEntry("/home/test/Documents")},
+                .localArchivePath = toLocal(archiveDir_.path() / "documents.tar"),
+            }
+        };
+        operation.addScanRoot(
+            std::make_unique<ScanOperation>(
+                sftp, ScanOperation::ScanOperationOptions{.remotePath = remote("/home/test/Documents")}
+            )
+        );
+        const auto result = runToCompletion(operation);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_TRUE(operation.leftSomethingOut());
+    }
+
     TEST_F(ArchiveDownloadOperationTests, AFinishedArchiveThatStillHasItsPartialNameIsNotWrittenTo)
     {
         CREATE_SERVER_AND_JOINER(sftpServer);

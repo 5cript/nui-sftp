@@ -1449,7 +1449,7 @@ void OperationQueue::setPaused(bool doPause)
 void OperationQueue::askBackendToCancelAll(CancelAll::Variant variant)
 {
     const auto before = CancelAll::cardsBefore(impl_->cancelAllCards());
-    // First: a local delete that waits for an upload would go on once that is canceled.
+    // First: a local delete that waits for a download into its directory would go on once that is canceled.
     LocalOperationRouter::instance().cancel({before.active.begin(), before.active.end()});
     auto onCanceled = lifetime_.guarded(
         [this, variant, before]()

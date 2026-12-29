@@ -114,7 +114,8 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
         void complete();
 
         /**
-         * @brief The operation is done with one use of each of @p places.
+         * @brief The operation is done with one use of each of @p places. One that means the content too stays: an
+         *        interrupted transfer of a directory goes on entry by entry, with the claim of the whole directory.
          */
         void drop(std::vector<Place> const& places);
 

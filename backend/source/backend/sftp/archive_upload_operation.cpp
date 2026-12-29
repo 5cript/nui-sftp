@@ -844,7 +844,8 @@ void ArchiveUploadOperation::addScanRoot(std::unique_ptr<LocalScanOperation> sca
                         .extraInfo = fmt::format("'{}' is not a valid name", rejected.front()),
                     };
                 }
-                leftSomethingOut_ = leftSomethingOut_ || !finished.skippedLinks().empty();
+                leftSomethingOut_ =
+                    leftSomethingOut_ || !finished.skippedLinks().empty() || !finished.skippedSpecialFiles().empty();
                 setScanResultForRoot(finished.localPath(), finished.ejectEntries(), scannedBytes);
             }
         );
