@@ -655,6 +655,35 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         assert.ok((await fixture.namesOnServer()).includes(downloadName));
     });
 
+    suite.test(ConnectedBehindRelay, "a loss while the directories of a copy are created leaves no unfinished file", async (fixture) => {
+        const {server} = fixture;
+        const {page} = fixture.application;
+        const source = "tree";
+        const target = `${remoteDirectory}/${source}`;
+        // The directories take longer than it takes to see that a file is being copied.
+        const make = 'mkdir "$1" && cd "$1" && truncate -s "$2" 1.bin 2.bin 3.bin && seq "$3" | xargs mkdir';
+        await server.run(["sh", "-c", make, "sh", `${server.homeDirectory}/${source}`, largeCopySize, String(manyFiles)]);
+        await fixture.fileGrid.remoteItem(downloadName).click();
+        await page.press("F5");
+        await fixture.fileGrid.remoteItem(source).click();
+        await page.press("Control+c");
+        await fixture.fileGrid.remoteItem(remoteDirectory).click();
+        await page.press("Control+v");
+        const isUnfinished = (name: string): boolean => name.endsWith(partialFileSuffix);
+        await fixture.waitForNamesOnServer(remoteDirectory, (names) => names.includes(source));
+        await fixture.waitForNamesOnServer(target, (names) => names.some(isUnfinished));
+        await fixture.loseConnection();
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        const cutOff = await fixture.namesOnServer(target);
+        assert.ok(cutOff.some(isUnfinished));
+        assert.ok(cutOff.length < manyFiles, `${cutOff.length} were there already`);
+
+        await fixture.reconnect();
+        await fixture.waitForCards(failedCardSelector, 1);
+        await fixture.waitForNamesOnServer(target, (names) => !names.some(isUnfinished));
+        assert.equal((await fixture.namesOnServer(source)).length, manyFiles + 3);
+    });
+
     suite.test(ConnectedBehindRelay, "a move within the server that is cut off leaves every file at one place", async (fixture) => {
         const {relay, server} = fixture;
         const {page} = fixture.application;

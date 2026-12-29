@@ -471,7 +471,7 @@ class RemoteCopyOperation : public Operation
     std::vector<Item> copying_{};
     /** @brief They wait for other transfers to their destinations. */
     std::vector<Item> waiting_{};
-    /** @brief The temporary files of the items that failed with the connection, which could not be removed any more. */
+    /** @brief The temporary files of the items that were cut off by an error, which may not be removable any more. */
     std::vector<Paths::RemotePath> cutOff_{};
     /** @brief A directory comes before those in it. */
     std::vector<std::pair<Paths::RemotePath, std::filesystem::perms>> createdDirectories_{};
