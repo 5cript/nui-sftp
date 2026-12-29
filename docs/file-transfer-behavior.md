@@ -136,10 +136,15 @@ both sides: FTP's `LIST` shows minutes, or only the day for files older than abo
 when its minute or day does.
 
 `LIST` names no time zone: vsftpd and proftpd print UTC, pure-ftpd and IIS their local time. The client finds the
-offset with the first listing that has a file with a time of day: it asks `MDTM`, which is UTC, for the oldest such file
-and takes the difference. The offset is then used for every listing of the session, until one of its connections is
-lost. It is not known, and the times are read as UTC, on servers without `MDTM`. Dates without a time of day stay the
-day of the server.
+offset with the first listing that has files with a time of day: it asks `MDTM`, which is UTC, for the newest and the
+oldest of them and takes the difference. The offset is then used for every listing of the session, until one of its
+connections is lost. Where this cannot be right for every file:
+
+- Without `MDTM`, or when it is refused for the files of ten listings, the times are read as UTC.
+- A proftpd set to local time lists each file with the summer time of its own date. Recent files are right, those from
+  the other half of the year are an hour off.
+- A vsftpd set to local time (`use_localtime`) tells it for `MDTM` too, its times stay off by the time zone offset.
+- Dates without a time of day stay the day of the server.
 
 ### Unchanged since the compare
 

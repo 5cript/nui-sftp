@@ -128,9 +128,10 @@ namespace FileTransferProtocol
      *        its times have minute precision. Where LIST had lines the parser cannot read, MLSD adds the entries LIST
      *        lacks. A server that lists a directory it cannot enter as empty cannot fool the CWD.
      *
-     * LIST names no time zone. The first listing with a file that has a time of day asks MDTM, which tells UTC, for that
-     * file, and TransferSession::listingTimeOffset keeps the difference: listed times are UTC from then on. A listing
-     * without such a file, before any had one, and dates without a time of day stay as the server printed them.
+     * LIST names no time zone. The first listing with files that have a time of day asks MDTM, which tells UTC, for the
+     * newest and the oldest of them, and TransferSession::listingTimeOffset keeps the difference: listed times are UTC
+     * from then on. A listing without such a file, before any had one, and dates without a time of day stay as the
+     * server printed them.
      *
      * @return The listing. The replyError() of the CWD or of the listing, errors as for fetchListing().
      */

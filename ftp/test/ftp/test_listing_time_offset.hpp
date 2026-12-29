@@ -2,12 +2,15 @@
 
 #include "test_metadata.hpp"
 
+#include <character_set/converter.hpp>
 #include <ftp/client/listing_time_offset.hpp>
+#include <shared_data/character_set.hpp>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -95,7 +98,7 @@ namespace FileTransferProtocol::Test
         }
     };
 
-    TEST_F(ListingTimeOffsetTests, IsMeasuredByTheOldestFileOnceAndMakesEveryListedTimeUtc)
+    TEST_F(ListingTimeOffsetTests, IsMeasuredByTheNewestAndTheOldestFileOnceAndMakesEveryListedTimeUtc)
     {
         Script script{};
         script.reply("220 Ready");
@@ -106,7 +109,10 @@ namespace FileTransferProtocol::Test
             std::string{summerAheadByOne_} + std::string{winterAheadByOne_} +
                 "07-15-26  01:00PM       <DIR>          directory\r\n"
         );
-        script.expect("MDTM", "/one/winter.txt").reply("213 20260115120042");
+        script.expect("MDTM", "/one/summer.txt")
+            .reply("213 20260715120042")
+            .expect("MDTM", "/one/winter.txt")
+            .reply("213 20260115120042");
         listingOf(enters(script, "/two"), "LIST", "", std::string{summerAheadByOne_});
         script.expectDisconnect();
         const auto connection = plainConnection(std::move(script));
@@ -143,21 +149,107 @@ namespace FileTransferProtocol::Test
             enters(script, "/"),
             "LIST",
             "",
-            "01-15-24  01:00PM                    3 changed.txt\r\n"
-            "01-15-25  01:00PM                    3 denied.txt\r\n" +
+            std::string{winterAheadByOne_} +
+                "07-17-26  01:00PM                    3 changed.txt\r\n"
+                "07-16-26  01:00PM                    3 denied.txt\r\n" +
                 std::string{summerAheadByOne_}
         );
         script.expect("MDTM", "/changed.txt")
             .reply("213 20260729120000")
             .expect("MDTM", "/denied.txt")
             .reply("550 Access is denied. ")
-            .expect("MDTM", "/summer.txt")
-            .reply("213 20260715120000")
+            .expect("MDTM", "/winter.txt")
+            .reply("213 20260115120000")
             .expectDisconnect();
         const auto connection = plainConnection(std::move(script));
 
         ASSERT_NO_FATAL_FAILURE(expectNoonOf(listUtc(connection, "/"), "summer.txt", summer_));
         EXPECT_EQ(offset_->known(), std::chrono::hours{1});
+    }
+
+    TEST_F(ListingTimeOffsetTests, TheOldestFileDecidesWhenTheNewestWasWrittenToALaterHour)
+    {
+        Script script{};
+        script.reply("220 Ready");
+        listingOf(enters(script, "/"), "LIST", "", std::string{summerAheadByOne_} + std::string{winterAheadByOne_});
+        script.expect("MDTM", "/summer.txt")
+            .reply("213 20260715150000")
+            .expect("MDTM", "/winter.txt")
+            .reply("213 20260115120000")
+            .expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        ASSERT_NO_FATAL_FAILURE(expectNoonOf(listUtc(connection, "/"), "winter.txt", winter_));
+        EXPECT_EQ(offset_->known(), std::chrono::hours{1});
+    }
+
+    TEST_F(ListingTimeOffsetTests, RecentFilesAreRightOnAServerWithTheSummerTimeOfEachFile)
+    {
+        Script script{};
+        script.reply("220 Ready");
+        listingOf(
+            enters(script, "/"),
+            "LIST",
+            "",
+            "07-15-25  02:00PM                    3 last-summer.txt\r\n" + std::string{winterAheadByOne_}
+        );
+        script.expect("MDTM", "/winter.txt")
+            .reply("213 20260115120000")
+            .expect("MDTM", "/last-summer.txt")
+            .reply("213 20250715120000")
+            .expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        ASSERT_NO_FATAL_FAILURE(expectNoonOf(listUtc(connection, "/"), "winter.txt", winter_));
+        EXPECT_EQ(offset_->known(), std::chrono::hours{1});
+    }
+
+    TEST_F(ListingTimeOffsetTests, ANameTheCharacterSetLacksIsPassedOver)
+    {
+        const auto names = CharacterSets::Converter::create(SharedData::CharacterSet::Windows1252);
+        ASSERT_TRUE(names) << names.error();
+        Script script{};
+        script.reply("220 Ready");
+        listingOf(
+            enters(script, "/"),
+            "LIST",
+            "",
+            std::string{summerAheadByOne_} + "07-16-26  01:00PM                    3 bad\x81.txt\r\n" +
+                "01-14-26  01:00PM                    3 older\x81.txt\r\n" + std::string{winterAheadByOne_}
+        );
+        script.expect("MDTM", "/summer.txt")
+            .reply("213 20260715120000")
+            .expect("MDTM", "/winter.txt")
+            .reply("213 20260115120000")
+            .expectDisconnect();
+        auto options = relaxedOptions();
+        options.names = *names;
+        const auto connection = plainConnection(std::move(script), std::move(options));
+
+        const auto listing = listUtc(connection, "/");
+        ASSERT_NO_FATAL_FAILURE(expectNoonOf(listing, "summer.txt", summer_));
+        EXPECT_EQ(listing->entries.size(), 4u);
+    }
+
+    TEST_F(ListingTimeOffsetTests, AServerThatNeverTellsIsNotAskedForever)
+    {
+        const std::string noon = "01-15-26  12:00PM                    3 winter.txt\r\n";
+        Script script{};
+        script.reply("220 Ready");
+        for (std::size_t listing = 0u; listing < ListingTimeOffset::failuresUntilUtc; ++listing)
+        {
+            listingOf(enters(script, "/"), "LIST", "", noon);
+            script.expect("MDTM", "/winter.txt").reply("550 Permission denied.");
+        }
+        listingOf(enters(script, "/"), "LIST", "", noon);
+        script.expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        for (std::size_t listing = 0u; listing <= ListingTimeOffset::failuresUntilUtc; ++listing)
+            ASSERT_NO_FATAL_FAILURE(expectNoonOf(listUtc(connection, "/"), "winter.txt", winter_));
+        offset_->forget();
+        offset_->countFailure();
+        EXPECT_EQ(offset_->known(), std::nullopt) << "failures of an earlier connection still count";
     }
 
     TEST_F(ListingTimeOffsetTests, AListingWithoutAFileLeavesItToTheNext)

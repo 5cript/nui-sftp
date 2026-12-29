@@ -244,65 +244,91 @@ namespace FileTransferProtocol
         }
 
         /**
-         * @brief The files of @p entries that MDTM can tell the time zone of the listing by, up to @p count, the oldest
-         *        first: nothing is likely to write to them between the listing and the MDTM.
+         * @brief A file whose MDTM may tell the time zone of its listing.
          */
-        std::vector<ListingEntry const*> filesToMeasure(std::span<ListingEntry const> entries, std::size_t count)
+        struct MeasurableFile
         {
-            std::vector<ListingEntry const*> files{};
+            std::chrono::local_seconds listed{};
+            Command modificationTime{};
+        };
+
+        /**
+         * @brief The files of @p entries, listed in the absolute @p directory, with a time of day, the newest first.
+         *        A name that lacks a character in @p encoding cannot be asked for and is left out.
+         */
+        std::vector<MeasurableFile>
+        measurableFiles(std::string directory, std::span<ListingEntry const> entries, ArgumentEncoding const& encoding)
+        {
+            if (!directory.ends_with('/'))
+                directory += '/';
+            std::vector<MeasurableFile> files{};
             for (auto const& entry : entries)
             {
-                if (entry.type == FileType::Regular && hasTimeOfDay(entry))
-                    files.push_back(&entry);
+                if (entry.type != FileType::Regular || !hasTimeOfDay(entry))
+                    continue;
+                Command command{.verb = Verb::ModificationTime, .argument = directory + entry.name};
+                if (command.encode(encoding))
+                    files.push_back({.listed = entry.listedTime->time, .modificationTime = std::move(command)});
             }
-            const auto kept = std::min(files.size(), count);
-            std::ranges::partial_sort(
-                files,
-                files.begin() + static_cast<std::ptrdiff_t>(kept),
-                {},
-                [](ListingEntry const* entry)
-                {
-                    return entry->listedTime->time;
-                }
-            );
-            files.resize(kept);
+            std::ranges::sort(files, std::ranges::greater{}, &MeasurableFile::listed);
             return files;
         }
 
+        using MeasuredOffset = std::expected<std::optional<std::chrono::minutes>, RemoteIo::RemoteError>;
+
         /**
-         * @brief How far the times of @p entries, listed in the absolute @p directory, are ahead of UTC.
+         * @brief The offset that @p file tells, nothing when it changed or the server refuses to tell.
          *
-         * @return Nothing while no file told it. The error of a broken connection or a cancelled call.
+         * @return Unsupported from a server without MDTM. The error of a broken connection or a cancelled call.
          */
-        asio::awaitable<std::expected<std::optional<std::chrono::minutes>, RemoteIo::RemoteError>> measureTimeOffset(
-            std::shared_ptr<ControlConnection> control,
-            std::string directory,
-            std::span<ListingEntry const> entries
-        )
+        asio::awaitable<MeasuredOffset> offsetToldBy(std::shared_ptr<ControlConnection> control, MeasurableFile file)
         {
-            // One is enough unless it cannot be asked for or changed since the listing.
-            constexpr std::size_t attempts = 3u;
-            if (!directory.ends_with('/'))
-                directory += '/';
-            for (auto const* file : filesToMeasure(entries, attempts))
+            const auto reply = co_await control->execute(std::move(file.modificationTime));
+            if (!reply)
+                co_return std::unexpected(reply.error());
+            if (!succeeded(*reply))
             {
-                const auto reply = co_await control->execute(
-                    Command{.verb = Verb::ModificationTime, .argument = directory + file->name}
-                );
-                if (!reply)
-                    co_return std::unexpected(reply.error());
-                if (!succeeded(*reply) && lacksTheCommand(replyError(*reply, Verb::ModificationTime)))
-                    co_return std::chrono::minutes{0};
-                const auto modified = parseModificationTimeReply(*reply);
-                if (!modified)
-                    continue;
-                const auto offset = listingTimeOffsetBetween(
-                    file->listedTime->time, std::chrono::floor<std::chrono::seconds>(*modified)
-                );
-                if (offset)
-                    co_return offset;
+                auto refusal = replyError(*reply, Verb::ModificationTime);
+                if (lacksTheCommand(refusal))
+                    co_return std::unexpected(std::move(refusal));
+                co_return std::nullopt;
             }
-            co_return std::nullopt;
+            const auto modified = parseModificationTimeReply(*reply);
+            if (!modified)
+                co_return std::nullopt;
+            co_return listingTimeOffsetBetween(file.listed, std::chrono::floor<std::chrono::seconds>(*modified));
+        }
+
+        /**
+         * @brief How far the listed times of @p files, the newest first, are ahead of UTC. Told by a new file, as some
+         *        servers list every file with the summer time of its own date, and checked with the oldest.
+         *
+         * @return Nothing when no file told it, errors as for offsetToldBy().
+         */
+        asio::awaitable<MeasuredOffset>
+        measureTimeOffset(std::shared_ptr<ControlConnection> control, std::vector<MeasurableFile> files)
+        {
+            constexpr std::size_t newFiles = 2u;
+            constexpr std::chrono::minutes summerTime = std::chrono::hours{1};
+
+            std::optional<std::chrono::minutes> recent{};
+            std::size_t asked = 0u;
+            for (; !recent && asked < std::min(files.size(), newFiles); ++asked)
+            {
+                const auto told = co_await offsetToldBy(control, files[asked]);
+                if (!told)
+                    co_return told;
+                recent = *told;
+            }
+            if (asked == files.size())
+                co_return recent;
+            const auto old = co_await offsetToldBy(control, files.back());
+            if (!old || !recent)
+                co_return old;
+            // The new one was written to since the listing.
+            if (*old && std::chrono::abs(**old - *recent) > summerTime)
+                co_return old;
+            co_return recent;
         }
 
         /**
@@ -313,16 +339,28 @@ namespace FileTransferProtocol
         makeListedTimesUtc(TransferSession session, std::string directory, std::span<ListingEntry> entries)
         {
             using Result = std::expected<void, RemoteIo::RemoteError>;
-            if (!session.listingTimeOffset || std::ranges::none_of(entries, hasTimeOfDay))
+            if (!session.listingTimeOffset)
                 co_return Result{};
             auto offset = session.listingTimeOffset->known();
             if (!offset)
             {
-                auto measured = co_await measureTimeOffset(session.control, std::move(directory), entries);
-                if (!measured)
-                    co_return std::unexpected(std::move(measured).error());
-                if (!*measured)
+                auto files = measurableFiles(std::move(directory), entries, session.control->encoding());
+                if (files.empty())
                     co_return Result{};
+                const auto measured = co_await measureTimeOffset(session.control, std::move(files));
+                if (!measured && !lacksTheCommand(measured.error()))
+                    co_return std::unexpected(measured.error());
+                if (!measured)
+                {
+                    Log::info("FTP: The server has no MDTM, listed times are taken for UTC");
+                    session.listingTimeOffset->remember(std::chrono::minutes{0});
+                    co_return Result{};
+                }
+                if (!*measured)
+                {
+                    session.listingTimeOffset->countFailure();
+                    co_return Result{};
+                }
                 offset = *measured;
                 session.listingTimeOffset->remember(*offset);
                 Log::info("FTP: The server lists times {} minutes ahead of UTC", offset->count());
