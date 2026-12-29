@@ -810,6 +810,23 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 added.scanPhase.value_or(false)
             );
         }
+        else if (SharedData::isTransferWithinServer(added.type))
+        {
+            return std::make_unique<DisplayedBulkOperation>(
+                added.operationId,
+                *impl_->confirmDialog,
+                added.type,
+                added.source.value_or(Paths::RemotePath{}).value(),
+                added.destination.value_or(Paths::RemotePath{}).value(),
+                [this](OperationCard<DisplayedBulkOperation> const& operation)
+                {
+                    cancelOperation(operation);
+                },
+                impl_->autoClean,
+                remoteRefresh,
+                added.scanPhase.value_or(false)
+            );
+        }
         else if (added.type == SharedData::OperationType::BulkDownload)
         {
             if (!added.localPath)
@@ -1099,6 +1116,8 @@ void OperationQueue::onScanProgress(SharedData::ScanProgress const& progress)
         case SharedData::OperationType::BulkUpload:
         case SharedData::OperationType::LocalCopy:
         case SharedData::OperationType::LocalMove:
+        case SharedData::OperationType::RemoteCopy:
+        case SharedData::OperationType::RemoteMove:
         {
             if (auto* card = operation->getCardSpecifically<DisplayedBulkOperation>(); card)
                 card->setScanProgress(progress.totalBytes, progress.totalScanned);
