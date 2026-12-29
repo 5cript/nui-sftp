@@ -21,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -120,6 +121,7 @@ namespace Test
             const auto result = runToEnd(*operation);
             EXPECT_TRUE(result.has_value()) << result.error().toString();
             expectNoTemporaryFile();
+            EXPECT_TRUE(operation->partialFilesAfterLoss().empty());
             return failuresOf(*operation);
         }
 
@@ -968,11 +970,26 @@ namespace Test
                 return fake_->started<RemoteIo::CopyFile>() == 20u;
             }
         ));
+        const auto unfinished = [&operation]()
+        {
+            const auto left = operation->partialFilesAfterLoss();
+            EXPECT_TRUE(left.local.empty());
+            return std::set<Paths::RemotePath>{left.remote.begin(), left.remote.end()};
+        };
+        const auto underWay = unfinished();
+        EXPECT_EQ(underWay.size(), 20u);
+        for (auto const& path : underWay)
+        {
+            EXPECT_EQ(path.parent(), remote("/to/tree"));
+            EXPECT_TRUE(path.value().ends_with(".filepart")) << path.value();
+        }
         fake_->close();
         const auto result = runToEnd(*operation);
         ASSERT_FALSE(result.has_value());
         ASSERT_TRUE(result.error().remoteError.has_value());
         EXPECT_EQ(result.error().remoteError->kind, RemoteIo::RemoteErrorKind::ConnectionLost);
+        // Also that of the file that told of the loss and is not under way any more.
+        EXPECT_EQ(unfinished(), underWay);
         // It is no fault of the files.
         EXPECT_TRUE(operation->getFailed().empty());
     }

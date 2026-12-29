@@ -143,4 +143,41 @@ namespace Test
         for (auto const& path : unfinished)
             EXPECT_TRUE(path.ends_with(".unfinished")) << path;
     }
+
+    TEST_F(RemoteCopyQueueingTests, WhatACutOffCopyLeftIsDeletedOnTheNextConnection)
+    {
+        fake_->holdCopies(true);
+        auto& queue = addQueue();
+        const auto id = transfer(queue, false);
+        for (int cycle = 0; cycle < 100 && fake_->started<RemoteIo::CopyFile>() < 2u; ++cycle)
+            workCycle(queue);
+        loseConnection(queue);
+        const auto left = unfinishedOperations_->find(id);
+        ASSERT_TRUE(left.has_value());
+        EXPECT_FALSE(left->continuation.has_value());
+        ASSERT_EQ(left->partialFiles.remote.size(), 2u);
+        // The server is done with the old connection, nobody deletes a file that is still being written.
+        fake_->holdCopies(false);
+        fakeStrand_->pushPromiseTask([]() {}).get();
+        for (auto const& path : left->partialFiles.remote)
+            fake_->addFile(path, "part");
+
+        auto& next = addQueue();
+        ASSERT_EQ(
+            unfinishedOperations_->cancel(id, SharedData::PartialFilesOnCancel::Deleted),
+            SharedData::UnfinishedState::ToDelete
+        );
+        runOnStrand(
+            [this, &next]()
+            {
+                next.deleteDuePartialFiles(fake_);
+            }
+        );
+        fakeStrand_->pushPromiseTask([]() {}).get();
+        for (auto const& path : left->partialFiles.remote)
+            EXPECT_FALSE(fake_->exists(path)) << path.value();
+        EXPECT_EQ(fake_->contentOf(remote("/home/test/first")), contentOf("first"));
+        EXPECT_EQ(fake_->contentOf(remote("/home/test/second")), contentOf("second"));
+        EXPECT_EQ(unfinishedOperations_->size(), 0u);
+    }
 }

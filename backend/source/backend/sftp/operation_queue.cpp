@@ -202,12 +202,12 @@ namespace
         const auto removed = fileSystem.inStrand(RemoteIo::RemoveFile{.path = path});
         if (removed)
         {
-            Log::info("Removed the partial upload '{}'.", path.value());
+            Log::info("Removed the partial file '{}'.", path.value());
             return true;
         }
         if (removed.error().kind == RemoteIo::RemoteErrorKind::NoSuchFile)
             return true;
-        Log::warn("Cannot remove the partial upload '{}': {}", path.value(), removed.error().toString());
+        Log::warn("Cannot remove the partial file '{}': {}", path.value(), removed.error().toString());
         return false;
     }
 

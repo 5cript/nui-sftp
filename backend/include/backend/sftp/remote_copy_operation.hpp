@@ -121,6 +121,11 @@ class RemoteCopyOperation : public Operation
      * @brief What is complete stays. The server removes the unfinished files some time later.
      */
     std::expected<void, Error> cancel(bool adoptCancelState) override;
+    /**
+     * @brief The unfinished files of the copies that were under way. Their names are random, so nobody else has them,
+     *        and every source is still there.
+     */
+    KeptPartialFiles partialFilesAfterLoss() const override;
 
     /**
      * @brief The items that were not copied and why.
@@ -466,6 +471,8 @@ class RemoteCopyOperation : public Operation
     std::vector<Item> copying_{};
     /** @brief They wait for other transfers to their destinations. */
     std::vector<Item> waiting_{};
+    /** @brief The temporary files of the items that failed with the connection, which could not be removed any more. */
+    std::vector<Paths::RemotePath> cutOff_{};
     /** @brief A directory comes before those in it. */
     std::vector<std::pair<Paths::RemotePath, std::filesystem::perms>> createdDirectories_{};
     /** @brief The users and groups the server gives nothing to. */

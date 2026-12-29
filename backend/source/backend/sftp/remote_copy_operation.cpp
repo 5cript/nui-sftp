@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <iterator>
 #include <atomic>
 #include <deque>
 #include <future>
@@ -1094,6 +1095,8 @@ void RemoteCopyOperation::failItem(RemoteIo::IRemoteFileSystem& fileSystem, Item
 {
     if (item.duplicateNumber && error.type == ErrorType::FileExists)
         return copyUnderNextName(fileSystem, std::move(item));
+    if (concernsEveryItem(error))
+        cutOff_.push_back(std::move(item.temporary));
     recordFailure(item.source.value(), std::move(error));
 }
 
@@ -1707,6 +1710,13 @@ void RemoteCopyOperation::cancelCopies()
             tellArrived(fileSystem_, item.turn, item.destination);
     }
     waiting_.clear();
+}
+
+Operation::KeptPartialFiles RemoteCopyOperation::partialFilesAfterLoss() const
+{
+    KeptPartialFiles left{.remote = cutOff_};
+    std::ranges::transform(copying_, std::back_inserter(left.remote), &Item::temporary);
+    return left;
 }
 
 PathClaims::Uses RemoteCopyOperation::uses() const
