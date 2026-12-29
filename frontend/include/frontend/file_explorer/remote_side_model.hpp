@@ -1,6 +1,6 @@
 #pragma once
 
-#include <frontend/file_explorer/side_model.hpp>
+#include <frontend/file_explorer/moving_side_model.hpp>
 #include <frontend/session_components/editor_opening.hpp>
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/dialog/file_property_dialog.hpp>
@@ -8,6 +8,7 @@
 #include <frontend/dialog/archive_transfer_dialog.hpp>
 #include <frontend/terminal/file_engine.hpp>
 #include <persistence/state_holder.hpp>
+#include <shared_data/file_operations/remote_copy_request.hpp>
 
 #include <nui-file-explorer/side_model_interface.hpp>
 #include <nui-file-explorer/places_provider_interface.hpp>
@@ -30,7 +31,7 @@ class RemoteOperationQueue;
 class LocalSideModel;
 
 class RemoteSideModel
-    : public SideModel
+    : public MovingSideModel<SharedData::RemoteCopyRequest>
     , public NuiFileExplorer::IPlacesProvider
 {
   public:
@@ -89,6 +90,12 @@ class RemoteSideModel
         NuiFileExplorer::DropAction suggested,
         bool mayBeIncomplete
     ) override;
+    /**
+     * @brief Nothing before the server said what it can do, see allowMoves(). One that cannot copy still moves, by
+     *        renaming.
+     */
+    NuiFileExplorer::SideActions actionsOnSide() const override;
+    void showCopyRefused() override;
     std::optional<NuiFileExplorer::DropHint> dropHint(NuiFileExplorer::DraggedItems const& dragged) const override;
     void onRename(NuiFileExplorer::Item const& item) override;
     void onProperties(NuiFileExplorer::Item const& item) override;
@@ -125,6 +132,15 @@ class RemoteSideModel
     void remoteOperations(RemoteOperationQueue* remoteOperations);
     std::shared_ptr<FileEngine> engine() const;
 
+    /**
+     * @brief Lets items be moved within the server, and copied with @p canCopy.
+     */
+    void allowMoves(bool canCopy)
+    {
+        canMove_ = true;
+        canCopy_ = canCopy;
+    }
+
     void generatePathBoxSuggestions(
         std::filesystem::path const& path,
         int maxSuggestions,
@@ -137,6 +153,16 @@ class RemoteSideModel
      *        single path segment, like "..", names no item.
      */
     std::expected<Paths::RemotePath, Paths::PathError> remotePathOf(NuiFileExplorer::Item const& item) const;
+
+    std::expected<Paths::RemotePath, Paths::PathError> pathOf(NuiFileExplorer::Item const& item) const override
+    {
+        return remotePathOf(item);
+    }
+
+    void enqueueCopy(
+        SharedData::RemoteCopyRequest request,
+        std::function<void(std::optional<std::string> const& error)> onAck
+    ) override;
 
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override;
 
@@ -218,6 +244,8 @@ class RemoteSideModel
     LocalSideModel* localModel_{nullptr};
     RemoteOperationQueue* remoteOperations_{nullptr};
     std::shared_ptr<FileEngine> fileEngine_{};
+    bool canMove_{false};
+    bool canCopy_{false};
     FileTrackingPanel* fileTracking_{nullptr};
     DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;

@@ -287,10 +287,22 @@ namespace NuiFileExplorer
     {
         auto const& clipboard = impl_->host->clipboard();
         auto const* const source = impl_->host->findSide(clipboard.source);
-        if (!source || clipboard.items.empty() ||
-            dropHandlerOf(source->identity().kind, identity().kind) != DropHandler::SourceSide)
+        if (!source || clipboard.items.empty())
             return {};
-        return impl_->model->transferRefusal();
+        if (dropHandlerOf(source->identity().kind, identity().kind) == DropHandler::SourceSide)
+            return impl_->model->transferRefusal();
+        const auto actions = impl_->model->actionsOnSide();
+        return clipboard.cut || actions.copy ? std::string{} : actions.copyRefusal;
+    }
+
+    void Side::showPasteRefused()
+    {
+        if (pasteRefusal().empty())
+            return;
+        auto const* const source = impl_->host->findSide(impl_->host->clipboard().source);
+        if (dropHandlerOf(source->identity().kind, identity().kind) == DropHandler::SourceSide)
+            return impl_->model->showTransferRefused();
+        impl_->model->showCopyRefused();
     }
 
     Clipboard* Side::pasteableClipboard()
@@ -309,11 +321,7 @@ namespace NuiFileExplorer
     {
         auto* const clipboardPointer = pasteableClipboard();
         if (clipboardPointer == nullptr)
-        {
-            if (!pasteRefusal().empty())
-                impl_->model->showTransferRefused();
-            return;
-        }
+            return showPasteRefused();
         auto const& clipboard = *clipboardPointer;
         Side& source = *impl_->host->findSide(clipboard.source);
 

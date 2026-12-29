@@ -288,9 +288,14 @@ namespace NuiFileExplorer
         void copyToClipboard(std::vector<Item> items, bool cut);
 
         /**
-         * @brief Why this side cannot paste at the moment what comes from a side of another kind, empty otherwise.
+         * @brief Why this side cannot paste what is on the clipboard, empty when it can or does not say.
          */
         std::string pasteRefusal() const;
+
+        /**
+         * @brief Tells the user why this side cannot paste what is on the clipboard, if there is a reason.
+         */
+        void showPasteRefused();
 
         /**
          * @brief The clipboard if this side can paste what is on it, nullptr otherwise.
