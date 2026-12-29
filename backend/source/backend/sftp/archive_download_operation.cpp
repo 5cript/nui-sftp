@@ -438,6 +438,7 @@ ArchiveDownloadOperation::flattenRootsInStrand(RemoteIo::IRemoteFileSystem& file
         }
         else
         {
+            leftSomethingOut_ = true;
             Log::warn(
                 "ArchiveDownloadOperation: skipping non-regular, non-directory root '{}' (type={})",
                 root.path.value(),
@@ -463,6 +464,7 @@ void ArchiveDownloadOperation::appendPrescannedInStrand(
         const auto relative = SharedData::relativePath(entries, child);
         if (!relative)
         {
+            leftSomethingOut_ = true;
             Log::warn("ArchiveDownloadOperation: skipping pre-scanned child: {}", relative.error().toString());
             continue;
         }
@@ -486,6 +488,7 @@ void ArchiveDownloadOperation::appendPrescannedInStrand(
         }
         else
         {
+            leftSomethingOut_ = true;
             Log::warn(
                 "ArchiveDownloadOperation: skipping non-regular pre-scanned child '{}' (type={})",
                 source.value(),

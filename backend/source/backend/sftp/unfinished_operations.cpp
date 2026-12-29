@@ -31,6 +31,15 @@ namespace
     }
 }
 
+bool UnfinishedOperation::isDelete() const
+{
+    if (!continuation)
+        return false;
+    if (auto const* const bulk = std::get_if<BulkResumeEntry>(&*continuation))
+        return std::holds_alternative<SharedData::BulkDeleteRequest>(bulk->request);
+    return std::holds_alternative<InterruptedDelete>(*continuation);
+}
+
 void removeLocalPartialFiles(std::vector<std::filesystem::path> const& paths)
 {
     for (auto const& path : paths)
@@ -206,13 +215,6 @@ std::pair<std::vector<std::filesystem::path>, std::shared_ptr<PathClaims::Claim>
     entry.operation.partialFiles = ownFiles(operationId, entry, inUse);
     entry.state = entry.operation.partialFiles.remote.empty() ? State::None : State::ToDelete;
     return {std::exchange(entry.operation.partialFiles.local, {}), std::move(claim)};
-}
-
-void UnfinishedOperations::giveUp(Ids::OperationId const& operationId)
-{
-    if (const auto operation = find(operationId); operation && operation->claim)
-        operation->claim->fail();
-    std::ignore = cancel(operationId, PartialFilesOnCancel::Deleted);
 }
 
 bool UnfinishedOperations::forget(Ids::OperationId const& operationId)

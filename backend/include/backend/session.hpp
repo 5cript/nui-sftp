@@ -91,9 +91,12 @@ class Session
      * @brief Goes on with the operations @p operationIds, which an earlier connection of the workspace did not finish,
      *        and deletes the partial files that waited for a connection. One that is refused stays interrupted, the
      *        reason may be that this connection is lost too.
+     * @param isAskedFor The user wants exactly these to go on. Otherwise deletes keep waiting: what they delete may be
+     *        something else by now.
      */
     void resumeInterrupted(
         std::vector<Ids::OperationId> operationIds,
+        bool isAskedFor,
         std::function<void(SharedData::ResumedOperations)> onResumed
     );
 

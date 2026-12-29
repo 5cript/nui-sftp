@@ -36,6 +36,21 @@ namespace Test
         std::vector<Paths::RemotePath> onServer_{Paths::RemotePath::make("/home/test/file.bin.filepart").value()};
     };
 
+    TEST(UnfinishedOperationTests, OnlyDeletesNeedTheUserAfterALoss)
+    {
+        const auto isDelete = [](KeptContinuation continuation)
+        {
+            return UnfinishedOperation{.continuation = std::move(continuation)}.isDelete();
+        };
+        EXPECT_TRUE(isDelete(InterruptedDelete{}));
+        EXPECT_TRUE(isDelete(BulkResumeEntry{.request = SharedData::BulkDeleteRequest{}}));
+        EXPECT_FALSE(isDelete(BulkResumeEntry{.request = SharedData::BulkUploadRequest{}}));
+        EXPECT_FALSE(isDelete(BulkResumeEntry{.request = SharedData::BulkDownloadRequest{}}));
+        EXPECT_FALSE(isDelete(KeptSingleTransfer{}));
+        EXPECT_FALSE(isDelete(InterruptedRename{}));
+        EXPECT_FALSE(UnfinishedOperation{}.isDelete());
+    }
+
     TEST_F(UnfinishedOperationsTests, ACancelDeletesTheLocalPartialFilesAtOnce)
     {
         const auto partialFile = makePartialFile();

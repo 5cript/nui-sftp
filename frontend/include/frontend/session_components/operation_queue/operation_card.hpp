@@ -289,7 +289,7 @@ class OperationCard : public OperationCardInterface
             div{
                 class_ = "opq-actions"
             }(
-                observe(state_, canKeepPartialFiles_, unfinished_, error_, waitsFor_),
+                observe(state_, canKeepPartialFiles_, unfinished_, error_, waitsFor_, needsConfirmation_),
                 [this]() -> Nui::ElementRenderer {
                     return actions();
                 }
@@ -338,6 +338,11 @@ class OperationCard : public OperationCardInterface
     void unfinished(SharedData::UnfinishedState state) override
     {
         unfinished_ = state;
+    }
+
+    void needsConfirmation(bool needsIt) override
+    {
+        needsConfirmation_ = needsIt;
     }
 
     SharedData::UnfinishedState unfinished() const override
@@ -447,7 +452,7 @@ class OperationCard : public OperationCardInterface
                 Nui::Attributes::title = observe(isConnected).generate([this, isConnected]() -> std::string {
                     if (!isConnected->value())
                         return language->get("fileExplorer", "origin", "notWhileConnectionLost");
-                    const bool hasPartialFiles = unfinished_.value() != SharedData::UnfinishedState::Stopped;
+                    const bool hasPartialFiles = unfinished_.value() == SharedData::UnfinishedState::Kept;
                     return language->get("operationQueue", hasPartialFiles ? "continueKeptTitle" : "continueKept");
                 }),
                 onClick = [this](){
@@ -527,7 +532,7 @@ class OperationCard : public OperationCardInterface
      *        one whose files are to be deleted has no button before a connection can delete them,
      *        an ended operation has a quiet remove,
      *        one that a connection refused to go on with can be continued or canceled,
-     *        so can one that waits for an operation that failed,
+     *        so can an interrupted delete once the connection is back,
      *        any other has cancel, with the cancel menu next to it for a transfer that deletes its partial files.
      *        The label of cancel hides in a narrow queue, see operation_queue.css.
      */
@@ -554,7 +559,7 @@ class OperationCard : public OperationCardInterface
             return fragment(continueButton(), removeButton());
         if (isCompletedState())
             return removeButton();
-        if (isRefused())
+        if (isRefused() || waitsForConfirmation())
             return fragment(continueButton(), cancelButtons());
         return cancelButtons();
         // clang-format on
@@ -628,6 +633,11 @@ class OperationCard : public OperationCardInterface
         return isInterrupted() && error_.value().has_value();
     }
 
+    bool waitsForConfirmation() const
+    {
+        return isInterrupted() && needsConfirmation_.value();
+    }
+
     bool isUnfinished() const
     {
         return isCompletedState() && unfinished_.value() != SharedData::UnfinishedState::None;
@@ -635,7 +645,11 @@ class OperationCard : public OperationCardInterface
 
     std::string interruptedText() const
     {
-        return language->get("operationQueue", isRefused() ? "couldNotGoOn" : "waitsForConnection");
+        if (isRefused())
+            return language->get("operationQueue", "couldNotGoOn");
+        return language->get(
+            "operationQueue", waitsForConfirmation() ? "deleteNeedsConfirmation" : "waitsForConnection"
+        );
     }
 
     /**
@@ -739,6 +753,7 @@ class OperationCard : public OperationCardInterface
     PartialFileHandlers partialFileHandlers_{};
     Nui::Observed<bool> canKeepPartialFiles_{false};
     Nui::Observed<SharedData::UnfinishedState> unfinished_{SharedData::UnfinishedState::None};
+    Nui::Observed<bool> needsConfirmation_{false};
     /** @brief See waitsFor(). */
     Nui::Observed<std::optional<Awaited>> waitsFor_{std::nullopt};
 };

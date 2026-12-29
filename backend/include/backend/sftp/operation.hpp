@@ -379,12 +379,22 @@ class Operation
     }
 
     /**
-     * @brief Ends the claim of an operation that failed, also in part, see PathClaims::Claim::fail.
+     * @brief Ends the claim of an operation that got everything done. In any other case the claim ends with the
+     *        operation and holds up whoever waits to delete what it left, see PathClaims::Claim.
      */
-    void failClaim()
+    void completeClaim()
     {
         if (const auto claim = std::exchange(claim_, nullptr); claim)
-            claim->fail();
+            claim->complete();
+    }
+
+    /**
+     * @brief Whether an operation that ended well passed over something without a failure, so its source is still
+     *        needed.
+     */
+    virtual bool leftSomethingOut() const noexcept
+    {
+        return false;
     }
 
     /**

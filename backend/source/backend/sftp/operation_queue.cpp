@@ -1721,7 +1721,6 @@ bool OperationQueue::applyResults(
         {
             const auto [id, operation] = takeFinished(item.index);
             deliverHeldProgress();
-            operation->failClaim();
             failSyncScan(
                 id,
                 Utility::localizedMessage(
@@ -1749,8 +1748,9 @@ bool OperationQueue::applyResults(
                 ? OperationQueue::CompletionReason::Canceled
                 : OperationQueue::CompletionReason::Completed;
             auto completed = makeCompletedOperation(reason, id, *operation);
-            if (!completed.failedEntries.empty())
-                operation->failClaim();
+            if (reason == OperationQueue::CompletionReason::Completed && completed.failedEntries.empty() &&
+                !operation->leftSomethingOut())
+                operation->completeClaim();
             completeOperation(std::move(completed));
             return true;
         }

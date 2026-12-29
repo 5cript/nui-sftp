@@ -288,6 +288,7 @@ struct OperationQueue::Implementation
                     continue;
                 // The next connection tries what this one refused.
                 card->setError(std::nullopt);
+                card->card().needsConfirmation(false);
                 card->card().unfinished(SharedData::UnfinishedState::Interrupted);
             }
         };
@@ -1540,6 +1541,7 @@ void OperationQueue::continueUnfinished(Ids::OperationId const& operationId)
     if (!operation->isInterrupted())
         return impl_->server->continueKept(operationId);
     operation->setError(std::nullopt);
+    operation->card().needsConfirmation(false);
     impl_->server->resume(operationId);
 }
 
@@ -1701,6 +1703,11 @@ void OperationQueue::onResumed(SharedData::ResumedOperations const& resumed)
     {
         if (auto* const operation = impl_->findOperation(operationId); operation && operation->isInterrupted())
             operation->setError(error);
+    }
+    for (auto const& operationId : resumed.toConfirm)
+    {
+        if (auto* const operation = impl_->findOperation(operationId); operation && operation->isInterrupted())
+            operation->card().needsConfirmation(true);
     }
     onUnfinishedOperations(resumed.canceled);
 }
