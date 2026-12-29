@@ -289,7 +289,7 @@ class OperationCard : public OperationCardInterface
             div{
                 class_ = "opq-actions"
             }(
-                observe(state_, canKeepPartialFiles_, unfinished_, error_),
+                observe(state_, canKeepPartialFiles_, unfinished_, error_, waitsFor_),
                 [this]() -> Nui::ElementRenderer {
                     return actions();
                 }
@@ -345,9 +345,9 @@ class OperationCard : public OperationCardInterface
         return unfinished_.value();
     }
 
-    void waitsFor(std::optional<std::string> source) override
+    void waitsFor(std::optional<Awaited> awaited) override
     {
-        waitsFor_ = std::move(source);
+        waitsFor_ = std::move(awaited);
     }
 
     bool waitsForFile() const override
@@ -461,6 +461,29 @@ class OperationCard : public OperationCardInterface
     }
 
     /**
+     * @brief Lets the operation delete what the one that failed did not get done.
+     */
+    Nui::ElementRenderer goOnButton() const
+    {
+        using namespace Nui::Attributes;
+
+        // clang-format off
+        return ScriptNuiComponents::button({
+            .text = language->get("operationQueue", "goOnAnyway"),
+            .icon = Ui5Icons::media_play(),
+            .attributes = {
+                Nui::Attributes::title = language->get("operationQueue", "goOnAnyway"),
+                onClick = [this](){
+                    if (partialFileHandlers_.goOnAfterFailure)
+                        partialFileHandlers_.goOnAfterFailure();
+                }
+            },
+            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+        });
+        // clang-format on
+    }
+
+    /**
      * @brief Deletes the partial files with the card, with the menu to remove the card alone next to it.
      */
     Nui::ElementRenderer discardButtons() const
@@ -527,6 +550,7 @@ class OperationCard : public OperationCardInterface
      *        one whose files are to be deleted has no button before a connection can delete them,
      *        an ended operation has a quiet remove,
      *        one that a connection refused to go on with can be continued or canceled,
+     *        so can one that waits for an operation that failed,
      *        any other has cancel, with the cancel menu next to it for a transfer that deletes its partial files.
      *        The label of cancel hides in a narrow queue, see operation_queue.css.
      */
@@ -555,6 +579,8 @@ class OperationCard : public OperationCardInterface
             return removeButton();
         if (isRefused())
             return fragment(continueButton(), cancelButtons());
+        if (waitsForFile() && waitsFor_.value()->state == SharedData::AwaitedState::Failed)
+            return fragment(goOnButton(), cancelButtons());
         return cancelButtons();
         // clang-format on
     }
@@ -654,10 +680,24 @@ class OperationCard : public OperationCardInterface
 
     std::string waitingText() const
     {
-        auto const& source = *waitsFor_.value();
+        auto const& [source, state] = *waitsFor_.value();
         if (source.empty())
             return language->get("operationQueue", "waitsForOperation");
-        return fmt::format(fmt::runtime(language->get("operationQueue", "waitsForOperationOf")), source);
+        return fmt::format(fmt::runtime(language->get("operationQueue", waitingTextKey(state))), source);
+    }
+
+    static char const* waitingTextKey(SharedData::AwaitedState state)
+    {
+        switch (state)
+        {
+            case SharedData::AwaitedState::Interrupted:
+                return "waitsForInterruptedOperationOf";
+            case SharedData::AwaitedState::Failed:
+                return "waitsForFailedOperationOf";
+            case SharedData::AwaitedState::Running:
+                break;
+        }
+        return "waitsForOperationOf";
     }
 
     /**
@@ -725,5 +765,5 @@ class OperationCard : public OperationCardInterface
     Nui::Observed<bool> canKeepPartialFiles_{false};
     Nui::Observed<SharedData::UnfinishedState> unfinished_{SharedData::UnfinishedState::None};
     /** @brief See waitsFor(). */
-    Nui::Observed<std::optional<std::string>> waitsFor_{std::nullopt};
+    Nui::Observed<std::optional<Awaited>> waitsFor_{std::nullopt};
 };

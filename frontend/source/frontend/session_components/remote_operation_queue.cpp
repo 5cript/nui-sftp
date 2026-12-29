@@ -751,6 +751,11 @@ void RemoteOperationQueue::resume(Ids::OperationId const& operationId)
     impl_->fileEngine->open();
 }
 
+void RemoteOperationQueue::goOnAfterFailure(Ids::OperationId const& operationId)
+{
+    impl_->call("goOnAfterFailure", {}, operationId);
+}
+
 void RemoteOperationQueue::continueKept(Ids::OperationId const& operationId)
 {
     impl_->fileEngine->continueKept(

@@ -57,6 +57,11 @@ class ServerOperations
     virtual void resume(Ids::OperationId const& operationId) = 0;
 
     /**
+     * @brief Lets the operation @p operationId go on that waits for one that failed.
+     */
+    virtual void goOnAfterFailure(Ids::OperationId const& operationId) = 0;
+
+    /**
      * @brief Goes on with a transfer that was canceled keeping its partial files.
      */
     virtual void continueKept(Ids::OperationId const& operationId) = 0;

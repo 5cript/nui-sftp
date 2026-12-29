@@ -992,6 +992,11 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         {
             continueUnfinished(opId);
         },
+        .goOnAfterFailure =
+            [this, opId = added.operationId]()
+        {
+            goOnAfterFailure(opId);
+        },
         .discardPartialFiles =
             [this, opId = added.operationId]()
         {
@@ -1545,6 +1550,29 @@ void OperationQueue::continueUnfinished(Ids::OperationId const& operationId)
     impl_->server->resume(operationId);
 }
 
+void OperationQueue::goOnAfterFailure(Ids::OperationId const& operationId)
+{
+    auto* const operation = impl_->findOperation(operationId);
+    if (!operation)
+        return;
+    if (!SharedData::isLocalOperation(operation->type()))
+    {
+        if (impl_->server)
+            impl_->server->goOnAfterFailure(operationId);
+        return;
+    }
+    Nui::RpcClient::callWithBackChannel(
+        "LocalOperationQueue::goOnAfterFailure",
+        [operationId](SharedData::ErrorOrSuccess<> const& result)
+        {
+            if (!result)
+                Log::error("Failed to go on with operation id {}: {}", operationId.value(), *result.error);
+        },
+        impl_->workspaceId,
+        operationId
+    );
+}
+
 void OperationQueue::discardKept(Ids::OperationId const& operationId)
 {
     discardKept(std::vector<Ids::OperationId>{operationId});
@@ -1803,7 +1831,10 @@ void OperationQueue::onOperationWaits(SharedData::OperationWaits const& waits)
     auto* const operation = impl_->findOperation(waits.operationId);
     if (!operation)
         return;
-    operation->card().waitsFor(waits.waits ? std::optional{waits.source} : std::nullopt);
+    using Awaited = OperationCardInterface::Awaited;
+    operation->card().waitsFor(
+        waits.waits ? std::optional{Awaited{.source = waits.source, .state = waits.state}} : std::nullopt
+    );
     Nui::globalEventContext.executeActiveEventsImmediately();
 }
 

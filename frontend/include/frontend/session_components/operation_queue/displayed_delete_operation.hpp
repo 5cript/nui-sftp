@@ -55,6 +55,15 @@ struct DisplayedDeleteOperation
         }
     }
 
+    void waitsFor(std::optional<Awaited> awaited) override
+    {
+        using ScriptNuiComponents::ProgressBarTextMode;
+        const auto from = awaited ? ProgressBarTextMode::Percent : ProgressBarTextMode::None;
+        if (progressBar_.textMode() == from)
+            progressBar_.setTextMode(awaited ? ProgressBarTextMode::None : ProgressBarTextMode::Percent);
+        OperationCard::waitsFor(std::move(awaited));
+    }
+
     void setProgress(SharedData::BulkDeleteProgress const& progress)
     {
         scanPhase_.end();
@@ -109,11 +118,14 @@ struct DisplayedDeleteOperation
                 }(
                     observe(
                         filesDeleted_, totalFiles_, state_, scanPhase_.scanning, scanPhase_.totalScanned, unfinished_,
-                        error_
+                        error_, waitsFor_
                     ),
-                    [this](){
+                    [this]() -> std::string {
                         if (isInterrupted())
                             return interruptedText();
+                        // It waits before its first step, the note says for what.
+                        if (waitsForFile())
+                            return {};
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
                         return fmt::format("{}/{}", filesDeleted_.value(), totalFiles_.value());

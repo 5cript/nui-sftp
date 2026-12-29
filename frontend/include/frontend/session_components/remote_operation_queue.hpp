@@ -255,6 +255,7 @@ class RemoteOperationQueue : public ServerOperations
     void limitTransfers(TransferLimit::Limits const& limits) override;
     void unsafeFast(bool enable, std::function<void()> onChanged) override;
     void resume(Ids::OperationId const& operationId) override;
+    void goOnAfterFailure(Ids::OperationId const& operationId) override;
     void continueKept(Ids::OperationId const& operationId) override;
     void forgetKept(std::vector<Ids::OperationId> operationIds) override;
     void discardKept(std::vector<Ids::OperationId> operationIds) override;
