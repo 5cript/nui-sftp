@@ -376,8 +376,8 @@ class RemoteCopyOperation : public Operation
         Paths::RemotePath const& destination
     );
     /**
-     * @brief Fails when the directories @p source and @p destination are one and the same, as one that is mounted
-     * twice. What replaced something there may have replaced its own source.
+     * @brief Fails when the directories @p source and @p destination are one and the same, mounted at two places. What
+     *        replaced something there may have replaced its own source.
      */
     std::expected<void, Error> requireTwoDirectories(
         RemoteIo::IRemoteFileSystem& fileSystem,

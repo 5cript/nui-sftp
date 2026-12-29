@@ -1167,6 +1167,26 @@ namespace Test
         }
     }
 
+    TEST_F(RemoteCopyOperationTests, ALossWhileTheEmptiedDirectoriesAreRemovedFailsTheMove)
+    {
+        fake_->addFile(remote("/from/tree/blocked"), "file");
+        fake_->addFile(remote("/from/tree/emptied/a"), "a");
+        fake_->addDirectory(remote("/to/tree/blocked"));
+        fake_->addDirectory(remote("/to/tree/emptied"));
+        fake_->failWhen<RemoteIo::RemoveEmptyDirectory>(
+            [](RemoteIo::RemoveEmptyDirectory const&)
+            {
+                return true;
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::ConnectionLost, .message = "lost"}
+        );
+        const auto operation = makeOperation({entry("/from/tree", "/to/tree", true)}, true);
+        const auto result = runToEnd(*operation);
+        ASSERT_FALSE(result.has_value());
+        ASSERT_TRUE(result.error().remoteError.has_value());
+        EXPECT_EQ(result.error().remoteError->kind, RemoteIo::RemoteErrorKind::ConnectionLost);
+    }
+
     TEST_F(RemoteCopyOperationTests, TheHomeDirectoryAndWhatItLiesInAreNotMoved)
     {
         fake_->addFile(remote("/home/test/file"), "file");
