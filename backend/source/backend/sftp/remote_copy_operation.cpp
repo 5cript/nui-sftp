@@ -8,8 +8,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <future>
 #include <random>
+#include <ranges>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -128,6 +131,72 @@ namespace
     bool isSame(Paths::RemotePath const& path, Paths::RemotePath const& other)
     {
         return isSameOrBelow(path, other) && isSameOrBelow(other, path);
+    }
+
+    /**
+     * @brief The names in @p path, without those that stay where they are.
+     */
+    std::vector<std::string> namesIn(std::string_view path)
+    {
+        std::vector<std::string> names{};
+        for (auto const part : std::views::split(path, '/'))
+        {
+            const auto name = std::string_view{part};
+            if (!name.empty() && name != ".")
+                names.emplace_back(name);
+        }
+        return names;
+    }
+
+    /**
+     * @brief Whether the way from the link @p link with the content @p target goes through @p other, a path without
+     *        links above its last name, by whatever links are on it. Links count as themselves.
+     */
+    bool leadsThrough(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Paths::RemotePath const& link,
+        std::string_view target,
+        Paths::RemotePath const& other
+    )
+    {
+        // No server follows more.
+        constexpr int maximumLinks = 64;
+        int links = 0;
+        auto place = Paths::RemotePath::root();
+        std::deque<std::string> left{};
+        const auto follow = [&place, &left](std::string_view content)
+        {
+            if (content.starts_with('/'))
+                place = Paths::RemotePath::root();
+            const auto names = namesIn(content);
+            left.insert(left.begin(), names.begin(), names.end());
+        };
+        follow(target);
+        if (!target.starts_with('/'))
+            follow(link.parent().value_or(Paths::RemotePath::root()).value());
+        while (!left.empty() && links <= maximumLinks)
+        {
+            const auto name = std::move(left.front());
+            left.pop_front();
+            if (name == "..")
+            {
+                place = place.parent().value_or(place);
+                continue;
+            }
+            const auto segment = Paths::PathSegment::make(name);
+            if (!segment)
+                return false;
+            const auto directory = std::exchange(place, place / *segment);
+            if (isSame(place, other))
+                return true;
+            const auto next = fileSystem.inStrand(RemoteIo::ReadLink{.path = place});
+            if (!next)
+                continue;
+            ++links;
+            place = directory;
+            follow(*next);
+        }
+        return false;
     }
 
     /**
@@ -849,28 +918,12 @@ bool RemoteCopyOperation::leadsToDestination(
     RemoteIo::FileInformation const& existing
 )
 {
-    // No server follows more.
-    constexpr int maximumLinks = 64;
     const auto replaced = canonicalPath(fileSystem, item.destination);
-    const auto isOrLeadsThrough = [this, &fileSystem, &replaced](Paths::RemotePath const& path)
+    // From the place of the copy a relative link may lead elsewhere.
+    for (auto const& link : {item.source, item.destination})
     {
-        for (auto place = std::optional{path}; place && !place->isRoot(); place = place->parent())
-        {
-            const auto canonical = canonicalPath(fileSystem, *place);
-            if (canonical && replaced && isSame(*canonical, *replaced))
-                return true;
-        }
-        return false;
-    };
-    auto place = item.source.resolveLink(target);
-    for (int links = 1; place && links < maximumLinks; ++links)
-    {
-        if (isOrLeadsThrough(*place))
+        if (replaced && leadsThrough(fileSystem, link, target, *replaced))
             return true;
-        const auto next = fileSystem.inStrand(RemoteIo::ReadLink{.path = *place});
-        if (!next)
-            break;
-        place = place->resolveLink(*next);
     }
     // Two links to the same file may replace each other. Any other file is lost when the link gets there in the end.
     if (existing.isSymlink())
