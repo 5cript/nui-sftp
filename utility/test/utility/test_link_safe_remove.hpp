@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <map>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -314,6 +315,41 @@ namespace Utility::Test
         EXPECT_TRUE(walk.failures().empty());
         EXPECT_FALSE(std::filesystem::exists(tree));
         EXPECT_TRUE(std::filesystem::exists(root_.path() / "outside" / "keep.txt"));
+    }
+
+    TEST_F(LinkSafeRemoveTests, WhatMayNotBeRemovedStaysWithItsDirectories)
+    {
+        const auto tree = makeTreeWithLinks();
+        std::map<std::filesystem::path, NoFollowKind> asked;
+        NoFollowTreeWalk walk{
+            tree,
+            NoFollowTreeWalk::Mode::Remove,
+            [&](std::filesystem::path const& path, NoFollowKind kind)
+            {
+                asked.emplace(path, kind);
+                return path.filename() != "deeper";
+            }
+        };
+        EXPECT_TRUE(walk.step(std::chrono::steady_clock::time_point::max()));
+        EXPECT_TRUE(walk.failures().empty());
+        EXPECT_TRUE(std::filesystem::exists(tree / "sub" / "deeper" / "c.txt"));
+        EXPECT_FALSE(std::filesystem::exists(tree / "sub" / "b.txt"));
+        EXPECT_FALSE(std::filesystem::exists(tree / "a.txt"));
+        EXPECT_EQ(asked.at(tree), NoFollowKind::Directory);
+        EXPECT_EQ(asked.at(tree / "a.txt"), NoFollowKind::Other);
+        EXPECT_FALSE(asked.contains(tree / "sub" / "deeper" / "c.txt"));
+
+        NoFollowTreeWalk nothing{
+            tree,
+            NoFollowTreeWalk::Mode::Remove,
+            [](std::filesystem::path const&, NoFollowKind)
+            {
+                return false;
+            }
+        };
+        EXPECT_TRUE(nothing.step(std::chrono::steady_clock::time_point::max()));
+        EXPECT_EQ(nothing.entries(), 0u);
+        EXPECT_TRUE(std::filesystem::exists(tree / "sub" / "deeper" / "c.txt"));
     }
 
     TEST_F(LinkSafeRemoveTests, WalkingALinkRootTouchesOnlyTheLink)
