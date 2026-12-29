@@ -341,7 +341,7 @@ class Operation
     }
 
     /**
-     * @brief What the operation reads, writes and removes. Asked once, before its first work step.
+     * @brief What the operation reads, writes and removes. Asked once, when it is queued.
      */
     virtual PathClaims::Uses uses() const
     {
@@ -349,33 +349,14 @@ class Operation
     }
 
     /**
-     * @brief Claims what the operation uses until it is destroyed, unless it goes on with the claim of an earlier one.
-     *        Only the first call does, so a queue has to make it in the order of its operations.
-     * @return Whether the operation has to wait from now on, its wake is called once it may work.
+     * @brief Claims what the operation uses until it is destroyed. The queue does so at once when the operation is
+     *        queued, so the claims come in the order the user asked for them.
+     * @param wake Called when the operation may work or waits for another reason, see PathClaims::claim.
      */
-    bool claimUses()
+    void claimUses(std::function<void()> wake)
     {
-        if (std::exchange(hasClaimed_, true) || !fileLine_.files)
-            return false;
-        if (claim_)
-            claim_->wakeWith(wake_);
-        else
-            claim_ = fileLine_.files->claims().claim(uses(), wake_);
-        return isHeldUp();
-    }
-
-    bool hasClaimed() const noexcept
-    {
-        return hasClaimed_;
-    }
-
-    /**
-     * @brief Gives the claim back, the next claimUses() makes one behind all others.
-     */
-    void claimAnew()
-    {
-        claim_.reset();
-        hasClaimed_ = false;
+        if (fileLine_.files)
+            claim_ = fileLine_.files->claims().claim(uses(), std::move(wake));
     }
 
     /**
@@ -388,13 +369,12 @@ class Operation
     }
 
     /**
-     * @brief The operation goes on with one that left @p claim, see claimForLater. Called before claimUses().
+     * @brief The operation goes on with one that left @p claim, see claimForLater. Instead of claimUses().
      */
-    void inheritClaim(std::shared_ptr<PathClaims::Claim> claim)
+    void inheritClaim(std::shared_ptr<PathClaims::Claim> claim, std::function<void()> wake)
     {
-        if (!claim)
-            return;
         claim_ = std::move(claim);
+        claim_->wakeWith(std::move(wake));
         claim_->interrupted(false);
     }
 
@@ -447,14 +427,6 @@ class Operation
     PathClaims::Awaited awaited() const
     {
         return isHeldUp() ? claim_->awaited() : PathClaims::Awaited{.path = awaitedSource()};
-    }
-
-    /**
-     * @brief Whether the operation waits for one that failed. Only the user can let it go on, see claimAnew().
-     */
-    bool awaitsFailed() const
-    {
-        return claim_ && claim_->awaited().state == SharedData::AwaitedState::Failed;
     }
 
     /**
@@ -920,7 +892,6 @@ class Operation
     FileLine fileLine_{};
     /** @brief The place in the line for the destination, none without a list and after the end. */
     std::shared_ptr<WrittenFiles::Turn> turn_{};
-    bool hasClaimed_{false};
     bool hasBegun_{false};
     std::shared_ptr<PathClaims::Claim> claim_{};
     /** @brief The successor of the turn of an operation that failed, see giveUpTurn(). */

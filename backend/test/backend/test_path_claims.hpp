@@ -197,6 +197,40 @@ namespace Test
         EXPECT_TRUE(goesOn({tree("/a", Write)}, tree("/a", Read)));
     }
 
+    TEST_F(PathClaimsTests, WhoDeletesWhatWasMovedAfterAFailureStaysHeldUp)
+    {
+        const auto failed = claim({tree("/a", Read), tree("/server", Write)});
+        const auto moved = claim({tree("/a", Move), tree("/b", Write)});
+        const auto movedAgain = claim({tree("/b", Move), tree("/c", Remove)});
+        const auto elsewhere = claim({tree("/d", Move), tree("/e", Write)});
+        const auto waiting = claim({tree("/c", Remove)}, "waiting");
+        const auto unrelated = claim({tree("/e", Remove)});
+        const auto reads = claim({tree("/c", Read)});
+        failed->fail();
+        EXPECT_FALSE(moved->waits());
+        EXPECT_EQ(waiting->awaited(), (PathClaims::Awaited{.path = "/c", .state = Failed}));
+        EXPECT_TRUE(std::ranges::contains(woken_, "waiting"));
+        EXPECT_EQ(unrelated->awaited().state, Running);
+        EXPECT_EQ(reads->awaited().state, Running);
+        moved->drop({{"server", "/a"}, {"server", "/b"}});
+        EXPECT_FALSE(movedAgain->waits());
+        movedAgain->drop({{"server", "/b"}, {"server", "/c"}});
+        EXPECT_TRUE(waiting->waits());
+        EXPECT_FALSE(reads->waits());
+    }
+
+    TEST_F(PathClaimsTests, MovesInACircleEndTheSearchForDeletes)
+    {
+        const auto failed = claim({tree("/a", Read)});
+        const auto there = claim({tree("/a", Move), tree("/b", Remove)});
+        const auto back = claim({tree("/b", Move), tree("/a", Remove)});
+        const auto waiting = claim({tree("/a", Remove)});
+        failed->fail();
+        EXPECT_FALSE(there->waits());
+        EXPECT_EQ(back->awaited().state, Failed) << "it replaces what is there";
+        EXPECT_EQ(waiting->awaited().state, Failed);
+    }
+
     TEST_F(PathClaimsTests, OneThatIsHeldUpByAFailureHoldsNobodyUp)
     {
         const auto failed = claim({tree("/a", Read)});
@@ -426,10 +460,11 @@ namespace Test
         Ids::OperationId uploadBulk(
             OperationQueue& queue,
             std::vector<std::string> const& names,
-            std::string const& directory = "/home/test/folder/"
+            std::string const& directory = "/home/test/folder/",
+            SharedData::OperationMode mode = SharedData::OperationMode::Queued
         )
         {
-            SharedData::BulkUploadRequest request{};
+            SharedData::BulkUploadRequest request{.mode = mode};
             for (auto const& name : names)
                 request.entries.push_back({
                     .source = writeLocal(name),
@@ -463,6 +498,16 @@ namespace Test
             return bulk;
         }
 
+        void pauseQueue(OperationQueue& queue, bool pause)
+        {
+            runOnStrand(
+                [&]()
+                {
+                    queue.paused(pause);
+                }
+            );
+        }
+
         /**
          * @brief What the next one would wait for that deletes the local @p path.
          */
@@ -474,14 +519,14 @@ namespace Test
             return claim->awaited().state;
         }
 
-        void copyLocally(std::vector<SharedData::LocalCopyEntry> entries)
+        void copyLocally(std::vector<SharedData::LocalCopyEntry> entries, bool move = false)
         {
             const auto added = runOnStrand(
                 [&]()
                 {
                     return localQueue_->addCopy({
                         .operationId = Ids::generateOperationId(),
-                        .request = {.entries = std::move(entries)},
+                        .request = {.entries = std::move(entries), .move = move},
                     });
                 }
             );
@@ -570,6 +615,32 @@ namespace Test
         expectCompleted(removed);
     }
 
+    TEST_F(HeldUpOperationTests, TheEndOfTheEarlierOneWakesTheQueueOfTheDelete)
+    {
+        auto& one = addSharingQueue();
+        auto& other = addSharingQueue();
+        upload(one, "content", "folder/target");
+        const auto removed = removeOnServer(other, "/home/test/folder");
+        work(other);
+        const auto woken = std::make_shared<std::atomic_int>(0);
+        runOnStrand(
+            [&]()
+            {
+                other.setWake(
+                    [woken]()
+                    {
+                        ++*woken;
+                    }
+                );
+            }
+        );
+        work(one);
+        runOnStrand([]() {});
+        EXPECT_GT(*woken, 0);
+        work(other);
+        expectCompleted(removed);
+    }
+
     TEST_F(HeldUpOperationTests, OneThatIsCanceledHoldsNobodyUp)
     {
         auto& one = addSharingQueue();
@@ -653,20 +724,81 @@ namespace Test
         );
         ASSERT_TRUE(added.has_value()) << added.error().toString();
         workCycle(queue);
-        const auto removed = removeLocally(source);
+        removeLocally(source);
         expectWaitsLocally(source);
         loseConnection(queue);
         expectWaitsLocally(source);
         unfinishedOperations_->giveUp(id);
         EXPECT_NE(unfinishedOperations_->state(id), SharedData::UnfinishedState::Interrupted);
         expectWaitsLocally(source);
-        runOnStrand(
-            [&]()
+    }
+
+    TEST_F(HeldUpOperationTests, ADeleteWaitsForAnUploadThatHadNoTurnYet)
+    {
+        enum class Why
+        {
+            Paused,
+            BehindPriorityWork,
+            ConnectionLost,
+        };
+        for (const auto why : {Why::Paused, Why::BehindPriorityWork, Why::ConnectionLost})
+        {
+            auto& queue = addSharingQueue();
+            const auto source = localDirectory_.path() / "content";
+            std::optional<Ids::OperationId> first{};
+            if (why == Why::BehindPriorityWork)
             {
-                localQueue_->goOnAfterFailure(removed);
+                first = uploadBulk(queue, {"first"}, "/home/test/folder/", SharedData::OperationMode::PriorityQueued);
+                ASSERT_NO_FATAL_FAILURE(workUntilWriting(queue, "folder/first"));
             }
-        );
-        waitForLocalEnd(removed);
+            if (why == Why::Paused)
+                pauseQueue(queue, true);
+            const auto uploaded = upload(queue, "content");
+            const auto removed = removeLocally(source);
+            expectWaitsLocally(source);
+            if (why == Why::ConnectionLost)
+            {
+                loseConnection(queue);
+                EXPECT_EQ(stateOfWhoUses(source), SharedData::AwaitedState::Interrupted);
+                expectWaitsLocally(source);
+                resumeUpload(queue, uploaded);
+            }
+            pauseQueue(queue, false);
+            work(queue);
+            if (first)
+                expectCompleted(*first);
+            expectArrived(uploaded, "content");
+            waitForLocalEnd(removed);
+            EXPECT_FALSE(std::filesystem::exists(source));
+            removeRemote("/home/test/target");
+        }
+    }
+
+    TEST_F(HeldUpOperationTests, ADeleteWaitsForAPausedLocalCopy)
+    {
+        addSharingQueue();
+        const auto source = writeLocal("content");
+        setPaused(true);
+        copyLocally({{.source = source, .destination = toLocal(localDirectory_.path() / "copied")}});
+        EXPECT_EQ(stateOfWhoUses(source.native()), SharedData::AwaitedState::Running);
+        setPaused(false);
+    }
+
+    TEST_F(HeldUpOperationTests, ADeleteAfterAFailedUploadAndAMoveStaysHeld)
+    {
+        auto& queue = addSharingQueue();
+        const auto source = localDirectory_.path() / "content";
+        const auto done = localDirectory_.path() / "done";
+        std::filesystem::create_directory(done);
+        const auto uploaded = upload(queue, "content");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(queue));
+        copyLocally({{.source = toLocal(source), .destination = toLocal(done / "content")}}, true);
+        removeLocally(done);
+        fake_->addFile(remote("/home/test/target"), "nobody allowed to replace it");
+        work(queue);
+        expectFailedWithFileExists(uploaded);
+        expectWaitsLocally(done);
+        EXPECT_TRUE(std::filesystem::exists(done / "content"));
         EXPECT_FALSE(std::filesystem::exists(source));
     }
 
@@ -790,68 +922,36 @@ namespace Test
         expectCompleted(removed);
     }
 
-    TEST_F(HeldUpOperationTests, OnlyOneThatWaitsForAFailureIsLetGo)
+    TEST_F(HeldUpOperationTests, AnUploadThatFailedKeepsTheDeleteOfItsSourceWaiting)
     {
         auto& queue = addSharingQueue();
-        const auto uploaded = upload(queue, "content", "folder/target");
-        ASSERT_NO_FATAL_FAILURE(workUntilWriting(queue, "folder/target"));
-        const auto removed = removeOnServer(queue, "/home/test/folder");
         const auto source = localDirectory_.path() / "content";
-        const auto removedLocally = removeLocally(source);
-        const auto later = upload(queue, "later", "folder/later");
-        const auto reads =
-            files_->claims().claim({{.path = toLocal(source).toUtf8(), .purpose = PathClaims::Purpose::Read}}, {});
-        workCycle(queue);
-        // They would lose their place to those that came after them.
+        const auto uploaded = upload(queue, "content");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(queue));
+        const auto removed = removeLocally(source);
+        fake_->addFile(remote("/home/test/target"), "nobody allowed to replace it");
+        work(queue);
+        expectFailedWithFileExists(uploaded);
+        expectWaitsLocally(source);
+
+        // The next try needs the file as well.
+        removeRemote("/home/test/target");
+        const auto again = upload(queue, "content");
+        work(queue);
+        expectArrived(again, "content");
+        expectWaitsLocally(source);
+
+        // Asked for anew it goes on.
         runOnStrand(
             [&]()
             {
-                queue.goOnAfterFailure(removed);
-                localQueue_->goOnAfterFailure(removedLocally);
+                localQueue_->cancel(removed);
             }
         );
-        work(queue);
-        expectArrived(uploaded, "content");
-        expectCompleted(removed);
-        ASSERT_TRUE(ended(later));
-        const auto order = completionOrder();
-        EXPECT_LT(std::ranges::find(order, removed), std::ranges::find(order, later));
-        waitForLocalEnd(removedLocally);
-    }
-
-    TEST_F(HeldUpOperationTests, AnUploadThatFailedKeepsTheDeleteOfItsSourceWaiting)
-    {
-        for (const bool goesOn : {true, false})
-        {
-            auto& queue = addSharingQueue();
-            const auto source = localDirectory_.path() / "content";
-            const auto uploaded = upload(queue, "content");
-            ASSERT_NO_FATAL_FAILURE(workUntilWriting(queue));
-            const auto removed = removeLocally(source);
-            fake_->addFile(remote("/home/test/target"), "nobody allowed to replace it");
-            work(queue);
-            expectFailedWithFileExists(uploaded);
-            expectWaitsLocally(source);
-
-            // The next try needs the file as well.
-            removeRemote("/home/test/target");
-            const auto again = upload(queue, "content");
-            work(queue);
-            expectArrived(again, "content");
-            expectWaitsLocally(source);
-            runOnStrand(
-                [&]()
-                {
-                    if (goesOn)
-                        localQueue_->goOnAfterFailure(removed);
-                    else
-                        localQueue_->cancel(removed);
-                }
-            );
-            waitForLocalEnd(removed);
-            EXPECT_EQ(std::filesystem::exists(source), !goesOn);
-            removeRemote("/home/test/target");
-        }
+        waitForLocalEnd(removed);
+        EXPECT_TRUE(std::filesystem::exists(source));
+        waitForLocalEnd(removeLocally(source));
+        EXPECT_FALSE(std::filesystem::exists(source));
     }
 
     TEST_F(HeldUpOperationTests, ManyQueuedOperationsAllClaim)
@@ -862,11 +962,9 @@ namespace Test
         for (int index = 0; index < 250; ++index)
             download(queue, "folder/source " + std::to_string(index), "target " + std::to_string(index));
         const auto last = upload(queue, "content", "other/target");
-        for (int cycle = 0; cycle < 3; ++cycle)
-            workCycle(queue);
-        ASSERT_FALSE(ended(last));
         const auto removed = removeOnServer(other, "/home/test/other");
         work(other);
+        EXPECT_FALSE(ended(last));
         EXPECT_FALSE(ended(removed)) << "its turn is far away, but it was asked for before";
     }
 
@@ -882,14 +980,6 @@ namespace Test
         EXPECT_FALSE(ended(removed));
         EXPECT_TRUE(fake_->exists(remote("/home/test/folder/source")));
         EXPECT_FALSE(workCycle(queue)) << "one that waits must not keep the queue busy";
-        runOnStrand(
-            [&]()
-            {
-                queue.goOnAfterFailure(removed);
-            }
-        );
-        work(queue);
-        expectCompleted(removed);
     }
 
     TEST_F(HeldUpOperationTests, OnlyWhatABulkDidNotGetDoneStays)

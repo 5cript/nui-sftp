@@ -187,12 +187,6 @@ class OperationQueue
     void moveOperation(Ids::OperationId operationId, std::size_t newIndex);
 
     /**
-     * @brief Lets the operation @p id go on that waits for one that failed, see PathClaims::Claim::fail. Does nothing
-     *        for any other.
-     */
-    void goOnAfterFailure(Ids::OperationId id);
-
-    /**
      * @brief Works the operations at the head of the queue once. Those that need a processing thread work there as
      *        one batch while the strand stays free; the batch wakes the queue when it returned and wants more.
      *
@@ -739,11 +733,10 @@ class OperationQueue
     void reorderClaims(std::size_t oldIndex, std::size_t newIndex);
 
     /**
-     * @brief Claims what the operations of @p queue use, in their order and long before their turn: one that waits for
-     *        another has to know when that fails.
-     * @return Whether one of them has to wait from now on.
+     * @brief Claims what @p operation uses, which is about to be queued as @p id: its turn may be far away, but others
+     *        have to wait for it from now on.
      */
-    bool claimUses(QueuedOperations& queue);
+    void claimUses(Ids::OperationId const& id, Operation& operation);
 
     /**
      * @brief Sets what @p operation calls when it has work again, unless it has that.
@@ -928,6 +921,8 @@ class OperationQueue
     Operation::FileLine fileLine_{};
     /** @brief The operations the frontend shows as waiting for another one, with what it was told of that. */
     std::unordered_map<Ids::OperationId, PathClaims::Awaited, Ids::IdHash> shownWaitingFor_{};
+    /** @brief What the operation claimed before a lost connection that is queued again right now. */
+    std::optional<std::pair<Ids::OperationId, std::shared_ptr<PathClaims::Claim>>> claimToInherit_{};
     std::function<void(OperationCompleted const&)> completionObserver_{};
     std::unordered_map<Ids::OperationId, std::function<void(OperationCompleted const&)>, Ids::IdHash>
         completionCallbacks_{};

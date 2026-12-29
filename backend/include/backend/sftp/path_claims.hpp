@@ -21,8 +21,8 @@
  * Two that write to the same place do not hold each other up here. The files of transfers wait one by one in
  * WrittenFiles, of local copies the last one wins.
  *
- * One that failed keeps holding up whoever waits to delete what it did not get done, until that is given up or claims
- * anew.
+ * One that failed holds up whoever waits to delete what it did not get done, until that is given up. Also when a move
+ * between the two takes it to another place.
  *
  * Paths are '/' separated and compared as they are, see WrittenFiles.
  */
@@ -137,8 +137,8 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
     PathClaims& operator=(PathClaims&&) = delete;
 
     /**
-     * @param wake Called once nothing is in the way any more or awaited() changed, from the thread that did it. It may
-     *        come late, when the claim is gone already.
+     * @param wake Called once nothing is in the way any more or awaited() names another claim or state, from the thread
+     *        that did it. It may come late, when the claim is gone already.
      * @return nullptr without @p uses.
      */
     std::shared_ptr<Claim> claim(Uses const& uses, std::function<void()> wake);
@@ -210,10 +210,18 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
 
     static bool isInTheWay(Usage const& earlier, Usage const& later, Relation relation);
 
+    enum class Taking : std::uint8_t
+    {
+        Deletes,
+        Moves,
+    };
+
     /**
-     * @brief Whether the later one deletes what the earlier one reads or moves.
+     * @brief Whether the later one deletes or moves what the earlier one did not get done: what it reads or moves, or
+     *        with @p WasMovedV what it put to its destination.
      */
-    static bool deletesSource(Usage const& earlier, Usage const& later, Relation relation);
+    template <Taking TakingV, bool WasMovedV>
+    static bool takesUndone(Usage const& earlier, Usage const& later, Relation relation);
 
     /**
      * @param last What was found before @p earlier dropped some of its uses.
@@ -226,6 +234,11 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
      * @param hasFailed See Claim::fail.
      */
     void leave(std::uint64_t number, bool hasFailed, Wakes& wakes);
+    /**
+     * @brief Those that wait to delete what @p failed, the claim @p number, did not get done stay held up for good, and
+     *        hold up nobody themselves.
+     */
+    void holdUpDeletes(std::uint64_t number, Holder const& failed, Wakes& wakes);
     /**
      * @brief Nobody waits for the claim @p number any more, but those for which it failed.
      */

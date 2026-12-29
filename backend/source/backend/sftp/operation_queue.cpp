@@ -821,6 +821,12 @@ std::expected<void, Operation::Error> OperationQueue::queueAgain(
     UnfinishedOperation unfinished
 )
 {
+    if (unfinished.claim)
+        claimToInherit_.emplace(id, std::move(unfinished.claim));
+    const Nui::ScopeExit noLongerInherits{[this]() noexcept
+        {
+            claimToInherit_.reset();
+        }};
     auto queued = queueContinuation(fileSystem, id, *std::move(unfinished.continuation));
     if (!queued)
     {
@@ -831,7 +837,6 @@ std::expected<void, Operation::Error> OperationQueue::queueAgain(
     {
         operation->inheritPartialFiles(std::move(unfinished.partialFiles));
         operation->inheritTurns(std::move(unfinished.turns));
-        operation->inheritClaim(std::move(unfinished.claim));
     }
     if (const auto canceled = unfinishedOperations_->resumed(id); canceled)
         cancel(id, *canceled);
@@ -1217,20 +1222,6 @@ void OperationQueue::reorderClaims(std::size_t oldIndex, std::size_t newIndex)
         operations_.begin() + static_cast<std::ptrdiff_t>(first),
         operations_.begin() + static_cast<std::ptrdiff_t>(last) + 1
     );
-    // Without a claim they make theirs in the new order once it is their turn.
-    if (std::ranges::none_of(
-            range,
-            [](auto const& queued)
-            {
-                return queued.second->hasClaimed();
-            }
-        ))
-        return;
-    for (auto& [id, operation] : range)
-    {
-        giveWake(*operation);
-        std::ignore = operation->claimUses();
-    }
     auto& moved = *operations_[oldIndex].second;
     for (auto& [id, passed] : range)
     {
@@ -1245,30 +1236,31 @@ void OperationQueue::reorderClaims(std::size_t oldIndex, std::size_t newIndex)
         reportWaiting(id, *operation);
 }
 
-bool OperationQueue::claimUses(QueuedOperations& queue)
+void OperationQueue::claimUses(Ids::OperationId const& id, Operation& operation)
 {
-    // Each looks at all that claimed before it, so many of them take several cycles.
-    constexpr std::ptrdiff_t maximumClaims = 100;
-    const auto isUnclaimed = [](auto const& queued)
+    // From any thread.
+    auto look = [weak = weak_from_this(), strand = strand_, id]()
     {
-        return !queued.second->hasClaimed();
+        boost::asio::post(
+            *strand,
+            [weak, id]()
+            {
+                const auto self = weak.lock();
+                if (!self)
+                    return;
+                if (auto const* const queued = self->findOperation(id); queued)
+                    self->reportWaiting(id, *queued);
+                self->wake();
+            }
+        );
     };
-    auto next = std::ranges::find_if(queue, isUnclaimed);
-    bool waitsAny = false;
-    for (std::ptrdiff_t claims = 0; next != queue.end() && claims < maximumClaims; ++claims)
-    {
-        auto& [id, operation] = *next;
-        giveWake(*operation);
-        if (operation->claimUses())
-        {
-            waitsAny = true;
-            reportWaiting(id, *operation);
-        }
-        next = std::find_if(next, queue.end(), isUnclaimed);
-    }
-    if (next != queue.end())
-        wake();
-    return waitsAny;
+    if (claimToInherit_ && claimToInherit_->first == id)
+        operation.inheritClaim(std::exchange(claimToInherit_, std::nullopt)->second, look);
+    else
+        operation.claimUses(look);
+    // The frontend has its card by then.
+    if (operation.isHeldUp())
+        look();
 }
 
 void OperationQueue::giveWake(Operation& operation)
@@ -1281,28 +1273,6 @@ void OperationQueue::giveWake(Operation& operation)
         {
             if (const auto self = weak.lock(); self)
                 self->wakeAt(time);
-        }
-    );
-}
-
-void OperationQueue::goOnAfterFailure(Ids::OperationId id)
-{
-    const WakeOnReturn wakeOnReturn{*this};
-    onStrand(
-        [id = std::move(id)](OperationQueue& self)
-        {
-            self.onOperation(
-                id,
-                [&self, id]()
-                {
-                    auto* const operation = self.findOperation(id);
-                    if (!operation || !operation->awaitsFailed())
-                        return;
-                    Log::info("OperationQueue: '{}' goes on although the one before it failed.", id.value());
-                    operation->claimAnew();
-                    self.reportWaiting(id, *operation);
-                }
-            );
         }
     );
 }
@@ -1579,10 +1549,6 @@ bool OperationQueue::workQueue(QueuedOperations& queue)
 {
     // Assumed in (asio) strand.
 
-    // The slots of those that wait go to others, maybe of the other queue.
-    if (claimUses(queue))
-        return true;
-
     // Distribute the transfer-slot budget over the head of the queue; barrier ops stop the run.
     const auto eligible = collectEligibleOperations(queue, parallelism_);
     if (eligible.empty())
@@ -1596,6 +1562,7 @@ bool OperationQueue::workQueue(QueuedOperations& queue)
     {
         auto* operation = queue[item.index].second.get();
         operation->setParallelBudget(item.slots);
+        giveWake(*operation);
         if (operation->usesStrand() && !strand)
         {
             strand = operation->strand();
@@ -1972,9 +1939,6 @@ bool OperationQueue::work()
     // for one of its own operations.
     if (!allWaitForOthers(priorityOperations_))
         return workQueue(priorityOperations_);
-    // What they wait for may have changed.
-    for (auto const& [id, operation] : priorityOperations_)
-        reportWaiting(id, *operation);
 
     if (paused_)
         return false;
@@ -2146,6 +2110,7 @@ void OperationQueue::enqueue(
 )
 {
     operation->fileLine(fileLine_);
+    claimUses(operationId, *operation);
     auto& queue = queueFor(mode);
     if (mode != SharedData::OperationMode::PriorityQueued || !operation->queuesFirst())
     {
@@ -3751,19 +3716,6 @@ void OperationQueue::registerRpc()
 
                 for (auto const& operationId : operationIds)
                     self->forgetKept(operationId);
-                return reply(SharedData::success());
-            }
-        );
-
-    on(rpcName("goOnAfterFailure"))
-        .perform(
-            [weak = weak_from_this()](RpcHelper::RpcOnce&& reply, Ids::OperationId operationId)
-            {
-                auto self = weak.lock();
-                if (!self)
-                    return reply(SharedData::error("OperationQueue no longer exists"));
-
-                self->goOnAfterFailure(std::move(operationId));
                 return reply(SharedData::success());
             }
         );
