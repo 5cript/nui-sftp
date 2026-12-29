@@ -393,6 +393,39 @@ namespace Test
         }
     }
 
+    TEST_F(RemoteCopyOperationTests, ALinkNeverReplacesALinkOnItsWay)
+    {
+        fake_->addFile(remote("/data/file"), "content");
+        fake_->addSymlink(remote("/to/file"), "/data/file");
+        fake_->addSymlink(remote("/to/directory"), "/data");
+        fake_->addSymlink(remote("/from/next"), "../to/file");
+        fake_->addSymlink(remote("/from/file"), "next");
+        fake_->addSymlink(remote("/from/directory"), "/to/directory/file");
+        const auto failures = copy({
+            entry("/from/file", "/to/file", true),
+            entry("/from/directory", "/to/directory", true),
+            entry("/data/file", "/to/other"),
+        });
+        EXPECT_EQ(
+            failures,
+            (std::map<std::string, ErrorType>{
+                {"/from/directory", ErrorType::OperationNotPossibleOnFileType},
+                {"/from/file", ErrorType::OperationNotPossibleOnFileType},
+            })
+        );
+        EXPECT_EQ(fake_->linkTargetOf(remote("/to/file")), "/data/file");
+        EXPECT_EQ(fake_->linkTargetOf(remote("/to/directory")), "/data");
+    }
+
+    TEST_F(RemoteCopyOperationTests, LinksThatLeadToEachOtherAreCopied)
+    {
+        fake_->addSymlink(remote("/from/first"), "second");
+        fake_->addSymlink(remote("/from/second"), "first");
+        fake_->addFile(remote("/to/first"), "old");
+        EXPECT_TRUE(copy({entry("/from/first", "/to/first", true)}).empty());
+        EXPECT_EQ(fake_->linkTargetOf(remote("/to/first")), "second");
+    }
+
     TEST_F(RemoteCopyOperationTests, ALinkReplacesAnotherLinkToTheSameFile)
     {
         fake_->addFile(remote("/file"), "content");
