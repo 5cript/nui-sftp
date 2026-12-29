@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <vector>
 
 namespace Utility
@@ -25,7 +26,16 @@ namespace Utility
             Remove
         };
 
-        NoFollowTreeWalk(std::filesystem::path root, Mode mode);
+        /**
+         * @brief Asked before an item is removed, for a directory before its content. When it says no, the item and the
+         *        directories containing it stay. That is no failure of the walk.
+         */
+        using MayRemove = std::function<bool(std::filesystem::path const&, NoFollowKind)>;
+
+        /**
+         * @param mayRemove Remove mode: everything is removed without it.
+         */
+        NoFollowTreeWalk(std::filesystem::path root, Mode mode, MayRemove mayRemove = {});
         ~NoFollowTreeWalk() = default;
         NoFollowTreeWalk(NoFollowTreeWalk const&) = delete;
         NoFollowTreeWalk& operator=(NoFollowTreeWalk const&) = delete;
@@ -85,6 +95,10 @@ namespace Utility
         };
 
         void start();
+        /**
+         * @brief Whether the item stays because of @ref mayRemove_.
+         */
+        bool keeps(std::filesystem::path const& path, NoFollowKind kind);
         void handleEntry(std::filesystem::directory_entry const& entry);
         void enter(std::filesystem::path const& directory);
         void finishDirectory();
@@ -94,6 +108,7 @@ namespace Utility
       private:
         std::filesystem::path root_;
         Mode mode_;
+        MayRemove mayRemove_{};
         bool started_{false};
         bool done_{false};
         std::vector<Frame> stack_{};

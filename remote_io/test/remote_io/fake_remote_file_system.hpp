@@ -2,6 +2,7 @@
 
 #include <remote_io/async/buffer_provider.hpp>
 #include <remote_io/remote_file_system.hpp>
+#include <utility/algorithm/case_convert.hpp>
 
 #include <fmt/format.h>
 
@@ -144,6 +145,8 @@ namespace RemoteIo::Test
             std::optional<std::filesystem::perms> createdMode{};
             /** @brief ProbeEntry tells where a link ends, not the link, as MLST and SIZE over FTP. */
             bool probeFollowsLinks{false};
+            /** @brief The canonical home directory, without it the server does not tell. */
+            std::optional<Paths::RemotePath> home{};
         };
 
         FakeRemoteFileSystem(ProcessingStrand* strand, Options options)
@@ -191,6 +194,41 @@ namespace RemoteIo::Test
                     .linkTarget = std::move(target),
                 }
             );
+        }
+
+        /**
+         * @brief Makes the directory @p path another file system, nothing is renamed into or out of it.
+         */
+        void mount(Paths::RemotePath const& path)
+        {
+            addDirectory(path);
+            std::scoped_lock lock{mutex_};
+            mounts_.push_back(path);
+        }
+
+        /**
+         * @brief Below the directory @p path names count as the same when @p folded makes them the same.
+         */
+        void foldCaseBelow(
+            Paths::RemotePath const& path,
+            std::function<std::string(std::string const&)> folded = Utility::Algorithm::toLowerCase
+        )
+        {
+            std::scoped_lock lock{mutex_};
+            folded_ = std::move(folded);
+            foldedDirectories_.push_back(path);
+        }
+
+        /**
+         * @brief Mounts @p first at @p second as well: both show the same, but nothing is renamed between them.
+         */
+        void mountTwice(Paths::RemotePath const& first, Paths::RemotePath const& second)
+        {
+            mount(first);
+            mount(second);
+            std::scoped_lock lock{mutex_};
+            twins_ = {first, second};
+            showTwins();
         }
 
         /**
@@ -475,6 +513,15 @@ namespace RemoteIo::Test
         }
 
         /**
+         * @brief The connection is lost after @p count more operations: every later one fails with ConnectionLost.
+         */
+        void loseConnectionAfter(std::size_t count)
+        {
+            std::scoped_lock lock{mutex_};
+            operationsLeft_ = count;
+        }
+
+        /**
          * @brief Copies on the server that have not ended wait from now on, with false they go on.
          */
         void holdCopies(bool hold)
@@ -524,6 +571,8 @@ namespace RemoteIo::Test
             std::string linkTarget{};
             std::uint32_t owner{1000u};
             std::uint32_t group{1000u};
+
+            bool operator==(Node const&) const = default;
         };
 
         static RemoteError errorOf(RemoteErrorKind kind, std::string message)
@@ -547,13 +596,19 @@ namespace RemoteIo::Test
             std::scoped_lock lock{mutex_};
             constexpr auto index = RemoteFileSystemOperations::indexOf<OperationT>();
             ++started_[index];
+            if (isLost())
+                return std::unexpected(errorOf(RemoteErrorKind::ConnectionLost, "The connection is lost"));
             for (auto const& failure : failures_[index])
             {
                 if (auto error = failure(&operation))
                     return std::unexpected(std::move(*error));
             }
             if constexpr (requires { run(operation); })
-                return run(operation);
+            {
+                auto result = run(spelled(operation));
+                showTwins();
+                return result;
+            }
             else
                 return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "Not in the fake"));
         }
@@ -569,6 +624,123 @@ namespace RemoteIo::Test
             const auto parent = path.parent();
             auto const* node = parent ? find(*parent) : nullptr;
             return node != nullptr && node->type == SharedData::FileType::Directory;
+        }
+
+        /**
+         * @brief The longest of the mounted directories @p path lies in, itself included, empty for the first file
+         *        system.
+         */
+        std::string mountOf(Paths::RemotePath const& path) const
+        {
+            std::string mount{};
+            for (auto const& candidate : mounts_)
+            {
+                if (path.isWithin(candidate) && candidate.value().size() > mount.size())
+                    mount = candidate.value();
+            }
+            return mount;
+        }
+
+        /**
+         * @brief @p path as what is there is spelled, see @ref foldCaseBelow.
+         */
+        Paths::RemotePath spelled(Paths::RemotePath const& path) const
+        {
+            const auto isFolded = [&path](Paths::RemotePath const& directory)
+            {
+                return path != directory && path.isWithin(directory);
+            };
+            const auto parent = path.parent();
+            if (!parent || std::ranges::none_of(foldedDirectories_, isFolded))
+                return path;
+            const auto wanted = spelled(*parent) / *path.filename();
+            if (nodes_.contains(wanted.value()))
+                return wanted;
+            const auto folded = folded_(wanted.value());
+            const auto same = std::ranges::find_if(
+                nodes_,
+                [this, &folded](auto const& entry)
+                {
+                    return folded_(entry.first) == folded;
+                }
+            );
+            return same == nodes_.end() ? wanted : Paths::RemotePath::make(same->first).value();
+        }
+
+        template <typename OperationT>
+        OperationT spelled(OperationT operation) const
+        {
+            if constexpr (requires { operation.path = spelled(operation.path); })
+                operation.path = spelled(operation.path);
+            if constexpr (requires { operation.linkPath = spelled(operation.linkPath); })
+                operation.linkPath = spelled(operation.linkPath);
+            if constexpr (requires { operation.source = spelled(operation.source); })
+            {
+                operation.source = spelled(operation.source);
+                operation.destination = spelled(operation.destination);
+            }
+            if constexpr (requires { operation.finalPlace->path; })
+            {
+                if (operation.finalPlace)
+                    operation.finalPlace->path = spelled(operation.finalPlace->path);
+            }
+            return operation;
+        }
+
+        /**
+         * @brief Counts an operation, see @ref loseConnectionAfter.
+         */
+        bool isLost()
+        {
+            if (!operationsLeft_)
+                return false;
+            if (*operationsLeft_ == 0u)
+                return true;
+            --*operationsLeft_;
+            return false;
+        }
+
+        /**
+         * @brief Everything below @p directory by its path from there.
+         */
+        std::map<std::string, Node> contentBelow(Paths::RemotePath const& directory) const
+        {
+            std::map<std::string, Node> content{};
+            const auto prefix = directory.value() + "/";
+            for (auto const& [path, node] : nodes_)
+            {
+                if (path.starts_with(prefix))
+                    content.emplace(path.substr(prefix.size()), node);
+            }
+            return content;
+        }
+
+        /**
+         * @brief Brings what changed at one of the twins to the other.
+         */
+        void showTwins()
+        {
+            if (twins_.empty())
+                return;
+            const auto first = contentBelow(twins_.front());
+            const auto second = contentBelow(twins_.back());
+            if (first == second)
+                return;
+            auto const& changed = first == twinContent_ ? second : first;
+            for (auto const& twin : twins_)
+            {
+                const auto prefix = twin.value() + "/";
+                std::erase_if(
+                    nodes_,
+                    [&prefix](auto const& entry)
+                    {
+                        return entry.first.starts_with(prefix);
+                    }
+                );
+                for (auto const& [path, node] : changed)
+                    nodes_.emplace(prefix + path, node);
+            }
+            twinContent_ = changed;
         }
 
         /**
@@ -676,7 +848,10 @@ namespace RemoteIo::Test
                     FileInformation{
                         .name = name ? std::string{name->view()} : std::string{},
                         .type = node.type,
-                        .size = node.content.size(),
+                        .size =
+                            node.type == SharedData::FileType::Symlink ? node.linkTarget.size() : node.content.size(),
+                        .uid = node.owner,
+                        .gid = node.group,
                         .permissions = node.permissions,
                         .mtime = node.mtime,
                     }
@@ -722,6 +897,9 @@ namespace RemoteIo::Test
                 return std::unexpected(noSuchFile(operation.destination));
             if (operation.source == operation.destination)
                 return {};
+            // Like OpenSSH, which tells no more.
+            if (mountOf(operation.source) != mountOf(operation.destination))
+                return std::unexpected(errorOf(RemoteErrorKind::Failure, "Failure"));
             if (auto const* destination = find(operation.destination); destination != nullptr)
             {
                 const auto semantics = options_.capabilities.renameSemantics;
@@ -848,6 +1026,12 @@ namespace RemoteIo::Test
             streams_.push_back(stream);
             return stream;
         }
+        OperationResult<CanonicalHomeDirectory> run(CanonicalHomeDirectory const&)
+        {
+            if (!options_.home)
+                return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "No home directory"));
+            return *options_.home;
+        }
         /**
          * @brief Follows absolute links up to a chain of 8, as a server resolves a path. A relative one fails.
          */
@@ -965,9 +1149,12 @@ namespace RemoteIo::Test
         /**
          * @return Why the file cannot be copied.
          */
-        std::optional<RemoteError> copyNow(CopyFile const& operation, CopyContext& context)
+        std::optional<RemoteError> copyNow(CopyFile const& asked, CopyContext& context)
         {
             std::scoped_lock lock{mutex_};
+            const auto operation = spelled(asked);
+            if (isLost())
+                return errorOf(RemoteErrorKind::ConnectionLost, "The connection is lost");
             if (copiesToEnd_ != 0u)
             {
                 --copiesToEnd_;
@@ -1006,6 +1193,7 @@ namespace RemoteIo::Test
             nodes_.insert_or_assign(
                 finalPlace ? finalPlace->path.value() : operation.destination.value(), std::move(copy)
             );
+            showTwins();
             if (finalPlace)
                 context.arrive();
             return std::nullopt;
@@ -1033,6 +1221,12 @@ namespace RemoteIo::Test
         std::shared_ptr<IBufferProvider> bufferProvider_{DefaultBufferProvider::create()};
         mutable std::mutex mutex_{};
         std::map<std::string, Node> nodes_{};
+        std::vector<Paths::RemotePath> mounts_{};
+        std::vector<Paths::RemotePath> foldedDirectories_{};
+        std::function<std::string(std::string const&)> folded_{};
+        std::vector<Paths::RemotePath> twins_{};
+        std::map<std::string, Node> twinContent_{};
+        std::optional<std::size_t> operationsLeft_{};
         std::vector<std::shared_ptr<FakeRemoteFileStream>> streams_{};
         std::array<std::size_t, RemoteFileSystemOperations::size> started_{};
         std::array<std::vector<FailureRule>, RemoteFileSystemOperations::size> failures_{};

@@ -1,3 +1,16 @@
+find_package(Python3 3.9 COMPONENTS Interpreter REQUIRED)
+
+set(NUI_SFTP_LOOKALIKE_TABLE "${CMAKE_BINARY_DIR}/generated/backend/lookalike_table.cpp")
+
+add_custom_command(
+    OUTPUT "${NUI_SFTP_LOOKALIKE_TABLE}"
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/scripts/generate_lookalike_table.py"
+        --out "${NUI_SFTP_LOOKALIKE_TABLE}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/scripts/generate_lookalike_table.py"
+    COMMENT "Generating the table of letters that file systems take for the same"
+    VERBATIM
+)
+
 add_library(
     backend
     STATIC
@@ -80,6 +93,8 @@ add_library(
         sftp/local_file_problem.cpp
         sftp/local_delete_operation.cpp
         sftp/local_copy_operation.cpp
+        sftp/lookalike_key.cpp
+        "${NUI_SFTP_LOOKALIKE_TABLE}"
         sftp/path_claims.cpp
         sftp/remote_copy_operation.cpp
         sftp/remote_delete_guard.cpp
@@ -194,7 +209,13 @@ target_sources(
 
 find_package(Boost CONFIG 1.86.0 REQUIRED COMPONENTS filesystem process program_options)
 
-target_include_directories(backend PUBLIC "${CMAKE_SOURCE_DIR}/backend/include")
+target_include_directories(
+    backend
+    PUBLIC
+        "${CMAKE_SOURCE_DIR}/backend/include"
+    PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/sftp"
+)
 
 target_compile_definitions(
     backend

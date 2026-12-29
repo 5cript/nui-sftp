@@ -7,11 +7,15 @@
 
 #include <nui/utility/scope_exit.hpp>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <array>
+#include <map>
+#include <tuple>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -24,6 +28,10 @@
 #        define WIN32_LEAN_AND_MEAN
 #    endif
 #    include <windows.h>
+#else
+#    include <fcntl.h>
+#    include <sys/stat.h>
+#    include <unistd.h>
 #endif
 
 extern std::filesystem::path temporaryRoot;
@@ -103,6 +111,49 @@ namespace Test
             std::size_t count = 0;
             for ([[maybe_unused]] auto const& item : std::filesystem::directory_iterator{directory})
                 ++count;
+            return count;
+        }
+
+        /**
+         * @brief Makes @p directory read-only, so that a move has to copy what is in it.
+         * @return False when that does not stop this user or system.
+         */
+        static bool preventRenames(std::filesystem::path const& directory)
+        {
+            using std::filesystem::perms;
+            std::filesystem::permissions(directory, perms::owner_read | perms::owner_exec);
+            std::error_code error{};
+            std::filesystem::create_directory(directory / "probe", error);
+            if (error)
+                return true;
+            std::filesystem::remove(directory / "probe", error);
+            std::filesystem::permissions(directory, perms::owner_all);
+            return false;
+        }
+
+        /**
+         * @brief Works @p operation until it copied at least @p bytes of a file.
+         */
+        bool workUntilBytes(LocalCopyOperation& operation, std::uint64_t bytes)
+        {
+            const auto isThere = [this, bytes]()
+            {
+                return !progress_.empty() && progress_.back().fileBytesDone >= bytes;
+            };
+            progress_.clear();
+            for (int step = 0; step < 1000 && !isThere(); ++step)
+                std::ignore = operation.work();
+            return isThere();
+        }
+
+        /**
+         * @brief How many finished items are below @p directory.
+         */
+        static std::size_t progressedEntries(std::filesystem::path const& directory)
+        {
+            std::size_t count = 0;
+            for (auto const& item : std::filesystem::recursive_directory_iterator{directory})
+                count += item.path().filename().string().starts_with(".") ? 0u : 1u;
             return count;
         }
 
@@ -659,6 +710,330 @@ namespace Test
         EXPECT_FALSE(std::filesystem::exists(root_.path() / "folder"));
         EXPECT_TRUE(std::filesystem::equivalent(root_.path() / "target" / "folder" / "a.txt", root_.path() / "witness.txt"))
             << "the file is renamed, not copied";
+    }
+
+    TEST_F(LocalCopyOperationTests, NamesThatDifferInCaseAreTwoWhereTheFileSystemSaysSo)
+    {
+        write(root_.path() / "folder" / "Notes", "new upper");
+        if (std::filesystem::exists(root_.path() / "folder" / "notes"))
+            GTEST_SKIP() << "This file system ignores case";
+        write(root_.path() / "folder" / "notes", "new lower");
+        write(root_.path() / "target" / "folder" / "Notes", "old");
+        write(root_.path() / "target" / "folder" / "notes", "old");
+        for (const bool move : {false, true})
+        {
+            LocalCopyOperation operation{
+                options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, move)
+            };
+            ASSERT_TRUE(workToEnd(operation).has_value());
+            EXPECT_TRUE(operation.getFailed().empty());
+            EXPECT_EQ(read(root_.path() / "target" / "folder" / "Notes"), "new upper");
+            EXPECT_EQ(read(root_.path() / "target" / "folder" / "notes"), "new lower");
+        }
+        EXPECT_FALSE(std::filesystem::exists(root_.path() / "folder"));
+    }
+
+    TEST_F(LocalCopyOperationTests, EntriesOfOneRequestDoNotReplaceEachOther)
+    {
+        for (const bool move : {false, true})
+        {
+            write(root_.path() / "one" / "a.txt", "one");
+            write(root_.path() / "two" / "a.txt", "two");
+            write(root_.path() / "target" / "a.txt", "old");
+            LocalCopyOperation operation{options(
+                {
+                    entry(root_.path() / "one" / "a.txt", root_.path() / "target" / "a.txt", true),
+                    entry(root_.path() / "two" / "a.txt", root_.path() / "target" / "a.txt", true),
+                },
+                move
+            )};
+            ASSERT_TRUE(workToEnd(operation).has_value());
+            ASSERT_EQ(operation.getFailed().size(), 1u);
+            EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::FileExists);
+            EXPECT_EQ(read(root_.path() / "target" / "a.txt"), "one");
+            EXPECT_EQ(read(root_.path() / "two" / "a.txt"), "two");
+        }
+    }
+
+    TEST_F(LocalCopyOperationTests, EntriesThatMeetThroughALinkDoNotReplaceEachOther)
+    {
+        write(root_.path() / "one" / "a.txt", "one");
+        write(root_.path() / "two" / "a.txt", "two");
+        std::filesystem::create_directory(root_.path() / "target");
+        std::filesystem::create_directory(root_.path() / "other");
+        if (!makeDirectoryLink(root_.path() / "link", root_.path() / "target"))
+            GTEST_SKIP() << "Links cannot be created here";
+        write(root_.path() / "three" / "a.txt", "three");
+        LocalCopyOperation operation{options(
+            {
+                entry(root_.path() / "one" / "a.txt", root_.path() / "target" / "a.txt", true),
+                entry(root_.path() / "two" / "a.txt", root_.path() / "link" / "a.txt", true),
+                entry(root_.path() / "three" / "a.txt", root_.path() / "other" / "a.txt", true),
+            },
+            true
+        )};
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::FileExists);
+        EXPECT_EQ(read(root_.path() / "target" / "a.txt"), "one");
+        EXPECT_EQ(read(root_.path() / "two" / "a.txt"), "two");
+        EXPECT_EQ(read(root_.path() / "other" / "a.txt"), "three") << "the same name elsewhere is no obstacle";
+    }
+
+    TEST_F(LocalCopyOperationTests, AFileThatEndsTooEarlyIsNoCopy)
+    {
+        for (const bool move : {false, true})
+        {
+            const auto source = root_.path() / "folder" / "big";
+            const auto target = root_.path() / "target" / "folder" / "big";
+            write(source, std::string(20 * 1024, 'c'));
+            write(target, "old");
+            if (move && !preventRenames(source.parent_path()))
+                GTEST_SKIP() << "Files cannot be kept from being renamed here";
+            auto settings = options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, move);
+            settings.stepBudget = std::chrono::milliseconds{0};
+            settings.progressInterval = std::chrono::milliseconds{0};
+            settings.chunkSize = 1024;
+            LocalCopyOperation operation{std::move(settings)};
+            ASSERT_TRUE(workUntilBytes(operation, 4 * 1024));
+            std::filesystem::permissions(source.parent_path(), std::filesystem::perms::owner_all);
+            // The same as a disk that cannot read further, where the standard library calls that the end.
+            std::filesystem::resize_file(source, 8 * 1024);
+            EXPECT_FALSE(workToEnd(operation).has_value());
+            ASSERT_EQ(operation.getFailed().size(), 1u);
+            EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::SourceFileNotGood);
+            EXPECT_EQ(std::filesystem::file_size(source), 8u * 1024u);
+            EXPECT_EQ(read(target), "old");
+            EXPECT_EQ(countEntries(target.parent_path()), 1u) << "no partial file is left";
+        }
+    }
+
+    TEST_F(LocalCopyOperationTests, AFileWrittenToWhileItIsCopiedStaysAtTheSource)
+    {
+        const auto source = root_.path() / "folder" / "big";
+        const std::string content(20 * 1024, 'c');
+        write(source, content);
+        std::filesystem::create_directories(root_.path() / "target" / "folder");
+        if (!preventRenames(source.parent_path()))
+            GTEST_SKIP() << "Files cannot be kept from being renamed here";
+        auto settings = options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, true);
+        settings.stepBudget = std::chrono::milliseconds{0};
+        settings.progressInterval = std::chrono::milliseconds{0};
+        settings.chunkSize = 1024;
+        LocalCopyOperation operation{std::move(settings)};
+        ASSERT_TRUE(workUntilBytes(operation, 4 * 1024));
+        std::filesystem::permissions(source.parent_path(), std::filesystem::perms::owner_all);
+        const auto modified = std::filesystem::last_write_time(source);
+        const auto changed = "new" + content.substr(3);
+        write(source, changed);
+        std::filesystem::last_write_time(source, modified + std::chrono::hours{1});
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::ChangedSinceCompare);
+        EXPECT_EQ(read(source), changed);
+        EXPECT_EQ(read(root_.path() / "target" / "folder" / "big"), content);
+    }
+
+    TEST_F(LocalCopyOperationTests, HardLinksOfTheDestinationLeaveTheSource)
+    {
+        const auto source = root_.path() / "folder";
+        const auto target = root_.path() / "target" / "folder";
+        std::filesystem::create_directories(target);
+        write(source / "file", "content");
+        write(source / "other", "new");
+        write(target / "other", "old");
+        std::filesystem::create_hard_link(source / "file", target / "file");
+        write(root_.path() / "selected", "selected");
+        std::filesystem::create_hard_link(root_.path() / "selected", root_.path() / "target" / "selected");
+#ifndef _WIN32
+        std::filesystem::create_symlink("file", source / "link");
+        ASSERT_EQ(::linkat(AT_FDCWD, (source / "link").c_str(), AT_FDCWD, (target / "link").c_str(), 0), 0);
+#endif
+        LocalCopyOperation operation{options(
+            {
+                entry(source, target, true),
+                entry(root_.path() / "selected", root_.path() / "target" / "selected", true),
+            },
+            true
+        )};
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        EXPECT_TRUE(operation.getFailed().empty());
+        EXPECT_FALSE(std::filesystem::exists(source));
+        EXPECT_FALSE(std::filesystem::exists(root_.path() / "selected"));
+        EXPECT_EQ(read(target / "file"), "content");
+        EXPECT_EQ(read(target / "other"), "new");
+        EXPECT_EQ(read(root_.path() / "target" / "selected"), "selected");
+#ifndef _WIN32
+        EXPECT_EQ(std::filesystem::read_symlink(target / "link"), "file");
+#endif
+    }
+
+    TEST_F(LocalCopyOperationTests, AHardLinkInTheSameDirectoryIsNotRemoved)
+    {
+        write(root_.path() / "one", "content");
+        std::filesystem::create_hard_link(root_.path() / "one", root_.path() / "two");
+        LocalCopyOperation operation{options({entry(root_.path() / "one", root_.path() / "two", true)}, true)};
+        std::ignore = workToEnd(operation);
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::RenameFailure);
+        EXPECT_EQ(read(root_.path() / "one"), "content");
+        EXPECT_EQ(read(root_.path() / "two"), "content");
+    }
+
+    /**
+     * @brief Needs one directory at two places. The environment variable NUI_SFTP_TEST_MOUNTED_TWICE names a directory
+     *        whose "from/tree/Sub" and "to/tree/Sub" are the same, as after mount --bind.
+     */
+    TEST_F(LocalCopyOperationTests, ADirectoryMountedInsideTheDestinationAsWellStays)
+    {
+        auto const* const variable = std::getenv("NUI_SFTP_TEST_MOUNTED_TWICE");
+        if (variable == nullptr)
+            GTEST_SKIP() << "NUI_SFTP_TEST_MOUNTED_TWICE is not set";
+        const std::filesystem::path base{variable};
+        for (const bool move : {false, true})
+        {
+            write(base / "from" / "tree" / "Sub" / "file", "content");
+            write(base / "from" / "tree" / "other", "other");
+            LocalCopyOperation operation{options({entry(base / "from" / "tree", base / "to" / "tree", true)}, move)};
+            std::ignore = workToEnd(operation);
+            ASSERT_EQ(operation.getFailed().size(), 1u);
+            EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::CopyIntoItself);
+            EXPECT_EQ(read(base / "from" / "tree" / "Sub" / "file"), "content");
+            EXPECT_EQ(read(base / "to" / "tree" / "other"), "other");
+        }
+    }
+
+#ifndef _WIN32
+    TEST_F(LocalCopyOperationTests, AFileWhoseTimeCannotBeReadStaysAtTheSource)
+    {
+        const auto source = root_.path() / "folder" / "file";
+        write(source, "content");
+        // Later than the clock of some standard libraries goes.
+        constexpr time_t year2286 = 10'000'000'000;
+        const std::array<timespec, 2> times{timespec{.tv_sec = year2286}, timespec{.tv_sec = year2286}};
+        ASSERT_EQ(::utimensat(AT_FDCWD, source.c_str(), times.data(), 0), 0);
+        std::error_code error{};
+        std::ignore = std::filesystem::last_write_time(source, error);
+        if (!error)
+            GTEST_SKIP() << "Such a time can be read here";
+        std::filesystem::create_directories(root_.path() / "target" / "folder");
+        if (!preventRenames(source.parent_path()))
+            GTEST_SKIP() << "Files cannot be kept from being renamed here";
+        LocalCopyOperation operation{
+            options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, true)
+        };
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        std::filesystem::permissions(source.parent_path(), std::filesystem::perms::owner_all);
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_THAT(
+            operation.getFailed().front().second.extraInfo.value_or(""), ::testing::HasSubstr("cannot tell whether")
+        );
+        EXPECT_EQ(read(source), "content");
+        EXPECT_EQ(read(root_.path() / "target" / "folder" / "file"), "content");
+    }
+#endif
+
+    TEST_F(LocalCopyOperationTests, WhatChangedOrCameSinceTheCopyStaysAtTheSource)
+    {
+#ifdef _WIN32
+        GTEST_SKIP() << "Makes a directory read-only so that its files are copied instead of renamed";
+#else
+        const auto source = root_.path() / "folder" / "sub";
+        const auto target = root_.path() / "target" / "folder" / "sub";
+        for (auto const* const name : {"size", "time", "same", "deep/same"})
+            write(source / name, "content");
+        std::filesystem::create_symlink("first", source / "link");
+        std::filesystem::create_symlink("first", source / "kept link");
+        std::filesystem::create_directories(target);
+        if (!preventRenames(source))
+            GTEST_SKIP() << "Runs as a user that permissions do not stop";
+
+        auto settings = options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, true);
+        settings.stepBudget = std::chrono::milliseconds{0};
+        LocalCopyOperation operation{std::move(settings)};
+        for (int step = 0; step < 1000 && progressedEntries(target) < 7u; ++step)
+            ASSERT_TRUE(operation.work().has_value());
+        ASSERT_EQ(progressedEntries(target), 7u);
+        std::filesystem::permissions(source, std::filesystem::perms::owner_all);
+        const auto modified = std::filesystem::last_write_time(source / "size");
+        write(source / "size", "more content");
+        std::filesystem::last_write_time(source / "size", modified);
+        std::filesystem::last_write_time(source / "time", modified + std::chrono::hours{1});
+        std::filesystem::remove(source / "link");
+        std::filesystem::create_symlink("second", source / "link");
+        write(source / "new", "new");
+        write(source / "new directory" / "new", "new");
+
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        std::map<std::string, Operation::ErrorType> failures;
+        for (auto const& [path, error] : operation.getFailed())
+            failures.emplace(std::filesystem::path{path}.filename().string(), error.type);
+        using enum Operation::ErrorType;
+        EXPECT_EQ(
+            failures,
+            (std::map<std::string, Operation::ErrorType>{
+                {"link", ChangedSinceCompare},
+                {"new", ChangedSinceCompare},
+                {"new directory", ChangedSinceCompare},
+                {"size", ChangedSinceCompare},
+                {"time", ChangedSinceCompare},
+            })
+        );
+        EXPECT_EQ(read(source / "size"), "more content");
+        EXPECT_EQ(read(source / "new"), "new");
+        EXPECT_EQ(read(source / "new directory" / "new"), "new");
+        EXPECT_FALSE(std::filesystem::exists(source / "same"));
+        EXPECT_FALSE(std::filesystem::exists(source / "deep"));
+        EXPECT_FALSE(std::filesystem::is_symlink(source / "kept link"));
+        EXPECT_EQ(read(target / "size"), "content");
+#endif
+    }
+
+    /**
+     * @brief Needs a directory that ignores case next to one that does not. The environment variable
+     *        NUI_SFTP_TEST_FOLDED_DIRECTORY names one, as on a tmpfs mounted with casefold.
+     */
+    TEST_F(LocalCopyOperationTests, WhatTheFileSystemTakesForOneNameDoesNotReplaceEachOther)
+    {
+        auto const* const folded = std::getenv("NUI_SFTP_TEST_FOLDED_DIRECTORY");
+        if (folded == nullptr)
+            GTEST_SKIP() << "NUI_SFTP_TEST_FOLDED_DIRECTORY is not set";
+        const auto source = root_.path() / "folder";
+        for (const bool move : {false, true})
+        {
+            for (const bool isSameFileSystem : {false, true})
+            {
+                const Utility::TemporaryDirectory foldedRoot{folded, true};
+                const auto from = isSameFileSystem ? std::filesystem::path{folded}.parent_path() / "sensitive" : source;
+                const auto target = foldedRoot.path() / "folder";
+                for (auto const* const name : {"Notes", "Sub/x", "Straße"})
+                    write(from / name, "upper");
+                for (auto const* const name : {"notes", "sub/x", "STRASSE"})
+                    write(from / name, "lower");
+                ASSERT_EQ(read(from / "Notes"), "upper");
+                std::filesystem::create_symlink("upper", from / "Link");
+                std::filesystem::create_symlink("lower", from / "link");
+                write(target / "notes", "old");
+                ASSERT_TRUE(std::filesystem::exists(target / "NOTES"));
+
+                LocalCopyOperation operation{options({entry(from, target, true)}, move)};
+                EXPECT_FALSE(workToEnd(operation).has_value()) << "the only entry did not arrive completely";
+                EXPECT_EQ(operation.getFailed().size(), 4u);
+                // Which of two comes first is up to the file system.
+                for (auto const* const names : {"Notes\nnotes", "Sub/x\nsub/x", "Straße\nSTRASSE"})
+                {
+                    const auto both = std::string{names};
+                    const auto upper = both.substr(0, both.find('\n'));
+                    const auto lower = both.substr(both.find('\n') + 1);
+                    const auto arrived = read(target / upper);
+                    EXPECT_TRUE(arrived == "upper" || arrived == "lower") << upper;
+                    EXPECT_EQ(
+                        read(from / (arrived == "upper" ? lower : upper)), arrived == "upper" ? "lower" : "upper"
+                    );
+                }
+                std::filesystem::remove_all(from);
+            }
+        }
     }
 
     TEST_F(LocalCopyOperationTests, AMergedDirectoryKeepsItsPermissions)

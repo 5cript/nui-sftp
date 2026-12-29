@@ -10,6 +10,7 @@
 #include "test_extended_length_path.hpp"
 #include "test_flush_to_disk.hpp"
 #include "test_fuzzy_search.hpp"
+#include "test_hard_link.hpp"
 #include "test_json_utf8.hpp"
 #include "test_keyed_diff.hpp"
 #include "test_lifetime_token.hpp"

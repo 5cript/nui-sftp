@@ -8,11 +8,15 @@
 
 #include <chrono>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <optional>
 #include <string>
+#include <system_error>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 /**
@@ -20,9 +24,10 @@
  *        canceled and shows progress. Links and junctions are copied as links and never followed.
  *
  * A move renames each item first, merges into an existing directory by renaming its items, and copies only what cannot
- * be renamed, across file systems, then removes the source unless something of it could not be moved. A copy onto its own source
- * duplicates the item next to itself under a free name. A file is written to a hidden sibling and renamed over its
- * destination once complete, so a failed copy never leaves a half written file in place of an existing one.
+ * be renamed, across file systems, then removes the source unless something of it could not be moved. What changed or
+ * was added meanwhile stays. A copy onto its own source duplicates the item next to itself under a free name. A file is
+ * written to a hidden sibling and renamed over its destination once complete, so a failed copy never leaves a half
+ * written file in place of an existing one.
  */
 class LocalCopyOperation : public Operation
 {
@@ -137,6 +142,29 @@ class LocalCopyOperation : public Operation
         std::uint64_t bytes{0};
     };
 
+    /**
+     * @brief Where items were put, by their lookalike key. In the frame of a directory these are names in it.
+     */
+    using Places = std::unordered_multimap<std::string, std::filesystem::path>;
+
+    /** @brief The names in a directory at some time. */
+    struct Listing
+    {
+        std::filesystem::path directory{};
+        std::unordered_set<std::filesystem::path::string_type> names{};
+    };
+
+    /** @brief A source as it was right before it was copied. */
+    struct CopiedSource
+    {
+        Utility::NoFollowKind kind{Utility::NoFollowKind::Missing};
+        std::uint64_t size{0};
+        std::filesystem::file_time_type modified{};
+        std::filesystem::path linkTarget{};
+
+        bool operator==(CopiedSource const&) const = default;
+    };
+
     struct DirectoryFrame
     {
         std::filesystem::path source;
@@ -144,6 +172,8 @@ class LocalCopyOperation : public Operation
         std::filesystem::directory_iterator iterator;
         /** @brief The destination did not exist before, it takes the permissions of the source. */
         bool created;
+        Places places{};
+        Listing listing{};
     };
 
     struct FileCopy
@@ -188,6 +218,32 @@ class LocalCopyOperation : public Operation
         Utility::NoFollowKind kind
     );
     /**
+     * @brief Lists @p source as failed when the file system takes @p destination and one of @p places for the same, as
+     *        where it ignores case. It would replace what this operation put there.
+     * @return Whether it did.
+     */
+    bool meetsEarlierItem(
+        std::filesystem::path const& source,
+        std::filesystem::path const& destination,
+        Places const& places,
+        Listing& listing
+    );
+    /**
+     * @brief Whether the file system takes @p path and @p other for one entry.
+     * @param listing Renewed when it does not tell.
+     */
+    static bool isSameEntry(std::filesystem::path const& path, std::filesystem::path const& other, Listing& listing);
+    static std::expected<CopiedSource, std::error_code>
+    inspectSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
+    /**
+     * @brief For a move, remembers @p source as it is now, before it is copied.
+     */
+    void rememberSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
+    /**
+     * @brief Whether @p source was copied and is still the same. Lists it as failed otherwise.
+     */
+    bool mayRemoveSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
+    /**
      * @brief Lists @p source as failed when it is a link to what is at @p destination, which it would replace.
      * @return Whether it did.
      */
@@ -197,6 +253,11 @@ class LocalCopyOperation : public Operation
         std::filesystem::path const& destination,
         Utility::NoFollowKind destinationKind
     );
+    /**
+     * @brief To be called after @p source was renamed to @p destination, where something was. When both are names of
+     *        one file, a rename does nothing. Then this removes the name @p source.
+     */
+    void removeLeftName(std::filesystem::path const& source, std::filesystem::path const& destination);
     void startFile(std::filesystem::path const& source, std::filesystem::path const& destination);
     bool continueFile(std::chrono::steady_clock::time_point deadline);
     void finishFile();
@@ -213,6 +274,12 @@ class LocalCopyOperation : public Operation
     std::vector<PreparedEntry> prepared_{};
     std::size_t entryIndex_{0};
     std::vector<DirectoryFrame> directories_{};
+    /** @brief Of the entries themselves. */
+    Places places_{};
+    Listing listing_{};
+    /** @brief Of the current entry of a move. */
+    std::unordered_map<std::filesystem::path::string_type, std::expected<CopiedSource, std::error_code>>
+        copiedSources_{};
     std::optional<FileCopy> file_{};
     std::vector<char> buffer_{};
     std::optional<Utility::NoFollowTreeWalk> walk_{};
