@@ -101,11 +101,12 @@ class LocalCopyOperation : public Operation
         return 1;
     }
 
+    PathClaims::Uses uses() const override;
+
     /**
      * @brief Works until the step budget is used. Completes when some items could not be copied, those are listed in
      *        @ref getFailed, and fails only when not a single entry arrived.
      */
-    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<void, Error> cancel(bool adoptCancelState) override;
 

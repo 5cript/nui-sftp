@@ -79,11 +79,12 @@ class BulkTransferOperation : public Operation
     BulkTransferOperation& operator=(BulkTransferOperation const&) = delete;
     BulkTransferOperation& operator=(BulkTransferOperation&&) = delete;
 
+    PathClaims::Uses uses() const override;
+
     /**
      * @brief Off-strand entry point for tests and standalone callers. Hops onto the processing
      *        thread and runs one @ref workInStrand step.
      */
-    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
     std::expected<void, Error> cancel(bool adoptCancelState) override;

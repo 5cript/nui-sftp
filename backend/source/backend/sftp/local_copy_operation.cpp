@@ -67,8 +67,37 @@ namespace
     }
 
     /**
-     * @brief Whether the link @p source leads to @p destination, an existing file or link that it would replace. The
-     *        file would be lost and the link would lead to itself.
+     * @brief Whether the directory @p source would land on itself or on a part of it when it is merged with
+     *        @p destination, a directory it lies in: it contains the names that lead from there to it.
+     */
+    bool containsItsOwnPlace(std::filesystem::path const& source, std::filesystem::path const& destination)
+    {
+        std::error_code error{};
+        const auto names = std::filesystem::relative(source, destination, error);
+        if (error || names.empty() || *names.begin() == "..")
+            return true;
+        const auto kind = Utility::noFollowKindOf(source / names, error);
+        return error || kind != Utility::NoFollowKind::Missing;
+    }
+
+    /**
+     * @brief Whether @p path is the entry @p other of a directory, or leads through it. Links count as themselves.
+     */
+    bool isOrLeadsThrough(std::filesystem::path const& path, std::filesystem::path const& other)
+    {
+        for (auto place = withoutTrailingSeparator(path); place.has_relative_path(); place = place.parent_path())
+        {
+            std::error_code error{};
+            if (place.filename() == other.filename() &&
+                std::filesystem::equivalent(place.parent_path(), other.parent_path(), error) && !error)
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * @brief Whether the link @p source leads to @p destination, an existing file or link that it would replace, maybe
+     *        by further links. The destination would be lost and the link would lead to itself.
      */
     bool leadsToDestination(
         std::filesystem::path const& source,
@@ -76,17 +105,24 @@ namespace
         Utility::NoFollowKind destinationKind
     )
     {
+        // No system follows more.
+        constexpr int maximumLinks = 64;
         std::error_code error{};
-        const auto target = std::filesystem::read_symlink(source, error);
-        if (error)
-            return false;
-        const auto pointedTo = target.is_absolute() ? target : source.parent_path() / target;
-        const bool pointsThere = pointedTo.filename() == destination.filename() &&
-            std::filesystem::equivalent(pointedTo.parent_path(), destination.parent_path(), error) && !error;
+        auto place = source;
+        for (int links = 0; links < maximumLinks; ++links)
+        {
+            const auto target = std::filesystem::read_symlink(place, error);
+            if (error)
+                break;
+            place = Utility::extendedLengthPath(
+                target.is_absolute() ? target : Utility::withoutExtendedLengthPrefix(place.parent_path()) / target
+            );
+            if (isOrLeadsThrough(place, destination))
+                return true;
+        }
         // Two links to the same file may replace each other.
-        return pointsThere ||
-            (destinationKind != Utility::NoFollowKind::Link &&
-                std::filesystem::equivalent(source, destination, error) && !error);
+        return destinationKind != Utility::NoFollowKind::Link &&
+            std::filesystem::equivalent(source, destination, error) && !error;
     }
 
     /**
@@ -282,20 +318,22 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
         recordFailure(prepared.source, Error{.type = ErrorType::CopyIntoItself});
         return settle();
     }
-    else if (liesBelow(prepared.source, prepared.destination))
-    {
-        // Merged with the directory it lies in, it would replace its own files.
-        recordFailure(
-            prepared.source,
-            Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is a directory it lies in"}
-        );
-        return settle();
-    }
 
     const auto destinationKind = Utility::noFollowKindOf(prepared.destination, error);
     if (error)
     {
         recordFailure(prepared.destination, ErrorType::FileStatFailed, error);
+        return settle();
+    }
+    // Merged with the directory it lies in, a copy would replace its own files. What is moved up leaves its place.
+    if (prepared.kind == Utility::NoFollowKind::Directory && destinationKind == Utility::NoFollowKind::Directory &&
+        liesBelow(prepared.source, prepared.destination) &&
+        (!options_.move || containsItsOwnPlace(prepared.source, prepared.destination)))
+    {
+        recordFailure(
+            prepared.source,
+            Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is a directory it lies in"}
+        );
         return settle();
     }
     if (destinationKind != Utility::NoFollowKind::Missing)

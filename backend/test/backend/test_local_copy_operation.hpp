@@ -296,6 +296,60 @@ namespace Test
         }
     }
 
+    TEST_F(LocalCopyOperationTests, ADirectoryIsMovedUpIntoTheOneItLiesIn)
+    {
+        const auto top = root_.path() / "foo";
+        for (auto const& inner : {top / "foo", top / "deeper" / "foo"})
+        {
+            write(inner / "a", "a");
+            write(inner / "sub" / "b", "b");
+            write(top / "stays", "stays");
+            LocalCopyOperation operation{options({entry(inner, top, true)}, true)};
+            ASSERT_TRUE(workToEnd(operation).has_value()) << inner;
+
+            EXPECT_TRUE(operation.getFailed().empty()) << inner;
+            EXPECT_EQ(read(top / "a"), "a") << inner;
+            EXPECT_EQ(read(top / "sub" / "b"), "b") << inner;
+            EXPECT_EQ(read(top / "stays"), "stays") << inner;
+            EXPECT_FALSE(std::filesystem::exists(inner)) << inner;
+            std::filesystem::remove_all(top);
+        }
+    }
+
+    TEST_F(LocalCopyOperationTests, ADirectoryThatContainsItsOwnPlaceIsNotMovedUp)
+    {
+        const auto top = root_.path() / "foo";
+        const auto inner = top / "deeper" / "foo";
+        write(inner / "deeper" / "foo" / "x", "lower");
+        write(inner / "x", "upper");
+        LocalCopyOperation operation{options({entry(inner, top, true)}, true)};
+        EXPECT_FALSE(workToEnd(operation).has_value());
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::CopyIntoItself);
+        EXPECT_EQ(read(inner / "x"), "upper");
+        EXPECT_EQ(read(inner / "deeper" / "foo" / "x"), "lower");
+    }
+
+    TEST_F(LocalCopyOperationTests, AFileReplacesALinkToTheDirectoryItLiesIn)
+    {
+        for (const bool move : {false, true})
+        {
+            const auto directory = root_.path() / "opt" / "tool";
+            write(directory / "tool", "program");
+            std::filesystem::create_directories(root_.path() / "bin");
+            if (!makeDirectoryLink(root_.path() / "bin" / "tool", directory))
+                GTEST_SKIP() << "No permission to create symlinks";
+            LocalCopyOperation operation{
+                options({entry(directory / "tool", root_.path() / "bin" / "tool", true)}, move)
+            };
+            ASSERT_TRUE(workToEnd(operation).has_value()) << move;
+            EXPECT_FALSE(std::filesystem::is_symlink(root_.path() / "bin" / "tool")) << move;
+            EXPECT_EQ(read(root_.path() / "bin" / "tool"), "program") << move;
+            EXPECT_EQ(std::filesystem::exists(directory / "tool"), !move);
+            std::filesystem::remove_all(root_.path() / "bin");
+        }
+    }
+
     TEST_F(LocalCopyOperationTests, ADirectoryThatALinkLeadsToIsKnownAsTheSame)
     {
         write(root_.path() / "foo" / "foo" / "x", "content");
@@ -370,6 +424,50 @@ namespace Test
         std::ignore = workToEnd(operation);
         EXPECT_EQ(operation.getFailed().size(), 1u);
         EXPECT_EQ(read(root_.path() / "to" / "link"), "content");
+    }
+
+    TEST_F(LocalCopyOperationTests, ALinkNeverReplacesALinkOnItsWay)
+    {
+        const auto from = root_.path() / "from";
+        const auto to = root_.path() / "to";
+        write(root_.path() / "data" / "file", "content");
+        std::filesystem::create_directories(from);
+        std::filesystem::create_directories(to);
+        std::error_code error{};
+        std::filesystem::create_symlink(root_.path() / "data" / "file", to / "file", error);
+        if (error || !makeDirectoryLink(to / "directory", root_.path() / "data"))
+            GTEST_SKIP() << "No permission to create symlinks";
+        std::filesystem::create_symlink("../to/file", from / "next");
+        std::filesystem::create_symlink("next", from / "file");
+        std::filesystem::create_symlink(to / "directory" / "file", from / "directory");
+        for (const bool move : {false, true})
+        {
+            for (auto const* const name : {"file", "directory"})
+            {
+                LocalCopyOperation operation{options({entry(from / name, to / name, true)}, move)};
+                std::ignore = workToEnd(operation);
+                EXPECT_EQ(operation.getFailed().size(), 1u) << name << move;
+                EXPECT_TRUE(std::filesystem::is_symlink(from / name)) << name << move;
+            }
+            EXPECT_EQ(read(to / "file"), "content") << move;
+            EXPECT_EQ(read(to / "directory" / "file"), "content") << move;
+        }
+    }
+
+    TEST_F(LocalCopyOperationTests, LinksThatLeadToEachOtherAreCopied)
+    {
+        std::filesystem::create_directories(root_.path() / "to");
+        std::error_code error{};
+        std::filesystem::create_symlink("second", root_.path() / "first", error);
+        if (error)
+            GTEST_SKIP() << "No permission to create symlinks";
+        std::filesystem::create_symlink("first", root_.path() / "second");
+        write(root_.path() / "to" / "first", "old");
+        LocalCopyOperation operation{
+            options({entry(root_.path() / "first", root_.path() / "to" / "first", true)}, false)
+        };
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        EXPECT_EQ(std::filesystem::read_symlink(root_.path() / "to" / "first"), "second");
     }
 
     TEST_F(LocalCopyOperationTests, ALinkReplacesAnotherLinkToTheSameFile)

@@ -102,12 +102,12 @@ class RemoteCopyOperation : public Operation
     bool waitsForFile() const override;
     std::string awaitedSource() const override;
     void pause(bool doPause) override;
+    PathClaims::Uses uses() const override;
 
     /**
      * @brief One step from any thread but the processing thread. Completes when some items could not be copied, see
      *        @ref getFailed, and fails only when nothing was.
      */
-    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
     /**
@@ -257,7 +257,8 @@ class RemoteCopyOperation : public Operation
     void copyUnderNextName(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
     std::expected<void, Error> copyLink(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
     /**
-     * @brief Whether @p existing, which the copy of the link @p item would replace, is what the link leads to.
+     * @brief Whether @p existing, which the copy of the link @p item would replace, is what the link leads to, maybe
+     *        by further links.
      */
     bool leadsToDestination(
         RemoteIo::IRemoteFileSystem& fileSystem,

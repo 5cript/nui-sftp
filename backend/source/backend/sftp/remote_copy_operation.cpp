@@ -849,13 +849,28 @@ bool RemoteCopyOperation::leadsToDestination(
     RemoteIo::FileInformation const& existing
 )
 {
-    const auto pointedTo = item.source.resolveLink(target);
-    if (pointedTo && !pointedTo->isRoot())
+    // No server follows more.
+    constexpr int maximumLinks = 64;
+    const auto replaced = canonicalPath(fileSystem, item.destination);
+    const auto isOrLeadsThrough = [this, &fileSystem, &replaced](Paths::RemotePath const& path)
     {
-        const auto end = canonicalPath(fileSystem, *pointedTo);
-        const auto destination = canonicalPath(fileSystem, item.destination);
-        if (end && destination && isSame(*end, *destination))
+        for (auto place = std::optional{path}; place && !place->isRoot(); place = place->parent())
+        {
+            const auto canonical = canonicalPath(fileSystem, *place);
+            if (canonical && replaced && isSame(*canonical, *replaced))
+                return true;
+        }
+        return false;
+    };
+    auto place = item.source.resolveLink(target);
+    for (int links = 1; place && links < maximumLinks; ++links)
+    {
+        if (isOrLeadsThrough(*place))
             return true;
+        const auto next = fileSystem.inStrand(RemoteIo::ReadLink{.path = *place});
+        if (!next)
+            break;
+        place = place->resolveLink(*next);
     }
     // Two links to the same file may replace each other. Any other file is lost when the link gets there in the end.
     if (existing.isSymlink())
