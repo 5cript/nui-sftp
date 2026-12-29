@@ -36,6 +36,14 @@ namespace SharedData
     }
 
     /**
+     * @brief True for a copy or move within a server.
+     */
+    inline bool isTransferWithinServer(OperationType type)
+    {
+        return type == OperationType::RemoteCopy || type == OperationType::RemoteMove;
+    }
+
+    /**
      * @brief True for packing into or unpacking from an archive. Nothing continues its partial file, a cancel always
      *        deletes it.
      */

@@ -15,6 +15,7 @@
 #include <shared_data/file_operations/operation_mode.hpp>
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/bulk_delete_request.hpp>
+#include <shared_data/file_operations/remote_copy_request.hpp>
 #include <shared_data/sync/sync_execution.hpp>
 #include <tar_archive/compression.hpp>
 
@@ -59,6 +60,7 @@ namespace
             {"probeEntries", capabilities.probeEntries},
             {"symlinks", capabilities.symlinks},
             {"setModificationTime", capabilities.setModificationTime},
+            {"serverSideCopy", capabilities.serverSideCopy},
         };
     }
 
@@ -178,6 +180,7 @@ void Session::start()
             self->registerRpcSftpAddBulkDownloadOperation();
             self->registerRpcSftpAddBulkUploadOperation();
             self->registerRpcSftpAddBulkDeleteOperation();
+            self->registerRpcSftpAddCopyOperation();
             self->registerRpcSftpKeptTransfers();
             self->registerRpcSftpExistsBatch();
             self->registerRpcSftpOpenSyncSession();
@@ -1908,6 +1911,45 @@ void Session::registerRpcSftpAddBulkDeleteOperation()
                             refusal)
                             return std::unexpected(refusal->toLocalizedMessage());
                         return enqueuedReply(queue.addBulkDeleteOperation(guard, channel, request, operationId));
+                    }
+                );
+            }
+        );
+}
+
+void Session::registerRpcSftpAddCopyOperation()
+{
+    on(fmt::format("Session::{}::sftp::addCopy", id_.value()))
+        .perform(
+            [weak = weak_from_this()](
+                RpcHelper::RpcOnce&& reply,
+                std::string const& channelIdString,
+                std::string const& operationIdString,
+                nlohmann::json const& requestJson
+            )
+            {
+                auto self = weak.lock();
+                if (!self)
+                    return reply.error("Session no longer exists");
+
+                auto request = RpcHelper::parseRequest<SharedData::RemoteCopyRequest>(requestJson, "copy");
+                if (!request)
+                    return reply.error(request.error());
+                if (request->entries.empty())
+                    return reply.error("backend.localCopy.nothingToCopy");
+
+                auto description = fmt::format(
+                    "the {} of {} entries within the server", request->move ? "move" : "copy", request->entries.size()
+                );
+                self->queueOnChannel(
+                    std::move(reply),
+                    Ids::makeChannelId(channelIdString),
+                    std::move(description),
+                    [operationId = Ids::makeOperationId(operationIdString), request = *std::move(request)](
+                        OperationQueue& queue, std::shared_ptr<RemoteIo::IRemoteFileSystem> const& channel
+                    )
+                    {
+                        return queuedReply(queue.addRemoteCopyOperation(channel, operationId, request));
                     }
                 );
             }

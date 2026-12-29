@@ -20,9 +20,12 @@ namespace SharedData
         std::optional<std::uint64_t> totalBytes{std::nullopt};
         std::optional<Paths::LocalPath> localPath{};
         std::optional<Paths::RemotePath> remotePath{};
-        /** @brief Rename only: the remote item before the rename. */
+        /**
+         * @brief The remote item before a rename, or the directory the items of a copy or move within the server come
+         *        from.
+         */
         std::optional<Paths::RemotePath> source{};
-        /** @brief Rename only: where the remote item ends up. */
+        /** @brief Where the remote item ends up, or the directory the items go to. */
         std::optional<Paths::RemotePath> destination{};
         /** @brief The operation scans before it starts its own work. */
         std::optional<bool> scanPhase{};

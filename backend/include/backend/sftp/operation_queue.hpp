@@ -21,6 +21,7 @@
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/archive_download_root.hpp>
 #include <shared_data/file_operations/bulk_delete_request.hpp>
+#include <shared_data/file_operations/remote_copy_request.hpp>
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
 #include <shared_data/file_operations/operation_waits.hpp>
@@ -423,6 +424,16 @@ class OperationQueue
         SharedData::BulkDeleteRequest const& request,
         Ids::OperationId bulkOperationId,
         RefusalObserver const& onRefused = {}
+    );
+
+    /**
+     * @brief Queues the copy or move of the items of @p request within the server as one operation with one card. See
+     *        RemoteCopyOperation for what it does with each item, one it cannot copy or move is a failed entry.
+     */
+    std::expected<void, Operation::Error> addRemoteCopyOperation(
+        std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+        Ids::OperationId const& operationId,
+        SharedData::RemoteCopyRequest request
     );
 
     /**
