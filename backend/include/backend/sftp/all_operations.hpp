@@ -51,6 +51,7 @@ auto Operation::visit(FunctionT&& func) const
             return func(static_cast<RenameOperation const&>(*this));
         }
         case RemoteCopy:
+        case RemoteMove:
         {
             return func(static_cast<RemoteCopyOperation const&>(*this));
         }
