@@ -636,7 +636,10 @@ namespace Test
             const auto result = runToEnd(operation);
             ASSERT_TRUE(result.has_value()) << result.error().toString();
             EXPECT_EQ(readRemoteFile(*sftp, "/home/test/file1.txt"), "new content");
-            EXPECT_EQ(readRemoteFile(*sftp, "/home/test/file1.txt.filepart.old"), "<missing>");
+            auto listing = sftp->listDirectory(remote("/home/test"));
+            ASSERT_EQ(listing.wait_for(std::chrono::seconds{5}), std::future_status::ready);
+            for (auto const& entry : listing.get().value())
+                EXPECT_FALSE(entry.name.ends_with(".filepart.old")) << entry.name;
         }
     }
 
