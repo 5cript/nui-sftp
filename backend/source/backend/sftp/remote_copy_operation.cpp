@@ -85,28 +85,6 @@ namespace
     }
 
     /**
-     * @brief Gives @p destination the owner and group of @p source where the server allows it, as another user may have
-     *        copied it.
-     */
-    void keepOwner(
-        RemoteIo::IRemoteFileSystem& fileSystem,
-        SharedData::DirectoryEntry const& entry,
-        SharedData::DirectoryEntry const& copy,
-        Paths::RemotePath const& source,
-        Paths::RemotePath const& destination
-    )
-    {
-        // The server would give the file a link leads to away.
-        if (entry.isSymlink() || (entry.uid == copy.uid && entry.gid == copy.gid))
-            return;
-        const auto kept = fileSystem.inStrand(RemoteIo::CopyOwner{.source = source, .destination = destination});
-        if (!kept)
-            Log::warn(
-                "RemoteCopyOperation: Cannot keep the owner of '{}': {}", destination.value(), kept.error().toString()
-            );
-    }
-
-    /**
      * @brief What is gone already counts as removed.
      */
     std::expected<void, Error> removedOrGone(std::expected<void, RemoteIo::RemoteError> const& removed)
@@ -828,6 +806,8 @@ void RemoteCopyOperation::copyEntry(RemoteIo::IRemoteFileSystem& fileSystem, Tre
 {
     auto const& entry = tree.entries[index];
     const auto parentState = entry.parent ? tree.outcomes[*entry.parent].state : EntryState::Merged;
+    if (entry.parent)
+        tree.outcomes[*entry.parent].isEmpty = false;
     if (parentState == EntryState::Unavailable)
     {
         // The failure of the directory stands for everything in it.
@@ -993,16 +973,18 @@ std::expected<RemoteCopyOperation::EntryOutcome, RemoteCopyOperation::Error> Rem
     };
 }
 
-Paths::RemotePath RemoteCopyOperation::temporaryNextTo(Paths::RemotePath const& destination)
+Paths::PathSegment RemoteCopyOperation::temporaryName()
 {
     // Without the name of the file, which may be as long as a name can be.
-    const auto name = fmt::format(".nui-sftp-copy-{}-{}{}", token_, ++temporaryNames_, options_.temporarySuffix);
-    return *destination.parent() / Paths::PathSegment::make(name).value();
+    return Paths::PathSegment::make(
+        fmt::format(".nui-sftp-copy-{}-{}{}", token_, ++temporaryNames_, options_.temporarySuffix)
+    )
+        .value();
 }
 
 void RemoteCopyOperation::lineUp(RemoteIo::IRemoteFileSystem& fileSystem, Item item)
 {
-    item.temporary = temporaryNextTo(item.destination);
+    item.temporary = *item.destination.parent() / temporaryName();
     if (auto const& line = fileLine(); line.files)
     {
         item.turn = line.files->queue({
@@ -1286,9 +1268,8 @@ void RemoteCopyOperation::removeSource(RemoteIo::IRemoteFileSystem& fileSystem, 
             if (const auto copy = lookup_.find(fileSystem, destination))
                 keepOwner(fileSystem, entry, *copy, source, destination);
         }
-        const auto removed = entry.isDirectory()
-            ? removedOrGone(fileSystem.inStrand(RemoteIo::RemoveEmptyDirectory{.path = source}))
-            : removeCopied(fileSystem, tree, index, source, destination);
+        const auto removed = entry.isDirectory() ? removeDirectory(fileSystem, outcome, source, destination)
+                                                 : removeCopied(fileSystem, tree, index, source, destination);
         if (removed)
             return;
         // Why something in it stays is listed already.
@@ -1297,6 +1278,24 @@ void RemoteCopyOperation::removeSource(RemoteIo::IRemoteFileSystem& fileSystem, 
     }
     if (entry.parent)
         tree.outcomes[*entry.parent].keepsContent = true;
+}
+
+std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::removeDirectory(
+    RemoteIo::IRemoteFileSystem& fileSystem,
+    EntryOutcome const& outcome,
+    Paths::RemotePath const& source,
+    Paths::RemotePath const& destination
+)
+{
+    // Of any other what was in it told.
+    const bool mayBeItsDestination = outcome.state == EntryState::Merged && outcome.isEmpty;
+    return (mayBeItsDestination ? requireTwoDirectories(fileSystem, source, destination) : std::expected<void, Error>{})
+        .and_then(
+            [&fileSystem, &source]()
+            {
+                return removedOrGone(fileSystem.inStrand(RemoteIo::RemoveEmptyDirectory{.path = source}));
+            }
+        );
 }
 
 std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::removeCopied(
@@ -1323,39 +1322,65 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::removeCopie
     // In a new directory nothing was replaced.
     if (tree.mayOverwrite && (!entry.parent || tree.outcomes[*entry.parent].state == EntryState::Merged))
     {
-        auto& known = tree.outcomes[entry.parent.value_or(index)].isItsDestination;
+        auto& known = tree.outcomes[entry.parent.value_or(index)].isNotItsDestination;
         if (!known)
-            known = lieInSameDirectory(fileSystem, source, destination);
+            known = requireTwoDirectories(fileSystem, *source.parent(), *destination.parent());
         if (!*known)
-            return std::unexpected(known->error());
-        if (**known)
-            return std::unexpected(
-                Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is the item itself"}
-            );
+            return *known;
     }
     keepOwner(fileSystem, entry, *copy, source, destination);
     return removedOrGone(fileSystem.inStrand(RemoteIo::RemoveFile{.path = source}));
 }
 
-std::expected<bool, RemoteCopyOperation::Error> RemoteCopyOperation::lieInSameDirectory(
+void RemoteCopyOperation::keepOwner(
+    RemoteIo::IRemoteFileSystem& fileSystem,
+    SharedData::DirectoryEntry const& entry,
+    SharedData::DirectoryEntry const& copy,
+    Paths::RemotePath const& source,
+    Paths::RemotePath const& destination
+)
+{
+    const auto owner = std::pair{entry.uid, entry.gid};
+    // The server would give the file a link leads to away.
+    if (entry.isSymlink() || owner == std::pair{copy.uid, copy.gid} || refusedOwners_.contains(owner))
+        return;
+    const auto kept = fileSystem.inStrand(RemoteIo::CopyOwner{.source = source, .destination = destination});
+    if (kept)
+        return;
+    refusedOwners_.insert(owner);
+    Log::warn(
+        "RemoteCopyOperation: Cannot keep the owner {} and group {} of '{}' and others: {}",
+        entry.uid,
+        entry.gid,
+        destination.value(),
+        kept.error().toString()
+    );
+}
+
+std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::requireTwoDirectories(
     RemoteIo::IRemoteFileSystem& fileSystem,
     Paths::RemotePath const& source,
     Paths::RemotePath const& destination
 )
 {
     // What is created in one of them shows in the other.
-    const auto marker = temporaryNextTo(destination);
+    const auto name = temporaryName();
+    const auto marker = destination / name;
     const auto created = fileSystem.inStrand(
         RemoteIo::CreateNewDirectory{.path = marker, .permissions = std::filesystem::perms::owner_all}
     );
     if (!created)
         return std::unexpected(remoteErrorOf(ErrorType::CannotCreateDirectory, created.error()));
-    const auto found = fileSystem.inStrand(RemoteIo::Lstat{.path = *source.parent() / *marker.filename()});
+    const auto found = fileSystem.inStrand(RemoteIo::Lstat{.path = source / name});
     if (const auto removed = fileSystem.inStrand(RemoteIo::RemoveEmptyDirectory{.path = marker}); !removed)
         Log::warn("RemoteCopyOperation: Cannot remove '{}': {}", marker.value(), removed.error().toString());
-    if (!found && !RemoteIo::isMissing(found.error()))
+    if (found)
+        return std::unexpected(
+            Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is the item itself"}
+        );
+    if (!RemoteIo::isMissing(found.error()))
         return std::unexpected(remoteErrorOf(ErrorType::FileStatFailed, found.error()));
-    return found.has_value();
+    return {};
 }
 
 std::expected<RemoteCopyOperation::WorkStatus, RemoteCopyOperation::Error> RemoteCopyOperation::finish()

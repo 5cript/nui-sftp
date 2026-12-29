@@ -1682,6 +1682,7 @@ namespace Test
         fake_->addFile(remote("/first/file"), "file");
         fake_->addFile(remote("/first/tree/a"), "a");
         fake_->addFile(remote("/first/tree/deep/b"), "b");
+        fake_->addDirectory(remote("/first/tree/empty"));
         fake_->mountTwice(remote("/first"), remote("/second"));
         ASSERT_EQ(contentOf("/second/tree/deep/b"), "b");
         fake_->addFile(remote("/from/other"), "other");
@@ -1698,11 +1699,33 @@ namespace Test
                 {"/first/file", ErrorType::CopyIntoItself},
                 {"/first/tree/a", ErrorType::CopyIntoItself},
                 {"/first/tree/deep/b", ErrorType::CopyIntoItself},
+                {"/first/tree/empty", ErrorType::CopyIntoItself},
             })
         );
         EXPECT_EQ(pathsBelow("/first"), before);
         EXPECT_EQ(contentOf("/first/file"), "file");
         EXPECT_EQ(contentOf("/first/tree/deep/b"), "b");
+    }
+
+    TEST_F(RemoteCopyOperationTests, AnOwnerTheServerRefusesIsNotTriedForEveryFile)
+    {
+        fake_->mount(remote("/other"));
+        for (int index = 0; index < 30; ++index)
+        {
+            const auto path = remote(fmt::format("/from/tree/{}", index));
+            fake_->addFile(path, "content");
+            fake_->setOwner(path, 0u, 34u);
+        }
+        fake_->failWhen<RemoteIo::CopyOwner>(
+            [](RemoteIo::CopyOwner const&)
+            {
+                return true;
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::PermissionDenied, .message = "denied"}
+        );
+        EXPECT_TRUE(move({entry("/from/tree", "/other/tree")}).empty());
+        EXPECT_EQ(pathsBelow("/from"), std::vector<std::string>{});
+        EXPECT_EQ(fake_->started<RemoteIo::CopyOwner>(), 1u);
     }
 
     TEST_F(RemoteCopyOperationTests, ASourceThatCannotBeRemovedIsListed)
