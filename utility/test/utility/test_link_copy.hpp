@@ -94,4 +94,54 @@ namespace Utility::Test
         EXPECT_EQ(read(root_.path() / "copy" / "mine.txt"), "mine");
     }
 #endif
+
+    TEST_F(LinkCopyTests, ALinkTakesThePlaceOfAFile)
+    {
+        std::error_code error{};
+        std::filesystem::create_symlink("target/keep.txt", root_.path() / "link", error);
+        if (error)
+            GTEST_SKIP() << "symlinks cannot be created here: " << error.message();
+        for (const bool exchanges : {false, true})
+        {
+            const auto destination = root_.path() / "copy";
+            const auto temporary = root_.path() / "temporary";
+            std::filesystem::remove(destination);
+            std::ofstream{destination} << "mine";
+            if (exchanges)
+                std::filesystem::create_symlink("target/keep.txt", temporary);
+            const auto replaced = exchanges ? Detail::exchangeForLink(temporary, destination, root_.path() / "aside")
+                                            : replaceByLink(root_.path() / "link", temporary, destination);
+            ASSERT_TRUE(replaced.has_value()) << replaced.error().error.message();
+            EXPECT_EQ(std::filesystem::read_symlink(destination), std::filesystem::path{"target/keep.txt"});
+            EXPECT_FALSE(std::filesystem::exists(std::filesystem::symlink_status(temporary)));
+            EXPECT_FALSE(std::filesystem::exists(root_.path() / "aside"));
+        }
+    }
+
+    TEST_F(LinkCopyTests, AFileStaysWhenTheLinkCannotTakeItsPlace)
+    {
+        const auto destination = root_.path() / "copy";
+        std::ofstream{destination} << "mine";
+        // Nothing to copy, as on a file system without links.
+        EXPECT_FALSE(replaceByLink(root_.path() / "missing", root_.path() / "temporary", destination).has_value());
+        EXPECT_EQ(read(destination), "mine");
+        EXPECT_FALSE(
+            Detail::exchangeForLink(root_.path() / "missing", destination, root_.path() / "aside").has_value()
+        );
+        EXPECT_EQ(read(destination), "mine");
+        EXPECT_FALSE(std::filesystem::exists(root_.path() / "aside"));
+    }
+
+    TEST_F(LinkCopyTests, AFileThatIsNotReplacedByALinkIsKeptAndNamed)
+    {
+        // No link takes its place, so the file must not go.
+        const auto destination = root_.path() / "copy";
+        const auto aside = root_.path() / "aside";
+        std::ofstream{destination} << "mine";
+        std::ofstream{root_.path() / "no link"} << "other";
+        const auto replaced = Detail::exchangeForLink(root_.path() / "no link", destination, aside);
+        ASSERT_FALSE(replaced.has_value());
+        EXPECT_EQ(replaced.error().keptAs, aside);
+        EXPECT_EQ(read(aside), "mine");
+    }
 }

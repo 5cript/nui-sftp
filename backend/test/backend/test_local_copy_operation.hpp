@@ -834,7 +834,7 @@ namespace Test
         EXPECT_EQ(read(root_.path() / "target" / "folder" / "big"), content);
     }
 
-    TEST_F(LocalCopyOperationTests, HardLinksOfTheDestinationLeaveTheSource)
+    TEST_F(LocalCopyOperationTests, NamesOfTheSameFileAreListedAndNeverRemoved)
     {
         const auto source = root_.path() / "folder";
         const auto target = root_.path() / "target" / "folder";
@@ -845,10 +845,6 @@ namespace Test
         std::filesystem::create_hard_link(source / "file", target / "file");
         write(root_.path() / "selected", "selected");
         std::filesystem::create_hard_link(root_.path() / "selected", root_.path() / "target" / "selected");
-#ifndef _WIN32
-        std::filesystem::create_symlink("file", source / "link");
-        ASSERT_EQ(::linkat(AT_FDCWD, (source / "link").c_str(), AT_FDCWD, (target / "link").c_str(), 0), 0);
-#endif
         LocalCopyOperation operation{options(
             {
                 entry(source, target, true),
@@ -856,28 +852,47 @@ namespace Test
             },
             true
         )};
-        ASSERT_TRUE(workToEnd(operation).has_value());
-        EXPECT_TRUE(operation.getFailed().empty());
-        EXPECT_FALSE(std::filesystem::exists(source));
-        EXPECT_FALSE(std::filesystem::exists(root_.path() / "selected"));
+        std::ignore = workToEnd(operation);
+        ASSERT_EQ(operation.getFailed().size(), 2u);
+        for (auto const& [path, error] : operation.getFailed())
+        {
+            EXPECT_EQ(error.type, Operation::ErrorType::RenameFailure) << path;
+            EXPECT_THAT(error.extraInfo.value_or(""), ::testing::HasSubstr("names of the same file"));
+        }
+        EXPECT_EQ(read(source / "file"), "content");
         EXPECT_EQ(read(target / "file"), "content");
         EXPECT_EQ(read(target / "other"), "new");
+        EXPECT_EQ(read(root_.path() / "selected"), "selected");
         EXPECT_EQ(read(root_.path() / "target" / "selected"), "selected");
-#ifndef _WIN32
-        EXPECT_EQ(std::filesystem::read_symlink(target / "link"), "file");
-#endif
     }
 
-    TEST_F(LocalCopyOperationTests, AHardLinkInTheSameDirectoryIsNotRemoved)
+    TEST_F(LocalCopyOperationTests, TheSourceStaysWhenItsCopyIsNotComplete)
     {
-        write(root_.path() / "one", "content");
-        std::filesystem::create_hard_link(root_.path() / "one", root_.path() / "two");
-        LocalCopyOperation operation{options({entry(root_.path() / "one", root_.path() / "two", true)}, true)};
+        const auto source = root_.path() / "folder";
+        const auto target = root_.path() / "target" / "folder";
+        for (auto const* const name : {"cut", "gone", "good", "other kind"})
+            write(source / name, "content");
+        std::filesystem::create_directories(target);
+        if (!preventRenames(source))
+            GTEST_SKIP() << "Files cannot be kept from being renamed here";
+        auto settings = options({entry(source, target, true)}, true);
+        settings.stepBudget = std::chrono::milliseconds{0};
+        LocalCopyOperation operation{std::move(settings)};
+        for (int step = 0; step < 1000 && progressedEntries(target) < 4u; ++step)
+            ASSERT_TRUE(operation.work().has_value());
+        ASSERT_EQ(progressedEntries(target), 4u);
+        std::filesystem::permissions(source, std::filesystem::perms::owner_all);
+        // As after a drive that lost what it had said was written.
+        std::filesystem::resize_file(target / "cut", 3u);
+        std::filesystem::remove(target / "gone");
+        std::filesystem::remove(target / "other kind");
+        std::filesystem::create_directory(target / "other kind");
         std::ignore = workToEnd(operation);
-        ASSERT_EQ(operation.getFailed().size(), 1u);
-        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::RenameFailure);
-        EXPECT_EQ(read(root_.path() / "one"), "content");
-        EXPECT_EQ(read(root_.path() / "two"), "content");
+        EXPECT_EQ(operation.getFailed().size(), 3u);
+        for (auto const* const name : {"cut", "gone", "other kind"})
+            EXPECT_EQ(read(source / name), "content") << name;
+        EXPECT_FALSE(std::filesystem::exists(source / "good"));
+        EXPECT_EQ(read(target / "good"), "content");
     }
 
     /**

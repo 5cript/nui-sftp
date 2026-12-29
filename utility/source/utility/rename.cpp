@@ -37,13 +37,10 @@ namespace Utility
             std::filesystem::create_hard_link(from, to, error);
             if (error)
                 return std::unexpected(error);
+            // Never undone: the old name may be gone despite the error, the new one would be the last.
             std::filesystem::remove(from, error);
             if (error)
-            {
-                std::error_code undoError{};
-                std::filesystem::remove(to, undoError);
                 return std::unexpected(error);
-            }
             return {};
         }
 
