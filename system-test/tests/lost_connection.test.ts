@@ -41,6 +41,8 @@ const pausedAttribute = "data-paused";
 const pauseButtonSelector = ".opq-controls button";
 const interruptedCardSelector = ".opq-card.opq-interrupted";
 const refusedCardSelector = ".opq-card.opq-refused";
+const waitingCardSelector = ".opq-card.opq-waiting";
+const completedCardSelector = ".opq-card.opq-completed";
 const continueRefusedSelector = `${refusedCardSelector} .opq-actions .script-nui-button`;
 const canceledCardSelector = ".opq-card.opq-canceled";
 const keptCardSelector = ".opq-card.opq-kept";
@@ -51,6 +53,7 @@ const discardButtonSelector = ".opq-discard-btn";
 const continueButtonSelector = ".opq-kept .opq-actions .script-nui-button";
 const menuItemSelector = ".script-nui-popup-menu__item";
 const waitsForConnection = "Waits for the connection";
+const waitsForOtherConnection = "Waits for the connection of another operation";
 const deletedLater = "deleted on the next connection";
 const notWhileLost = "Not available while the connection is lost.";
 const dockTabSelector = ".lm-TabBar-tab";
@@ -436,6 +439,32 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         const sent = fixture.relay.bytesToTarget - before;
         assert.ok(sent < uploadSize - uploadedBeforeTheLoss + sentBesidesTheRest, `${sent} bytes, the upload started over`);
         await fixture.waitForCards(interruptedCardSelector, 0);
+    });
+
+    suite.test(ConnectedBehindRelay, "a folder is not deleted before the interrupted upload from it went on and ended", async (fixture) => {
+        const uploaded = fixture.inHome(localDirectory, uploadName);
+        fs.renameSync(fixture.inHome(uploadName), uploaded);
+        await fixture.startUpload(localDirectory);
+        await fixture.fileGrid.openLocalMenu(localDirectory);
+        await fixture.fileGrid.chooseMenuEntry("Delete");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.waitForCards(waitingCardSelector, 1);
+        const waiting = async () => (await fixture.queue.element.element(waitingCardSelector).texts()).join();
+        assert.ok(!(await waiting()).includes("Scanning"), await waiting());
+
+        await fixture.loseConnection();
+
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        await fixture.waitForCard(waitsForOtherConnection);
+        assert.ok((await waiting()).includes(waitsForOtherConnection), await waiting());
+        assert.ok(fs.existsSync(uploaded));
+
+        await fixture.reconnect();
+
+        await fixture.waitForCards(completedCardSelector, 2);
+        assert.ok(!fs.existsSync(uploaded));
+        const content = await fixture.server.readFile(`${fixture.server.homeDirectory}/${localDirectory}/${uploadName}`);
+        assert.ok(content.equals(variedContent(uploadSize)));
     });
 
     suite.test(ConnectedBehindRelay, "an upload survives a second loss right after the reconnect", async (fixture) => {

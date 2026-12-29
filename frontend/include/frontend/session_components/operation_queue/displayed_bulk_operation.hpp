@@ -142,10 +142,10 @@ struct DisplayedBulkOperation
                 }(
                     observe(
                         fileCurrentIndex, fileCount, state_, scanPhase_.scanning, scanPhase_.totalScanned, unfinished_,
-                        error_
+                        error_, waitsFor_
                     ),
                     [this](){
-                        if (isInterrupted() && scanPhase_.scanning.value())
+                        if ((isInterrupted() || waitsForFile()) && scanPhase_.scanning.value())
                             return std::string{};
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
