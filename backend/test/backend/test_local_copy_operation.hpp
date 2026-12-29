@@ -704,6 +704,31 @@ namespace Test
         }
     }
 
+    TEST_F(LocalCopyOperationTests, EntriesThatMeetThroughALinkDoNotReplaceEachOther)
+    {
+        write(root_.path() / "one" / "a.txt", "one");
+        write(root_.path() / "two" / "a.txt", "two");
+        std::filesystem::create_directory(root_.path() / "target");
+        std::filesystem::create_directory(root_.path() / "other");
+        if (!makeDirectoryLink(root_.path() / "link", root_.path() / "target"))
+            GTEST_SKIP() << "Links cannot be created here";
+        write(root_.path() / "three" / "a.txt", "three");
+        LocalCopyOperation operation{options(
+            {
+                entry(root_.path() / "one" / "a.txt", root_.path() / "target" / "a.txt", true),
+                entry(root_.path() / "two" / "a.txt", root_.path() / "link" / "a.txt", true),
+                entry(root_.path() / "three" / "a.txt", root_.path() / "other" / "a.txt", true),
+            },
+            true
+        )};
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::FileExists);
+        EXPECT_EQ(read(root_.path() / "target" / "a.txt"), "one");
+        EXPECT_EQ(read(root_.path() / "two" / "a.txt"), "two");
+        EXPECT_EQ(read(root_.path() / "other" / "a.txt"), "three") << "the same name elsewhere is no obstacle";
+    }
+
     /**
      * @brief Needs a directory that ignores case next to one that does not. The environment variable
      *        NUI_SFTP_TEST_FOLDED_DIRECTORY names one, as on a tmpfs mounted with casefold.
@@ -721,9 +746,9 @@ namespace Test
                 const Utility::TemporaryDirectory foldedRoot{folded, true};
                 const auto from = isSameFileSystem ? std::filesystem::path{folded}.parent_path() / "sensitive" : source;
                 const auto target = foldedRoot.path() / "folder";
-                for (auto const* const name : {"Notes", "Sub/x"})
+                for (auto const* const name : {"Notes", "Sub/x", "Straße"})
                     write(from / name, "upper");
-                for (auto const* const name : {"notes", "sub/x"})
+                for (auto const* const name : {"notes", "sub/x", "STRASSE"})
                     write(from / name, "lower");
                 ASSERT_EQ(read(from / "Notes"), "upper");
                 std::filesystem::create_symlink("upper", from / "Link");
@@ -733,9 +758,9 @@ namespace Test
 
                 LocalCopyOperation operation{options({entry(from, target, true)}, move)};
                 EXPECT_FALSE(workToEnd(operation).has_value()) << "the only entry did not arrive completely";
-                EXPECT_EQ(operation.getFailed().size(), 3u);
+                EXPECT_EQ(operation.getFailed().size(), 4u);
                 // Which of two comes first is up to the file system.
-                for (auto const* const names : {"Notes\nnotes", "Sub/x\nsub/x"})
+                for (auto const* const names : {"Notes\nnotes", "Sub/x\nsub/x", "Straße\nSTRASSE"})
                 {
                     const auto both = std::string{names};
                     const auto upper = both.substr(0, both.find('\n'));

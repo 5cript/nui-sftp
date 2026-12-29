@@ -8,12 +8,15 @@
 
 #include <chrono>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 /**
@@ -138,8 +141,17 @@ class LocalCopyOperation : public Operation
         std::uint64_t bytes{0};
     };
 
-    /** @brief Where items were put, by the name with what some file systems ignore in it folded. */
+    /**
+     * @brief Where items were put, by their lookalike key. In the frame of a directory these are names in it.
+     */
     using Places = std::unordered_multimap<std::string, std::filesystem::path>;
+
+    /** @brief The names in a directory at some time. */
+    struct Listing
+    {
+        std::filesystem::path directory{};
+        std::unordered_set<std::filesystem::path::string_type> names{};
+    };
 
     struct DirectoryFrame
     {
@@ -149,6 +161,7 @@ class LocalCopyOperation : public Operation
         /** @brief The destination did not exist before, it takes the permissions of the source. */
         bool created;
         Places places{};
+        Listing listing{};
     };
 
     struct FileCopy
@@ -200,8 +213,14 @@ class LocalCopyOperation : public Operation
     bool meetsEarlierItem(
         std::filesystem::path const& source,
         std::filesystem::path const& destination,
-        Places const& places
+        Places const& places,
+        Listing& listing
     );
+    /**
+     * @brief Whether the file system takes @p path and @p other for one entry.
+     * @param listing Renewed when it does not tell.
+     */
+    static bool isSameEntry(std::filesystem::path const& path, std::filesystem::path const& other, Listing& listing);
     /**
      * @brief Lists @p source as failed when it is a link to what is at @p destination, which it would replace.
      * @return Whether it did.
@@ -230,6 +249,7 @@ class LocalCopyOperation : public Operation
     std::vector<DirectoryFrame> directories_{};
     /** @brief Of the entries themselves. */
     Places places_{};
+    Listing listing_{};
     std::optional<FileCopy> file_{};
     std::vector<char> buffer_{};
     std::optional<Utility::NoFollowTreeWalk> walk_{};

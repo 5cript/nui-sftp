@@ -1457,12 +1457,107 @@ namespace Test
         }
     }
 
-    TEST_F(RemoteCopyOperationTests, EntriesOfOneRequestDoNotReplaceEachOther)
+    TEST_F(RemoteCopyOperationTests, AllSpellingsTheServerTakesForOneAreKeptApart)
     {
-        for (const bool isElsewhere : {false, true})
+        for (int variant = 0; variant < 4; ++variant)
         {
             useFileSystem(RemoteIo::RenameSemantics::Replaces);
-            if (isElsewhere)
+            if ((variant & 2) != 0)
+                fake_->mount(remote("/to"));
+            fake_->foldCaseBelow(
+                remote("/to"),
+                [](std::string const& path)
+                {
+                    auto folded = path;
+                    if (const auto letter = folded.find("ß"); letter != std::string::npos)
+                        folded.replace(letter, std::string_view{"ß"}.size(), "ss");
+                    folded.erase(folded.find_last_not_of('.') + 1u);
+                    return Utility::Algorithm::toLowerCase(folded);
+                }
+            );
+            fake_->addDirectory(remote("/to/tree"));
+            for (auto const* const name : {"STRASSE", "Strasse.", "Straße"})
+                fake_->addFile(remote(std::string{"/from/tree/"} + name), name);
+            EXPECT_EQ(
+                copy({entry("/from/tree", "/to/tree", true)}, (variant & 1) != 0),
+                (std::map<std::string, ErrorType>{
+                    {"/from/tree/Strasse.", ErrorType::FileExists},
+                    {"/from/tree/Straße", ErrorType::FileExists},
+                })
+            ) << variant;
+            EXPECT_EQ(contentOf("/to/tree/STRASSE"), "STRASSE") << variant;
+            EXPECT_EQ(contentOf("/from/tree/Strasse."), "Strasse.") << variant;
+            EXPECT_EQ(contentOf("/from/tree/Straße"), "Straße") << variant;
+        }
+    }
+
+    TEST_F(RemoteCopyOperationTests, SimilarNamesAreMergedWhereNothingNewCanBeCreated)
+    {
+        useFileSystem(RemoteIo::RenameSemantics::Replaces);
+        const auto isMarker = [](RemoteIo::CreateNewDirectory const& directory)
+        {
+            return directory.path.view().starts_with("/to/tree/.nui-sftp-copy-");
+        };
+        const RemoteIo::RemoteError denied{
+            .kind = RemoteIo::RemoteErrorKind::PermissionDenied,
+            .protocol = RemoteIo::Protocol::Sftp,
+            .message = "Permission denied",
+        };
+        fake_->failWhen<RemoteIo::CreateNewDirectory>(isMarker, denied);
+        fake_->failWhen<RemoteIo::Rename>(
+            [](RemoteIo::Rename const& rename)
+            {
+                return rename.destination.view() == "/to/tree/New";
+            },
+            denied
+        );
+        for (auto const* const name : {"New", "new", "Sub", "sub"})
+            fake_->addFile(remote(fmt::format("/from/tree/{}/x", name)), name);
+        for (auto const* const name : {"Sub", "sub", "new"})
+            fake_->addDirectory(remote(fmt::format("/to/tree/{}", name)));
+        EXPECT_EQ(
+            move({entry("/from/tree", "/to/tree", true)}),
+            (std::map<std::string, ErrorType>{
+                {"/from/tree/New", ErrorType::RenameFailure},
+                {"/from/tree/new", ErrorType::CannotCreateDirectory},
+            })
+        );
+        EXPECT_EQ(contentOf("/to/tree/Sub/x"), "Sub");
+        EXPECT_EQ(contentOf("/to/tree/sub/x"), "sub");
+        EXPECT_EQ(contentOf("/from/tree/new/x"), "new");
+    }
+
+    TEST_F(RemoteCopyOperationTests, SimilarNamesStayWhenTheServerDoesNotTellWhetherTheyAreOne)
+    {
+        useFileSystem(RemoteIo::RenameSemantics::Replaces);
+        fake_->failWhen<RemoteIo::Lstat>(
+            [](RemoteIo::Lstat const& lstat)
+            {
+                return lstat.path.view().starts_with("/to/tree/.nui-sftp-copy-");
+            },
+            RemoteIo::RemoteError{
+                .kind = RemoteIo::RemoteErrorKind::Failure,
+                .protocol = RemoteIo::Protocol::Sftp,
+                .message = "Failure",
+            }
+        );
+        fake_->addDirectory(remote("/to/tree"));
+        fake_->addFile(remote("/from/tree/Notes"), "upper");
+        fake_->addFile(remote("/from/tree/notes"), "lower");
+        EXPECT_EQ(
+            move({entry("/from/tree", "/to/tree", true)}),
+            (std::map<std::string, ErrorType>{{"/from/tree/notes", ErrorType::FileStatFailed}})
+        );
+        EXPECT_EQ(contentOf("/from/tree/notes"), "lower");
+    }
+
+    TEST_F(RemoteCopyOperationTests, EntriesOfOneRequestDoNotReplaceEachOther)
+    {
+        for (int variant = 0; variant < 4; ++variant)
+        {
+            const bool isMove = (variant & 1) != 0;
+            useFileSystem(RemoteIo::RenameSemantics::Replaces);
+            if ((variant & 2) != 0)
                 fake_->mount(remote("/to"));
             fake_->foldCaseBelow(remote("/to"));
             fake_->addFile(remote("/from/Notes"), "upper");
@@ -1470,11 +1565,14 @@ namespace Test
             fake_->addFile(remote("/from/other"), "other");
             fake_->addFile(remote("/to/notes"), "old");
             EXPECT_EQ(
-                move({
-                    entry("/from/Notes", "/to/Notes", true),
-                    entry("/from/notes", "/to/notes", true),
-                    entry("/from/other", "/to/Notes", true),
-                }),
+                copy(
+                    {
+                        entry("/from/Notes", "/to/Notes", true),
+                        entry("/from/notes", "/to/notes", true),
+                        entry("/from/other", "/to/Notes", true),
+                    },
+                    isMove
+                ),
                 (std::map<std::string, ErrorType>{
                     {"/from/notes", ErrorType::FileExists},
                     {"/from/other", ErrorType::FileExists},

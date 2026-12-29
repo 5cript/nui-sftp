@@ -401,6 +401,14 @@ class RemoteCopyOperation : public Operation
         Paths::RemotePath const& destination
     );
     /**
+     * @brief Whether the directory that @p path and @p other lie in has both, each spelled exactly like that.
+     */
+    bool areBothListed(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Paths::RemotePath const& path,
+        Paths::RemotePath const& other
+    );
+    /**
      * @brief requireTwoPlaces for the entry @p index and those of its tree it looks like.
      */
     std::expected<void, Error>
@@ -420,7 +428,7 @@ class RemoteCopyOperation : public Operation
     /** @brief Nothing is left to start. */
     bool startedAll() const;
     /**
-     * @param inner Becomes part of the name.
+     * @param inner Ends the name, some file systems ignore dots and spaces there.
      */
     std::expected<Paths::PathSegment, Error> markerName(std::string_view inner, std::uint64_t number) const;
     Paths::PathSegment temporaryName();
@@ -443,7 +451,7 @@ class RemoteCopyOperation : public Operation
     /** @brief Asked once for a move. */
     std::optional<std::expected<Paths::RemotePath, RemoteIo::RemoteError>> home_{};
     std::vector<Tree> trees_{};
-    /** @brief Where the entries go, by their folded path. */
+    /** @brief Where the entries go, by their lookalike key. */
     std::unordered_multimap<std::string, Paths::RemotePath> places_{};
     std::unique_ptr<ScanPhase<ScanOperation>> scanPhase_{};
     /** @brief The trees that are not scanned yet, in the order of the scans. */

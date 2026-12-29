@@ -8,6 +8,7 @@
 #include "test_local_delete_guard.hpp"
 #include "test_local_delete_operation.hpp"
 #include "test_local_copy_operation.hpp"
+#include "test_lookalike_key.hpp"
 #include "test_local_removal.hpp"
 #include "test_document_store.hpp"
 #include "test_document_backups.hpp"
