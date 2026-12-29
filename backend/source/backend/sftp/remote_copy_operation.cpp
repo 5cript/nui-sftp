@@ -1273,7 +1273,7 @@ void RemoteCopyOperation::removeSource(RemoteIo::IRemoteFileSystem& fileSystem, 
         if (removed)
             return;
         // Why something in it stays is listed already.
-        if (tree.isComplete)
+        if (tree.isComplete || concernsEveryItem(removed.error()))
             recordFailure(source.value(), removed.error());
     }
     if (entry.parent)
