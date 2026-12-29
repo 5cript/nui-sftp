@@ -14,10 +14,19 @@ namespace FileTransferProtocol
         offset_ = offset;
     }
 
+    void ListingTimeOffset::countFailure()
+    {
+        std::scoped_lock lock{mutex_};
+        ++failures_;
+        if (!offset_ && failures_ >= failuresUntilUtc)
+            offset_ = std::chrono::minutes{0};
+    }
+
     void ListingTimeOffset::forget()
     {
         std::scoped_lock lock{mutex_};
         offset_.reset();
+        failures_ = 0u;
     }
 
     std::optional<std::chrono::minutes>
