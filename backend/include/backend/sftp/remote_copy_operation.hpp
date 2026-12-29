@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -161,12 +162,14 @@ class RemoteCopyOperation : public Operation
         EntryState state{EntryState::Pending};
         /** @brief The server gives what is created in it the group of the directory, and new directories this bit. */
         bool handsOnGroup{false};
+        /** @brief The scan found nothing in it. */
+        bool isEmpty{true};
         /** @brief Something in it is still at its source. */
         bool keepsContent{false};
         /** @brief What is in it cannot be renamed to its destination, it is on another file system. */
         bool isElsewhere{false};
-        /** @brief Whether the directory and its destination are one and the same, once asked. */
-        std::optional<std::expected<bool, Error>> isItsDestination{};
+        /** @brief Fails when the directory and its destination are one and the same, once asked. */
+        std::optional<std::expected<void, Error>> isNotItsDestination{};
     };
 
     /** @brief A free name next to an item that is copied onto itself, see @ref duplicateName. */
@@ -345,6 +348,12 @@ class RemoteCopyOperation : public Operation
      */
     bool removeSources(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
     void removeSource(RemoteIo::IRemoteFileSystem& fileSystem, Tree& tree, std::size_t index);
+    std::expected<void, Error> removeDirectory(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        EntryOutcome const& outcome,
+        Paths::RemotePath const& source,
+        Paths::RemotePath const& destination
+    );
     /**
      * @brief Removes the source of a file or link that was copied, unless it changed or the copy is gone.
      */
@@ -356,10 +365,21 @@ class RemoteCopyOperation : public Operation
         Paths::RemotePath const& destination
     );
     /**
-     * @brief Whether the directories @p source and @p destination lie in are one and the same, as with a directory that
-     *        is mounted twice. What replaced something there may have replaced its own source.
+     * @brief Gives @p destination the owner and group of @p source where the server allows it, as another user may have
+     *        copied it.
      */
-    std::expected<bool, Error> lieInSameDirectory(
+    void keepOwner(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        SharedData::DirectoryEntry const& entry,
+        SharedData::DirectoryEntry const& copy,
+        Paths::RemotePath const& source,
+        Paths::RemotePath const& destination
+    );
+    /**
+     * @brief Fails when the directories @p source and @p destination are one and the same, as one that is mounted
+     * twice. What replaced something there may have replaced its own source.
+     */
+    std::expected<void, Error> requireTwoDirectories(
         RemoteIo::IRemoteFileSystem& fileSystem,
         Paths::RemotePath const& source,
         Paths::RemotePath const& destination
@@ -369,7 +389,7 @@ class RemoteCopyOperation : public Operation
 
     /** @brief Nothing is left to start. */
     bool startedAll() const;
-    Paths::RemotePath temporaryNextTo(Paths::RemotePath const& destination);
+    Paths::PathSegment temporaryName();
     /**
      * @brief Lists the failure of an item. One that every other item would meet as well ends the operation.
      */
@@ -404,6 +424,8 @@ class RemoteCopyOperation : public Operation
     std::vector<Item> waiting_{};
     /** @brief A directory comes before those in it. */
     std::vector<std::pair<Paths::RemotePath, std::filesystem::perms>> createdDirectories_{};
+    /** @brief The users and groups the server gives nothing to. */
+    std::set<std::pair<std::uint32_t, std::uint32_t>> refusedOwners_{};
     std::vector<std::pair<std::string, Error>> failedEntries_{};
     std::size_t failureCount_{0u};
     std::optional<Error> fatalError_{};
