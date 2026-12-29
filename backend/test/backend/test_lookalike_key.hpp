@@ -1,9 +1,13 @@
 #pragma once
 
 #include <backend/sftp/lookalike_key.hpp>
+#include <shared_data/sync/case_fold.hpp>
+#include <utility/utf8.hpp>
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -31,12 +35,25 @@ namespace Test
                 {"\u212A", "k"},
                 {"\u03A3", "\u03C2"},
                 {"soft\u00ADhyphen", "SoftHyphen"},
+                {"\u10A0", "\u10D0"},
+                {"\u2D00", "\u10D0"},
+                {"a\u2065", "a\uFFF0"},
                 {"a", "a."},
                 {"a", "A. ."},
                 {"\u00E4 ", "\u00C4"},
             }
         )
             EXPECT_EQ(lookalikeKey(name), lookalikeKey(other)) << name << " and " << other;
+    }
+
+    TEST(LookalikeKeyTests, KnowsAllLettersThatASynchronizationKnows)
+    {
+        for (char32_t codePoint = 1u; codePoint < 0x3000u; ++codePoint)
+        {
+            const auto letter = Utility::Utf8::encode(std::u32string{codePoint});
+            EXPECT_EQ(lookalikeKey(letter), lookalikeKey(SharedData::Sync::caseFoldedName(letter)))
+                << static_cast<std::uint32_t>(codePoint);
+        }
     }
 
     TEST(LookalikeKeyTests, OtherNamesHaveKeysOfTheirOwn)
