@@ -1,6 +1,6 @@
 #include <backend/sftp/local_copy_operation.hpp>
+#include <backend/sftp/lookalike_key.hpp>
 #include <paths/native.hpp>
-#include <shared_data/sync/case_fold.hpp>
 #include <utility/error_message.hpp>
 #include <utility/extended_length_path.hpp>
 #include <utility/link_copy.hpp>
@@ -151,34 +151,7 @@ namespace
 
     std::string placeKey(std::filesystem::path const& path)
     {
-        return SharedData::Sync::caseFoldedName(Paths::nativeToUtf8(path.filename()));
-    }
-
-    /**
-     * @brief Whether @p path and @p other, two spellings in directories that may be the same, are one entry there.
-     */
-    bool isSameEntry(std::filesystem::path const& path, std::filesystem::path const& other)
-    {
-        if (path == other)
-            return true;
-        for (auto const& candidate : {path, other})
-        {
-            std::error_code error{};
-            if (Utility::noFollowKindOf(candidate, error) == Utility::NoFollowKind::Missing && !error)
-                return false;
-        }
-        const auto isListed = [](std::filesystem::path const& wanted)
-        {
-            std::error_code error{};
-            std::filesystem::directory_iterator listing{wanted.parent_path(), error};
-            for (; !error && listing != std::filesystem::directory_iterator{}; listing.increment(error))
-            {
-                if (listing->path().filename() == wanted.filename())
-                    return true;
-            }
-            return false;
-        };
-        return !isListed(path) || !isListed(other);
+        return lookalikeKey(Paths::nativeToUtf8(path.filename()));
     }
 
     /**
@@ -375,7 +348,7 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
         return settle();
     }
 
-    if (meetsEarlierItem(prepared.source, prepared.destination, places_))
+    if (meetsEarlierItem(prepared.source, prepared.destination, places_, listing_))
         return settle();
     const auto destinationKind = Utility::noFollowKindOf(prepared.destination, error);
     if (error)
@@ -510,9 +483,9 @@ bool LocalCopyOperation::workCopy(std::chrono::steady_clock::time_point deadline
         recordFailure(source, ErrorType::FileStatFailed, error);
         return false;
     }
-    if (meetsEarlierItem(source, destination, frame.places))
+    if (meetsEarlierItem(source, destination, frame.places, frame.listing))
         return false;
-    frame.places.emplace(placeKey(destination), destination);
+    frame.places.emplace(placeKey(destination), destination.filename());
     if (options_.move && renameItem(source, destination, kind))
         return false;
     copyItem(source, destination, kind, true);
@@ -522,16 +495,19 @@ bool LocalCopyOperation::workCopy(std::chrono::steady_clock::time_point deadline
 bool LocalCopyOperation::meetsEarlierItem(
     std::filesystem::path const& source,
     std::filesystem::path const& destination,
-    Places const& places
+    Places const& places,
+    Listing& listing
 )
 {
+    // A whole path stays as it is.
+    const auto directory = destination.parent_path();
     const auto [first, last] = places.equal_range(placeKey(destination));
     const auto earlier = std::ranges::find_if(
         first,
         last,
-        [&destination](auto const& place)
+        [&destination, &directory, &listing](auto const& place)
         {
-            return isSameEntry(place.second, destination);
+            return isSameEntry(directory / place.second, destination, listing);
         }
     );
     if (earlier == last)
@@ -540,10 +516,44 @@ bool LocalCopyOperation::meetsEarlierItem(
         source,
         Error{
             .type = ErrorType::FileExists,
-            .extraInfo = fmt::format("'{}' is the same place", shownPath(earlier->second)),
+            .extraInfo = fmt::format("'{}' is the same place", shownPath(directory / earlier->second)),
         }
     );
     return true;
+}
+
+bool LocalCopyOperation::isSameEntry(
+    std::filesystem::path const& path,
+    std::filesystem::path const& other,
+    Listing& listing
+)
+{
+    if (path == other)
+        return true;
+    const auto directory = path.parent_path();
+    std::error_code error{};
+    if (directory != other.parent_path() && !std::filesystem::equivalent(directory, other.parent_path(), error))
+        return false;
+    if (path.filename() == other.filename())
+        return true;
+    for (auto const& candidate : {path, other})
+    {
+        if (Utility::noFollowKindOf(candidate, error) == Utility::NoFollowKind::Missing && !error)
+            return false;
+    }
+
+    const auto areBothListed = [&]()
+    {
+        return listing.directory == directory && listing.names.contains(path.filename().native()) &&
+            listing.names.contains(other.filename().native());
+    };
+    if (areBothListed())
+        return false;
+    listing = {.directory = directory};
+    std::filesystem::directory_iterator iterator{directory, error};
+    for (; !error && iterator != std::filesystem::directory_iterator{}; iterator.increment(error))
+        listing.names.insert(iterator->path().filename().native());
+    return !areBothListed();
 }
 
 bool LocalCopyOperation::refusesLink(
@@ -610,7 +620,7 @@ void LocalCopyOperation::startEntryCopy()
     auto const& entry = prepared_[entryIndex_];
     walkingEntry_ = true;
     entryHadFailure_ = false;
-    if (meetsEarlierItem(entry.source, entry.destination, places_))
+    if (meetsEarlierItem(entry.source, entry.destination, places_, listing_))
         return;
     places_.emplace(placeKey(entry.destination), entry.destination);
     copyItem(entry.source, entry.destination, entry.kind, entry.mayOverwrite);

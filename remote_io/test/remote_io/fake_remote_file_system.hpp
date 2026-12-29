@@ -207,11 +207,15 @@ namespace RemoteIo::Test
         }
 
         /**
-         * @brief Below the directory @p path names count as the same when they differ only in ASCII case.
+         * @brief Below the directory @p path names count as the same when @p folded makes them the same.
          */
-        void foldCaseBelow(Paths::RemotePath const& path)
+        void foldCaseBelow(
+            Paths::RemotePath const& path,
+            std::function<std::string(std::string const&)> folded = Utility::Algorithm::toLowerCase
+        )
         {
             std::scoped_lock lock{mutex_};
+            folded_ = std::move(folded);
             foldedDirectories_.push_back(path);
         }
 
@@ -652,12 +656,12 @@ namespace RemoteIo::Test
             const auto wanted = spelled(*parent) / *path.filename();
             if (nodes_.contains(wanted.value()))
                 return wanted;
-            const auto folded = Utility::Algorithm::toLowerCase(wanted.value());
+            const auto folded = folded_(wanted.value());
             const auto same = std::ranges::find_if(
                 nodes_,
-                [&folded](auto const& entry)
+                [this, &folded](auto const& entry)
                 {
-                    return Utility::Algorithm::toLowerCase(entry.first) == folded;
+                    return folded_(entry.first) == folded;
                 }
             );
             return same == nodes_.end() ? wanted : Paths::RemotePath::make(same->first).value();
@@ -1219,6 +1223,7 @@ namespace RemoteIo::Test
         std::map<std::string, Node> nodes_{};
         std::vector<Paths::RemotePath> mounts_{};
         std::vector<Paths::RemotePath> foldedDirectories_{};
+        std::function<std::string(std::string const&)> folded_{};
         std::vector<Paths::RemotePath> twins_{};
         std::map<std::string, Node> twinContent_{};
         std::optional<std::size_t> operationsLeft_{};

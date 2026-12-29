@@ -3,7 +3,7 @@
 #include <backend/sftp/remote_delete_guard.hpp>
 #include <persistence/state/sftp_options.hpp>
 #include <remote_io/remote_file_system_helpers.hpp>
-#include <shared_data/sync/case_fold.hpp>
+#include <backend/sftp/lookalike_key.hpp>
 
 #include <fmt/format.h>
 
@@ -107,7 +107,8 @@ namespace
         if (!error.remoteError)
             return false;
         const auto kind = error.remoteError->kind;
-        // With a code the server said so of the item. OpenSSH does for a name or path its file system refuses.
+        // With a code the server said so of the item. OpenSSH does for a name or path its file system refuses. libssh
+        // uses the code for an answer of the wrong type as well, then each item fails by itself.
         const bool isBrokenAnswer = kind == ProtocolViolation && error.remoteError->protocolCode == 0;
         return kind == ConnectionLost || kind == ConnectionLimit || kind == TimedOut || isBrokenAnswer;
     }
@@ -494,7 +495,7 @@ void RemoteCopyOperation::prepare(RemoteIo::IRemoteFileSystem& fileSystem, Share
 
     if (!tree.duplicateNumber)
     {
-        const auto key = SharedData::Sync::caseFoldedName(canonicalDestination->view());
+        const auto key = lookalikeKey(canonicalDestination->view());
         const auto [first, last] = places_.equal_range(key);
         for (auto const& earlier : std::ranges::subrange(first, last) | std::views::values)
         {
@@ -734,9 +735,7 @@ void RemoteCopyOperation::finishPreparing()
         for (std::size_t index = 1u; index < tree.entries.size(); ++index)
         {
             auto const& entry = tree.entries[index];
-            auto& same = sameNames[fmt::format(
-                "{}/{}", entry.parent.value_or(0u), SharedData::Sync::caseFoldedName(entry.name)
-            )];
+            auto& same = sameNames[fmt::format("{}/{}", entry.parent.value_or(0u), lookalikeKey(entry.name))];
             if (!same.empty())
                 tree.lookalikes.emplace(index, same);
             same.push_back(index);
@@ -1029,7 +1028,7 @@ std::expected<Paths::PathSegment, RemoteCopyOperation::Error>
 RemoteCopyOperation::markerName(std::string_view inner, std::uint64_t number) const
 {
     return Paths::PathSegment::make(
-        fmt::format(".nui-sftp-copy-{}-{}{}{}", token_, number, inner, options_.temporarySuffix)
+        fmt::format(".nui-sftp-copy-{}-{}{}{}", token_, number, options_.temporarySuffix, inner)
     )
         .transform_error(
             [](Paths::PathError const& error)
@@ -1373,10 +1372,10 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::removeCopie
     const auto copy = lookup_.find(fileSystem, destination);
     if (!copy)
         return std::unexpected(remoteErrorOf(ErrorType::FileStatFailed, copy.error()));
-    // Another transfer may have replaced the copy since.
+    // Another transfer may have replaced the copy since, or the source changed before it was copied.
     if (copy->type != entry.type || (entry.isRegularFile() && copy->size != entry.size))
         return std::unexpected(
-            Error{.type = ErrorType::ChangedSinceCompare, .extraInfo = "its copy was replaced by something else"}
+            Error{.type = ErrorType::ChangedSinceCompare, .extraInfo = "it or its copy changed while it was moved"}
         );
 
     // In a new directory nothing was replaced.
@@ -1486,6 +1485,15 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::requireTwoP
     if (!marker || !other)
         return std::unexpected(marker ? other.error() : marker.error());
     return showsUpAt(fileSystem, *earlier.parent() / *marker, *destination.parent() / *other)
+        .or_else(
+            [&](Error error) -> std::expected<bool, Error>
+            {
+                // Without the right to create something there only what exists already can be merged with.
+                if (areBothListed(fileSystem, earlier, destination))
+                    return false;
+                return std::unexpected(std::move(error));
+            }
+        )
         .and_then(
             [&earlier](bool isSame) -> std::expected<void, Error>
             {
@@ -1499,6 +1507,22 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::requireTwoP
                 );
             }
         );
+}
+
+bool RemoteCopyOperation::areBothListed(
+    RemoteIo::IRemoteFileSystem& fileSystem,
+    Paths::RemotePath const& path,
+    Paths::RemotePath const& other
+)
+{
+    if (path == other || path.parent() != other.parent())
+        return false;
+    const auto listed = fileSystem.inStrand(RemoteIo::ListDirectory{.path = *path.parent(), .resolveLinks = false});
+    const auto isListed = [&listed](Paths::RemotePath const& wanted)
+    {
+        return std::ranges::contains(*listed, wanted.filename()->view(), &SharedData::DirectoryEntry::name);
+    };
+    return listed && isListed(path) && isListed(other);
 }
 
 std::expected<bool, RemoteCopyOperation::Error> RemoteCopyOperation::showsUpAt(
