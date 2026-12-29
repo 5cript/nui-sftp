@@ -2,6 +2,7 @@
 
 #include <backend/sftp/bulk_resume_entry.hpp>
 #include <backend/sftp/operation.hpp>
+#include <backend/sftp/path_claims.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
@@ -15,6 +16,7 @@
 #include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -61,6 +63,8 @@ struct UnfinishedOperation
     std::optional<KeptContinuation> continuation{};
     /** @brief They hear what other transfers do to its files until it is queued again. */
     WrittenFiles::Turns turns{};
+    /** @brief Holds up the operations that wait for it until it was queued again and ended, or was canceled. */
+    std::shared_ptr<PathClaims::Claim> claim{};
 };
 
 /**
@@ -139,6 +143,12 @@ class UnfinishedOperations
     );
 
     /**
+     * @brief No connection can go on with @p operationId. As if canceled deleting its partial files, but whoever waits
+     *        to delete what it did not get done stays held up.
+     */
+    void giveUp(Ids::OperationId const& operationId);
+
+    /**
      * @brief Forgets @p operationId, its partial files stay.
      * @return Whether it was there.
      */
@@ -175,9 +185,9 @@ class UnfinishedOperations
 
     /**
      * @brief Turns @p entry into what a cancel makes of it, None when it can go.
-     * @return The local files to delete.
+     * @return The local files to delete, and its claim to end without the lock.
      */
-    std::vector<std::filesystem::path> cancelEntry(
+    std::pair<std::vector<std::filesystem::path>, std::shared_ptr<PathClaims::Claim>> cancelEntry(
         Ids::OperationId const& operationId,
         Entry& entry,
         PartialFilesOnCancel partialFiles,

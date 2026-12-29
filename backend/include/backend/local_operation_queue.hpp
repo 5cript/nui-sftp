@@ -124,6 +124,12 @@ class LocalOperationQueue
     void cancel(Ids::OperationId const& operationId);
 
     /**
+     * @brief Lets the operation @p operationId go on that waits for one that failed, see PathClaims::Claim::fail. Does
+     *        nothing for any other. Assumed in strand.
+     */
+    void goOnAfterFailure(Ids::OperationId const& operationId);
+
+    /**
      * @brief Ends every operation as canceled, see cancel(). Assumed in strand.
      */
     void cancelAll();
@@ -155,7 +161,7 @@ class LocalOperationQueue
         /** @brief The rate of a copy, none for a delete. */
         std::shared_ptr<TransferRate> rate{};
         /** @brief What the frontend shows that it waits for. */
-        std::optional<std::string> shownWaitingFor{};
+        std::optional<PathClaims::Awaited> shownWaitingFor{};
 
         Operation& base() const;
         std::vector<std::pair<std::string, Operation::Error>> const& failed() const;

@@ -187,6 +187,12 @@ class OperationQueue
     void moveOperation(Ids::OperationId operationId, std::size_t newIndex);
 
     /**
+     * @brief Lets the operation @p id go on that waits for one that failed, see PathClaims::Claim::fail. Does nothing
+     *        for any other.
+     */
+    void goOnAfterFailure(Ids::OperationId id);
+
+    /**
      * @brief Works the operations at the head of the queue once. Those that need a processing thread work there as
      *        one batch while the strand stays free; the batch wakes the queue when it returned and wants more.
      *
@@ -727,6 +733,24 @@ class OperationQueue
     void reorder(Ids::OperationId const& operationId, std::size_t newIndex);
 
     /**
+     * @brief Before the operation at @p oldIndex moves to @p newIndex: it and those it passes wait for each other in
+     * the new order.
+     */
+    void reorderClaims(std::size_t oldIndex, std::size_t newIndex);
+
+    /**
+     * @brief Claims what the operations of @p queue use, in their order and long before their turn: one that waits for
+     *        another has to know when that fails.
+     * @return Whether one of them has to wait from now on.
+     */
+    bool claimUses(QueuedOperations& queue);
+
+    /**
+     * @brief Sets what @p operation calls when it has work again, unless it has that.
+     */
+    void giveWake(Operation& operation);
+
+    /**
      * @brief Tells the frontend whether the move of @p operationId to @p index was @p applied. Every move ends in one,
      *        the frontend's listener applies or discards its reorder by it.
      */
@@ -821,8 +845,8 @@ class OperationQueue
     rememberKept(Ids::OperationId const& id, Operation const& operation, UnfinishedOperation kept);
 
     /**
-     * @brief What a lost connection leaves of @p operation, nothing when no connection can go on with it and it leaves
-     *        no files.
+     * @brief What a lost connection leaves of @p operation, nothing when no connection can go on with it, it leaves
+     *        no files and holds nobody up.
      */
     std::optional<UnfinishedOperation> whatIsLeftOf(Ids::OperationId const& id, Operation const& operation);
 
@@ -902,8 +926,8 @@ class OperationQueue
     SharedData::TransferRateLimits transferRateLimits_{};
     /** @brief See writtenFiles(). */
     Operation::FileLine fileLine_{};
-    /** @brief The operations the frontend shows as waiting for a file, with the source it was told. */
-    std::unordered_map<Ids::OperationId, std::string, Ids::IdHash> shownWaitingFor_{};
+    /** @brief The operations the frontend shows as waiting for another one, with what it was told of that. */
+    std::unordered_map<Ids::OperationId, PathClaims::Awaited, Ids::IdHash> shownWaitingFor_{};
     std::function<void(OperationCompleted const&)> completionObserver_{};
     std::unordered_map<Ids::OperationId, std::function<void(OperationCompleted const&)>, Ids::IdHash>
         completionCallbacks_{};

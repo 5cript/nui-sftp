@@ -160,6 +160,14 @@ void Workspaces::registerRpc()
         }
     );
     onWorkspace<Ids::OperationId>(
+        "LocalOperationQueue::goOnAfterFailure",
+        [](RpcHelper::RpcOnce&& reply, Workspace& workspace, Ids::OperationId const& operationId)
+        {
+            workspace.localOperations().goOnAfterFailure(operationId);
+            reply(SharedData::success());
+        }
+    );
+    onWorkspace<Ids::OperationId>(
         "LocalOperationQueue::cancel",
         [](RpcHelper::RpcOnce&& reply, Workspace& workspace, Ids::OperationId const& operationId)
         {

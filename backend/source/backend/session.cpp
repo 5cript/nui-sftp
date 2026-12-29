@@ -331,7 +331,7 @@ void Session::resumeInterrupted(
                 }
                 if (!left || !left->continuation)
                 {
-                    unfinished.cancel(operationId, SharedData::PartialFilesOnCancel::Deleted);
+                    unfinished.giveUp(operationId);
                     answer.ended.push_back(operationId);
                     continue;
                 }

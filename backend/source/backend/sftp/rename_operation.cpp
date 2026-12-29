@@ -105,7 +105,7 @@ PathClaims::Uses RenameOperation::uses() const
 {
     using enum PathClaims::Purpose;
     return {
-        use(sourcePath_, Remove, true),
+        use(sourcePath_, Move, true),
         use(destinationPath_, Remove, true),
     };
 }

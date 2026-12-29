@@ -822,10 +822,15 @@ PathClaims::Uses LocalCopyOperation::uses() const
     uses.reserve(2u * options_.entries.size());
     for (auto const& entry : options_.entries)
     {
-        uses.push_back(use(entry.source, options_.move ? Remove : Read, true));
+        std::error_code error{};
+        const auto source = Utility::extendedLengthPath(withoutTrailingSeparator(entry.source.native()));
+        const auto kind = Utility::noFollowKindOf(source, error);
+        // A file is replaced in one step, its copy need not wait for who writes it.
+        const bool withContent = error || kind == Utility::NoFollowKind::Directory;
+        uses.push_back(use(entry.source, options_.move ? Move : Read, withContent));
         // The other copy next to the source gets a name of its own.
         if (entry.destination.toUtf8() != entry.source.toUtf8())
-            uses.push_back(use(entry.destination, Write, true));
+            uses.push_back(use(entry.destination, Write, withContent));
     }
     return uses;
 }
