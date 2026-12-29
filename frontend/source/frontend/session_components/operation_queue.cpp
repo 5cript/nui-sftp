@@ -1741,13 +1741,14 @@ void OperationQueue::endUnfinished(Ids::OperationId const& operationId)
         return impl_->eraseOperation(operationId);
     if (!operation->isInterrupted())
         return;
-    if (!SharedData::isArchiveTransfer(operation->type()))
+    const auto isWithinServer = SharedData::isTransferWithinServer(operation->type());
+    if (!isWithinServer && !SharedData::isArchiveTransfer(operation->type()))
         return impl_->eraseOperation(operationId);
     operation->card().unfinished(SharedData::UnfinishedState::None);
     operation->setError(
         SharedData::OperationError{
             .type = SharedData::OperationErrorType::ChannelClosed,
-            .extraInfo = language->get("operationQueue", "archiveCannotGoOn"),
+            .extraInfo = language->get("operationQueue", isWithinServer ? "serverCopyCannotGoOn" : "archiveCannotGoOn"),
         }
     );
     operation->state(SharedData::OperationState::Failed);

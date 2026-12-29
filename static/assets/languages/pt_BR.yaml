@@ -182,6 +182,7 @@ operationQueue:
   couldNotGoOn: "Não foi possível continuar"
   deleteNeedsConfirmation: "A conexão foi perdida. Continuar a exclusão?"
   archiveCannotGoOn: "Uma transferência de arquivo compactado não pode continuar após a perda da conexão"
+  serverCopyCannotGoOn: "Uma cópia ou movimentação no servidor não pode continuar após a perda da conexão. Inicie-a novamente para os itens restantes"
   cancelledAtKept: "Cancelado em {:.0f} %, arquivos parciais mantidos"
   continueKept: "Continuar"
   continueKeptTitle: "Continuar a transferência a partir dos arquivos parciais"

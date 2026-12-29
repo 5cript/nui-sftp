@@ -182,6 +182,7 @@ operationQueue:
   couldNotGoOn: "이어서 할 수 없었습니다"
   deleteNeedsConfirmation: "연결이 끊어졌습니다. 삭제를 계속할까요?"
   archiveCannotGoOn: "연결이 끊어진 압축 파일 전송은 이어서 할 수 없습니다"
+  serverCopyCannotGoOn: "연결이 끊어진 서버 내 복사 또는 이동은 이어서 할 수 없습니다. 남은 항목에 대해 다시 시작하세요"
   cancelledAtKept: "{:.0f} %에서 취소됨, 부분 파일 유지됨"
   continueKept: "계속"
   continueKeptTitle: "부분 파일에서 전송 이어서 하기"

@@ -182,6 +182,7 @@ operationQueue:
   couldNotGoOn: "再開できませんでした"
   deleteNeedsConfirmation: "接続が切断されました。削除を再開しますか？"
   archiveCannotGoOn: "接続が失われたアーカイブ転送は再開できません"
+  serverCopyCannotGoOn: "接続が失われたサーバー上のコピーまたは移動は再開できません。残りの項目についてもう一度実行してください"
   cancelledAtKept: "{:.0f}%でキャンセル、部分ファイルは保持"
   continueKept: "再開"
   continueKeptTitle: "部分ファイルから転送を再開"
