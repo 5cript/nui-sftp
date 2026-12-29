@@ -38,6 +38,9 @@ const localEntries = [
 ];
 const uploadEntries = ["Upload", "Upload as Archive", "Upload and Watch", "Synchronize..."];
 const remoteEntries = [
+    "Cut",
+    "Copy",
+    "Paste",
     "Rename",
     "Delete",
     "Download",

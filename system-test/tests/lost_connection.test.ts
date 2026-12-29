@@ -586,6 +586,34 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         assert.ok(!(await fixture.namesOnServer()).includes(downloadName));
     });
 
+    suite.test(ConnectedBehindRelay, "an interrupted move within the server does not go on and can be asked for again", async (fixture) => {
+        const {page} = fixture.application;
+        const moveOnServer = async (): Promise<void> => {
+            await fixture.fileGrid.remoteItem(downloadName).click();
+            await page.press("Control+x");
+            await fixture.fileGrid.remoteItem(remoteDirectory).click();
+            await page.press("Control+v");
+        };
+        await fixture.togglePause();
+        await fixture.waitForPaused(true);
+        await moveOnServer();
+        await fixture.waitForCards(".opq-card", 1);
+        await fixture.loseConnection();
+        await fixture.waitForCards(interruptedCardSelector, 1);
+
+        await fixture.reconnect();
+        await fixture.togglePause();
+        await fixture.waitForPaused(false);
+        await fixture.waitForCards(refusedCardSelector, 1);
+        assert.ok((await fixture.namesOnServer()).includes(downloadName));
+
+        await fixture.queue.element.element(`${refusedCardSelector} .opq-cancel-main`).click();
+        await fixture.waitForCards(refusedCardSelector, 0);
+        await moveOnServer();
+        await fixture.fileGrid.remoteItem(downloadName).waitForCount(0);
+        assert.deepEqual(await fixture.namesOnServer(remoteDirectory), [downloadName]);
+    });
+
     suite.test(ConnectedBehindRelay, "a Cancel All just before the loss is noticed cancels the upload", async (fixture) => {
         await fixture.startUpload(uploadName);
         const cancels = await fixture.application.page.holdFutureBackendCalls("::cancelAll");

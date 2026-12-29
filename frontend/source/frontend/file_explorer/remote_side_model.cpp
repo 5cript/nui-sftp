@@ -63,9 +63,7 @@ RemoteSideModel::RemoteSideModel(
     FilePropertyDialog* filePropertyDialog,
     ArchiveTransferDialog* archiveTransferDialog
 )
-    : SideModel{
-          std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
-      }
+    : MovingSideModel{std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog}
     , pathSuggestionCache_{
           [this](
               std::filesystem::path const& dirPath,
@@ -758,18 +756,39 @@ RemoteSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
     if (dragged.origin == Origin::NoItem)
         return refusedDropHint();
     if (dragged.origin == Origin::SameKind)
-        return std::nullopt;
-    const auto directory = currentRemotePath().and_then(
-        [&dragged](Paths::RemotePath const& listed)
-        {
-            return FileExplorer::targetDirectoryOf(listed, dragged.subDir);
-        }
-    );
+        return dropHintWithinSide(dragged);
+    const auto directory = targetDirectory(dragged.subDir);
     if (!directory)
         return std::nullopt;
     return dropHintTo(
         Ui5Icons::upload(), language->get("fileExplorer", "contextMenu", "uploadTarget"), directory->value()
     );
+}
+
+NuiFileExplorer::SideActions RemoteSideModel::actionsOnSide() const
+{
+    if (!canMove_ || !remoteOperations_)
+        return {};
+    return {
+        .move = true,
+        .copy = canCopy_,
+        .copyRefusal = canCopy_ ? std::string{} : language->get("remoteSideModel", "serverCannotCopy"),
+    };
+}
+
+void RemoteSideModel::showCopyRefused()
+{
+    showCopyFailed(actionsOnSide().copyRefusal);
+}
+
+void RemoteSideModel::enqueueCopy(
+    SharedData::RemoteCopyRequest request,
+    std::function<void(std::optional<std::string> const& error)> onAck
+)
+{
+    if (!remoteOperations_)
+        return onAck(transferRefusal());
+    remoteOperations_->enqueueCopy(std::move(request), std::move(onAck));
 }
 
 void RemoteSideModel::onTransfer(
