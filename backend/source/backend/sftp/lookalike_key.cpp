@@ -48,7 +48,7 @@ std::string lookalikeKey(std::string_view name)
             return static_cast<unsigned char>(character) < 0x80u;
         }
     );
-    // Bytes that are no text are only the same as themselves.
+    // In bytes that are no text only the ASCII letters are known.
     if (isAscii || !Paths::isValidUtf8(name))
         key = name;
     else

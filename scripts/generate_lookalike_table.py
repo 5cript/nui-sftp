@@ -20,9 +20,13 @@ INVISIBLE = [
     range(0x115F, 0x1161),
     range(0x17B4, 0x17B6),
     range(0x180B, 0x1810),
+    range(0x2065, 0x2066),
     range(0xFE00, 0xFE10),
+    range(0xFFF0, 0xFFF9),
     range(0xE0000, 0xE1000),
 ]
+# HFS+ takes the old capital letters of Georgian for the letters of today, Unicode for those of the old lower case.
+GEORGIAN = {0x2D00 + offset: 0x10D0 + offset for offset in range(0x26)}
 LETTERS_PER_LINE = 10
 ENTRIES_PER_LINE = 5
 
@@ -40,7 +44,7 @@ def folded(character):
     text = character
     while (further := unicodedata.normalize("NFKD", text.upper().casefold())) != text:
         text = further
-    return "".join(letter for letter in text if not is_dropped(letter))
+    return "".join(letter for letter in text if not is_dropped(letter)).translate(GEORGIAN)
 
 
 def rows(values, per_line):
