@@ -356,9 +356,10 @@ void Session::resumeInterrupted(
                 else
                     answer.refused.push_back({.operationId = operationId, .error = queued.error()});
             }
-            // Those that were canceled or ended just now.
-            queue.deleteDuePartialFiles(fileSystem);
+            // The answer first: an operation that ended is no canceled one, whose card goes with its partial files.
             onResumed(std::move(answer));
+            // Those of the ones that were canceled or ended just now.
+            queue.deleteDuePartialFiles(fileSystem);
         }
     );
 }
