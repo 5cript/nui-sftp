@@ -21,6 +21,7 @@ namespace SharedData
         LocalCopy,
         LocalMove,
         RemoteCopy,
+        RemoteMove,
         ArchiveDownload,
         ArchiveUpload,
         CustomAction

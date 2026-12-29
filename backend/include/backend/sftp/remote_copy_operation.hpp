@@ -27,13 +27,16 @@
 #include <vector>
 
 /**
- * @brief Copies items from one place on a server to another without their content passing through this computer. Needs
- *        Capabilities::serverSideCopy. Links are copied as links and never followed.
+ * @brief Copies or moves items from one place on a server to another without their content passing through this
+ *        computer. A copy needs Capabilities::serverSideCopy. Links are copied as links and never followed.
  *
  *        Everything is scanned before anything is copied. A copy onto its own source duplicates the item next to itself
  *        under a free name. A file is copied to a temporary name and moved over its destination once complete, so
  *        neither a failure nor a cancel leaves half a file in place of a whole one. An item that fails is listed and
  *        the others go on, a lost connection fails the operation.
+ *
+ *        A move renames. A directory that is merged with an existing one is gone through, everything in it is renamed.
+ *        The root, the home directory and what it lies in are not moved.
  */
 class RemoteCopyOperation : public Operation
 {
@@ -45,6 +48,7 @@ class RemoteCopyOperation : public Operation
         /** @brief The bytes and entries counted before the copy starts, at most every @ref progressInterval. */
         std::function<void(std::uint64_t bytes, std::uint64_t entries)> scanProgress = [](auto, auto) {};
         std::vector<SharedData::RemoteCopyEntry> entries{};
+        bool move{false};
         /** @brief The end of the temporary names, by which a sync knows them. */
         std::string temporarySuffix{".filepart"};
         /** @brief After this long a work step starts no further call to the server. */
@@ -82,7 +86,7 @@ class RemoteCopyOperation : public Operation
 
     SharedData::OperationType type() const override
     {
-        return SharedData::OperationType::RemoteCopy;
+        return options_.move ? SharedData::OperationType::RemoteMove : SharedData::OperationType::RemoteCopy;
     }
 
     bool isBarrier() const noexcept override
@@ -130,23 +134,31 @@ class RemoteCopyOperation : public Operation
         Copy,
         /** @brief The new directories get the permissions of their sources, which may forbid to write there. */
         DirectoryPermissions,
+        /** @brief Only a move: the directories whose content is gone. */
+        RemoveSources,
         Done,
     };
 
-    /** @brief What became of a directory. */
-    enum class DirectoryState : std::uint8_t
+    /** @brief What became of an entry. Files that are copied stay pending. */
+    enum class EntryState : std::uint8_t
     {
         Pending,
+        /** @brief A new directory. */
         Created,
+        /** @brief The directory existed. */
         Merged,
+        /** @brief Renamed, a directory with everything in it. */
+        Moved,
         Unavailable,
     };
 
-    struct Directory
+    struct EntryOutcome
     {
-        DirectoryState state{DirectoryState::Pending};
+        EntryState state{EntryState::Pending};
         /** @brief The server gives what is created in it the group of the directory, and new directories this bit. */
         bool handsOnGroup{false};
+        /** @brief Something in it is still at its source. */
+        bool keepsContent{false};
     };
 
     /** @brief A free name next to an item that is copied onto itself, see @ref duplicateName. */
@@ -167,18 +179,24 @@ class RemoteCopyOperation : public Operation
         /** @brief The item itself first, a directory comes before its content. Empty when there is nothing to copy. */
         std::vector<SharedData::DirectoryEntry> entries{};
         /** @brief By the index of the entry. */
-        std::vector<Directory> directories{};
+        std::vector<EntryOutcome> outcomes{};
+        /** @brief What the scan could not read. It is no failure when a directory above it is renamed. */
+        std::vector<std::pair<std::string, Error>> unread{};
         /** @brief Set for a copy onto itself. */
         std::optional<int> duplicateNumber{};
     };
 
     struct Item
     {
+        std::size_t treeIndex{0u};
+        std::size_t entryIndex{0u};
         Paths::RemotePath source{};
         Paths::RemotePath destination{};
         /** @brief Its place among all entries, for the progress. */
         std::uint64_t number{0u};
         bool isLink{false};
+        /** @brief Neither a file nor a link, it can only be renamed. */
+        bool isSpecial{false};
         bool mayReplace{false};
         std::uint64_t size{0u};
         std::filesystem::perms permissions{};
@@ -200,6 +218,24 @@ class RemoteCopyOperation : public Operation
      */
     std::expected<Paths::RemotePath, Error>
     canonicalPath(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path);
+    /**
+     * @brief Why @p source may not leave its place, @p canonicalSource without links above it.
+     */
+    std::optional<Error> refusalToMove(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Paths::RemotePath const& source,
+        Paths::RemotePath const& canonicalSource
+    );
+    /**
+     * @brief Renames the directory @p source when nothing is at @p destination.
+     * @return Whether it was renamed. Otherwise its content has to be gone through.
+     */
+    std::expected<bool, Error> renameDirectory(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Paths::RemotePath const& source,
+        Paths::RemotePath const& destination
+    );
+    std::expected<void, Error> renameItem(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
     /**
      * @brief Looks from the name with @p firstNumber on.
      */
@@ -236,7 +272,7 @@ class RemoteCopyOperation : public Operation
         Paths::RemotePath const& source,
         Paths::RemotePath destination
     );
-    std::expected<Directory, Error> createDirectory(
+    std::expected<EntryOutcome, Error> createDirectory(
         RemoteIo::IRemoteFileSystem& fileSystem,
         Paths::RemotePath const& destination,
         std::filesystem::perms permissions,
@@ -257,8 +293,17 @@ class RemoteCopyOperation : public Operation
     void copyUnderNextName(RemoteIo::IRemoteFileSystem& fileSystem, Item item);
     std::expected<void, Error> copyLink(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item);
     /**
-     * @brief Whether @p existing, which the copy of the link @p item would replace, is what the link leads to, maybe
-     *        by further links.
+     * @brief Why the link @p item with the content @p target may not replace @p existing.
+     */
+    std::optional<Error> refusalToReplace(
+        RemoteIo::IRemoteFileSystem& fileSystem,
+        Item const& item,
+        std::string const& target,
+        RemoteIo::FileInformation const& existing
+    );
+    /**
+     * @brief Whether @p existing, which the link @p item would replace, is what the link leads to, maybe by further
+     *        links.
      */
     bool leadsToDestination(
         RemoteIo::IRemoteFileSystem& fileSystem,
@@ -276,6 +321,12 @@ class RemoteCopyOperation : public Operation
      */
     bool
     setDirectoryPermissions(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
+    /**
+     * @brief Goes through the entries from the last to the first, so that a directory comes after its content.
+     * @return Whether it is through.
+     */
+    bool removeSources(RemoteIo::IRemoteFileSystem& fileSystem, std::chrono::steady_clock::time_point deadline);
+    void removeSource(RemoteIo::IRemoteFileSystem& fileSystem, Tree& tree, std::size_t index);
     std::expected<WorkStatus, Error> finish();
     void cancelCopies();
 
@@ -298,12 +349,17 @@ class RemoteCopyOperation : public Operation
     Phase phase_{Phase::Prepare};
     RemoteEntryLookup lookup_{};
     std::unordered_map<std::string, std::expected<Paths::RemotePath, Error>> canonicalDirectories_{};
+    /** @brief Asked once for a move. */
+    std::optional<std::expected<Paths::RemotePath, RemoteIo::RemoteError>> home_{};
     std::vector<Tree> trees_{};
     std::unique_ptr<ScanPhase<ScanOperation>> scanPhase_{};
     /** @brief The trees that are not scanned yet, in the order of the scans. */
     std::deque<std::size_t> unscanned_{};
     std::size_t treeIndex_{0u};
-    /** @brief The next entry of the request while preparing, of the tree while copying. */
+    /**
+     * @brief The next entry of the request while preparing, of the tree while copying. How many are left while the
+     *        sources are removed.
+     */
     std::size_t entryIndex_{0u};
     std::uint64_t entriesSeen_{0u};
     std::vector<Item> copying_{};

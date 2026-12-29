@@ -144,6 +144,8 @@ namespace RemoteIo::Test
             std::optional<std::filesystem::perms> createdMode{};
             /** @brief ProbeEntry tells where a link ends, not the link, as MLST and SIZE over FTP. */
             bool probeFollowsLinks{false};
+            /** @brief The canonical home directory, without it the server does not tell. */
+            std::optional<Paths::RemotePath> home{};
         };
 
         FakeRemoteFileSystem(ProcessingStrand* strand, Options options)
@@ -191,6 +193,16 @@ namespace RemoteIo::Test
                     .linkTarget = std::move(target),
                 }
             );
+        }
+
+        /**
+         * @brief Makes the directory @p path another file system, nothing is renamed into or out of it.
+         */
+        void mount(Paths::RemotePath const& path)
+        {
+            addDirectory(path);
+            std::scoped_lock lock{mutex_};
+            mounts_.push_back(path);
         }
 
         /**
@@ -572,6 +584,21 @@ namespace RemoteIo::Test
         }
 
         /**
+         * @brief The longest of the mounted directories @p path lies in, itself included, empty for the first file
+         *        system.
+         */
+        std::string mountOf(Paths::RemotePath const& path) const
+        {
+            std::string mount{};
+            for (auto const& candidate : mounts_)
+            {
+                if (path.isWithin(candidate) && candidate.value().size() > mount.size())
+                    mount = candidate.value();
+            }
+            return mount;
+        }
+
+        /**
          * @brief Moves @p source and everything below it to @p destination.
          */
         void move(Paths::RemotePath const& source, Paths::RemotePath const& destination)
@@ -676,7 +703,10 @@ namespace RemoteIo::Test
                     FileInformation{
                         .name = name ? std::string{name->view()} : std::string{},
                         .type = node.type,
-                        .size = node.content.size(),
+                        .size =
+                            node.type == SharedData::FileType::Symlink ? node.linkTarget.size() : node.content.size(),
+                        .uid = node.owner,
+                        .gid = node.group,
                         .permissions = node.permissions,
                         .mtime = node.mtime,
                     }
@@ -722,6 +752,9 @@ namespace RemoteIo::Test
                 return std::unexpected(noSuchFile(operation.destination));
             if (operation.source == operation.destination)
                 return {};
+            // Like OpenSSH, which tells no more.
+            if (mountOf(operation.source) != mountOf(operation.destination))
+                return std::unexpected(errorOf(RemoteErrorKind::Failure, "Failure"));
             if (auto const* destination = find(operation.destination); destination != nullptr)
             {
                 const auto semantics = options_.capabilities.renameSemantics;
@@ -851,6 +884,12 @@ namespace RemoteIo::Test
         /**
          * @brief Follows absolute links up to a chain of 8, as a server resolves a path. A relative one fails.
          */
+        OperationResult<CanonicalHomeDirectory> run(CanonicalHomeDirectory const&)
+        {
+            if (!options_.home)
+                return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "No home directory"));
+            return *options_.home;
+        }
         OperationResult<CanonicalPath> run(CanonicalPath const& operation)
         {
             auto path = operation.path;
@@ -1033,6 +1072,7 @@ namespace RemoteIo::Test
         std::shared_ptr<IBufferProvider> bufferProvider_{DefaultBufferProvider::create()};
         mutable std::mutex mutex_{};
         std::map<std::string, Node> nodes_{};
+        std::vector<Paths::RemotePath> mounts_{};
         std::vector<std::shared_ptr<FakeRemoteFileStream>> streams_{};
         std::array<std::size_t, RemoteFileSystemOperations::size> started_{};
         std::array<std::vector<FailureRule>, RemoteFileSystemOperations::size> failures_{};
