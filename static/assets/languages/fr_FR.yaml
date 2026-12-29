@@ -180,6 +180,7 @@ operationQueue:
   waitsForInterruptedOperationOf: "En attente de la connexion d'une autre opération sur les mêmes fichiers : {}"
   waitsForFailedOperationOf: "En attente, car une autre opération sur les mêmes fichiers ne s'est pas terminée : {}"
   couldNotGoOn: "N'a pas pu reprendre"
+  interruptedForGood: "Interrompu, ne peut pas reprendre"
   deleteNeedsConfirmation: "La connexion a été perdue. Reprendre la suppression ?"
   archiveCannotGoOn: "Un transfert d'archive ne peut pas reprendre après la perte de la connexion"
   serverCopyCannotGoOn: "Une copie ou un déplacement sur le serveur ne peut pas reprendre après la perte de la connexion. Relancez l'opération pour les éléments restants"
@@ -352,6 +353,8 @@ remoteSideModel:
   archiveDownloadFailed: "Échec du téléchargement de l'archive"
   downloadItemsQuestion: "Télécharger les éléments ?"
   serverCannotCopy: "Ce serveur ne peut pas copier lui-même des fichiers."
+  capabilitiesUnknown: "Le serveur n'a pas encore indiqué s'il peut déplacer et copier des fichiers. Actualisez la liste si cela persiste."
+  copyNotConfirmed: "La connexion a été perdue avant la confirmation de la copie ou du déplacement. Collez à nouveau les éléments après la reconnexion s'ils ne sont pas arrivés."
 localSideModel:
   newDirectory: "Nouveau répertoire"
   enterNewDirectoryName: "Saisissez le nom du nouveau répertoire"

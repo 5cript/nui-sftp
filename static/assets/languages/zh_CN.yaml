@@ -180,6 +180,7 @@ operationQueue:
   waitsForInterruptedOperationOf: "等待另一个使用相同文件的操作恢复连接：{}"
   waitsForFailedOperationOf: "正在等待，因为另一个使用相同文件的操作没有完成：{}"
   couldNotGoOn: "无法继续"
+  interruptedForGood: "已中断，无法继续"
   deleteNeedsConfirmation: "连接已断开。是否继续删除？"
   archiveCannotGoOn: "连接断开后无法继续传输归档文件"
   serverCopyCannotGoOn: "连接断开后无法继续服务器上的复制或移动。请对剩余项目重新执行"
@@ -352,6 +353,8 @@ remoteSideModel:
   archiveDownloadFailed: "归档下载失败"
   downloadItemsQuestion: "下载项目？"
   serverCannotCopy: "此服务器无法自行复制文件。"
+  capabilitiesUnknown: "服务器尚未告知是否可以移动和复制文件。如果此状态持续，请刷新列表。"
+  copyNotConfirmed: "在复制或移动得到确认之前连接已断开。如果项目未到达，请在重新连接后再次粘贴。"
 localSideModel:
   newDirectory: "新目录"
   enterNewDirectoryName: "输入新目录的名称"

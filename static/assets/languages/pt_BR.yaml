@@ -180,6 +180,7 @@ operationQueue:
   waitsForInterruptedOperationOf: "Aguardando a conexão de outra operação nos mesmos arquivos: {}"
   waitsForFailedOperationOf: "Aguardando porque outra operação nos mesmos arquivos não foi concluída: {}"
   couldNotGoOn: "Não foi possível continuar"
+  interruptedForGood: "Interrompido, não pode continuar"
   deleteNeedsConfirmation: "A conexão foi perdida. Continuar a exclusão?"
   archiveCannotGoOn: "Uma transferência de arquivo compactado não pode continuar após a perda da conexão"
   serverCopyCannotGoOn: "Uma cópia ou movimentação no servidor não pode continuar após a perda da conexão. Inicie-a novamente para os itens restantes"
@@ -352,6 +353,8 @@ remoteSideModel:
   archiveDownloadFailed: "Falha no download do arquivo compactado"
   downloadItemsQuestion: "Baixar itens?"
   serverCannotCopy: "Este servidor não consegue copiar arquivos por conta própria."
+  capabilitiesUnknown: "O servidor ainda não informou se pode mover e copiar arquivos. Atualize a lista se isso não mudar."
+  copyNotConfirmed: "A conexão foi perdida antes que a cópia ou a movimentação fosse confirmada. Cole os itens novamente após a reconexão se eles não tiverem chegado."
 localSideModel:
   newDirectory: "Novo diretório"
   enterNewDirectoryName: "Digite o nome do novo diretório"

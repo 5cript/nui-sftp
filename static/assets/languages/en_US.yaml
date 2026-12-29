@@ -180,6 +180,7 @@ operationQueue:
   waitsForInterruptedOperationOf: "Waits for the connection of another operation on the same files: {}"
   waitsForFailedOperationOf: "Waits because another operation on the same files did not finish: {}"
   couldNotGoOn: "Could not be continued"
+  interruptedForGood: "Interrupted, cannot go on"
   deleteNeedsConfirmation: "The connection was lost. Continue to delete?"
   archiveCannotGoOn: "An archive transfer cannot go on after the connection was lost"
   serverCopyCannotGoOn: "A copy or move on the server cannot go on after the connection was lost. Start it again for the items that are left"
@@ -352,6 +353,8 @@ remoteSideModel:
   archiveDownloadFailed: "Archive Download Failed"
   downloadItemsQuestion: "Download Items?"
   serverCannotCopy: "This server cannot copy files itself."
+  capabilitiesUnknown: "The server has not said yet whether it can move and copy files. Refresh the listing if this stays."
+  copyNotConfirmed: "The connection was lost before the copy or move was confirmed. Paste the items again after the reconnect if they did not arrive."
 localSideModel:
   newDirectory: "New Directory"
   enterNewDirectoryName: "Enter the name of the new directory"
