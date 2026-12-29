@@ -261,7 +261,6 @@ operationQueue:
   waitsForOperationOf: "Wartet auf einen anderen Vorgang mit denselben Dateien: {}"
   waitsForInterruptedOperationOf: "Wartet auf die Verbindung eines anderen Vorgangs mit denselben Dateien: {}"
   waitsForFailedOperationOf: "Wartet, weil ein anderer Vorgang mit denselben Dateien fehlgeschlagen ist: {}"
-  goOnAnyway: "Trotzdem fortfahren"
   couldNotGoOn: "Konnte nicht fortgesetzt werden"
   archiveCannotGoOn: "Eine Archivübertragung kann nach einem Verbindungsabbruch nicht fortgesetzt werden"
   cancelledAtKept: "Abgebrochen bei {:.0f} %, Teildateien behalten"

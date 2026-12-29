@@ -178,7 +178,6 @@ operationQueue:
   waitsForOperationOf: "Waits for another operation on the same files: {}"
   waitsForInterruptedOperationOf: "Waits for the connection of another operation on the same files: {}"
   waitsForFailedOperationOf: "Waits because another operation on the same files failed: {}"
-  goOnAnyway: "Continue anyway"
   couldNotGoOn: "Could not be continued"
   archiveCannotGoOn: "An archive transfer cannot go on after the connection was lost"
   cancelledAtKept: "Cancelled at {:.0f} %, partial files kept"

@@ -263,11 +263,6 @@ class OperationQueue
     void continueUnfinished(Ids::OperationId const& operationId);
 
     /**
-     * @brief Lets the operation of the card @p operationId go on that waits for one that failed.
-     */
-    void goOnAfterFailure(Ids::OperationId const& operationId);
-
-    /**
      * @brief Deletes the partial files the card @p operationId kept, and the card.
      */
     void discardKept(Ids::OperationId const& operationId);

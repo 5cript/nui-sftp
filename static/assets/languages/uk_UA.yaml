@@ -178,7 +178,6 @@ operationQueue:
   waitsForOperationOf: "Очікує на іншу операцію з тими самими файлами: {}"
   waitsForInterruptedOperationOf: "Очікує на з'єднання іншої операції з тими самими файлами: {}"
   waitsForFailedOperationOf: "Очікує, бо інша операція з тими самими файлами завершилася помилкою: {}"
-  goOnAnyway: "Усе одно продовжити"
   couldNotGoOn: "Не вдалося продовжити"
   archiveCannotGoOn: "Передавання архіву не можна продовжити після втрати з'єднання"
   cancelledAtKept: "Скасовано на {:.0f} %, часткові файли залишено"

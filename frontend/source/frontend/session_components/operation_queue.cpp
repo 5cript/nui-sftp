@@ -992,11 +992,6 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         {
             continueUnfinished(opId);
         },
-        .goOnAfterFailure =
-            [this, opId = added.operationId]()
-        {
-            goOnAfterFailure(opId);
-        },
         .discardPartialFiles =
             [this, opId = added.operationId]()
         {
@@ -1452,8 +1447,11 @@ void OperationQueue::setPaused(bool doPause)
 
 void OperationQueue::askBackendToCancelAll(CancelAll::Variant variant)
 {
+    const auto before = CancelAll::cardsBefore(impl_->cancelAllCards());
+    // First: a local delete that waits for an upload would go on once that is canceled.
+    LocalOperationRouter::instance().cancel({before.active.begin(), before.active.end()});
     auto onCanceled = lifetime_.guarded(
-        [this, variant, before = CancelAll::cardsBefore(impl_->cancelAllCards())]()
+        [this, variant, before]()
         {
             showCancelAll(variant, CancelAll::outcome(variant, before, impl_->cancelAllCards()));
             Nui::globalEventContext.executeActiveEventsImmediately();
@@ -1475,16 +1473,11 @@ void OperationQueue::showCancelAll(CancelAll::Variant variant, CancelAll::Outcom
         }
     );
 
-    std::vector<Ids::OperationId> canceled{};
-    canceled.reserve(outcome.canceled.size());
     for (auto const& card : outcome.canceled)
     {
-        canceled.push_back(card.operationId);
         if (auto* operation = impl_->findOperation(card.operationId))
             showCanceled(*operation, leftByCancel(card.keepsPartialFiles));
     }
-    // The local operations among them are not in the queue of the session, their cards hear of the end as well.
-    LocalOperationRouter::instance().cancel(canceled);
 
     cancelUnfinished(outcome.interrupted, CancelAll::partialFilesOnCancel(variant));
     forgetKeptInBackend(outcome.forgotten);
@@ -1548,29 +1541,6 @@ void OperationQueue::continueUnfinished(Ids::OperationId const& operationId)
         return impl_->server->continueKept(operationId);
     operation->setError(std::nullopt);
     impl_->server->resume(operationId);
-}
-
-void OperationQueue::goOnAfterFailure(Ids::OperationId const& operationId)
-{
-    auto* const operation = impl_->findOperation(operationId);
-    if (!operation)
-        return;
-    if (!SharedData::isLocalOperation(operation->type()))
-    {
-        if (impl_->server)
-            impl_->server->goOnAfterFailure(operationId);
-        return;
-    }
-    Nui::RpcClient::callWithBackChannel(
-        "LocalOperationQueue::goOnAfterFailure",
-        [operationId](SharedData::ErrorOrSuccess<> const& result)
-        {
-            if (!result)
-                Log::error("Failed to go on with operation id {}: {}", operationId.value(), *result.error);
-        },
-        impl_->workspaceId,
-        operationId
-    );
 }
 
 void OperationQueue::discardKept(Ids::OperationId const& operationId)
