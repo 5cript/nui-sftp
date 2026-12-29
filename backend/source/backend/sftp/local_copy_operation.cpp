@@ -1,5 +1,6 @@
 #include <backend/sftp/local_copy_operation.hpp>
 #include <paths/native.hpp>
+#include <shared_data/sync/case_fold.hpp>
 #include <utility/error_message.hpp>
 #include <utility/extended_length_path.hpp>
 #include <utility/link_copy.hpp>
@@ -146,6 +147,38 @@ namespace
         // Two links to the same file may replace each other.
         return destinationKind != Utility::NoFollowKind::Link &&
             std::filesystem::equivalent(source, destination, error) && !error;
+    }
+
+    std::string placeKey(std::filesystem::path const& path)
+    {
+        return SharedData::Sync::caseFoldedName(Paths::nativeToUtf8(path.filename()));
+    }
+
+    /**
+     * @brief Whether @p path and @p other, two spellings in directories that may be the same, are one entry there.
+     */
+    bool isSameEntry(std::filesystem::path const& path, std::filesystem::path const& other)
+    {
+        if (path == other)
+            return true;
+        for (auto const& candidate : {path, other})
+        {
+            std::error_code error{};
+            if (Utility::noFollowKindOf(candidate, error) == Utility::NoFollowKind::Missing && !error)
+                return false;
+        }
+        const auto isListed = [](std::filesystem::path const& wanted)
+        {
+            std::error_code error{};
+            std::filesystem::directory_iterator listing{wanted.parent_path(), error};
+            for (; !error && listing != std::filesystem::directory_iterator{}; listing.increment(error))
+            {
+                if (listing->path().filename() == wanted.filename())
+                    return true;
+            }
+            return false;
+        };
+        return !isListed(path) || !isListed(other);
     }
 
     /**
@@ -342,6 +375,8 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
         return settle();
     }
 
+    if (meetsEarlierItem(prepared.source, prepared.destination, places_))
+        return settle();
     const auto destinationKind = Utility::noFollowKindOf(prepared.destination, error);
     if (error)
     {
@@ -387,7 +422,10 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
     {
         std::filesystem::rename(prepared.source, prepared.destination, error);
         if (!error)
+        {
+            places_.emplace(placeKey(prepared.destination), prepared.destination);
             return arrive();
+        }
         if (error != std::errc::cross_device_link)
         {
             recordFailure(prepared.source, ErrorType::RenameFailure, error);
@@ -472,10 +510,40 @@ bool LocalCopyOperation::workCopy(std::chrono::steady_clock::time_point deadline
         recordFailure(source, ErrorType::FileStatFailed, error);
         return false;
     }
+    if (meetsEarlierItem(source, destination, frame.places))
+        return false;
+    frame.places.emplace(placeKey(destination), destination);
     if (options_.move && renameItem(source, destination, kind))
         return false;
     copyItem(source, destination, kind, true);
     return false;
+}
+
+bool LocalCopyOperation::meetsEarlierItem(
+    std::filesystem::path const& source,
+    std::filesystem::path const& destination,
+    Places const& places
+)
+{
+    const auto [first, last] = places.equal_range(placeKey(destination));
+    const auto earlier = std::ranges::find_if(
+        first,
+        last,
+        [&destination](auto const& place)
+        {
+            return isSameEntry(place.second, destination);
+        }
+    );
+    if (earlier == last)
+        return false;
+    recordFailure(
+        source,
+        Error{
+            .type = ErrorType::FileExists,
+            .extraInfo = fmt::format("'{}' is the same place", shownPath(earlier->second)),
+        }
+    );
+    return true;
 }
 
 bool LocalCopyOperation::refusesLink(
@@ -542,6 +610,9 @@ void LocalCopyOperation::startEntryCopy()
     auto const& entry = prepared_[entryIndex_];
     walkingEntry_ = true;
     entryHadFailure_ = false;
+    if (meetsEarlierItem(entry.source, entry.destination, places_))
+        return;
+    places_.emplace(placeKey(entry.destination), entry.destination);
     copyItem(entry.source, entry.destination, entry.kind, entry.mayOverwrite);
 }
 

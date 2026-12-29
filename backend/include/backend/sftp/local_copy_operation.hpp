@@ -13,6 +13,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 /**
@@ -137,6 +138,9 @@ class LocalCopyOperation : public Operation
         std::uint64_t bytes{0};
     };
 
+    /** @brief Where items were put, by the name with what some file systems ignore in it folded. */
+    using Places = std::unordered_multimap<std::string, std::filesystem::path>;
+
     struct DirectoryFrame
     {
         std::filesystem::path source;
@@ -144,6 +148,7 @@ class LocalCopyOperation : public Operation
         std::filesystem::directory_iterator iterator;
         /** @brief The destination did not exist before, it takes the permissions of the source. */
         bool created;
+        Places places{};
     };
 
     struct FileCopy
@@ -188,6 +193,16 @@ class LocalCopyOperation : public Operation
         Utility::NoFollowKind kind
     );
     /**
+     * @brief Lists @p source as failed when the file system takes @p destination and one of @p places for the same, as
+     *        where it ignores case. It would replace what this operation put there.
+     * @return Whether it did.
+     */
+    bool meetsEarlierItem(
+        std::filesystem::path const& source,
+        std::filesystem::path const& destination,
+        Places const& places
+    );
+    /**
      * @brief Lists @p source as failed when it is a link to what is at @p destination, which it would replace.
      * @return Whether it did.
      */
@@ -213,6 +228,8 @@ class LocalCopyOperation : public Operation
     std::vector<PreparedEntry> prepared_{};
     std::size_t entryIndex_{0};
     std::vector<DirectoryFrame> directories_{};
+    /** @brief Of the entries themselves. */
+    Places places_{};
     std::optional<FileCopy> file_{};
     std::vector<char> buffer_{};
     std::optional<Utility::NoFollowTreeWalk> walk_{};
