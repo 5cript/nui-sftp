@@ -3,6 +3,7 @@
 #include <backend/sftp/remote_delete_guard.hpp>
 #include <persistence/state/sftp_options.hpp>
 #include <remote_io/remote_file_system_helpers.hpp>
+#include <shared_data/file_operations/temporary_copy_name.hpp>
 #include <backend/sftp/lookalike_key.hpp>
 
 #include <fmt/format.h>
@@ -1028,7 +1029,7 @@ std::expected<Paths::PathSegment, RemoteCopyOperation::Error>
 RemoteCopyOperation::markerName(std::string_view inner, std::uint64_t number) const
 {
     return Paths::PathSegment::make(
-        fmt::format(".nui-sftp-copy-{}-{}{}{}", token_, number, options_.temporarySuffix, inner)
+        fmt::format("{}{}-{}{}{}", SharedData::temporaryCopyMark, token_, number, options_.temporarySuffix, inner)
     )
         .transform_error(
             [](Paths::PathError const& error)
