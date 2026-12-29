@@ -539,7 +539,7 @@ void RemoteOperationQueue::resumeInterrupted()
         {
             const auto operationIds = impl_->cards->operationsToResume();
             if (opened)
-                return askToResume(operationIds);
+                return askToResume(operationIds, /*isAskedFor=*/false);
             SharedData::ResumedOperations answer{};
             for (auto const& operationId : operationIds)
             {
@@ -553,7 +553,7 @@ void RemoteOperationQueue::resumeInterrupted()
     ));
 }
 
-void RemoteOperationQueue::askToResume(std::vector<Ids::OperationId> const& operationIds)
+void RemoteOperationQueue::askToResume(std::vector<Ids::OperationId> const& operationIds, bool isAskedFor)
 {
     Log::info("Resuming {} operation(s) of the last connection", operationIds.size());
     Nui::RpcClient::callWithBackChannel(
@@ -567,7 +567,8 @@ void RemoteOperationQueue::askToResume(std::vector<Ids::OperationId> const& oper
             }
         ),
         impl_->sessionId,
-        operationIds
+        operationIds,
+        isAskedFor
     );
 }
 
@@ -746,7 +747,7 @@ void RemoteOperationQueue::unsafeFast(bool enable, std::function<void()> onChang
 void RemoteOperationQueue::resume(Ids::OperationId const& operationId)
 {
     if (impl_->fileEngine->isOpen())
-        return askToResume({operationId});
+        return askToResume({operationId}, /*isAskedFor=*/true);
     // resumeInterrupted() hears whether it opens and goes on with all of them.
     impl_->fileEngine->open();
 }

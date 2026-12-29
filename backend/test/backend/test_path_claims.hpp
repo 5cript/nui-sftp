@@ -67,6 +67,15 @@ namespace Test
             return {.server = "server", .path = std::move(path), .purpose = purpose, .withContent = false};
         }
 
+        /**
+         * @brief Ends an operation that got everything done. One that only goes failed.
+         */
+        static void complete(std::shared_ptr<PathClaims::Claim>& claim)
+        {
+            claim->complete();
+            claim.reset();
+        }
+
         std::shared_ptr<PathClaims> claims_{std::make_shared<PathClaims>()};
         std::vector<std::string> woken_{};
     };
@@ -132,10 +141,10 @@ namespace Test
         auto third = claim({tree("/a", Remove)}, "third");
         const auto fourth = claim({tree("/a/z", Read)}, "fourth");
         EXPECT_EQ(third->awaited().path, "/a/x");
-        second.reset();
+        complete(second);
         EXPECT_TRUE(third->waits());
         EXPECT_TRUE(woken_.empty());
-        first.reset();
+        complete(first);
         EXPECT_FALSE(third->waits());
         EXPECT_TRUE(fourth->waits());
         EXPECT_EQ(woken_, std::vector<std::string>{"third"});
@@ -169,10 +178,10 @@ namespace Test
                 }
             )
             {
-                const auto failed = claim({tree("/other", Write), source});
+                auto failed = claim({tree("/other", Write), source});
                 const auto waiting = claim({deleted}, "waiting");
                 woken_.clear();
-                failed->fail();
+                failed.reset();
                 EXPECT_TRUE(waiting->waits()) << source.path << deleted.path;
                 EXPECT_EQ(waiting->awaited(), (PathClaims::Awaited{.path = source.path, .state = Failed}));
                 EXPECT_EQ(woken_, std::vector<std::string>{"waiting"}) << "it has to tell the reason";
@@ -184,10 +193,10 @@ namespace Test
     {
         const auto goesOn = [this](PathClaims::Uses const& earlier, PathClaims::Use const& later)
         {
-            const auto failed = claim(earlier);
+            auto failed = claim(earlier);
             const auto waiting = claim({later});
             EXPECT_TRUE(waiting->waits());
-            failed->fail();
+            failed.reset();
             return !waiting->waits();
         };
         EXPECT_TRUE(goesOn({tree("/a", Read), tree("/b", Write)}, tree("/b", Remove))) << "only where it wrote";
@@ -199,14 +208,14 @@ namespace Test
 
     TEST_F(PathClaimsTests, WhoDeletesWhatWasMovedAfterAFailureStaysHeldUp)
     {
-        const auto failed = claim({tree("/a", Read), tree("/server", Write)});
+        auto failed = claim({tree("/a", Read), tree("/server", Write)});
         const auto moved = claim({tree("/a", Move), tree("/b", Write)});
         const auto movedAgain = claim({tree("/b", Move), tree("/c", Remove)});
         const auto elsewhere = claim({tree("/d", Move), tree("/e", Write)});
         const auto waiting = claim({tree("/c", Remove)}, "waiting");
         const auto unrelated = claim({tree("/e", Remove)});
         const auto reads = claim({tree("/c", Read)});
-        failed->fail();
+        failed.reset();
         EXPECT_FALSE(moved->waits());
         EXPECT_EQ(waiting->awaited(), (PathClaims::Awaited{.path = "/c", .state = Failed}));
         EXPECT_TRUE(std::ranges::contains(woken_, "waiting"));
@@ -221,11 +230,11 @@ namespace Test
 
     TEST_F(PathClaimsTests, MovesInACircleEndTheSearchForDeletes)
     {
-        const auto failed = claim({tree("/a", Read)});
+        auto failed = claim({tree("/a", Read)});
         const auto there = claim({tree("/a", Move), tree("/b", Remove)});
         const auto back = claim({tree("/b", Move), tree("/a", Remove)});
         const auto waiting = claim({tree("/a", Remove)});
-        failed->fail();
+        failed.reset();
         EXPECT_FALSE(there->waits());
         EXPECT_EQ(back->awaited().state, Failed) << "it replaces what is there";
         EXPECT_EQ(waiting->awaited().state, Failed);
@@ -233,11 +242,11 @@ namespace Test
 
     TEST_F(PathClaimsTests, OneThatIsHeldUpByAFailureHoldsNobodyUp)
     {
-        const auto failed = claim({tree("/a", Read)});
+        auto failed = claim({tree("/a", Read)});
         const auto stuck = claim({tree("/a", Remove)});
         const auto before = claim({tree("/a", Read)}, "before");
         EXPECT_TRUE(before->waits());
-        failed->fail();
+        failed.reset();
         EXPECT_FALSE(before->waits());
         EXPECT_TRUE(std::ranges::contains(woken_, "before"));
         stuck->goAheadOf(*before);
@@ -250,13 +259,13 @@ namespace Test
     {
         const auto running = claim({tree("/a/1", Read)});
         const auto interrupted = claim({tree("/a/2", Read)});
-        const auto failed = claim({tree("/a/3", Read)});
+        auto failed = claim({tree("/a/3", Read)});
         const auto waiting = claim({tree("/a", Remove)}, "waiting");
         EXPECT_EQ(waiting->awaited(), (PathClaims::Awaited{.path = "/a/1", .state = Running}));
         interrupted->interrupted(true);
         EXPECT_EQ(waiting->awaited(), (PathClaims::Awaited{.path = "/a/2", .state = Interrupted}));
         EXPECT_EQ(woken_, std::vector<std::string>{"waiting"});
-        failed->fail();
+        failed.reset();
         EXPECT_EQ(waiting->awaited(), (PathClaims::Awaited{.path = "/a/3", .state = Failed}));
         interrupted->interrupted(false);
         EXPECT_EQ(waiting->awaited().state, Failed);
@@ -683,7 +692,130 @@ namespace Test
         EXPECT_FALSE(std::filesystem::exists(source));
     }
 
-    TEST_F(HeldUpOperationTests, AnInterruptedUploadThatIsGivenUpHoldsNobodyUp)
+    TEST_F(HeldUpOperationTests, ACanceledUploadKeepsTheDeleteOfItsSourceWaiting)
+    {
+        auto& queue = addSharingQueue();
+        const auto source = localDirectory_.path() / "content";
+        const auto uploaded = upload(queue, "content", "folder/target");
+        ASSERT_NO_FATAL_FAILURE(workUntilWriting(queue, "folder/target"));
+        removeLocally(source);
+        cancel(queue, uploaded);
+        work(queue);
+        expectWaitsLocally(source);
+    }
+
+    TEST_F(HeldUpOperationTests, AnArchiveWithoutTheLinksKeepsTheDeleteOfItsSourceWaiting)
+    {
+        for (std::string const kind : {"link inside", "link selected", "plain"})
+        {
+            const bool hasLink = kind != "plain";
+            auto& queue = addSharingQueue();
+            const auto directory = localDirectory_.path() / kind;
+            std::filesystem::create_directory(directory);
+            std::filesystem::rename(writeLocal("content").native(), directory / "content");
+            std::error_code error{};
+            if (hasLink)
+                std::filesystem::create_symlink("content", directory / "link", error);
+            if (error)
+                GTEST_SKIP() << "Links cannot be created here: " << error.message();
+            const auto id = Ids::generateOperationId();
+            const auto added = runOnStrand(
+                [&]()
+                {
+                    return queue.addArchiveUploadOperation(
+                        fake_,
+                        id,
+                        kind == "link selected"
+                            ? std::vector{toLocal(directory / "content"), toLocal(directory / "link")}
+                            : std::vector{toLocal(directory)},
+                        remote("/home/test/" + kind + ".tar"),
+                        TarArchive::Compression::None,
+                        TarArchive::CompressionOptions{},
+                        false
+                    );
+                }
+            );
+            ASSERT_TRUE(added.has_value()) << added.error().toString();
+            noteEnd(
+                queue,
+                id,
+                []()
+                {
+                    return std::string{};
+                }
+            );
+            workCycle(queue);
+            const auto removed = removeLocally(directory);
+            work(queue);
+            expectCompleted(id);
+            if (hasLink)
+                expectWaitsLocally(directory);
+            else
+                waitForLocalEnd(removed);
+            EXPECT_EQ(std::filesystem::exists(directory), hasLink);
+            runOnStrand(
+                [&]()
+                {
+                    localQueue_->cancel(removed);
+                }
+            );
+        }
+    }
+
+    TEST_F(HeldUpOperationTests, AnArchiveDownloadWithoutTheLinksKeepsTheDeleteOnTheServerWaiting)
+    {
+        using SharedData::FileType;
+        for (std::string const kind : {"link inside", "link selected", "plain"})
+        {
+            const bool hasLink = kind != "plain";
+            auto& queue = addSharingQueue();
+            const auto directory = "/home/test/" + kind;
+            fake_->addFile(remote(directory + "/file"), "file");
+            if (hasLink)
+                fake_->addSymlink(remote(directory + "/link"), "file");
+            using Root = SharedData::ArchiveDownloadRoot;
+            const auto fileSize = std::string_view{"file"}.size();
+            const std::vector<Root> all{
+                {.path = remote(directory), .entry = {.name = kind, .type = FileType::Directory}},
+            };
+            const std::vector<Root> selected{
+                {.path = remote(directory + "/file"),
+                    .entry = {.name = "file", .type = FileType::Regular, .size = fileSize}},
+                {.path = remote(directory + "/link"), .entry = {.name = "link", .type = FileType::Symlink}},
+            };
+            const auto id = Ids::generateOperationId();
+            const auto added = runOnStrand(
+                [&]()
+                {
+                    return queue.addArchiveDownloadOperation(
+                        fake_,
+                        id,
+                        kind == "link selected" ? selected : all,
+                        toLocal(localDirectory_.path() / (kind + ".tar")),
+                        TarArchive::Compression::None,
+                        {},
+                        false
+                    );
+                }
+            );
+            ASSERT_TRUE(added.has_value()) << added.error().toString();
+            noteEnd(
+                queue,
+                id,
+                []()
+                {
+                    return std::string{};
+                }
+            );
+            const auto removed = removeOnServer(queue, directory);
+            work(queue);
+            expectCompleted(id);
+            EXPECT_EQ(ended(removed), !hasLink) << kind;
+            EXPECT_EQ(fake_->exists(remote(directory)), hasLink) << kind;
+        }
+    }
+
+    TEST_F(HeldUpOperationTests, AnInterruptedUploadThatIsCanceledKeepsTheDeleteWaiting)
     {
         for (
             const auto partialFiles :
@@ -698,8 +830,13 @@ namespace Test
             loseConnection(queue);
             expectWaitsLocally(source);
             std::ignore = unfinishedOperations_->cancel(uploaded, partialFiles);
-            waitForLocalEnd(removed);
-            EXPECT_FALSE(std::filesystem::exists(source));
+            expectWaitsLocally(source);
+            runOnStrand(
+                [&]()
+                {
+                    localQueue_->cancel(removed);
+                }
+            );
         }
     }
 
@@ -728,7 +865,7 @@ namespace Test
         expectWaitsLocally(source);
         loseConnection(queue);
         expectWaitsLocally(source);
-        unfinishedOperations_->giveUp(id);
+        std::ignore = unfinishedOperations_->cancel(id, SharedData::PartialFilesOnCancel::Deleted);
         EXPECT_NE(unfinishedOperations_->state(id), SharedData::UnfinishedState::Interrupted);
         expectWaitsLocally(source);
     }
@@ -855,6 +992,62 @@ namespace Test
                 }
             );
         }
+    }
+
+    TEST_F(HeldUpOperationTests, ADeleteAfterALocalCopyRuns)
+    {
+        addSharingQueue();
+        const auto source = writeLocal("content");
+        const auto copied = localDirectory_.path() / "copied";
+        setPaused(true);
+        copyLocally({{.source = source, .destination = toLocal(copied)}});
+        const auto removed = removeLocally(source.native());
+        EXPECT_EQ(stateOfWhoUses(source.native()), SharedData::AwaitedState::Running);
+        setPaused(false);
+        waitForLocalEnd(removed);
+        EXPECT_FALSE(std::filesystem::exists(source.native()));
+        EXPECT_TRUE(std::filesystem::exists(copied));
+    }
+
+    TEST_F(HeldUpOperationTests, AnUploadWhoseFileWasGoneKeepsTheDeleteWaiting)
+    {
+        auto& queue = addSharingQueue();
+        const auto directory = localDirectory_.path() / "tree";
+        std::filesystem::create_directory(directory);
+        std::filesystem::rename(writeLocal("gone").native(), directory / "gone");
+        const auto id = Ids::generateOperationId();
+        const auto added = runOnStrand(
+            [&]()
+            {
+                return queue.addUploadOperation(
+                    fake_,
+                    id,
+                    toLocal(directory / "gone"),
+                    remote("/home/test/gone"),
+                    /*allowOverwrite=*/false,
+                    /*isBigFile=*/true,
+                    /*insertRefresh=*/true,
+                    /*createMissingDirectories=*/false,
+                    SharedData::OperationMode::Queued,
+                    /*sourceMayVanish=*/true
+                );
+            }
+        );
+        ASSERT_TRUE(added.has_value()) << added.error().toString();
+        noteEnd(
+            queue,
+            id,
+            []()
+            {
+                return std::string{};
+            }
+        );
+        std::filesystem::remove(directory / "gone");
+        removeLocally(directory);
+        work(queue);
+        ASSERT_TRUE(ended(id));
+        EXPECT_EQ(ends_.at(id.value()).completed.reason, SharedData::OperationCompletionReason::Canceled);
+        expectWaitsLocally(directory);
     }
 
     TEST_F(HeldUpOperationTests, OneThatBeganGoesOnWhenAnotherIsMovedAheadOfIt)
@@ -1055,7 +1248,7 @@ namespace Test
                 }
             );
             setPaused(false);
-            blocker.reset();
+            blocker->complete();
 
             std::vector<std::string> order;
             for (int cycle = 0; cycle < 200 && order.size() < 2u; ++cycle)

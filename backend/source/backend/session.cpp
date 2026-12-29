@@ -296,11 +296,15 @@ void Session::stop()
 
 void Session::resumeInterrupted(
     std::vector<Ids::OperationId> operationIds,
+    bool isAskedFor,
     std::function<void(SharedData::ResumedOperations)> onResumed
 )
 {
     within_strand_do(
-        [weak = weak_from_this(), operationIds = std::move(operationIds), onResumed = std::move(onResumed)]()
+        [weak = weak_from_this(),
+            operationIds = std::move(operationIds),
+            isAskedFor,
+            onResumed = std::move(onResumed)]()
         {
             using SharedData::UnfinishedState;
             const auto self = weak.lock();
@@ -333,8 +337,13 @@ void Session::resumeInterrupted(
                 }
                 if (!left || !left->continuation)
                 {
-                    unfinished.giveUp(operationId);
+                    std::ignore = unfinished.cancel(operationId, SharedData::PartialFilesOnCancel::Deleted);
                     answer.ended.push_back(operationId);
+                    continue;
+                }
+                if (left->isDelete() && !isAskedFor)
+                {
+                    answer.toConfirm.push_back(operationId);
                     continue;
                 }
                 const auto queued = queue.resumeInterrupted(fileSystem, operationId);

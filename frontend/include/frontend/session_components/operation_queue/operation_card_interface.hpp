@@ -92,6 +92,11 @@ class OperationCardInterface
     virtual SharedData::UnfinishedState unfinished() const = 0;
 
     /**
+     * @brief The connection is back, but the interrupted operation only goes on when the user continues it.
+     */
+    virtual void needsConfirmation(bool needsIt) = 0;
+
+    /**
      * @brief What the operation waits for that uses the same files.
      */
     struct Awaited

@@ -358,6 +358,7 @@ std::expected<void, Operation::Error> ArchiveUploadOperation::flattenRoots()
         }
         else
         {
+            leftSomethingOut_ = true;
             Log::warn(
                 "ArchiveUploadOperation: skipping non-regular, non-directory root '{}' (type={})",
                 localRoot.toUtf8(),
@@ -390,6 +391,7 @@ void ArchiveUploadOperation::appendPrescannedFromScan(
         );
         if (!source)
         {
+            leftSomethingOut_ = true;
             Log::warn("ArchiveUploadOperation: skipping pre-scanned child: {}", source.error().toString());
             continue;
         }
@@ -413,6 +415,7 @@ void ArchiveUploadOperation::appendPrescannedFromScan(
         }
         else
         {
+            leftSomethingOut_ = true;
             Log::warn(
                 "ArchiveUploadOperation: skipping non-regular pre-scanned child '{}' (type={})",
                 source->toUtf8(),
@@ -841,6 +844,7 @@ void ArchiveUploadOperation::addScanRoot(std::unique_ptr<LocalScanOperation> sca
                         .extraInfo = fmt::format("'{}' is not a valid name", rejected.front()),
                     };
                 }
+                leftSomethingOut_ = leftSomethingOut_ || !finished.skippedLinks().empty();
                 setScanResultForRoot(finished.localPath(), finished.ejectEntries(), scannedBytes);
             }
         );

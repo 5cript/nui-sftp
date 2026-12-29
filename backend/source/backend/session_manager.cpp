@@ -974,7 +974,10 @@ void SessionManager::registerRpcResumeInterrupted()
     on("SessionManager::resumeInterrupted")
         .perform(
             [this](
-                RpcHelper::RpcOnce&& reply, Ids::SessionId const& sessionId, std::vector<Ids::OperationId> operationIds
+                RpcHelper::RpcOnce&& reply,
+                Ids::SessionId const& sessionId,
+                std::vector<Ids::OperationId> operationIds,
+                bool isAskedFor
             )
             {
                 auto answer = [reply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply))](
@@ -987,7 +990,7 @@ void SessionManager::registerRpcResumeInterrupted()
                 // It lost its connection meanwhile, the operations wait for the next one.
                 if (session == sessions_.end())
                     return answer({});
-                session->second->resumeInterrupted(std::move(operationIds), std::move(answer));
+                session->second->resumeInterrupted(std::move(operationIds), isAskedFor, std::move(answer));
             }
         );
 }

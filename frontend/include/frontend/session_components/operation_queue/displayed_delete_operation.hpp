@@ -118,7 +118,7 @@ struct DisplayedDeleteOperation
                 }(
                     observe(
                         filesDeleted_, totalFiles_, state_, scanPhase_.scanning, scanPhase_.totalScanned, unfinished_,
-                        error_, waitsFor_
+                        error_, waitsFor_, needsConfirmation_
                     ),
                     [this]() -> std::string {
                         if (isInterrupted())
