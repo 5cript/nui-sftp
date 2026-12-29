@@ -270,17 +270,39 @@ struct Session::ServerSide
                 const auto engine = fileEngine.lock();
                 if (!opened || !engine)
                     return;
-                engine->capabilities(lifetime.guarded(
-                    [this](std::optional<FileEngine::Capabilities> const& capabilities, std::string const& info)
+                local->parts.fileExplorerPanel.configureRemoteSides(&RemoteSideModel::awaitCapabilities);
+                askForCopies(*engine);
+            }
+        ));
+    }
+
+    /**
+     * @brief Asks whether the server can copy files itself, and again after the next listing when nobody answers.
+     */
+    void askForCopies(FileEngine& fileEngine)
+    {
+        fileEngine.capabilities(lifetime.guarded(
+            [this](std::optional<FileEngine::Capabilities> const& capabilities, std::string const& info)
+            {
+                auto& panel = local->parts.fileExplorerPanel;
+                if (capabilities)
+                {
+                    return panel.configureRemoteSides(
+                        [canCopy = capabilities->serverSideCopy](RemoteSideModel& side)
+                        {
+                            side.allowMoves(canCopy);
+                        }
+                    );
+                }
+                Log::warn("Could not ask the server whether it can copy files: {}", info);
+                auto* const side = panel.remoteSideModel();
+                if (side == nullptr)
+                    return;
+                side->retryCapabilities(lifetime.guarded(
+                    [this, side]()
                     {
-                        if (!capabilities)
-                            return Log::warn("Could not ask the server whether it can copy files: {}", info);
-                        local->parts.fileExplorerPanel.configureRemoteSides(
-                            [canCopy = capabilities->serverSideCopy](RemoteSideModel& side)
-                            {
-                                side.allowMoves(canCopy);
-                            }
-                        );
+                        if (const auto engine = side->engine(); engine)
+                            askForCopies(*engine);
                     }
                 ));
             }

@@ -347,7 +347,11 @@ void RemoteSideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
 {
     // Replies of the server still under way would use it.
     if (remoteOperations_ && !remoteOperations)
+    {
         lifetime_.renew();
+        if (std::exchange(unconfirmedCopies_, 0u) > 0u)
+            showCopyFailed(language->get("remoteSideModel", "copyNotConfirmed"));
+    }
     remoteOperations_ = remoteOperations;
     fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
 }
@@ -770,7 +774,14 @@ RemoteSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
 
 NuiFileExplorer::SideActions RemoteSideModel::actionsOnSide() const
 {
-    if (!canMove_ || !remoteOperations_)
+    if (!remoteOperations_)
+        return {};
+    if (awaitsCapabilities_)
+    {
+        const auto reason = language->get("remoteSideModel", "capabilitiesUnknown");
+        return {.moveRefusal = reason, .copyRefusal = reason};
+    }
+    if (!canMove_)
         return {};
     return {
         .move = true,
@@ -779,9 +790,22 @@ NuiFileExplorer::SideActions RemoteSideModel::actionsOnSide() const
     };
 }
 
-void RemoteSideModel::showCopyRefused()
+void RemoteSideModel::showActionRefused(NuiFileExplorer::DropAction action)
 {
-    showCopyFailed(actionsOnSide().copyRefusal);
+    const auto actions = actionsOnSide();
+    showCopyFailed(action == NuiFileExplorer::DropAction::Move ? actions.moveRefusal : actions.copyRefusal);
+}
+
+void RemoteSideModel::onDirectoryListing(
+    std::filesystem::path const& directory,
+    std::optional<std::vector<SharedData::DirectoryEntry>> directoryEntries,
+    std::string const& reason
+)
+{
+    const auto isAnswered = directoryEntries.has_value();
+    MovingSideModel::onDirectoryListing(directory, std::move(directoryEntries), reason);
+    if (const auto askAgain = isAnswered ? std::exchange(askAgain_, {}) : nullptr; askAgain)
+        askAgain();
 }
 
 void RemoteSideModel::enqueueCopy(
@@ -791,7 +815,17 @@ void RemoteSideModel::enqueueCopy(
 {
     if (!remoteOperations_)
         return onAck(transferRefusal());
-    remoteOperations_->enqueueCopy(std::move(request), std::move(onAck));
+    ++unconfirmedCopies_;
+    remoteOperations_->enqueueCopy(
+        std::move(request),
+        lifetime_.guarded(
+            [this, onAck = std::move(onAck)](std::optional<std::string> const& error)
+            {
+                --unconfirmedCopies_;
+                onAck(error);
+            }
+        )
+    );
 }
 
 void RemoteSideModel::onTransfer(

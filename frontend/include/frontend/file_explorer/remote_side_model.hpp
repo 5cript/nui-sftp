@@ -18,6 +18,7 @@
 #include <paths/paths.hpp>
 
 #include <expected>
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -91,11 +92,11 @@ class RemoteSideModel
         bool mayBeIncomplete
     ) override;
     /**
-     * @brief Nothing before the server said what it can do, see allowMoves(). One that cannot copy still moves, by
-     *        renaming.
+     * @brief Nothing before the server said what it can do, see awaitCapabilities() and allowMoves(). One that cannot
+     *        copy still moves, by renaming.
      */
     NuiFileExplorer::SideActions actionsOnSide() const override;
-    void showCopyRefused() override;
+    void showActionRefused(NuiFileExplorer::DropAction action) override;
     std::optional<NuiFileExplorer::DropHint> dropHint(NuiFileExplorer::DraggedItems const& dragged) const override;
     void onRename(NuiFileExplorer::Item const& item) override;
     void onProperties(NuiFileExplorer::Item const& item) override;
@@ -133,10 +134,28 @@ class RemoteSideModel
     std::shared_ptr<FileEngine> engine() const;
 
     /**
+     * @brief The server was asked what it can do. Until allowMoves() the side says that it does not know yet.
+     */
+    void awaitCapabilities()
+    {
+        awaitsCapabilities_ = true;
+    }
+
+    /**
+     * @brief The server did not say what it can do. @p askAgain runs once, after the next listing that arrives.
+     */
+    void retryCapabilities(std::function<void()> askAgain)
+    {
+        askAgain_ = std::move(askAgain);
+    }
+
+    /**
      * @brief Lets items be moved within the server, and copied with @p canCopy.
      */
     void allowMoves(bool canCopy)
     {
+        awaitsCapabilities_ = false;
+        askAgain_ = {};
         canMove_ = true;
         canCopy_ = canCopy;
     }
@@ -145,6 +164,13 @@ class RemoteSideModel
         std::filesystem::path const& path,
         int maxSuggestions,
         std::function<void(std::vector<std::filesystem::path> const&)> onResultsAvailable
+    ) override;
+
+  protected:
+    void onDirectoryListing(
+        std::filesystem::path const& directory,
+        std::optional<std::vector<SharedData::DirectoryEntry>> directoryEntries,
+        std::string const& reason = {}
     ) override;
 
   private:
@@ -244,6 +270,10 @@ class RemoteSideModel
     LocalSideModel* localModel_{nullptr};
     RemoteOperationQueue* remoteOperations_{nullptr};
     std::shared_ptr<FileEngine> fileEngine_{};
+    bool awaitsCapabilities_{false};
+    std::function<void()> askAgain_{};
+    /** @brief Copies and moves the backend did not confirm yet. */
+    std::size_t unconfirmedCopies_{0u};
     bool canMove_{false};
     bool canCopy_{false};
     FileTrackingPanel* fileTracking_{nullptr};

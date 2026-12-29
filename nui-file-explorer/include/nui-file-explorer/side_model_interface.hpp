@@ -27,8 +27,11 @@ namespace NuiFileExplorer
         bool move{false};
         bool copy{false};
         /**
-         * @brief Why the side moves but does not copy, shown on the disabled Paste entry for copied items.
+         * @brief Why the side does not move at the moment, shown on the disabled entries. Empty when it does, and for a
+         *        side that never will, which has no such entries.
          */
+        std::string moveRefusal{};
+        /** @brief The same for copies. */
         std::string copyRefusal{};
 
         bool any() const
@@ -222,10 +225,10 @@ namespace NuiFileExplorer
         {}
 
         /**
-         * @brief The user pasted copied items with the keyboard while actionsOnSide() says why this side does not copy.
+         * @brief The user cut or pasted with the keyboard while actionsOnSide() says why @p action is not possible.
          *        Tells it.
          */
-        virtual void showCopyRefused()
+        virtual void showActionRefused([[maybe_unused]] DropAction action)
         {}
 
         /**

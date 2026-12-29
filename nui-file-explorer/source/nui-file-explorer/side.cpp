@@ -271,10 +271,15 @@ namespace NuiFileExplorer
 
     void Side::copyToClipboard(std::vector<Item> items, bool cut)
     {
-        // Only a side that moves items within itself can cut, the other side would copy them anyway.
-        if (items.empty() || (cut && !impl_->model->actionsOnSide().move))
+        if (items.empty())
             return;
         auto& clipboard = impl_->host->clipboard();
+        // Only a side that moves items within itself can cut, the other side would copy them anyway.
+        if (cut && !impl_->model->actionsOnSide().move)
+        {
+            clipboard = {.sequence = clipboard.sequence + 1};
+            return showRefusalOf(DropAction::Move);
+        }
         clipboard = {
             .source = impl_->id,
             .items = std::move(items),
@@ -291,18 +296,32 @@ namespace NuiFileExplorer
             return {};
         if (dropHandlerOf(source->identity().kind, identity().kind) == DropHandler::SourceSide)
             return impl_->model->transferRefusal();
+        return refusalOf(clipboard.cut ? DropAction::Move : DropAction::Copy);
+    }
+
+    std::string Side::refusalOf(DropAction action) const
+    {
         const auto actions = impl_->model->actionsOnSide();
-        return clipboard.cut || actions.copy ? std::string{} : actions.copyRefusal;
+        if (action == DropAction::Move ? actions.move : actions.copy)
+            return {};
+        return action == DropAction::Move ? actions.moveRefusal : actions.copyRefusal;
+    }
+
+    void Side::showRefusalOf(DropAction action)
+    {
+        if (!refusalOf(action).empty())
+            impl_->model->showActionRefused(action);
     }
 
     void Side::showPasteRefused()
     {
         if (pasteRefusal().empty())
             return;
-        auto const* const source = impl_->host->findSide(impl_->host->clipboard().source);
+        auto const& clipboard = impl_->host->clipboard();
+        auto const* const source = impl_->host->findSide(clipboard.source);
         if (dropHandlerOf(source->identity().kind, identity().kind) == DropHandler::SourceSide)
             return impl_->model->showTransferRefused();
-        impl_->model->showCopyRefused();
+        showRefusalOf(clipboard.cut ? DropAction::Move : DropAction::Copy);
     }
 
     Clipboard* Side::pasteableClipboard()
@@ -888,7 +907,7 @@ namespace NuiFileExplorer
         }
         auto menuItems = impl_->model->contextMenuItems(clickItems, otherSide);
 
-        if (impl_->model->actionsOnSide().any())
+        if (const auto actions = impl_->model->actionsOnSide(); actions.any() || !actions.moveRefusal.empty())
         {
             namespace Snc = ScriptNuiComponents;
 
@@ -906,7 +925,9 @@ namespace NuiFileExplorer
                         {
                             copyToClipboard(clickItems, true);
                         },
-                        clickItems.empty()
+                        clickItems.empty() || !actions.move,
+                        /*shortcut=*/{},
+                        actions.moveRefusal
                     ),
                     Snc::PopupMenu::item(
                         texts.copy,
