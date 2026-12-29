@@ -129,7 +129,10 @@ class MovingSideModel : public SideModel
      */
     std::optional<NuiFileExplorer::DropHint> dropHintWithinSide(NuiFileExplorer::DraggedItems const& dragged) const
     {
-        if (!actionsOnSide().any() || !targetDirectory(dragged.subDir))
+        const auto actions = actionsOnSide();
+        if (!actions.any())
+            return actions.moveRefusal.empty() ? std::nullopt : std::optional{refusedDropHint()};
+        if (!targetDirectory(dragged.subDir))
             return std::nullopt;
         const auto candidates = copyCandidates(dragged.items, dragged.subDir);
         if (!candidates || FileExplorer::findIntoItself(*candidates) != nullptr)
