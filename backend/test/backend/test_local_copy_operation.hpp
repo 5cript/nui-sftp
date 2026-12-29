@@ -661,6 +661,96 @@ namespace Test
             << "the file is renamed, not copied";
     }
 
+    TEST_F(LocalCopyOperationTests, NamesThatDifferInCaseAreTwoWhereTheFileSystemSaysSo)
+    {
+        write(root_.path() / "folder" / "Notes", "new upper");
+        if (std::filesystem::exists(root_.path() / "folder" / "notes"))
+            GTEST_SKIP() << "This file system ignores case";
+        write(root_.path() / "folder" / "notes", "new lower");
+        write(root_.path() / "target" / "folder" / "Notes", "old");
+        write(root_.path() / "target" / "folder" / "notes", "old");
+        for (const bool move : {false, true})
+        {
+            LocalCopyOperation operation{
+                options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, move)
+            };
+            ASSERT_TRUE(workToEnd(operation).has_value());
+            EXPECT_TRUE(operation.getFailed().empty());
+            EXPECT_EQ(read(root_.path() / "target" / "folder" / "Notes"), "new upper");
+            EXPECT_EQ(read(root_.path() / "target" / "folder" / "notes"), "new lower");
+        }
+        EXPECT_FALSE(std::filesystem::exists(root_.path() / "folder"));
+    }
+
+    TEST_F(LocalCopyOperationTests, EntriesOfOneRequestDoNotReplaceEachOther)
+    {
+        for (const bool move : {false, true})
+        {
+            write(root_.path() / "one" / "a.txt", "one");
+            write(root_.path() / "two" / "a.txt", "two");
+            write(root_.path() / "target" / "a.txt", "old");
+            LocalCopyOperation operation{options(
+                {
+                    entry(root_.path() / "one" / "a.txt", root_.path() / "target" / "a.txt", true),
+                    entry(root_.path() / "two" / "a.txt", root_.path() / "target" / "a.txt", true),
+                },
+                move
+            )};
+            ASSERT_TRUE(workToEnd(operation).has_value());
+            ASSERT_EQ(operation.getFailed().size(), 1u);
+            EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::FileExists);
+            EXPECT_EQ(read(root_.path() / "target" / "a.txt"), "one");
+            EXPECT_EQ(read(root_.path() / "two" / "a.txt"), "two");
+        }
+    }
+
+    /**
+     * @brief Needs a directory that ignores case next to one that does not. The environment variable
+     *        NUI_SFTP_TEST_FOLDED_DIRECTORY names one, as on a tmpfs mounted with casefold.
+     */
+    TEST_F(LocalCopyOperationTests, WhatTheFileSystemTakesForOneNameDoesNotReplaceEachOther)
+    {
+        auto const* const folded = std::getenv("NUI_SFTP_TEST_FOLDED_DIRECTORY");
+        if (folded == nullptr)
+            GTEST_SKIP() << "NUI_SFTP_TEST_FOLDED_DIRECTORY is not set";
+        const auto source = root_.path() / "folder";
+        for (const bool move : {false, true})
+        {
+            for (const bool isSameFileSystem : {false, true})
+            {
+                const Utility::TemporaryDirectory foldedRoot{folded, true};
+                const auto from = isSameFileSystem ? std::filesystem::path{folded}.parent_path() / "sensitive" : source;
+                const auto target = foldedRoot.path() / "folder";
+                for (auto const* const name : {"Notes", "Sub/x"})
+                    write(from / name, "upper");
+                for (auto const* const name : {"notes", "sub/x"})
+                    write(from / name, "lower");
+                ASSERT_EQ(read(from / "Notes"), "upper");
+                std::filesystem::create_symlink("upper", from / "Link");
+                std::filesystem::create_symlink("lower", from / "link");
+                write(target / "notes", "old");
+                ASSERT_TRUE(std::filesystem::exists(target / "NOTES"));
+
+                LocalCopyOperation operation{options({entry(from, target, true)}, move)};
+                EXPECT_FALSE(workToEnd(operation).has_value()) << "the only entry did not arrive completely";
+                EXPECT_EQ(operation.getFailed().size(), 3u);
+                // Which of two comes first is up to the file system.
+                for (auto const* const names : {"Notes\nnotes", "Sub/x\nsub/x"})
+                {
+                    const auto both = std::string{names};
+                    const auto upper = both.substr(0, both.find('\n'));
+                    const auto lower = both.substr(both.find('\n') + 1);
+                    const auto arrived = read(target / upper);
+                    EXPECT_TRUE(arrived == "upper" || arrived == "lower") << upper;
+                    EXPECT_EQ(
+                        read(from / (arrived == "upper" ? lower : upper)), arrived == "upper" ? "lower" : "upper"
+                    );
+                }
+                std::filesystem::remove_all(from);
+            }
+        }
+    }
+
     TEST_F(LocalCopyOperationTests, AMergedDirectoryKeepsItsPermissions)
     {
 #ifdef _WIN32
