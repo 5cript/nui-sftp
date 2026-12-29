@@ -10,7 +10,7 @@ const questionExpression = `(document.querySelector(${JSON.stringify(`${openDial
     ?.getAttribute("${questionAttribute}") ?? null)`;
 
 /** The buttons a confirm can show. Some confirms relabel them: the unsaved confirm's Save and Discard are Yes and No. */
-export type ConfirmButton = "ok" | "yes" | "no" | "cancel";
+export type ConfirmButton = "ok" | "yes" | "no" | "all" | "none" | "cancel";
 
 export class ConfirmDialog {
     readonly owner: PageOwner;

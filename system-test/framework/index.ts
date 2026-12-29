@@ -20,6 +20,7 @@ export {
 export type {Origin, TableWidths, View} from "./controls/session_components.ts";
 export {ConfirmDialog, confirmDialog} from "./controls/confirm_dialog.ts";
 export type {ConfirmButton} from "./controls/confirm_dialog.ts";
+export type {HeldFutureCalls} from "./page.ts";
 export {DocumentEditor, documentEditor, documentEditors, foldableItems} from "./controls/editor.ts";
 export {OptionGroups} from "./controls/option_groups.ts";
 export {answerPasswordPrompt} from "./controls/password_prompt.ts";
