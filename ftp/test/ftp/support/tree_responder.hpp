@@ -209,6 +209,13 @@ namespace FileTransferProtocol::Test
 
         std::optional<std::uint64_t> downloadStall() const;
 
+        /**
+         * @brief Downloads that start from now on end with @p reply once all their data was sent.
+         */
+        void endDownloadsWith(std::string reply);
+
+        std::string downloadEnd() const;
+
         /** @brief The directories listed so far, as directoryAt() gives them. */
         std::vector<std::string> listed() const;
 
@@ -244,6 +251,7 @@ namespace FileTransferProtocol::Test
         std::vector<std::string> stored_{};
         std::multiset<std::string> inUse_{};
         std::optional<std::uint64_t> downloadStall_{};
+        std::string downloadEnd_{"226 Transfer complete."};
     };
 
     /**
@@ -262,7 +270,7 @@ namespace FileTransferProtocol::Test
     /**
      * @brief Serves a ServedTree on one control connection, unless told otherwise like a Unix server: a plain login,
      *        SYST, LIST in the format of vsftpd, RETR, STOR and APPE with REST, SIZE, MDTM, MFMT, MKD, RNFR and RNTO,
-     * DELE and RMD. STAT, MLSD and MLST are unknown, SITE is denied.
+     *        DELE and RMD. STAT, MLSD and MLST are unknown, SITE is denied.
      */
     class TreeResponder : public Responder
     {

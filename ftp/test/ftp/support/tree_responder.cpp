@@ -605,6 +605,18 @@ namespace FileTransferProtocol::Test
         return downloadStall_;
     }
 
+    void ServedTree::endDownloadsWith(std::string reply)
+    {
+        std::scoped_lock lock{mutex_};
+        downloadEnd_ = std::move(reply);
+    }
+
+    std::string ServedTree::downloadEnd() const
+    {
+        std::scoped_lock lock{mutex_};
+        return downloadEnd_;
+    }
+
     TreeResponder::TreeResponder(std::shared_ptr<ServedTree> tree, ServedFeatures features)
         : tree_{std::move(tree)}
         , features_{features}
@@ -650,7 +662,7 @@ namespace FileTransferProtocol::Test
                 }
             );
         }
-        script.reply(stalls ? "426 Failure writing network stream." : "226 Transfer complete.");
+        script.reply(stalls ? "426 Failure writing network stream." : tree_->downloadEnd());
         return script;
     }
 

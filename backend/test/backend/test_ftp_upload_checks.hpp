@@ -14,10 +14,13 @@
 #include <fmt/format.h>
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -195,9 +198,9 @@ namespace Test
     {
       protected:
         /**
-         * @brief Uploads @p content over a server that holds @p part of it, or of another file.
+         * @brief Serves the partial file @p part of an earlier upload.
          */
-        void expectUploadOver(std::string part, std::string const& content)
+        void servePart(std::string part)
         {
             using FileTransferProtocol::Test::servedDirectory;
             using FileTransferProtocol::Test::servedFile;
@@ -206,10 +209,28 @@ namespace Test
                 ServedFeatures{.system = FileTransferProtocol::Test::ServedSystem::Windows},
                 transferConnections
             );
+        }
+
+        /**
+         * @brief Uploads @p content over the served part.
+         */
+        void expectUploadOf(std::string const& content)
+        {
             const auto local = localDirectory_.path() / "file.bin";
             std::ofstream{local, std::ios::binary} << content;
             UploadOperation operation{
-                fileSystem(), {.remotePath = remote("/work/file.bin"), .localPath = toLocal(local), .tryContinue = true}
+                fileSystem(),
+                {
+                    .progressCallback =
+                        [this](auto, auto, auto current, auto)
+                    {
+                        if (!firstProgress_ && current > 0u)
+                            firstProgress_ = static_cast<std::uint64_t>(current);
+                    },
+                    .remotePath = remote("/work/file.bin"),
+                    .localPath = toLocal(local),
+                    .tryContinue = true,
+                }
             };
 
             const auto result = runToEnd(operation, operationLimit);
@@ -222,18 +243,32 @@ namespace Test
 
         /** @brief With one alone the upload would wait for the connection of the comparison. */
         static constexpr std::size_t transferConnections{2u};
+        static constexpr std::size_t partSize_{100u * 1024u};
+        const std::string content_ = std::string(2u * partSize_, 'c');
 
+        /** @brief Larger than the part when the upload continued it. */
+        std::optional<std::uint64_t> firstProgress_{};
         Utility::TemporaryDirectory localDirectory_{temporaryRoot, true};
     };
 
     TEST_F(FtpFilesInUseTests, APartIsContinuedOnceTheServerIsDoneWithItsComparison)
     {
-        const std::string content(200u * 1024u, 'c');
-        expectUploadOver(content.substr(0u, 100u * 1024u), content);
+        ASSERT_NO_FATAL_FAILURE(servePart(content_.substr(0u, partSize_)));
+        ASSERT_NO_FATAL_FAILURE(expectUploadOf(content_));
+        EXPECT_GT(firstProgress_, partSize_) << "the upload started over";
+    }
+
+    TEST_F(FtpFilesInUseTests, APartWhoseEndAgreesIsContinuedWhenItsComparisonEndsWithAnError)
+    {
+        ASSERT_NO_FATAL_FAILURE(servePart(content_.substr(0u, partSize_)));
+        tree_->endDownloadsWith("451 Local error in processing.");
+        ASSERT_NO_FATAL_FAILURE(expectUploadOf(content_));
+        EXPECT_GT(firstProgress_, partSize_) << "the upload started over";
     }
 
     TEST_F(FtpFilesInUseTests, APartOfAnotherFileIsReplacedOnceTheServerIsDoneWithItsComparison)
     {
-        expectUploadOver(std::string(100u * 1024u, 'o'), std::string(200u * 1024u, 'c'));
+        ASSERT_NO_FATAL_FAILURE(servePart(std::string(partSize_, 'o')));
+        ASSERT_NO_FATAL_FAILURE(expectUploadOf(content_));
     }
 }
