@@ -182,6 +182,7 @@ operationQueue:
   couldNotGoOn: "Could not be continued"
   deleteNeedsConfirmation: "The connection was lost. Continue to delete?"
   archiveCannotGoOn: "An archive transfer cannot go on after the connection was lost"
+  serverCopyCannotGoOn: "A copy or move on the server cannot go on after the connection was lost. Start it again for the items that are left"
   cancelledAtKept: "Cancelled at {:.0f} %, partial files kept"
   continueKept: "Continue"
   continueKeptTitle: "Continue the transfer from its partial files"

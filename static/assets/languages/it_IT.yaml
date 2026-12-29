@@ -182,6 +182,7 @@ operationQueue:
   couldNotGoOn: "Non è stato possibile continuare"
   deleteNeedsConfirmation: "La connessione è stata persa. Continuare l'eliminazione?"
   archiveCannotGoOn: "Il trasferimento di un archivio non può continuare dopo la perdita della connessione"
+  serverCopyCannotGoOn: "Una copia o uno spostamento sul server non può continuare dopo la perdita della connessione. Avviare di nuovo l'operazione per gli elementi rimasti"
   cancelledAtKept: "Annullato: {:.0f} %, file parziali conservati"
   continueKept: "Continua"
   continueKeptTitle: "Continua il trasferimento dai file parziali"

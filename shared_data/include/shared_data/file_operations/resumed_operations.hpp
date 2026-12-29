@@ -28,7 +28,10 @@ namespace SharedData
     {
         /** @brief They stay interrupted, and can be tried again. */
         std::vector<RefusedResume> refused{};
-        /** @brief Nothing can go on with them: a scan, an archive transfer, the save of a document. */
+        /**
+         * @brief Nothing can go on with them: a scan, an archive transfer, a copy or move within the server, the save
+         *        of a document.
+         */
         std::vector<Ids::OperationId> ended{};
         /** @brief The user canceled them before they could be queued. */
         std::vector<UnfinishedOperationState> canceled{};

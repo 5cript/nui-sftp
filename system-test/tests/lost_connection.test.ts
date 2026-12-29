@@ -43,6 +43,7 @@ const interruptedCardSelector = ".opq-card.opq-interrupted";
 const refusedCardSelector = ".opq-card.opq-refused";
 const waitingCardSelector = ".opq-card.opq-waiting";
 const completedCardSelector = ".opq-card.opq-completed";
+const failedCardSelector = ".opq-card.opq-failed";
 const continueRefusedSelector = `${refusedCardSelector} .opq-actions .script-nui-button`;
 const continueInterruptedSelector = `${interruptedCardSelector} .opq-actions .script-nui-button`;
 const canceledCardSelector = ".opq-card.opq-canceled";
@@ -604,11 +605,15 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.reconnect();
         await fixture.togglePause();
         await fixture.waitForPaused(false);
-        await fixture.waitForCards(refusedCardSelector, 1);
+        await fixture.waitForCards(failedCardSelector, 1);
+        await fixture.queue.element.element(`${failedCardSelector} .opq-cancel-btn`).click();
+        const dialog = confirmDialog(fixture.application);
+        await dialog.waitUntilOpen();
+        const reason = await dialog.text();
+        assert.ok(reason.includes("cannot go on after the connection was lost"), reason);
+        await dialog.press("ok");
         assert.ok((await fixture.namesOnServer()).includes(downloadName));
 
-        await fixture.queue.element.element(`${refusedCardSelector} .opq-cancel-main`).click();
-        await fixture.waitForCards(refusedCardSelector, 0);
         await moveOnServer();
         await fixture.fileGrid.remoteItem(downloadName).waitForCount(0);
         assert.deepEqual(await fixture.namesOnServer(remoteDirectory), [downloadName]);

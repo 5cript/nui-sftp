@@ -182,6 +182,7 @@ operationQueue:
   couldNotGoOn: "Nie udało się kontynuować"
   deleteNeedsConfirmation: "Połączenie zostało utracone. Kontynuować usuwanie?"
   archiveCannotGoOn: "Transferu archiwum nie można kontynuować po utracie połączenia"
+  serverCopyCannotGoOn: "Kopiowania lub przenoszenia na serwerze nie można kontynuować po utracie połączenia. Uruchom je ponownie dla pozostałych elementów"
   cancelledAtKept: "Anulowano przy {:.0f} %, pliki częściowe zachowano"
   continueKept: "Kontynuuj"
   continueKeptTitle: "Kontynuuj transfer na podstawie plików częściowych"

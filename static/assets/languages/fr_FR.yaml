@@ -182,6 +182,7 @@ operationQueue:
   couldNotGoOn: "N'a pas pu reprendre"
   deleteNeedsConfirmation: "La connexion a été perdue. Reprendre la suppression ?"
   archiveCannotGoOn: "Un transfert d'archive ne peut pas reprendre après la perte de la connexion"
+  serverCopyCannotGoOn: "Une copie ou un déplacement sur le serveur ne peut pas reprendre après la perte de la connexion. Relancez l'opération pour les éléments restants"
   cancelledAtKept: "Annulé à {:.0f} %, fichiers partiels conservés"
   continueKept: "Reprendre"
   continueKeptTitle: "Reprendre le transfert à partir de ses fichiers partiels"
