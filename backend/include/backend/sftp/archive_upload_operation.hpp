@@ -82,6 +82,10 @@ class ArchiveUploadOperation : public Operation
     ArchiveUploadOperation& operator=(ArchiveUploadOperation&&) = delete;
 
     PathClaims::Uses uses() const override;
+    bool leftSomethingOut() const noexcept override
+    {
+        return leftSomethingOut_;
+    }
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
 
@@ -201,6 +205,8 @@ class ArchiveUploadOperation : public Operation
     std::weak_ptr<RemoteIo::IRemoteFileSystem> fileSystem_;
     Options options_;
     std::vector<ResolvedEntry> resolvedEntries_{};
+    /** @brief Links and special files have no place in the archive. */
+    bool leftSomethingOut_{false};
     std::optional<TarArchive::Writer> writer_{std::nullopt};
     std::optional<TarArchive::EntryWriter> currentEntry_{std::nullopt};
     std::ifstream currentLocalFile_{};

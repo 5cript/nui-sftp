@@ -177,14 +177,14 @@ std::shared_ptr<PathClaims::Claim> PathClaims::claim(Uses const& uses, std::func
     return std::make_shared<Claim>(shared_from_this(), number, std::move(holder));
 }
 
-void PathClaims::leave(std::uint64_t number, bool hasFailed, Wakes& wakes)
+void PathClaims::leave(std::uint64_t number, bool isComplete, Wakes& wakes)
 {
     const auto own = holders_.extract(number);
     if (own.empty())
         return;
     if (own.mapped()->isInterrupted)
         --interruptedCount_;
-    if (hasFailed)
+    if (!isComplete)
         holdUpDeletes(number, *own.mapped(), wakes);
     holdNobodyUp(number, wakes);
 }
@@ -331,7 +331,7 @@ void PathClaims::Claim::interrupted(bool isInterrupted)
     callAll(wakes);
 }
 
-void PathClaims::Claim::fail()
+void PathClaims::Claim::complete()
 {
     Wakes wakes{};
     {
@@ -349,7 +349,10 @@ void PathClaims::Claim::drop(std::vector<Place> const& places)
         for (auto const& place : places)
         {
             const auto usage = holder_->usages.find(place);
-            if (usage != holder_->usages.end() && --usage->second.count == 0u)
+            // One entry that is done says nothing about the rest of a directory.
+            if (usage == holder_->usages.end() || usage->second.withContent())
+                continue;
+            if (--usage->second.count == 0u)
                 holder_->usages.erase(usage);
         }
         for (auto const& [number, other] : claims_->holders_)

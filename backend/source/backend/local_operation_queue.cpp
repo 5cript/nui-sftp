@@ -445,14 +445,13 @@ bool LocalOperationQueue::work()
     const auto result = next->base().work();
     if (!result)
     {
-        next->base().failClaim();
         complete(*next, SharedData::OperationCompletionReason::Failed, result.error());
         operations_.erase(next);
     }
     else if (*result == Operation::WorkStatus::Complete)
     {
-        if (!next->failed().empty())
-            next->base().failClaim();
+        if (next->failed().empty() && !next->base().leftSomethingOut())
+            next->base().completeClaim();
         complete(*next, SharedData::OperationCompletionReason::Completed, std::nullopt);
         operations_.erase(next);
     }

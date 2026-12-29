@@ -319,8 +319,8 @@ class SessionManager
     void onSessionLost(Ids::SessionId const& sessionId);
 
     /**
-     * @brief Handles "SessionManager::resumeInterrupted" (session id, operation ids), see Session::resumeInterrupted().
-     *        Replies with SharedData::ResumedOperations.
+     * @brief Handles "SessionManager::resumeInterrupted" (session id, operation ids, whether the user asked for them),
+     * see Session::resumeInterrupted(). Replies with SharedData::ResumedOperations.
      */
     void registerRpcResumeInterrupted();
 

@@ -527,9 +527,8 @@ namespace Test
         EXPECT_FALSE(std::filesystem::exists(localRoot / "file1.txt"));
     }
 
-    TEST_F(BulkDownloadOperationTests, UnsupportedEntryTypesAreSkipped)
+    TEST_F(BulkDownloadOperationTests, UnsupportedEntryTypesAreListedAndTheRestIsTransferred)
     {
-        // Special/Unknown entries aren't uploadable and must be skipped without failing.
         CREATE_SERVER_AND_JOINER(sftpServer);
         auto [_, sftp] = createSftpSession(serverStartResult->port);
 
@@ -563,6 +562,8 @@ namespace Test
         ASSERT_EQ(runBulkToCompletion(operation), BulkDownloadOperation::WorkStatus::Complete);
         EXPECT_TRUE(std::filesystem::exists(localRoot / "file1.txt"));
         EXPECT_FALSE(std::filesystem::exists(localRoot / "weird"));
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::OperationNotPossibleOnFileType);
     }
 
     TEST_F(BulkDownloadOperationTests, SymlinkEntriesAreRecreatedAsSymlinks)

@@ -1,4 +1,5 @@
 #include <backend/sftp/archive_download_operation.hpp>
+#include <backend/sftp/resume_check.hpp>
 #include <backend/sftp/compared_state_check.hpp>
 #include <utility/error_message.hpp>
 #include <utility/download_mark.hpp>
@@ -335,6 +336,9 @@ std::expected<void, Operation::Error> ArchiveDownloadOperation::prepareInStrand(
         return std::unexpected(Error{.type = ErrorType::OpenFailure, .extraInfo = "The temporary file path is a symlink"});
     }
 
+    if (const auto refused = ResumeCheck::refuseSharedPartialFile(tempPath_); !refused)
+        return refused;
+
     tempCreated_ = true;
     writesPartialFile();
     auto sinkOrError =
@@ -438,6 +442,7 @@ ArchiveDownloadOperation::flattenRootsInStrand(RemoteIo::IRemoteFileSystem& file
         }
         else
         {
+            leftSomethingOut_ = true;
             Log::warn(
                 "ArchiveDownloadOperation: skipping non-regular, non-directory root '{}' (type={})",
                 root.path.value(),
@@ -463,6 +468,7 @@ void ArchiveDownloadOperation::appendPrescannedInStrand(
         const auto relative = SharedData::relativePath(entries, child);
         if (!relative)
         {
+            leftSomethingOut_ = true;
             Log::warn("ArchiveDownloadOperation: skipping pre-scanned child: {}", relative.error().toString());
             continue;
         }
@@ -486,6 +492,7 @@ void ArchiveDownloadOperation::appendPrescannedInStrand(
         }
         else
         {
+            leftSomethingOut_ = true;
             Log::warn(
                 "ArchiveDownloadOperation: skipping non-regular pre-scanned child '{}' (type={})",
                 source.value(),
@@ -831,6 +838,7 @@ void ArchiveDownloadOperation::addScanRoot(std::unique_ptr<ScanOperation> scan)
             [this](ScanOperation& finished)
             {
                 const auto scannedBytes = finished.totalBytes();
+                leftSomethingOut_ = leftSomethingOut_ || !finished.rejectedPaths().empty();
                 setScanResultForRoot(finished.remotePath(), finished.ejectEntries(), scannedBytes);
             }
         );

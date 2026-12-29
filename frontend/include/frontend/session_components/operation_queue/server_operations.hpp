@@ -52,7 +52,8 @@ class ServerOperations
     virtual void unsafeFast(bool enable, std::function<void()> onChanged) = 0;
 
     /**
-     * @brief Tries again to go on with the interrupted operation @p operationId, which was refused before.
+     * @brief Tries again to go on with the interrupted operation @p operationId, which was refused before or is a
+     * delete.
      */
     virtual void resume(Ids::OperationId const& operationId) = 0;
 

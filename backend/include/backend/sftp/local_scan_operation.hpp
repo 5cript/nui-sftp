@@ -149,6 +149,14 @@ class LocalScanOperation : public Operation
     }
 
     /**
+     * @brief Full paths of the pipes, sockets and devices a flat scan leaves out, unless they are ignored anyway.
+     */
+    std::vector<std::string> const& skippedSpecialFiles() const noexcept
+    {
+        return skippedSpecialFiles_;
+    }
+
+    /**
      * @brief Eject the scanned node tree. Only valid when @ref buildsTree() is true.
      */
     SharedData::Sync::ScanNode ejectScanTree()
@@ -194,6 +202,7 @@ class LocalScanOperation : public Operation
     /** @brief The unreadable directories below the root, as relative paths. */
     std::unordered_set<std::string> unreadableRelatives_{};
     std::vector<std::string> skippedLinks_{};
+    std::vector<std::string> skippedSpecialFiles_{};
     Paths::LocalPath localPath_;
     std::function<void(std::uint64_t totalBytes, std::uint64_t currentIndex, std::uint64_t totalScanned)>
         progressCallback_;

@@ -32,6 +32,8 @@ namespace SharedData
         std::vector<Ids::OperationId> ended{};
         /** @brief The user canceled them before they could be queued. */
         std::vector<UnfinishedOperationState> canceled{};
+        /** @brief Deletes, which stay interrupted until the user continues them. */
+        std::vector<Ids::OperationId> toConfirm{};
     };
-    BOOST_DESCRIBE_STRUCT(ResumedOperations, (), (refused, ended, canceled))
+    BOOST_DESCRIBE_STRUCT(ResumedOperations, (), (refused, ended, canceled, toConfirm))
 }

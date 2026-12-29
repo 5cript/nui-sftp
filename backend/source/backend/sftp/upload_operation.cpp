@@ -391,6 +391,7 @@ UploadOperation::handleSymlinkInStrand(RemoteIo::IRemoteFileSystem& fileSystem)
     if (options_.symlinkHandling == Persistence::SymlinkHandling::SkipSymlink)
     {
         Log::info("UploadOperation: Skipping symlink as per options: {}.", options_.localPath.toUtf8());
+        leftSomethingOut_ = true;
         return {};
     }
 

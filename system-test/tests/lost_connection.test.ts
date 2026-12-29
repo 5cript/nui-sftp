@@ -44,6 +44,7 @@ const refusedCardSelector = ".opq-card.opq-refused";
 const waitingCardSelector = ".opq-card.opq-waiting";
 const completedCardSelector = ".opq-card.opq-completed";
 const continueRefusedSelector = `${refusedCardSelector} .opq-actions .script-nui-button`;
+const continueInterruptedSelector = `${interruptedCardSelector} .opq-actions .script-nui-button`;
 const canceledCardSelector = ".opq-card.opq-canceled";
 const keptCardSelector = ".opq-card.opq-kept";
 const noteSelector = ".opq-note";
@@ -558,6 +559,31 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.waitForCards(".opq-card.opq-running", 1);
         await fixture.waitForCards(canceledCardSelector, 1);
         assert.ok((await fixture.namesOnServer()).includes(downloadName));
+    });
+
+    suite.test(ConnectedBehindRelay, "an interrupted delete on the server only goes on when the user continues it", async (fixture) => {
+        await fixture.togglePause();
+        await fixture.waitForPaused(true);
+        await fixture.fileGrid.openRemoteMenu(downloadName);
+        await fixture.fileGrid.chooseMenuEntry("Delete");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.waitForCards(".opq-card", 1);
+        await fixture.loseConnection();
+        await fixture.waitForCards(interruptedCardSelector, 1);
+
+        await fixture.reconnect();
+        await fixture.togglePause();
+        await fixture.waitForPaused(false);
+        await fixture.queue.element.element(continueInterruptedSelector).waitForCount(1);
+        // Runs behind the delete, had it been queued again.
+        await fixture.startUpload(uploadName);
+        await fixture.waitForCards(completedCardSelector, 1);
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        assert.ok((await fixture.namesOnServer()).includes(downloadName));
+
+        await fixture.queue.element.element(continueInterruptedSelector).click();
+        await fixture.waitForCards(completedCardSelector, 2);
+        assert.ok(!(await fixture.namesOnServer()).includes(downloadName));
     });
 
     suite.test(ConnectedBehindRelay, "a Cancel All just before the loss is noticed cancels the upload", async (fixture) => {

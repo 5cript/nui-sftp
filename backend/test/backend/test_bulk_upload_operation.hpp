@@ -343,7 +343,7 @@ namespace Test
         EXPECT_FALSE(remoteHasEntry(*sftp, remoteRoot, "file1.txt"));
     }
 
-    TEST_F(BulkUploadOperationTests, UnsupportedEntryTypesAreSkipped)
+    TEST_F(BulkUploadOperationTests, UnsupportedEntryTypesAreListedAndTheRestIsTransferred)
     {
         CREATE_SERVER_AND_JOINER(sftpServer);
         auto [_, sftp] = createSftpSession(serverStartResult->port);
@@ -380,6 +380,8 @@ namespace Test
         ASSERT_EQ(runBulkToCompletion(operation), BulkUploadOperation::WorkStatus::Complete);
         EXPECT_TRUE(remoteHasEntry(*sftp, remoteRoot, "file1.txt"));
         EXPECT_FALSE(remoteHasEntry(*sftp, remoteRoot, "weird"));
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::OperationNotPossibleOnFileType);
     }
 
     TEST_F(BulkUploadOperationTests, SymlinkEntriesAreUploadedAsRemoteSymlinks)

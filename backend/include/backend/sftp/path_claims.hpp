@@ -21,8 +21,8 @@
  * Two that write to the same place do not hold each other up here. The files of transfers wait one by one in
  * WrittenFiles, of local copies the last one wins.
  *
- * One that failed holds up whoever waits to delete what it did not get done, until that is given up. Also when a move
- * between the two takes it to another place.
+ * One that did not say that it got everything done holds up whoever waits to delete what it leaves, until that is given
+ * up: after a failure, a cancel, or whatever else ended it. Also when a move between the two takes it to another place.
  *
  * Paths are '/' separated and compared as they are, see WrittenFiles.
  */
@@ -74,7 +74,9 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
 
   public:
     /**
-     * @brief The claim of one operation, which holds up later ones until this is destroyed.
+     * @brief The claim of one operation, which holds up later ones until this is completed or destroyed. Destroyed
+     *        without being completed it counts as failed: those that wait to delete what it still reads or moves stay
+     *        held up. They hold up nobody themselves then, they may never go on.
      */
     class Claim
     {
@@ -107,13 +109,13 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
         void interrupted(bool isInterrupted);
 
         /**
-         * @brief Gives the claim up because the operation failed, also in part. Those that wait to delete what it still
-         *        reads or moves stay held up. They hold up nobody themselves then, they may never go on.
+         * @brief The operation got everything done, whoever waits for it alone may go on.
          */
-        void fail();
+        void complete();
 
         /**
-         * @brief The operation is done with one use of each of @p places.
+         * @brief The operation is done with one use of each of @p places. One that means the content too stays: an
+         *        interrupted transfer of a directory goes on entry by entry, with the claim of the whole directory.
          */
         void drop(std::vector<Place> const& places);
 
@@ -182,7 +184,7 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
         /** @brief Where the search found it, and in the uses of which claim. It goes on from there. */
         Place searchedTo{};
         bool searchedEarlier{false};
-        /** @brief The earlier claim is gone, see Claim::fail. */
+        /** @brief The earlier claim is gone and was not completed. */
         bool hasFailed{false};
     };
 
@@ -231,9 +233,9 @@ class PathClaims : public std::enable_shared_from_this<PathClaims>
 
     /**
      * @brief Ends the claim @p number. Assumes the lock, as those below do.
-     * @param hasFailed See Claim::fail.
+     * @param isComplete See Claim::complete.
      */
-    void leave(std::uint64_t number, bool hasFailed, Wakes& wakes);
+    void leave(std::uint64_t number, bool isComplete, Wakes& wakes);
     /**
      * @brief Those that wait to delete what @p failed, the claim @p number, did not get done stay held up for good, and
      *        hold up nobody themselves.

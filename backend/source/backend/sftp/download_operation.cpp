@@ -297,6 +297,7 @@ DownloadOperation::handleSymlinkInStrand(RemoteIo::IRemoteFileSystem& fileSystem
     if (options_.symlinkHandling == Persistence::SymlinkHandling::SkipSymlink)
     {
         Log::info("DownloadOperation: Skipping symlink as per options: {}.", options_.remotePath.value());
+        leftSomethingOut_ = true;
         return {};
     }
 
@@ -517,6 +518,9 @@ DownloadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream)
 
     if (const auto created = createMissingParents(tempPath); !created)
         return created;
+
+    if (const auto refused = ResumeCheck::refuseSharedPartialFile(tempPath); !refused)
+        return refused;
 
     std::error_code existsError{};
     if (options_.tryContinue && !otherSourceWrotePartialFile() && std::filesystem::exists(tempPath, existsError))

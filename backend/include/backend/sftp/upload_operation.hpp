@@ -217,6 +217,11 @@ class UploadOperation : public Operation
      */
     static Error uncheckableDestination(Paths::RemotePath const& path, Log::Toast toast);
 
+    bool leftSomethingOut() const noexcept override
+    {
+        return leftSomethingOut_;
+    }
+
   private:
     /// Returns true if there is more data to write, false if the operation is complete.
     std::expected<bool, Error> writeOnce();
@@ -443,6 +448,8 @@ class UploadOperation : public Operation
     /** @brief The file content replaces, nothing for a new file. */
     std::optional<RemoteIo::FileInformation> replacedFile_{};
     bool isSymlink_{false};
+    /** @brief The link was skipped, as the options want it. */
+    bool leftSomethingOut_{false};
     /** @brief Why the transfer could not read the local file, the error its next work step fails with. */
     std::optional<Error> readFailure_{};
     /** @brief The state of the source right before it was opened, nothing when it could not be read. */

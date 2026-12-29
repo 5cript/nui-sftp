@@ -1,4 +1,6 @@
 #include <utility/link_copy.hpp>
+#include <utility/link_safe_remove.hpp>
+#include <utility/rename.hpp>
 
 #ifdef _WIN32
 #    ifndef WIN32_LEAN_AND_MEAN
@@ -137,5 +139,57 @@ namespace Utility
         if (error)
             return std::unexpected(error);
         return {};
+    }
+
+    std::expected<void, ReplaceByLinkError> replaceByLink(
+        std::filesystem::path const& source,
+        std::filesystem::path const& temporary,
+        std::filesystem::path const& destination
+    )
+    {
+        if (const auto copied = copyLink(source, temporary); !copied)
+            return std::unexpected(ReplaceByLinkError{.error = copied.error()});
+        std::error_code error{};
+        std::filesystem::rename(temporary, destination, error);
+        if (!error)
+            return {};
+        std::expected<void, ReplaceByLinkError> replaced = std::unexpected(ReplaceByLinkError{.error = error});
+#ifdef _WIN32
+        auto aside = temporary;
+        aside += ".old";
+        replaced = Detail::exchangeForLink(temporary, destination, aside);
+#endif
+        if (!replaced)
+            removeNoFollow(temporary, error);
+        return replaced;
+    }
+
+    namespace Detail
+    {
+        std::expected<void, ReplaceByLinkError> exchangeForLink(
+            std::filesystem::path const& link,
+            std::filesystem::path const& destination,
+            std::filesystem::path const& aside
+        )
+        {
+            if (const auto moved = renameNoReplace(destination, aside); !moved)
+                return std::unexpected(ReplaceByLinkError{.error = moved.error()});
+            if (const auto placed = renameNoReplace(link, destination); !placed)
+            {
+                // Refused when something is there after all.
+                if (renameNoReplace(aside, destination))
+                    return std::unexpected(ReplaceByLinkError{.error = placed.error()});
+                return std::unexpected(ReplaceByLinkError{.error = placed.error(), .keptAs = aside});
+            }
+            std::error_code error{};
+            const auto kind = noFollowKindOf(destination, error);
+            if (!error && kind != NoFollowKind::Link)
+                error = std::make_error_code(std::errc::no_such_file_or_directory);
+            if (!error)
+                removeNoFollow(aside, error);
+            if (error)
+                return std::unexpected(ReplaceByLinkError{.error = error, .keptAs = aside});
+            return {};
+        }
     }
 }

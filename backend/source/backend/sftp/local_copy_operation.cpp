@@ -4,6 +4,7 @@
 #include <shared_data/file_operations/temporary_copy_name.hpp>
 #include <utility/error_message.hpp>
 #include <utility/extended_length_path.hpp>
+#include <utility/flush_to_disk.hpp>
 #include <utility/hard_link.hpp>
 #include <utility/link_copy.hpp>
 
@@ -18,6 +19,31 @@
 
 namespace
 {
+    /** @brief A move has its copies written to the disk after this many bytes. */
+    constexpr std::uint64_t flushInterval = 64u * 1024u * 1024u;
+
+    /**
+     * @brief Whether the file system cannot write a file or directory to the disk on demand, which is no failure.
+     */
+    bool isFlushUnsupported(std::error_code const& error)
+    {
+        return error == std::errc::invalid_argument || error == std::errc::function_not_supported ||
+            error == std::errc::operation_not_supported || error == std::errc::not_supported;
+    }
+
+    /**
+     * @brief A hidden name in the directory of @p destination that nothing has.
+     */
+    std::filesystem::path temporaryNextTo(std::filesystem::path const& destination)
+    {
+        // A number of its own: a copy of another tab may write to the same destination.
+        static std::atomic_uint64_t copies{0u};
+        auto name = std::filesystem::path{"."};
+        name += destination.filename();
+        name += fmt::format("{}{}", SharedData::temporaryCopyMark, ++copies);
+        return destination.parent_path() / name;
+    }
+
     std::filesystem::path withoutTrailingSeparator(std::filesystem::path const& path)
     {
         // An extended-length path is normal already and must not be normalized again.
@@ -398,8 +424,8 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
         std::filesystem::rename(prepared.source, prepared.destination, error);
         if (!error)
         {
-            if (destinationKind != Utility::NoFollowKind::Missing)
-                removeLeftName(prepared.source, prepared.destination);
+            if (destinationKind != Utility::NoFollowKind::Missing && leftItsName(prepared.source, prepared.destination))
+                return settle();
             places_.emplace(placeKey(prepared.destination), prepared.destination);
             return arrive();
         }
@@ -599,7 +625,16 @@ bool LocalCopyOperation::mayRemoveSource(std::filesystem::path const& source, Ut
         const auto error = copied->second ? current.error() : copied->second.error();
         return keep(fmt::format("cannot tell whether it changed: {}", Utility::errorMessage(error)));
     }
-    return *current == *copied->second || keep("it changed while it was moved");
+    if (*current != *copied->second)
+        return keep("it changed while it was moved");
+    const auto destination = destinationOf(source);
+    std::error_code error{};
+    const auto destinationKind = Utility::noFollowKindOf(destination, error);
+    const bool isFile = !error && kind == Utility::NoFollowKind::Other && destinationKind == kind;
+    const auto size = isFile ? std::filesystem::file_size(destination, error) : current->size;
+    if (error)
+        return keep(fmt::format("its copy cannot be read: {}", Utility::errorMessage(error)));
+    return (destinationKind == kind && size == current->size) || keep("its copy is gone or not complete");
 }
 
 bool LocalCopyOperation::refusesLink(
@@ -643,29 +678,61 @@ bool LocalCopyOperation::renameItem(
     std::filesystem::rename(source, destination, error);
     if (error)
         return false;
-    if (destinationKind != NoFollowKind::Missing)
-        removeLeftName(source, destination);
+    if (destinationKind != NoFollowKind::Missing && leftItsName(source, destination))
+        return true;
     lastItem_ = shownPath(source);
     ++entriesDone_;
     bytesDone_ += bytes;
     return true;
 }
 
-void LocalCopyOperation::removeLeftName(std::filesystem::path const& source, std::filesystem::path const& destination)
+bool LocalCopyOperation::leftItsName(std::filesystem::path const& source, std::filesystem::path const& destination)
 {
     // Anything else that is there now was put there since.
     if (!Utility::areHardLinksOfOneFile(source, destination).value_or(false))
+        return false;
+    recordFailure(
+        source,
+        Error{.type = ErrorType::RenameFailure, .extraInfo = "it and its destination are names of the same file"}
+    );
+    return true;
+}
+
+std::filesystem::path LocalCopyOperation::destinationOf(std::filesystem::path const& source) const
+{
+    auto const& entry = prepared_[entryIndex_];
+    return source == entry.source ? entry.destination : entry.destination / source.lexically_relative(entry.source);
+}
+
+void LocalCopyOperation::noteCopied()
+{
+    if (directories_.empty())
+        entryWasCopied_ = true;
+    else
+        directories_.back().holdsCopies = true;
+}
+
+void LocalCopyOperation::flushDirectory(std::filesystem::path const& directory)
+{
+    if (!options_.move)
         return;
-    std::error_code error{};
-    const bool isOneDirectory = std::filesystem::equivalent(source.parent_path(), destination.parent_path(), error);
-    if (error || isOneDirectory)
-        return recordFailure(
-            source,
-            Error{.type = ErrorType::RenameFailure, .extraInfo = "it and its destination are names of the same file"}
-        );
-    std::filesystem::remove(source, error);
-    if (error)
-        recordFailure(source, ErrorType::DeleteFailed, error);
+    const auto flushed = Utility::flushDirectoryToDisk(directory);
+    // One that may be written to but not listed cannot be opened for this.
+    if (flushed || isFlushUnsupported(flushed.error()) || flushed.error() == std::errc::permission_denied)
+        return;
+    recordFailure(directory, ErrorType::CopyFailed, flushed.error());
+}
+
+bool LocalCopyOperation::flushFile()
+{
+    file_->unflushed = 0u;
+    if (const auto flushed = Utility::flushToDisk(file_->partial); !flushed && !isFlushUnsupported(flushed.error()))
+    {
+        recordFailure(file_->destination, ErrorType::CopyFailed, flushed.error());
+        discardFile();
+        return false;
+    }
+    return true;
 }
 
 bool LocalCopyOperation::workRemoveSource(std::chrono::steady_clock::time_point deadline)
@@ -685,6 +752,7 @@ void LocalCopyOperation::startEntryCopy()
     auto const& entry = prepared_[entryIndex_];
     walkingEntry_ = true;
     entryHadFailure_ = false;
+    entryWasCopied_ = false;
     copiedSources_.clear();
     if (meetsEarlierItem(entry.source, entry.destination, places_, listing_))
         return;
@@ -695,6 +763,8 @@ void LocalCopyOperation::startEntryCopy()
 void LocalCopyOperation::finishEntryCopy()
 {
     walkingEntry_ = false;
+    if (entryWasCopied_)
+        flushDirectory(prepared_[entryIndex_].destination.parent_path());
     if (entryHadFailure_)
     {
         if (options_.move)
@@ -760,11 +830,16 @@ void LocalCopyOperation::copyItem(
                 return refuseReplacing();
             if (refusesLink(source, kind, destination, destinationKind))
                 return;
-            if (destinationKind != NoFollowKind::Missing && !Utility::removeNoFollow(destination, error) && error)
-                return recordFailure(destination, ErrorType::DeleteFailed, error);
             rememberSource(source, kind);
-            if (auto copied = Utility::copyLink(source, destination); !copied)
+            if (destinationKind != NoFollowKind::Missing)
+            {
+                if (const auto replaced = Utility::replaceByLink(source, temporaryNextTo(destination), destination);
+                    !replaced)
+                    return recordNotReplaced(source, destination, replaced.error());
+            }
+            else if (const auto copied = Utility::copyLink(source, destination); !copied)
                 return recordFailure(source, ErrorType::CannotCreateSymlink, copied.error());
+            noteCopied();
             ++entriesDone_;
             return;
         }
@@ -785,6 +860,8 @@ void LocalCopyOperation::copyItem(
                     source, Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is the item itself"}
                 );
             rememberSource(source, kind);
+            if (destinationKind == NoFollowKind::Missing)
+                noteCopied();
             std::filesystem::directory_iterator iterator{source, error};
             if (error)
                 return recordFailure(source, ErrorType::DirectoryUnreadable, error);
@@ -816,20 +893,16 @@ void LocalCopyOperation::copyItem(
 
 void LocalCopyOperation::startFile(std::filesystem::path const& source, std::filesystem::path const& destination)
 {
-    auto partialName = std::filesystem::path{"."};
-    partialName += destination.filename();
-    // A number of its own: a copy of another tab may write to the same destination.
-    static std::atomic_uint64_t copies{0u};
-    partialName += fmt::format("{}{}", SharedData::temporaryCopyMark, ++copies);
-
     std::error_code error{};
     const auto size = std::filesystem::file_size(source, error);
-    file_.emplace(FileCopy{
-        .source = source,
-        .destination = destination,
-        .partial = destination.parent_path() / partialName,
-        .total = error ? 0u : size,
-    });
+    file_.emplace(
+        FileCopy{
+            .source = source,
+            .destination = destination,
+            .partial = temporaryNextTo(destination),
+            .total = error ? 0u : size,
+        }
+    );
     file_->input.open(source, std::ios::binary);
     if (!file_->input)
     {
@@ -861,8 +934,12 @@ bool LocalCopyOperation::continueFile(std::chrono::steady_clock::time_point dead
                 return true;
             }
             file_->copied += static_cast<std::uint64_t>(read);
+            file_->unflushed += static_cast<std::uint64_t>(read);
             bytesDone_ += static_cast<std::uint64_t>(read);
         }
+        // In parts, so that a slow drive does not hold up a cancel at the end of a large file.
+        if (options_.move && file_->unflushed >= flushInterval && file_->output.flush() && !flushFile())
+            return true;
         if (file_->input.eof())
         {
             // The standard library of macOS and Windows reports a read error as the end of the file.
@@ -900,6 +977,9 @@ void LocalCopyOperation::finishFile()
         recordFailure(file_->destination, Error{.type = ErrorType::CopyFailed, .extraInfo = streamFailure()});
         return discardFile();
     }
+    // Before its permissions may forbid that.
+    if (options_.move && !flushFile())
+        return;
 
     std::error_code error{};
     const auto status = std::filesystem::status(file_->source, error);
@@ -927,6 +1007,7 @@ void LocalCopyOperation::finishFile()
         recordFailure(file_->destination, ErrorType::RenameFailure, error);
         return discardFile();
     }
+    noteCopied();
     ++entriesDone_;
     file_.reset();
 }
@@ -949,6 +1030,8 @@ void LocalCopyOperation::leaveDirectory()
     const auto frame = std::move(directories_.back());
     directories_.pop_back();
     ++entriesDone_;
+    if (frame.holdsCopies)
+        flushDirectory(frame.destination);
     // An existing directory that was merged into keeps its own permissions.
     if (!frame.created)
         return;
@@ -968,6 +1051,18 @@ void LocalCopyOperation::leaveDirectory()
 void LocalCopyOperation::recordFailure(std::filesystem::path const& path, ErrorType type, std::error_code const& error)
 {
     recordFailure(path, Error{.type = type, .extraInfo = Utility::errorMessage(error)});
+}
+
+void LocalCopyOperation::recordNotReplaced(
+    std::filesystem::path const& source,
+    std::filesystem::path const& destination,
+    Utility::ReplaceByLinkError const& error
+)
+{
+    auto reason = Utility::errorMessage(error.error);
+    if (error.keptAs)
+        reason += fmt::format(". The previous '{}' is kept as '{}'", shownPath(destination), shownPath(*error.keptAs));
+    recordFailure(source, Error{.type = ErrorType::CannotCreateSymlink, .extraInfo = std::move(reason)});
 }
 
 void LocalCopyOperation::recordFailure(std::filesystem::path const& path, Error error)

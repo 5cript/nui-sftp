@@ -386,13 +386,19 @@ namespace RemoteIo::Test
         {
             std::scoped_lock lock{mutex_};
             failures_[RemoteFileSystemOperations::indexOf<OperationT>()].push_back(
-                [matches = std::move(matches),
-                    error = std::move(error)](void const* operation) -> std::optional<RemoteError>
-                {
-                    if (matches(*static_cast<OperationT const*>(operation)))
-                        return error;
-                    return std::nullopt;
-                }
+                ruleOf(std::move(matches), std::move(error))
+            );
+        }
+
+        /**
+         * @brief Every later @p OperationT that @p matches does its work and fails with @p error nonetheless.
+         */
+        template <typename OperationT>
+        void failAfter(std::function<bool(OperationT const&)> matches, RemoteError error)
+        {
+            std::scoped_lock lock{mutex_};
+            lateFailures_[RemoteFileSystemOperations::indexOf<OperationT>()].push_back(
+                ruleOf(std::move(matches), std::move(error))
             );
         }
 
@@ -558,6 +564,18 @@ namespace RemoteIo::Test
          */
         using FailureRule = std::function<std::optional<RemoteError>(void const* operation)>;
 
+        template <typename OperationT>
+        static FailureRule ruleOf(std::function<bool(OperationT const&)> matches, RemoteError error)
+        {
+            return [matches = std::move(matches),
+                       error = std::move(error)](void const* operation) -> std::optional<RemoteError>
+            {
+                if (matches(*static_cast<OperationT const*>(operation)))
+                    return error;
+                return std::nullopt;
+            };
+        }
+
         struct Node
         {
             SharedData::FileType type{SharedData::FileType::Regular};
@@ -607,6 +625,11 @@ namespace RemoteIo::Test
             {
                 auto result = run(spelled(operation));
                 showTwins();
+                for (auto const& failure : lateFailures_[index])
+                {
+                    if (auto error = failure(&operation))
+                        return std::unexpected(std::move(*error));
+                }
                 return result;
             }
             else
@@ -1230,6 +1253,8 @@ namespace RemoteIo::Test
         std::vector<std::shared_ptr<FakeRemoteFileStream>> streams_{};
         std::array<std::size_t, RemoteFileSystemOperations::size> started_{};
         std::array<std::vector<FailureRule>, RemoteFileSystemOperations::size> failures_{};
+        /** @brief See failAfter(). */
+        std::array<std::vector<FailureRule>, RemoteFileSystemOperations::size> lateFailures_{};
         /** @brief See changeOnRead(). */
         std::map<std::string, std::string> contentOnRead_{};
         std::vector<PendingCopy> copies_{};

@@ -65,6 +65,9 @@ struct UnfinishedOperation
     WrittenFiles::Turns turns{};
     /** @brief Holds up the operations that wait for it until it was queued again and ended, or was canceled. */
     std::shared_ptr<PathClaims::Claim> claim{};
+
+    /** @brief Whether it goes on deleting, which a new connection only does when the user says so. */
+    bool isDelete() const;
 };
 
 /**
@@ -141,12 +144,6 @@ class UnfinishedOperations
         PartialFilesOnCancel partialFiles,
         Operation::KeptPartialFiles const& inUse = {}
     );
-
-    /**
-     * @brief No connection can go on with @p operationId. As if canceled deleting its partial files, but whoever waits
-     *        to delete what it did not get done stays held up.
-     */
-    void giveUp(Ids::OperationId const& operationId);
 
     /**
      * @brief Forgets @p operationId, its partial files stay.
