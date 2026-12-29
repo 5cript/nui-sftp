@@ -1,5 +1,6 @@
 #pragma once
 
+#include <shared_data/file_operations/temporary_copy_name.hpp>
 #include <shared_data/directory_entry.hpp>
 #include <paths/local_path_segment.hpp>
 #include <shared_data/sync/scan_node.hpp>
@@ -253,14 +254,16 @@ namespace SharedData::Sync
                 return Availability::InvalidName;
             if (requireLocalNames_ && !Paths::LocalPathSegment::make(*segment).has_value())
                 return Availability::InvalidName;
-            const auto isTempFile = std::ranges::any_of(
-                excludedSuffixes_,
-                [&name](std::string const& suffix)
-                {
-                    return !suffix.empty() && name.size() > suffix.size() && name.ends_with(suffix);
-                }
-            );
-            return isTransferable(type) && !isTempFile ? Availability::Listed : Availability::Excluded;
+            const bool isTemporary = !excludedSuffixes_.empty() &&
+                (name.contains(temporaryCopyMark) ||
+                    std::ranges::any_of(
+                        excludedSuffixes_,
+                        [&name](std::string const& suffix)
+                        {
+                            return !suffix.empty() && name.size() > suffix.size() && name.ends_with(suffix);
+                        }
+                    ));
+            return isTransferable(type) && !isTemporary ? Availability::Listed : Availability::Excluded;
         }
 
         struct QueuedDir

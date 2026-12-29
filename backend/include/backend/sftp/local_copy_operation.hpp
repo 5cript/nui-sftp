@@ -24,9 +24,10 @@
  *        canceled and shows progress. Links and junctions are copied as links and never followed.
  *
  * A move renames each item first, merges into an existing directory by renaming its items, and copies only what cannot
- * be renamed, across file systems, then removes the source unless something of it could not be moved. A copy onto its own source
- * duplicates the item next to itself under a free name. A file is written to a hidden sibling and renamed over its
- * destination once complete, so a failed copy never leaves a half written file in place of an existing one.
+ * be renamed, across file systems, then removes the source unless something of it could not be moved. What changed or
+ * was added meanwhile stays. A copy onto its own source duplicates the item next to itself under a free name. A file is
+ * written to a hidden sibling and renamed over its destination once complete, so a failed copy never leaves a half
+ * written file in place of an existing one.
  */
 class LocalCopyOperation : public Operation
 {
@@ -252,6 +253,11 @@ class LocalCopyOperation : public Operation
         std::filesystem::path const& destination,
         Utility::NoFollowKind destinationKind
     );
+    /**
+     * @brief To be called after @p source was renamed to @p destination, where something was. When both are names of
+     *        one file, a rename does nothing. Then this removes the name @p source.
+     */
+    void removeLeftName(std::filesystem::path const& source, std::filesystem::path const& destination);
     void startFile(std::filesystem::path const& source, std::filesystem::path const& destination);
     bool continueFile(std::chrono::steady_clock::time_point deadline);
     void finishFile();
@@ -272,7 +278,8 @@ class LocalCopyOperation : public Operation
     Places places_{};
     Listing listing_{};
     /** @brief Of the current entry of a move. */
-    std::unordered_map<std::filesystem::path::string_type, CopiedSource> copiedSources_{};
+    std::unordered_map<std::filesystem::path::string_type, std::expected<CopiedSource, std::error_code>>
+        copiedSources_{};
     std::optional<FileCopy> file_{};
     std::vector<char> buffer_{};
     std::optional<Utility::NoFollowTreeWalk> walk_{};

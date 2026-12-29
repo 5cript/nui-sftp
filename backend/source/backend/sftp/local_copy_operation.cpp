@@ -1,8 +1,10 @@
 #include <backend/sftp/local_copy_operation.hpp>
 #include <backend/sftp/lookalike_key.hpp>
 #include <paths/native.hpp>
+#include <shared_data/file_operations/temporary_copy_name.hpp>
 #include <utility/error_message.hpp>
 #include <utility/extended_length_path.hpp>
+#include <utility/hard_link.hpp>
 #include <utility/link_copy.hpp>
 
 #include <fmt/format.h>
@@ -396,6 +398,8 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
         std::filesystem::rename(prepared.source, prepared.destination, error);
         if (!error)
         {
+            if (destinationKind != Utility::NoFollowKind::Missing)
+                removeLeftName(prepared.source, prepared.destination);
             places_.emplace(placeKey(prepared.destination), prepared.destination);
             return arrive();
         }
@@ -576,26 +580,26 @@ void LocalCopyOperation::rememberSource(std::filesystem::path const& source, Uti
 {
     if (!options_.move)
         return;
-    // One that cannot be inspected stays in the end.
-    if (auto inspected = inspectSource(source, kind))
-        copiedSources_.insert_or_assign(source.native(), *std::move(inspected));
+    copiedSources_.insert_or_assign(source.native(), inspectSource(source, kind));
 }
 
 bool LocalCopyOperation::mayRemoveSource(std::filesystem::path const& source, Utility::NoFollowKind kind)
 {
+    const auto keep = [this, &source](std::string reason)
+    {
+        recordFailure(source, Error{.type = ErrorType::ChangedSinceCompare, .extraInfo = std::move(reason)});
+        return false;
+    };
     const auto copied = copiedSources_.find(source.native());
+    if (copied == copiedSources_.end())
+        return keep("it was added while the others were moved");
     const auto current = inspectSource(source, kind);
-    if (copied != copiedSources_.end() && current && *current == copied->second)
-        return true;
-    recordFailure(
-        source,
-        Error{
-            .type = ErrorType::ChangedSinceCompare,
-            .extraInfo = copied == copiedSources_.end() ? "it was not there yet when the others were copied"
-                                                        : "it changed while it was moved",
-        }
-    );
-    return false;
+    if (!copied->second || !current)
+    {
+        const auto error = copied->second ? current.error() : copied->second.error();
+        return keep(fmt::format("cannot tell whether it changed: {}", Utility::errorMessage(error)));
+    }
+    return *current == *copied->second || keep("it changed while it was moved");
 }
 
 bool LocalCopyOperation::refusesLink(
@@ -639,10 +643,29 @@ bool LocalCopyOperation::renameItem(
     std::filesystem::rename(source, destination, error);
     if (error)
         return false;
+    if (destinationKind != NoFollowKind::Missing)
+        removeLeftName(source, destination);
     lastItem_ = shownPath(source);
     ++entriesDone_;
     bytesDone_ += bytes;
     return true;
+}
+
+void LocalCopyOperation::removeLeftName(std::filesystem::path const& source, std::filesystem::path const& destination)
+{
+    // Anything else that is there now was put there since.
+    if (!Utility::areHardLinksOfOneFile(source, destination).value_or(false))
+        return;
+    std::error_code error{};
+    const bool isOneDirectory = std::filesystem::equivalent(source.parent_path(), destination.parent_path(), error);
+    if (error || isOneDirectory)
+        return recordFailure(
+            source,
+            Error{.type = ErrorType::RenameFailure, .extraInfo = "it and its destination are names of the same file"}
+        );
+    std::filesystem::remove(source, error);
+    if (error)
+        recordFailure(source, ErrorType::DeleteFailed, error);
 }
 
 bool LocalCopyOperation::workRemoveSource(std::chrono::steady_clock::time_point deadline)
@@ -752,6 +775,15 @@ void LocalCopyOperation::copyItem(
             if (destinationKind == NoFollowKind::Missing && !std::filesystem::create_directory(destination, error) &&
                 error)
                 return recordFailure(destination, ErrorType::CannotCreateDirectory, error);
+            // Mounted at both places. Its files would replace themselves and be removed then.
+            const bool isItself =
+                destinationKind == NoFollowKind::Directory && std::filesystem::equivalent(source, destination, error);
+            if (error)
+                return recordFailure(source, ErrorType::FileStatFailed, error);
+            if (isItself)
+                return recordFailure(
+                    source, Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is the item itself"}
+                );
             rememberSource(source, kind);
             std::filesystem::directory_iterator iterator{source, error};
             if (error)
@@ -788,7 +820,7 @@ void LocalCopyOperation::startFile(std::filesystem::path const& source, std::fil
     partialName += destination.filename();
     // A number of its own: a copy of another tab may write to the same destination.
     static std::atomic_uint64_t copies{0u};
-    partialName += fmt::format(".nui-sftp-copy-{}", ++copies);
+    partialName += fmt::format("{}{}", SharedData::temporaryCopyMark, ++copies);
 
     std::error_code error{};
     const auto size = std::filesystem::file_size(source, error);
@@ -833,6 +865,19 @@ bool LocalCopyOperation::continueFile(std::chrono::steady_clock::time_point dead
         }
         if (file_->input.eof())
         {
+            // The standard library of macOS and Windows reports a read error as the end of the file.
+            if (file_->copied < file_->total)
+            {
+                recordFailure(
+                    file_->source,
+                    Error{
+                        .type = ErrorType::SourceFileNotGood,
+                        .extraInfo = fmt::format("only {} of {} bytes could be read", file_->copied, file_->total),
+                    }
+                );
+                discardFile();
+                return true;
+            }
             finishFile();
             return true;
         }
