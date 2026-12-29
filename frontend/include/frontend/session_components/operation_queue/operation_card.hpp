@@ -198,11 +198,13 @@ class OperationCard : public OperationCardInterface
                     {
                         return Ui5Icons::delete_();
                     }
-                    else if (type_ == SharedData::OperationType::LocalCopy)
+                    else if (type_ == SharedData::OperationType::LocalCopy ||
+                        type_ == SharedData::OperationType::RemoteCopy)
                     {
                         return Ui5Icons::copy();
                     }
-                    else if (type_ == SharedData::OperationType::LocalMove)
+                    else if (type_ == SharedData::OperationType::LocalMove ||
+                        type_ == SharedData::OperationType::RemoteMove)
                     {
                         return Ui5Icons::move();
                     }

@@ -218,7 +218,7 @@ void RemoteOperationQueue::listenToQueue()
             }
         );
     }
-    for (auto const* name : {"onBulkDownloadProgress", "onBulkUploadProgress"})
+    for (auto const* name : {"onBulkDownloadProgress", "onBulkUploadProgress", "onRemoteCopyProgress"})
     {
         impl_->listen(
             name,
@@ -530,6 +530,22 @@ void RemoteOperationQueue::enqueueBulkDelete(
 
     Log::info("Frontend Operation Queue bulk delete: {} entries, one RPC", entries.size());
     impl_->fileEngine->addBulkDelete(std::move(entries), bulkOperationId, insertRefresh, mode, std::move(onBulkAck));
+}
+
+void RemoteOperationQueue::enqueueCopy(
+    SharedData::RemoteCopyRequest request,
+    std::function<void(std::optional<std::string> const& error)> onAck
+)
+{
+    Log::info("Remote {} within the server: {} items", request.move ? "move" : "copy", request.entries.size());
+    impl_->fileEngine->addCopy(
+        std::move(request),
+        Ids::generateOperationId(),
+        [onAck = std::move(onAck)](bool success, std::string const& info)
+        {
+            onAck(success ? std::nullopt : std::optional{info});
+        }
+    );
 }
 
 void RemoteOperationQueue::resumeInterrupted()

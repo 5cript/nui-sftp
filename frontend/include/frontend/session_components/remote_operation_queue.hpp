@@ -7,6 +7,7 @@
 #include <shared_data/file_operations/archive_download_root.hpp>
 #include <shared_data/file_operations/bulk_delete_request.hpp>
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
+#include <shared_data/file_operations/remote_copy_request.hpp>
 #include <shared_data/file_operations/operation_mode.hpp>
 #include <shared_data/file_operations/resumed_operations.hpp>
 #include <shared_data/file_operations/scan_progress.hpp>
@@ -181,6 +182,15 @@ class RemoteOperationQueue : public ServerOperations
         std::function<void(bool success)> onBulkComplete,
         std::function<void(bool success, std::string const& info)> onBulkAck,
         std::function<void(Ids::OperationId const& bulkOpId)> onEnqueued = {}
+    );
+
+    /**
+     * @brief Copies or moves the items of @p request within the server as one operation. @p onAck runs once with why
+     *        it was not queued, or with nothing.
+     */
+    void enqueueCopy(
+        SharedData::RemoteCopyRequest request,
+        std::function<void(std::optional<std::string> const& error)> onAck
     );
 
     /**
