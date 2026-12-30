@@ -6,6 +6,8 @@
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -178,13 +180,12 @@ namespace FileTransferProtocol
         }
         if (direction_ == Direction::Upload)
             return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "An upload cannot move once it started"));
-        return callOnConnection<void>(seekOn(transfer_, position), options_.transferCallLimits)
-            .transform_error(
-                [this](Error error)
-                {
-                    return broke(std::move(error));
-                }
-            );
+        return callOnConnection<void>(seekOn(transfer_, position), options_.transferCallLimits) >>= gimo::or_map_error(
+                   [this](Error error)
+                   {
+                       return broke(std::move(error));
+                   }
+               );
     }
 
     std::expected<RemoteIo::FileInformation, RemoteIo::RemoteError> FtpFileStream::statInStrand()
@@ -260,8 +261,10 @@ namespace FileTransferProtocol
         if (data.empty())
             return {};
         started_ = true;
-        return callOnConnection<void>(writeOn(transfer_, uploadStart(), std::string{data}), options_.transferCallLimits)
-            .transform_error(
+        return callOnConnection<void>(
+                   writeOn(transfer_, uploadStart(), std::string{data}), options_.transferCallLimits
+               ) >>=
+            gimo::or_map_error(
                 [this](Error error)
                 {
                     return broke(std::move(error));
@@ -452,8 +455,8 @@ namespace FileTransferProtocol
     {
         if (transfer->session.control->state() != ControlState::Open)
             co_return std::nullopt;
-        co_return (co_await runOperation(transfer->metadata(), RemoteIo::Stat{.path = std::move(path)}))
-            .transform(
+        co_return (co_await runOperation(transfer->metadata(), RemoteIo::Stat{.path = std::move(path)})) >>=
+            gimo::and_map(
                 [](RemoteIo::FileInformation information)
                 {
                     return std::optional<RemoteIo::FileInformation>{std::move(information)};
@@ -535,7 +538,7 @@ namespace FileTransferProtocol
                 co_return std::unexpected(errorOf(RemoteErrorKind::Failure, "The file has more data than was read"));
             }
         }
-        co_return (co_await transfer->download->finish()).transform([](TransferResult const&) {});
+        co_return (co_await transfer->download->finish()) >>= gimo::drop_value();
     }
 
     asio::awaitable<FtpFileStream::Result<void>>
@@ -544,7 +547,7 @@ namespace FileTransferProtocol
         // An upload that wrote nothing still stores its empty file.
         if (auto started = co_await startUploadOn(transfer, std::move(start)); !started)
             co_return started;
-        co_return (co_await transfer->upload->finish()).transform([](UploadResult const&) {});
+        co_return (co_await transfer->upload->finish()) >>= gimo::drop_value();
     }
 
     bool FtpFileStream::connectionIsFree() const
@@ -605,12 +608,12 @@ namespace FileTransferProtocol
         }
         if (!read)
             return std::unexpected(std::move(read).error());
-        return finishInStrand().transform(
-            [total]()
-            {
-                return total;
-            }
-        );
+        return finishInStrand() >>= gimo::and_map(
+                   [total]()
+                   {
+                       return total;
+                   }
+               );
     }
 
     MetadataSession FtpFileStream::Transfer::metadata() const
@@ -793,7 +796,7 @@ namespace FileTransferProtocol
             transfer->download->abort();
             co_return ran;
         }
-        co_return (co_await transfer->download->finish()).transform([](TransferResult const&) {});
+        co_return (co_await transfer->download->finish()) >>= gimo::drop_value();
     }
 
     asio::awaitable<FtpFileStream::Result<void>> FtpFileStream::runUploadRing(
@@ -838,7 +841,7 @@ namespace FileTransferProtocol
             transfer->upload->abort();
             co_return ran;
         }
-        co_return (co_await transfer->upload->finish()).transform([](UploadResult const&) {});
+        co_return (co_await transfer->upload->finish()) >>= gimo::drop_value();
     }
 
     asio::awaitable<void> FtpFileStream::runAsync(

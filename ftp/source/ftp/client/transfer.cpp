@@ -15,6 +15,8 @@
 #include <boost/asio/this_coro.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <cassert>
 #include <exception>
@@ -495,7 +497,7 @@ namespace FileTransferProtocol
             co_return std::unexpected(cancelled());
         if (aborted_)
             co_return std::unexpected(aborted());
-        const auto size = reply.and_then(
+        const auto size = reply >>= gimo::and_then(
             [](Reply const& sizeReply)
             {
                 return parseSizeReply(sizeReply);

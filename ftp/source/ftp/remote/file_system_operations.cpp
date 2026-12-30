@@ -5,6 +5,8 @@
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/this_coro.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -75,15 +77,15 @@ namespace FileTransferProtocol
 
         std::expected<Paths::RemotePath, RemoteIo::RemoteError> remotePathOf(std::string const& path)
         {
-            return Paths::RemotePath::make(path).transform_error(
-                [](Paths::PathError const& error)
-                {
-                    return errorOf(
-                        RemoteErrorKind::ProtocolViolation,
-                        fmt::format("The server named an unusable path: {}", error.toString())
-                    );
-                }
-            );
+            return Paths::RemotePath::make(path) >>= gimo::or_map_error(
+                       [](Paths::PathError const& error)
+                       {
+                           return errorOf(
+                               RemoteErrorKind::ProtocolViolation,
+                               fmt::format("The server named an unusable path: {}", error.toString())
+                           );
+                       }
+                   );
         }
 
         /**
@@ -94,8 +96,8 @@ namespace FileTransferProtocol
         {
             if (!entry.linkTarget)
                 return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "The listing names no link target"));
-            return path.resolveLink(*entry.linkTarget)
-                .transform_error(
+            return path.resolveLink(*entry.linkTarget) >>=
+                gimo::or_map_error(
                     [&path](Paths::PathError const& error)
                     {
                         return errorOf(
@@ -243,20 +245,20 @@ namespace FileTransferProtocol
     asio::awaitable<RemoteIo::OperationResult<RemoteIo::Stat>>
     runOperation(MetadataSession session, RemoteIo::Stat operation)
     {
-        co_return (co_await statPath(std::move(session), operation.path.value())).transform(informationOf);
+        co_return (co_await statPath(std::move(session), operation.path.value())) >>= gimo::and_map(&informationOf);
     }
 
     asio::awaitable<RemoteIo::OperationResult<RemoteIo::Lstat>>
     runOperation(MetadataSession session, RemoteIo::Lstat operation)
     {
-        co_return (co_await lstatPath(std::move(session), operation.path.value())).transform(informationOf);
+        co_return (co_await lstatPath(std::move(session), operation.path.value())) >>= gimo::and_map(&informationOf);
     }
 
     asio::awaitable<RemoteIo::OperationResult<RemoteIo::ProbeEntry>>
     runOperation(MetadataSession session, RemoteIo::ProbeEntry operation)
     {
-        co_return (co_await probePath(std::move(session), operation.path.value(), operation.lookingFor))
-            .transform(informationOf);
+        co_return (co_await probePath(std::move(session), operation.path.value(), operation.lookingFor)) >>=
+            gimo::and_map(&informationOf);
     }
 
     asio::awaitable<RemoteIo::OperationResult<RemoteIo::CreateNewDirectory>>
@@ -432,7 +434,7 @@ namespace FileTransferProtocol
             const auto resolvedParent = co_await canonicalDirectory(session, parent->value());
             if (!resolvedParent)
                 co_return std::unexpected(resolvedParent.error());
-            auto resolved = remotePathOf(*resolvedParent).transform(
+            auto resolved = remotePathOf(*resolvedParent) >>= gimo::and_map(
                 [&name](Paths::RemotePath const& directory)
                 {
                     return directory / *name;

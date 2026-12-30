@@ -13,6 +13,8 @@
 
 #include <boost/asio/this_coro.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -1003,13 +1005,12 @@ namespace FileTransferProtocol
 
     asio::awaitable<std::expected<void, RemoteIo::RemoteError>> removeFile(MetadataSession session, std::string path)
     {
-        co_return (co_await deletedFile(std::move(session), std::move(path)))
-            .transform_error(
-                [](Explanation refusal)
-                {
-                    return std::move(refusal.error);
-                }
-            );
+        co_return (co_await deletedFile(std::move(session), std::move(path))) >>= gimo::or_map_error(
+            [](Explanation refusal)
+            {
+                return std::move(refusal.error);
+            }
+        );
     }
 
     asio::awaitable<std::expected<void, RemoteIo::RemoteError>> removeEntry(MetadataSession session, std::string path)
@@ -1280,26 +1281,24 @@ namespace FileTransferProtocol
                         }
                     )
                 );
-            co_return (co_await Detail::workingDirectory(*control))
-                .transform_error(
-                    [](RemoteIo::RemoteError error)
-                    {
-                        return Explanation{.error = std::move(error)};
-                    }
-                );
+            co_return (co_await Detail::workingDirectory(*control)) >>= gimo::or_map_error(
+                [](RemoteIo::RemoteError error)
+                {
+                    return Explanation{.error = std::move(error)};
+                }
+            );
         }
     }
 
     asio::awaitable<std::expected<std::string, RemoteIo::RemoteError>>
     canonicalDirectory(MetadataSession session, std::string path)
     {
-        co_return (co_await enteredDirectory(std::move(session), std::move(path)))
-            .transform_error(
-                [](Explanation refusal)
-                {
-                    return std::move(refusal.error);
-                }
-            );
+        co_return (co_await enteredDirectory(std::move(session), std::move(path))) >>= gimo::or_map_error(
+            [](Explanation refusal)
+            {
+                return std::move(refusal.error);
+            }
+        );
     }
 
     asio::awaitable<std::expected<DirectoryOrEntry, RemoteIo::RemoteError>>
