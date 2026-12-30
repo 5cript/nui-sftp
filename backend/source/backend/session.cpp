@@ -19,6 +19,8 @@
 #include <tar_archive/compression.hpp>
 
 #include <nui/utility/scope_exit.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <cassert>
 #include <cstdint>
@@ -35,14 +37,14 @@ namespace
      */
     std::expected<nlohmann::json, std::string> queuedReply(std::expected<void, Operation::Error> const& queued)
     {
-        return queued
-            .transform(
+        return queued >>=
+            gimo::and_map(
                 []()
                 {
                     return nlohmann::json{{"success", true}};
                 }
-            )
-            .transform_error(
+            ) |
+            gimo::or_map_error(
                 [](Operation::Error const& error)
                 {
                     return error.toString();
@@ -1822,13 +1824,12 @@ void Session::registerRpcSftpKeptTransfers()
                         OperationQueue& queue, std::shared_ptr<RemoteIo::IRemoteFileSystem> const& channel
                     ) -> std::expected<nlohmann::json, std::string>
                     {
-                        return queue.continueKept(channel, operationId)
-                            .transform(
-                                []()
-                                {
-                                    return nlohmann::json{{"success", true}};
-                                }
-                            );
+                        return queue.continueKept(channel, operationId) >>= gimo::and_map(
+                                   []()
+                                   {
+                                       return nlohmann::json{{"success", true}};
+                                   }
+                               );
                     }
                 );
             }

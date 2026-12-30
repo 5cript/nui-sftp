@@ -7,6 +7,8 @@
 #include <utility/rename.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 namespace ComparedStateCheck
 {
@@ -104,14 +106,13 @@ namespace ComparedStateCheck
             auto state = SharedData::comparedStateOf(*information);
             if (state.type != SharedData::FileType::Symlink)
                 return state;
-            return fileSystem.inStrand(RemoteIo::ReadLink{.path = path})
-                .transform(
-                    [&state](std::string literal)
-                    {
-                        state.linkTarget = std::move(literal);
-                        return state;
-                    }
-                );
+            return fileSystem.inStrand(RemoteIo::ReadLink{.path = path}) >>= gimo::and_map(
+                       [&state](std::string literal)
+                       {
+                           state.linkTarget = std::move(literal);
+                           return state;
+                       }
+                   );
         }
 
         /**
@@ -198,8 +199,8 @@ namespace ComparedStateCheck
         std::optional<SharedData::ComparedState> const& compared
     )
     {
-        return requireUnchangedLocal(to, compared)
-            .and_then(
+        return requireUnchangedLocal(to, compared) >>=
+            gimo::and_then(
                 [&]() -> std::expected<void, Operation::Error>
                 {
                     if (const auto moved = Utility::moveIntoPlace(from, to, replace); !moved)
@@ -227,8 +228,8 @@ namespace ComparedStateCheck
         Log::Toast failureToast
     )
     {
-        return requireUnchangedRemoteInStrand(fileSystem, to, compared)
-            .and_then(
+        return requireUnchangedRemoteInStrand(fileSystem, to, compared) >>=
+            gimo::and_then(
                 [&]() -> std::expected<void, Operation::Error>
                 {
                     const auto moved =

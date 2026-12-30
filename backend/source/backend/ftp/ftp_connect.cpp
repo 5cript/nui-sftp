@@ -8,6 +8,8 @@
 #include <utility/algorithm/case_convert.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -201,24 +203,26 @@ namespace FtpConnect
         Applied applyTimeouts(Persistence::FtpOptions const& ftp, FtpConnectionOptions& options)
         {
             auto& transfer = options.fileSystem.transfer;
-            return applySeconds(ftp.connectTimeoutSeconds, "connectTimeoutSeconds", options.pool.control.connectTimeout)
-                .and_then(
+            return applySeconds(
+                       ftp.connectTimeoutSeconds, "connectTimeoutSeconds", options.pool.control.connectTimeout
+                   ) >>=
+                gimo::and_then(
                     [&ftp, &transfer]()
                     {
                         return applySeconds(
                             ftp.connectTimeoutSeconds, "connectTimeoutSeconds", transfer.data.connectTimeout
                         );
                     }
-                )
-                .and_then(
+                ) |
+                gimo::and_then(
                     [&ftp, &options]()
                     {
                         return applySeconds(
                             ftp.commandTimeoutSeconds, "commandTimeoutSeconds", options.pool.control.commandTimeout
                         );
                     }
-                )
-                .and_then(
+                ) |
+                gimo::and_then(
                     [&ftp, &transfer]()
                     {
                         return applySeconds(
@@ -227,8 +231,8 @@ namespace FtpConnect
                             transfer.data.inactivityTimeout
                         );
                     }
-                )
-                .and_then(
+                ) |
+                gimo::and_then(
                     [&ftp, &transfer]()
                     {
                         return applySeconds(
@@ -243,22 +247,22 @@ namespace FtpConnect
             auto& keepalive = pool.control.socket.keepalive;
             if (ftp.keepIdleAlive)
                 pool.keepIdleAlive = *ftp.keepIdleAlive;
-            return applySeconds(ftp.idleNoopIntervalSeconds, "idleNoopIntervalSeconds", pool.idleNoopInterval)
-                .and_then(
+            return applySeconds(ftp.idleNoopIntervalSeconds, "idleNoopIntervalSeconds", pool.idleNoopInterval) >>=
+                gimo::and_then(
                     [&ftp, &keepalive]()
                     {
                         return applySeconds(ftp.keepaliveIdleSeconds, "keepaliveIdleSeconds", keepalive.idle);
                     }
-                )
-                .and_then(
+                ) |
+                gimo::and_then(
                     [&ftp, &keepalive]()
                     {
                         return applySeconds(
                             ftp.keepaliveIntervalSeconds, "keepaliveIntervalSeconds", keepalive.interval
                         );
                     }
-                )
-                .and_then(
+                ) |
+                gimo::and_then(
                     [&ftp, &keepalive]() -> Applied
                     {
                         if (!ftp.keepaliveCount)
@@ -356,8 +360,8 @@ namespace FtpConnect
         {
             if (session.tlsMode == Persistence::FtpTlsMode::Plain)
                 return nullptr;
-            return FileTransferProtocol::TlsContext::create(tlsContextOptionsOf(session.ftpOptions.value()))
-                .transform_error(
+            return FileTransferProtocol::TlsContext::create(tlsContextOptionsOf(session.ftpOptions.value())) >>=
+                gimo::or_map_error(
                     [](RemoteIo::RemoteError const& error)
                     {
                         return fmt::format("TLS could not be prepared for the FTP session: {}", error.toString());
@@ -650,18 +654,17 @@ namespace FtpConnect
             const auto reached = reach(engine, options, refusal, stop);
             if (reached)
                 return options;
-            return trustedAfterRefusal(std::move(options), reached.error(), session, deciders, stop)
-                .and_then(
-                    [&engine, &session, &refusal, &stop](
-                        FtpConnectionOptions pinned
-                    ) -> std::expected<FtpConnectionOptions, std::string>
-                    {
-                        const auto reachedAgain = reach(engine, pinned, refusal, stop);
-                        if (!reachedAgain)
-                            return std::unexpected(reachFailureMessage(reachedAgain.error(), session, stop));
-                        return pinned;
-                    }
-                );
+            return trustedAfterRefusal(std::move(options), reached.error(), session, deciders, stop) >>= gimo::and_then(
+                       [&engine, &session, &refusal, &stop](
+                           FtpConnectionOptions pinned
+                       ) -> std::expected<FtpConnectionOptions, std::string>
+                       {
+                           const auto reachedAgain = reach(engine, pinned, refusal, stop);
+                           if (!reachedAgain)
+                               return std::unexpected(reachFailureMessage(reachedAgain.error(), session, stop));
+                           return pinned;
+                       }
+                   );
         }
 
         std::expected<SessionConnection, std::string> logIn(
@@ -748,38 +751,38 @@ namespace FtpConnect
         FtpConnectionOptions options{};
         options.pool.login.credentials = credentialsOf(session.loginUser());
         auto const& ftp = session.ftpOptions.value();
-        return applyServer(session, options.pool)
-            .and_then(
+        return applyServer(session, options.pool) >>=
+            gimo::and_then(
                 [&session, &tlsContext, &options]()
                 {
                     return applyTls(session, std::move(tlsContext), options.pool.login);
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&session, &options]()
                 {
                     return applyFileNames(session, options.pool.control);
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&ftp, &options]()
                 {
                     return applyTimeouts(ftp, options);
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&ftp, &options]()
                 {
                     return applyKeepalive(ftp, options.pool);
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&ftp, &session, &options]()
                 {
                     return applyTransferConnections(ftp, session.sftpOptions.value(), options.pool);
                 }
-            )
-            .transform(
+            ) |
+            gimo::and_map(
                 [&ftp, &options]()
                 {
                     applyPassiveMode(ftp, options.fileSystem.transfer.data);
@@ -854,29 +857,28 @@ namespace FtpConnect
         ProxyRefusal refusal{.access = proxyAccess};
         if (stop.stop_requested())
             return std::unexpected(stoppedMessage(session));
-        return tlsContextOf(session)
-            .and_then(
+        return tlsContextOf(session) >>=
+            gimo::and_then(
                 [&session](std::shared_ptr<FileTransferProtocol::TlsContext> tlsContext)
                 {
                     return connectionOptionsOf(session, std::move(tlsContext));
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&session, &proxyAccess, &refusal](FtpConnectionOptions options)
                 {
-                    return proxyChoiceOf(session, proxyAccess)
-                        .transform(
-                            [&options, &refusal](ProxyChoice choice)
-                            {
-                                if (choice.passwordAsked)
-                                    refusal.askedRoute = choice.route;
-                                options.pool.proxy = std::move(choice.route);
-                                return std::move(options);
-                            }
-                        );
+                    return proxyChoiceOf(session, proxyAccess) >>= gimo::and_map(
+                               [&options, &refusal](ProxyChoice choice)
+                               {
+                                   if (choice.passwordAsked)
+                                       refusal.askedRoute = choice.route;
+                                   options.pool.proxy = std::move(choice.route);
+                                   return std::move(options);
+                               }
+                           );
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&engine, &session, &trustStore, &deciders, &refusal, &stop](FtpConnectionOptions options)
                 {
                     return reachedFirst(
@@ -888,14 +890,14 @@ namespace FtpConnect
                         stop
                     );
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&session, &askPassword](FtpConnectionOptions options)
                 {
                     return withPassword(std::move(options), session, askPassword);
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&engine, &session, &refusal, &onConnectionLoss, &stop](FtpConnectionOptions options)
                 {
                     return logIn(engine, std::move(options), session, refusal, std::move(onConnectionLoss), stop);

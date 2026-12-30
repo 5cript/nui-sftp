@@ -12,6 +12,8 @@
 
 #include <boost/asio/post.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -372,14 +374,14 @@ std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
     }
 
     return addDelete({
-                         .operationId = std::move(operationId),
-                         .targets = std::move(targets),
-                         .recursive = true,
-                         .insertRefresh = true,
-                         .owner = std::move(owner),
-                         .held = held,
-                     })
-        .transform_error(
+               .operationId = std::move(operationId),
+               .targets = std::move(targets),
+               .recursive = true,
+               .insertRefresh = true,
+               .owner = std::move(owner),
+               .held = held,
+           }) >>=
+        gimo::or_map_error(
             [](Operation::Error const& error)
             {
                 return error.toString();

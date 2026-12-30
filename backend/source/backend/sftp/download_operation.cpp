@@ -9,6 +9,9 @@
 #include <utility/permissions.hpp>
 #include <utility/download_mark.hpp>
 #include <utility/link_safe_remove.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <tuple>
 #include <utility>
@@ -542,13 +545,12 @@ DownloadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream)
         {
             if (existingSize == 0 || existingSize > options_.entry->size)
                 return false;
-            return ResumeCheck::tailsMatchInStrand(stream, tempPath, existingSize)
-                .transform_error(
-                    [](RemoteIo::RemoteError const& error)
-                    {
-                        return Error{.type = ErrorType::SftpError, .remoteError = error};
-                    }
-                );
+            return ResumeCheck::tailsMatchInStrand(stream, tempPath, existingSize) >>= gimo::or_map_error(
+                       [](RemoteIo::RemoteError const& error)
+                       {
+                           return Error{.type = ErrorType::SftpError, .remoteError = error};
+                       }
+                   );
         }();
         if (!belongsToSource)
             return std::unexpected(belongsToSource.error());
@@ -828,19 +830,19 @@ DownloadOperation::prepareInStrand(RemoteIo::IRemoteFileSystem& fileSystem)
     unsafeFast_ = transfersUnsafeFast(options_.unsafeFastMode, options_.entry->size);
     // In the unsafe fast mode the buffer comes first: a bulk defers a file that finds none, its destination must still
     // be untouched then.
-    auto opened = unsafeFast_ ? leaseBufferInStrand(fileSystem, stream->readLengthLimit())
-                                    .and_then(
-                                        [this]()
-                                        {
-                                            return openDestination();
-                                        }
-                                    )
-                              : openOrAdoptFileInStrand(*stream).and_then(
-                                    [this, &fileSystem, &stream]()
-                                    {
-                                        return leaseBufferInStrand(fileSystem, stream->readLengthLimit());
-                                    }
-                                );
+    auto opened = unsafeFast_
+        ? (leaseBufferInStrand(fileSystem, stream->readLengthLimit()) >>= gimo::and_then(
+               [this]()
+               {
+                   return openDestination();
+               }
+           ))
+        : (openOrAdoptFileInStrand(*stream) >>= gimo::and_then(
+               [this, &fileSystem, &stream]()
+               {
+                   return leaseBufferInStrand(fileSystem, stream->readLengthLimit());
+               }
+           ));
     if (!opened.has_value())
     {
         Log::error("DownloadOperation: Failed to open file.");
@@ -1082,7 +1084,8 @@ DownloadOperation::remoteStateAtEndInStrand()
 std::filesystem::perms DownloadOperation::finalPermissions(std::optional<RemoteIo::FileInformation> const& atEnd) const
 {
     if (!options_.inheritPermissions)
-        return options_.filePermissions.and_then(Utility::sanitizePermissions).value_or(Utility::newFilePermissions());
+        return options_.filePermissions >>=
+            gimo::and_then(&Utility::sanitizePermissions) | gimo::value_or(Utility::newFilePermissions());
     // A protocol whose stat tells no permissions leaves those the listing showed.
     const auto permissions = atEnd && atEnd->permissions != std::filesystem::perms::unknown
         ? atEnd->permissions

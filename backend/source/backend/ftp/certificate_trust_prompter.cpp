@@ -1,6 +1,8 @@
 #include <backend/ftp/certificate_trust_prompter.hpp>
 #include <backend/rpc_helper.hpp>
 #include <log/log.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <cstdint>
 #include <limits>
@@ -39,7 +41,7 @@ void CertificateTrustPrompter::registerRpc()
         "CertificateTrust::trustedKey",
         [this](std::string const& responseId, std::string const& host, int port)
         {
-            const auto trusted = portOf(port).and_then(
+            const auto trusted = portOf(port) >>= gimo::and_then(
                 [this, &host](std::uint16_t validPort)
                 {
                     return store_->trustedKeyOf(host, validPort);

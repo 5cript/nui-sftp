@@ -8,6 +8,8 @@
 #include <persistence/state/sftp_options.hpp>
 #include <remote_io/remote_file_system_helpers.hpp>
 #include <utility/permissions.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -371,7 +373,7 @@ void ArchiveUploadOperation::appendPrescannedFromScan(
     {
         auto const& child = entries[idx];
         const auto relative = SharedData::relativePath(entries, child);
-        auto source = relative.and_then(
+        auto source = relative >>= gimo::and_then(
             [&localRoot](Paths::RelativePath const& path)
             {
                 return localRoot.join(path);

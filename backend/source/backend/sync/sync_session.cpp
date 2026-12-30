@@ -1,5 +1,7 @@
 #include <backend/sync/sync_session.hpp>
 #include <log/log.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -71,12 +73,12 @@ ScanTrees SyncSession::scanTrees() const
 std::expected<SyncSession::ResolvedPaths, Paths::PathError>
 SyncSession::resolve(Paths::RelativePath const& relative) const
 {
-    return options_.localRoot.join(relative).transform(
-        [this, &relative](Paths::LocalPath local)
-        {
-            return ResolvedPaths{.local = std::move(local), .remote = options_.remoteRoot / relative};
-        }
-    );
+    return options_.localRoot.join(relative) >>= gimo::and_map(
+               [this, &relative](Paths::LocalPath local)
+               {
+                   return ResolvedPaths{.local = std::move(local), .remote = options_.remoteRoot / relative};
+               }
+           );
 }
 
 DiffSummary SyncSession::recomputeDiffInStrand(
@@ -185,7 +187,7 @@ SyncSession::resolvePlanInStrand(DiffSection section, std::unordered_set<std::st
     };
     for (auto& entry : buildEnqueuePlanInStrand(section, selectedRelKeys))
     {
-        auto paths = Paths::RelativePath::make(entry.relKey).and_then(
+        auto paths = Paths::RelativePath::make(entry.relKey) >>= gimo::and_then(
             [this](Paths::RelativePath const& relative)
             {
                 return resolve(relative);

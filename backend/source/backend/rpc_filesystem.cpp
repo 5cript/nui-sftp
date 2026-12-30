@@ -14,6 +14,8 @@
 #include <nui/backend/filesystem/special_paths.hpp>
 
 #include <fmt/ranges.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <fstream>
 
@@ -35,12 +37,12 @@ namespace
      */
     std::expected<std::filesystem::path, std::string> localPathParameter(std::string const& utf8)
     {
-        return RpcHelper::parseLocalPath(utf8).transform(
-            [](Paths::LocalPath const& path)
-            {
-                return path.native();
-            }
-        );
+        return RpcHelper::parseLocalPath(utf8) >>= gimo::and_map(
+                   [](Paths::LocalPath const& path)
+                   {
+                       return path.native();
+                   }
+               );
     }
 
 #ifndef _WIN32
