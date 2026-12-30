@@ -4,6 +4,8 @@
 #include <utility/expected.hpp>
 
 #include <nlohmann/json.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -126,13 +128,12 @@ namespace CommandStore::SnippetTransfer
         if (snippets == document.end())
         {
             if (document.contains("name") || document.contains("command"))
-                return Detail::entryFromJson(document, 0)
-                    .transform(
-                        [](TransferSnippet snippet)
-                        {
-                            return std::vector<TransferSnippet>{std::move(snippet)};
-                        }
-                    );
+                return Detail::entryFromJson(document, 0) >>= gimo::and_map(
+                           [](TransferSnippet snippet)
+                           {
+                               return std::vector<TransferSnippet>{std::move(snippet)};
+                           }
+                       );
             return Utility::Unexpected{ParseFailure{.error = ParseError::UnsupportedDocument}};
         }
 
