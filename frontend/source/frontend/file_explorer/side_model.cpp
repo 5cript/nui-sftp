@@ -544,6 +544,8 @@ void SideModel::enter(std::filesystem::path directory)
 {
     if (unopenedPath_ == directory)
         unopenedPath_.reset();
+    if (currentPath_.value() == listedPath_)
+        previousOfListed_ = preNavigatePath_;
     // Listing a directory again is no step to go back from.
     if (currentPath_.value() != directory)
         preNavigatePath_ = currentPath_.value();
@@ -561,6 +563,7 @@ void SideModel::revertNavigation()
     if (currentPath_.value() != listedPath_)
     {
         unopenedPath_ = currentPath_.value();
+        preNavigatePath_ = previousOfListed_;
         currentPath_ = listedPath_;
         currentPath_.modifyNow();
     }
