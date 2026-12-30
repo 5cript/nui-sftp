@@ -87,6 +87,71 @@ so their downloads ask the same way. The unsafe fast mode skips that round trip 
 permissions and keeps the listed time. File Tracking relies on the exact time: it is what the server had when the copy
 was made, unless the file changed while it was read.
 
+## Copies and moves within the server
+
+Cut, Copy, Paste and a drop work on the remote side of an SFTP session too, also between two columns that both show the
+server. The content does not pass through this computer. FTP sessions do not offer this.
+
+### What the server needs
+
+| Action | Needs | Without it |
+|---|---|---|
+| Move on one file system | nothing, it is a rename | |
+| Copy | the SFTP extension `copy-data` | Paste and "Copy to Other Side" are disabled and say why |
+| Move to another file system of the server | `copy-data`, to copy and then remove the source | fails and says why |
+
+The server lists its extensions when the session opens, nothing is remembered per host. Copied items can always be
+pasted on the local side, as a download.
+
+Checked servers:
+
+| Server | Copies |
+|---|---|
+| OpenSSH 10.3 (Linux), 10.0 (Windows) | yes |
+| OpenSSH 8.9 | no, the extension came with 9.0 |
+| AsyncSSH 2.25 | yes |
+| ProFTPD 1.3.8 with `mod_sftp` | no, but its rename moves a single file to another file system |
+
+An administrator can switch the extension off, in OpenSSH with `sftp-server -P copy-data`.
+
+### Copy
+
+- Everything is scanned first, then up to 64 files are copied at once.
+- A file is copied to `.nui-sftp-copy-<random>-<number>.filepart` next to its destination, its size is compared, then it
+  is renamed into place. A failure or a cancel leaves no half file under the real name.
+- An existing file is only replaced, and an existing directory only merged, when that was allowed. A file and a
+  directory never replace each other.
+- A copy pasted where it comes from gets a free name: `name (copy).ext`.
+- Links are copied as links and never followed.
+- Permissions and modification time are kept, setuid and setgid are not. Owner, group, extended attributes and hard
+  links are not kept either. A copy that is part of a move keeps owner and group where the server allows it.
+- What fails is listed on the card, the rest goes on.
+
+### Move
+
+- A directory whose destination is free is renamed as a whole. One that is merged is gone through, each file in it is
+  renamed.
+- SFTP reports a rename between two file systems only as a general failure. After one the item is copied. Its sources
+  are removed at the end, and only when everything in it arrived and neither source nor copy changed meanwhile.
+- After a failure nothing is deleted to undo the move. An item can then be at both places, it is listed.
+- The home directory, the directories above it and the root are not moved.
+
+A copy or move is not continued after a lost connection. Its card says so, start it again for what is left.
+
+## Operations on the same files
+
+Two transfers to the same file run one after the other, also from two tabs. The second one waits, its card is yellow and
+names what it waits for. Then it replaces what the first one wrote. When the first one failed or was cancelled, it only
+replaces a file of somebody else if overwriting was allowed. A folder transfer waits with the one file only, the others
+go on.
+
+A delete, a move or a copy waits for the earlier operations that use the same files, those of other tabs included. A
+delete keeps waiting when the operation before it did not get everything done, also when that one was cancelled. Cancel
+the delete and ask for it again.
+
+Two ways to the same file are not noticed: through a link, another name of the server, or in other upper and lower
+case.
+
 ## Transfer rate limit
 
 A session can limit how fast it downloads and how fast it uploads, each with a rate of its own between 10 KB/s and
@@ -100,7 +165,8 @@ off and keeps the rates. A direct connect has no saved server and keeps the limi
 hold the same values in KiB/s, per server and as the default of all servers.
 
 What counts is file content. Commands and listings, the overhead of SSH and TLS, and the headers and padding of an
-archive upload do not count, so the traffic on the wire is slightly above the limit.
+archive upload do not count, so the traffic on the wire is slightly above the limit. A copy within the server is not
+limited, its content does not pass the connection.
 
 - SFTP: a transfer asks for, or sends, as much content as its turn permits and rests until the next one.
 - FTP: a download reads its data connection as far as its turn permits, which makes the server send slower. An upload
