@@ -228,8 +228,8 @@ export class Page {
         const mouse = (type: string, buttons: number): Promise<unknown> =>
             this.connection.send("Input.dispatchMouseEvent", {type, x, y, button, buttons, clickCount: 1, modifiers});
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
-        await mouse("mousePressed", mouseButtonBits[button]);
-        await mouse("mouseReleased", 0);
+        // Sent together: a wait for the answer to the press would give the page time to change below the held button.
+        await Promise.all([mouse("mousePressed", mouseButtonBits[button]), mouse("mouseReleased", 0)]);
     }
 
     /** A double click with the real mouse at a place of the viewport. */
@@ -237,10 +237,10 @@ export class Page {
         const mouse = (type: string, buttons: number, clickCount: number): Promise<unknown> =>
             this.connection.send("Input.dispatchMouseEvent", {type, x, y, button: "left", buttons, clickCount});
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
-        for (const clickCount of [1, 2]) {
-            await mouse("mousePressed", mouseButtonBits.left, clickCount);
-            await mouse("mouseReleased", 0, clickCount);
-        }
+        await Promise.all([1, 2].flatMap((clickCount) => [
+            mouse("mousePressed", mouseButtonBits.left, clickCount),
+            mouse("mouseReleased", 0, clickCount),
+        ]));
     }
 
     /** Moves the real mouse to a place of the viewport, without a click. */
@@ -408,22 +408,17 @@ export class PageElement {
         return this.element(byTestId(id, attributes));
     }
 
-    /** Clicks with the real mouse once the element is visible, enabled, not covered and no longer moving. */
+    /**
+     * Clicks with the real mouse once the element is visible, enabled, not covered and no longer moving. A click that
+     * would land beside the element, because it moved in the last moment, reaches nothing and is aimed again.
+     */
     async click(options: WaitOptions = {}, button: MouseButton = "left"): Promise<void> {
-        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
-        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
-        if (!point.ok)
-            throw new TimeoutError(`waited ${timeout} ms to click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
-        await this.page.clickAt(point.x, point.y, button);
+        await this.aimAndPress("click", options, (x, y) => this.page.clickAt(x, y, button));
     }
 
     /** Double clicks with the real mouse once the element can be clicked, see click(). */
     async doubleClick(options: WaitOptions = {}): Promise<void> {
-        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
-        const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
-        if (!point.ok)
-            throw new TimeoutError(`waited ${timeout} ms to double click ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
-        await this.page.doubleClickAt(point.x, point.y);
+        await this.aimAndPress("double click", options, (x, y) => this.page.doubleClickAt(x, y));
     }
 
     /**
@@ -588,6 +583,27 @@ export class PageElement {
             throw new TimeoutError(
                 `waited ${timeout} ms for ${expected} of ${this}, there are ${result.actual}${await this.page.openDialogsNote()}`,
             );
+    }
+
+    /** Presses where the element is, until the press reached it. The application sees that press alone. */
+    private async aimAndPress(action: string, options: WaitOptions, press: (x: number, y: number) => Promise<void>): Promise<void> {
+        const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
+        const deadline = performance.now() + timeout;
+        let reason = "it moved away from the mouse each time";
+        let remaining = timeout;
+        while (remaining > 0) {
+            const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("aimPress", remaining);
+            if (!point.ok) {
+                reason = point.reason;
+                break;
+            }
+            await press(point.x, point.y);
+            // A press that ends the application got there.
+            if (this.page.disconnected || (await this.page.evaluate<boolean>("__systemTest.takePressResult()")))
+                return;
+            remaining = deadline - performance.now();
+        }
+        throw new TimeoutError(`waited ${timeout} ms to ${action} ${this}: ${reason}${await this.page.openDialogsNote()}`);
     }
 
     private specText(): string {

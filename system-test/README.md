@@ -227,7 +227,9 @@ first one being that of the home directory. A test that takes the server away wa
 the opening session fails and its error dialog decides the test.
 
 Actions are real mouse clicks on the page: a click waits until its element is visible, enabled, not covered and no
-longer moving. State is read from the test attributes. An action or wait that runs into its timeout (5 s, 15 s for a
+longer moving, which includes the end of the animations that run on it or around it. When the element moves in the last
+moment, so that the press would land beside it, the application does not see that press and the click is aimed again.
+State is read from the test attributes. An action or wait that runs into its timeout (5 s, 15 s for a
 connect and for the end of a session) names the dialogs that are open, which usually explains it.
 
 Every application has its own page, so a test controls any number of applications side by side.
