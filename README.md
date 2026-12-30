@@ -146,7 +146,7 @@ You can download and upload files and folders directly as tar archives, no manua
 - Continue interrupted downloads and uploads.
 - Delete file.
 - Rename file.
-- Copy and move files and directories within the server without transferring their content. Copies need a server that can copy itself, see [File transfer behavior](docs/file-transfer-behavior.md#copies-and-moves-within-the-server).
+- Copy and move files and directories within the server without transferring their content. Copies need a server that can copy files itself, see [File transfer behavior](docs/file-transfer-behavior.md#copies-and-moves-within-the-server).
 - Create file.
 - Create directory.
 - Recursive folder delete.
@@ -163,7 +163,7 @@ You can download and upload files and folders directly as tar archives, no manua
 
 ## FTP & FTPS
 - Plain FTP, explicit FTP over TLS and implicit FTP over TLS.
-- Everything of the SFTP and Operation Queue lists above, with the same file view, queue and synchronization. Only copies and moves within the server are left out, and two columns that both show the server.
+- Everything of the SFTP and Operation Queue lists above, with the same file view, queue and synchronization. Left out are copies and moves within the server, and showing the server in both columns.
 - Certificates are verified with the certificate authorities of the system, on Linux, Windows and macOS.
 - An unverified certificate (self-signed, expired, issued for another server) is shown with its details and fingerprints. You can reject it, trust it once or trust it always.
 - Anonymous login and several users per server.
