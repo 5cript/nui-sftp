@@ -14,6 +14,13 @@ transfer that can keep its partial file was queued.
 
 An archive transfer never keeps its partial archive, nothing continues it. Every cancel of one gives ES.
 
+A copy or move, on this computer or within the server, is never continued either, so every cancel of one gives ES. What
+was complete before the cancel stays at its destination. A cancelled move removes no original that was only copied so
+far, that item is at both places then.
+
+A cancel does not free what the operation used for a delete that waits for it: that delete keeps waiting, cancel it and
+ask for it again.
+
 A transfer that fails is no cancel: a failed upload keeps its partial file, a failed download deletes it unless
 "Delete Partial Files on Failure" is off in the download options.
 
@@ -61,6 +68,11 @@ is removed with it. Nothing takes such a card away before, a Cancel All neither.
 delete the file either, the card stays: its trashcan tries again, and so does every connection after that.
 
 A cancel that the connection did not live to confirm is carried out like one after the loss.
+
+A copy or move within the server, and an archive transfer, cannot go on after a loss. The card stays and
+says so. The unfinished files of the copy are deleted on the next connection.
+
+A delete on the server does not go on by itself after a loss, its card asks for Continue or Cancel.
 
 An operation the next connection cannot go on with stays too. Its card says why and offers Continue and Cancel, and the
 connection after that tries again.
