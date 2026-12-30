@@ -3,6 +3,8 @@
 #include <utility/error_message.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <fstream>
 #include <system_error>
@@ -118,12 +120,12 @@ namespace FileTracking
         }();
         if (!metadata)
             return std::optional<nlohmann::json>{};
-        return readJsonFile(*metadata).transform(
-            [](nlohmann::json json)
-            {
-                return std::optional<nlohmann::json>{std::move(json)};
-            }
-        );
+        return readJsonFile(*metadata) >>= gimo::and_map(
+                   [](nlohmann::json json)
+                   {
+                       return std::optional<nlohmann::json>{std::move(json)};
+                   }
+               );
     }
 
     std::expected<void, std::string>
@@ -131,14 +133,14 @@ namespace FileTracking
     {
         const bool mirrorLegacy = isLegacyInstance(instanceDirectory) &&
             fileExists(legacyBookkeepingPaths(instanceDirectory).metadata);
-        return createBookkeepingDirectory(instanceDirectory)
-            .and_then(
+        return createBookkeepingDirectory(instanceDirectory) >>=
+            gimo::and_then(
                 [&]()
                 {
                     return writeJsonFile(bookkeepingPaths(instanceDirectory).metadata, metadata);
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&]() -> std::expected<void, std::string>
                 {
                     if (!mirrorLegacy)

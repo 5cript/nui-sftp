@@ -7,6 +7,8 @@
 #include <log/log.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <ranges>
@@ -101,13 +103,12 @@ namespace FileTracking
             )};
         if (!canonical.has_relative_path())
             return std::unexpected{Utility::localizedMessage("backend.fileTracking.watchRoot", Paths::nativeToUtf8(item))};
-        return refuseOverlapWithWatches(canonical)
-            .transform(
-                [&canonical]()
-                {
-                    return std::move(canonical);
-                }
-            );
+        return refuseOverlapWithWatches(canonical) >>= gimo::and_map(
+                   [&canonical]()
+                   {
+                       return std::move(canonical);
+                   }
+               );
     }
 
     std::expected<void, std::string> LocalWatchManager::refuseOverlapWithWatches(
@@ -144,8 +145,8 @@ namespace FileTracking
         ChangeSink sink
     )
     {
-        return checkWatchable(item)
-            .and_then(
+        return checkWatchable(item) >>=
+            gimo::and_then(
                 [this, &watchId, &downloadTempSuffix, &sink](std::filesystem::path const& canonical)
                 {
                     // A rename beside itself overlaps the watch's own item only in case, where that is folded.
@@ -161,8 +162,8 @@ namespace FileTracking
                         }
                     );
                 }
-            )
-            .transform(
+            ) |
+            gimo::and_map(
                 [this](LocalItemWatch watched) -> LocalItemWatch const*
                 {
                     Log::info(

@@ -10,6 +10,8 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include <log/log.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -622,22 +624,22 @@ namespace FileTracking
 
     std::expected<void, std::string> TempDirInstanceManager::removeOrphanedInstance(Ids::InstanceId const& instanceId)
     {
-        return plainChildName(instanceId.value())
-            .and_then(
+        return plainChildName(instanceId.value()) >>=
+            gimo::and_then(
                 [this](std::filesystem::path const& name)
                 {
                     return existingDirectory(tempRootDir_ / name);
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [this](std::filesystem::path const& directory) -> std::expected<std::filesystem::path, std::string>
                 {
                     if (const auto reason = notOrphanedBecause(directory, listInstanceIds()))
                         return std::unexpected{std::string{*reason}};
                     return directory;
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [this, &instanceId](std::filesystem::path const& directory) -> std::expected<void, std::string>
                 {
                     Log::info("Removing the orphaned instance '{}'", instanceId.value());
@@ -659,8 +661,8 @@ namespace FileTracking
                         );
                     return {};
                 }
-            )
-            .transform_error(
+            ) |
+            gimo::or_map_error(
                 [&instanceId](std::string const& reason)
                 {
                     return fmt::format("Cannot remove the orphaned instance '{}': {}", instanceId.value(), reason);

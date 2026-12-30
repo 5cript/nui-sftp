@@ -3,6 +3,9 @@
 #include <backend/file_tracking/event_spelling.hpp>
 #include <shared_data/directory_entry.hpp>
 #include <paths/paths.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -88,12 +91,12 @@ namespace FileTracking
         Paths::RemotePath const& remotePath
     )
     {
-        return changed.relativeTo(item).transform(
-            [&remotePath](Paths::RelativePath const& relative)
-            {
-                return remotePath / relative;
-            }
-        );
+        return changed.relativeTo(item) >>= gimo::and_map(
+                   [&remotePath](Paths::RelativePath const& relative)
+                   {
+                       return remotePath / relative;
+                   }
+               );
     }
 
     /**
@@ -131,14 +134,7 @@ namespace FileTracking
             return std::nullopt;
         if (relative->empty())
             return to;
-        return to.join(*relative)
-            .transform(
-                [](Paths::LocalPath moved)
-                {
-                    return std::optional<Paths::LocalPath>{std::move(moved)};
-                }
-            )
-            .value_or(std::nullopt);
+        return to.join(*relative) >>= gimo::drop_error_as<std::optional>();
     }
 
     /**

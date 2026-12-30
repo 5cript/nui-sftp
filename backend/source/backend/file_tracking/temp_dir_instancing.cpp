@@ -12,6 +12,8 @@
 #include <nlohmann/json.hpp>
 #include <ids/id.hpp>
 #include <log/log.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <chrono>
 #include <expected>
@@ -94,19 +96,18 @@ namespace FileTracking
         std::expected<void, std::string>
         updateMetadata(std::filesystem::path const& instanceDirectory, std::string const& instanceId, ChangeT&& change)
         {
-            return readMetadata(instanceDirectory)
-                .and_then(
-                    [&](std::optional<nlohmann::json> meta)
-                    {
-                        auto updated = std::move(meta).value_or(nlohmann::json::object());
-                        if (!updated.is_object())
-                            updated = nlohmann::json::object();
-                        if (!updated.contains("instanceId"))
-                            updated["instanceId"] = instanceId;
-                        change(updated);
-                        return FileTracking::writeMetadata(instanceDirectory, updated);
-                    }
-                );
+            return readMetadata(instanceDirectory) >>= gimo::and_then(
+                       [&](std::optional<nlohmann::json> meta)
+                       {
+                           auto updated = std::move(meta).value_or(nlohmann::json::object());
+                           if (!updated.is_object())
+                               updated = nlohmann::json::object();
+                           if (!updated.contains("instanceId"))
+                               updated["instanceId"] = instanceId;
+                           change(updated);
+                           return FileTracking::writeMetadata(instanceDirectory, updated);
+                       }
+                   );
         }
     } // namespace
 
@@ -233,14 +234,14 @@ namespace FileTracking
                 fmt::format("Cannot record the origin of instance '{}': it was cleaned up", impl_->instanceId)
             };
         return updateMetadata(
-            impl_->instanceDir,
-            impl_->instanceId,
-            [&remotePath](nlohmann::json& meta)
-            {
-                meta["remotePath"] = remotePath.value();
-            }
-        )
-            .transform_error(
+                   impl_->instanceDir,
+                   impl_->instanceId,
+                   [&remotePath](nlohmann::json& meta)
+                   {
+                       meta["remotePath"] = remotePath.value();
+                   }
+               ) >>=
+            gimo::or_map_error(
                 [this](std::string const& error)
                 {
                     return fmt::format("Cannot record the origin of instance '{}': {}", impl_->instanceId, error);

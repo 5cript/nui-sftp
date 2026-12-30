@@ -20,6 +20,9 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -299,13 +302,12 @@ namespace FileTracking
          */
         std::optional<std::uint64_t> fileSizeOf(Paths::LocalPath const& path)
         {
-            return sourceStateOf(path.native())
-                .transform(
-                    [](SourceState const& state)
-                    {
-                        return state.size;
-                    }
-                );
+            return sourceStateOf(path.native()) >>= gimo::and_map(
+                       [](SourceState const& state)
+                       {
+                           return state.size;
+                       }
+                   );
         }
 
         /**
@@ -498,14 +500,7 @@ namespace FileTracking
         {
             if (path.empty())
                 return std::nullopt;
-            return Paths::LocalPath::make(path)
-                .transform(
-                    [](Paths::LocalPath made)
-                    {
-                        return std::optional{std::move(made)};
-                    }
-                )
-                .value_or(std::nullopt);
+            return Paths::LocalPath::make(path) >>= gimo::drop_error_as<std::optional>();
         }
 
         /**
@@ -519,20 +514,19 @@ namespace FileTracking
                 return std::unexpected{
                     Paths::PathError{.reason = Paths::PathRejection::Empty, .input = remotePath.value()}.toString()
                 };
-            return Paths::LocalPathSegment::make(*name)
-                .and_then(
+            return Paths::LocalPathSegment::make(*name) >>=
+                gimo::and_then(
                     [&instanceDirectory](Paths::LocalPathSegment const& segment)
                     {
-                        return Paths::LocalPath::make(instanceDirectory)
-                            .transform(
-                                [&segment](Paths::LocalPath const& directory)
-                                {
-                                    return directory / segment;
-                                }
-                            );
+                        return Paths::LocalPath::make(instanceDirectory) >>= gimo::and_map(
+                                   [&segment](Paths::LocalPath const& directory)
+                                   {
+                                       return directory / segment;
+                                   }
+                               );
                     }
-                )
-                .transform_error(
+                ) |
+                gimo::or_map_error(
                     [](Paths::PathError const& error)
                     {
                         return error.toString();
@@ -989,15 +983,14 @@ namespace FileTracking
 
         std::expected<std::shared_ptr<Claim>, std::string> claimRemote(Paths::RemotePath const& remotePath)
         {
-            return refuseRemoteOverlap(remotePath)
-                .transform(
-                    [this, &remotePath]()
-                    {
-                        const auto claimId = nextClaimId++;
-                        claims.emplace(claimId, remotePath);
-                        return std::make_shared<Claim>(weak_from_this(), claimId);
-                    }
-                );
+            return refuseRemoteOverlap(remotePath) >>= gimo::and_map(
+                       [this, &remotePath]()
+                       {
+                           const auto claimId = nextClaimId++;
+                           claims.emplace(claimId, remotePath);
+                           return std::make_shared<Claim>(weak_from_this(), claimId);
+                       }
+                   );
         }
 
         /**
@@ -1037,7 +1030,7 @@ namespace FileTracking
             const auto canonicalDirectory = std::filesystem::weakly_canonical(instance->instanceDir(), canonicalError);
             const auto instanceDirectory = canonicalError ? instance->instanceDir() : canonicalDirectory;
             const auto localPath = copyPathOf(instanceDirectory, remotePath);
-            const auto queued = localPath.and_then(
+            const auto queued = localPath >>= gimo::and_then(
                 [&, this](Paths::LocalPath const& destination)
                 {
                     return remote->download(
@@ -1138,20 +1131,19 @@ namespace FileTracking
         std::expected<UploadTarget, std::string>
         checkUploadAndWatch(Paths::LocalPath const& item, Paths::RemotePath const& directory) const
         {
-            return localWatches->checkWatchable(item.native())
-                .and_then(
+            return localWatches->checkWatchable(item.native()) >>=
+                gimo::and_then(
                     [](std::filesystem::path const& canonical)
                     {
-                        return Paths::LocalPath::make(canonical)
-                            .transform_error(
-                                [](Paths::PathError const& error)
-                                {
-                                    return error.toString();
-                                }
-                            );
+                        return Paths::LocalPath::make(canonical) >>= gimo::or_map_error(
+                                   [](Paths::PathError const& error)
+                                   {
+                                       return error.toString();
+                                   }
+                               );
                     }
-                )
-                .and_then(
+                ) |
+                gimo::and_then(
                     [this, &directory](Paths::LocalPath const& canonical) -> std::expected<UploadTarget, std::string>
                     {
                         const auto name = canonical.filename();
@@ -1161,13 +1153,12 @@ namespace FileTracking
                                     .toString()
                             };
                         const auto target = UploadTarget{.item = canonical, .destination = directory / *name};
-                        return refuseRemoteOverlap(target.destination)
-                            .transform(
-                                [&target]()
-                                {
-                                    return target;
-                                }
-                            );
+                        return refuseRemoteOverlap(target.destination) >>= gimo::and_map(
+                                   [&target]()
+                                   {
+                                       return target;
+                                   }
+                               );
                     }
                 );
         }
@@ -1177,14 +1168,14 @@ namespace FileTracking
         {
             Log::info("FileTracking: upload and watch {} to {}", item.toUtf8(), destination.value());
             const auto watchId = Ids::generateWatchId();
-            return refuseRemoteOverlap(destination)
-                .and_then(
+            return refuseRemoteOverlap(destination) >>=
+                gimo::and_then(
                     [&, this]()
                     {
                         return localWatches->watch(watchId, item.native(), downloadTempSuffix, sinkOf(watchId));
                     }
-                )
-                .and_then(
+                ) |
+                gimo::and_then(
                     [&, this](LocalItemWatch const* watched) -> std::expected<void, std::string>
                     {
                         auto lease = LocalWatchLease{*localWatches, watchId};
@@ -1228,8 +1219,8 @@ namespace FileTracking
                 return std::unexpected{
                     Utility::localizedMessage("backend.fileTracking.stillSaving", remotePath.value())
                 };
-            return refuseRemoteOverlap(remotePath, std::nullopt, /*forDocument=*/true)
-                .transform(
+            return refuseRemoteOverlap(remotePath, std::nullopt, /*forDocument=*/true) >>=
+                gimo::and_tap(
                     [&, this]()
                     {
                         Log::info("FileTracking: document {} saves to {}", documentId.value(), remotePath.value());
@@ -1881,7 +1872,7 @@ namespace FileTracking
                 );
                 return;
             }
-            const auto oldPath = localPathOf(reported.oldPath).transform(
+            const auto oldPath = localPathOf(reported.oldPath) >>= gimo::and_map(
                 [entry](Paths::LocalPath const& old)
                 {
                     return knownSpelling(*entry, old);
@@ -2988,7 +2979,7 @@ namespace FileTracking
 
         std::expected<void, std::string> removeOrphanedCopy(Ids::InstanceId const& instanceId)
         {
-            const auto removed = refuseStoppedCopy(instanceId).and_then(
+            const auto removed = refuseStoppedCopy(instanceId) >>= gimo::and_then(
                 [this, &instanceId]()
                 {
                     return instances->removeOrphanedInstance(instanceId);

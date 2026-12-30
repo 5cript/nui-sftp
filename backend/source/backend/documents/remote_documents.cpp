@@ -6,6 +6,8 @@
 
 #include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <ranges>
@@ -183,14 +185,13 @@ namespace Documents
             if (!fileSystem.capabilities().canonicalPath)
                 return checkedLook(path, *std::move(found), existing);
             auto target = path;
-            auto resolved = fileSystem.inStrand(RemoteIo::CanonicalPath{.path = path})
-                                .and_then(
-                                    [&fileSystem, &target](Paths::RemotePath resolvedPath)
-                                    {
-                                        target = std::move(resolvedPath);
-                                        return fileSystem.inStrand(RemoteIo::Lstat{.path = target});
-                                    }
-                                );
+            auto resolved = fileSystem.inStrand(RemoteIo::CanonicalPath{.path = path}) >>= gimo::and_then(
+                [&fileSystem, &target](Paths::RemotePath resolvedPath)
+                {
+                    target = std::move(resolvedPath);
+                    return fileSystem.inStrand(RemoteIo::Lstat{.path = target});
+                }
+            );
             if (!resolved && RemoteIo::isMissing(resolved.error()))
                 return lookAtNothing(fileSystem, path, existing);
             if (!resolved)
