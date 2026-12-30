@@ -3,6 +3,8 @@
 #include <ssh/file_information.hpp>
 #include <ssh/sftp_error_conversion.hpp>
 #include <remote_io/remote_file_system_helpers.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -14,8 +16,6 @@
 #include <utility>
 
 #include <fcntl.h>
-#include <gimo.hpp>
-#include <gimo_ext/std-expected.hpp>
 
 namespace SecureShell
 {
