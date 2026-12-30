@@ -23,6 +23,8 @@
 #include <shared_data/file_operations/operation_mode.hpp>
 
 #include <nui/rpc.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <iterator>
@@ -246,13 +248,12 @@ std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::remotePathOf
 {
     if (item.isParentLink)
         return std::unexpected(Paths::PathError{.reason = Paths::PathRejection::DotOrDotDot, .input = ".."});
-    return item.nameSegment()
-        .and_then(
-            [&item](Paths::PathSegment const&)
-            {
-                return Paths::RemotePath::make(item.fullPath.generic_string());
-            }
-        );
+    return item.nameSegment() >>= gimo::and_then(
+               [&item](Paths::PathSegment const&)
+               {
+                   return Paths::RemotePath::make(item.fullPath.generic_string());
+               }
+           );
 }
 
 std::optional<std::filesystem::path> RemoteSideModel::parentOf(std::filesystem::path const& directory) const
@@ -262,12 +263,12 @@ std::optional<std::filesystem::path> RemoteSideModel::parentOf(std::filesystem::
 
 std::expected<std::string, Paths::PathError> RemoteSideModel::itemPathText(NuiFileExplorer::Item const& item) const
 {
-    return remotePathOf(item).transform(
-        [](Paths::RemotePath const& path)
-        {
-            return path.value();
-        }
-    );
+    return remotePathOf(item) >>= gimo::and_map(
+               [](Paths::RemotePath const& path)
+               {
+                   return path.value();
+               }
+           );
 }
 
 bool RemoteSideModel::isComplete() const
@@ -679,7 +680,7 @@ void RemoteSideModel::onTransfer(
     {
         showPathRefused(language->get("remoteSideModel", "downloadFailed"), error);
     };
-    const auto destinationDirectory = localModel_->currentLocalPath().and_then(
+    const auto destinationDirectory = localModel_->currentLocalPath() >>= gimo::and_then(
         [&subDir](Paths::LocalPath const& directory)
         {
             return FileExplorer::targetDirectoryOf(directory, subDir);
@@ -776,15 +777,15 @@ void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> con
                     return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
-                auto archivePath = localModel_->currentLocalPath().and_then(
+                auto archivePath = localModel_->currentLocalPath() >>= gimo::and_then(
                     [&filename](Paths::LocalPath const& directory)
                     {
-                        return Paths::LocalPathSegment::make(filename).transform(
-                            [&directory](Paths::LocalPathSegment const& segment)
-                            {
-                                return directory / segment;
-                            }
-                        );
+                        return Paths::LocalPathSegment::make(filename) >>= gimo::and_map(
+                                   [&directory](Paths::LocalPathSegment const& segment)
+                                   {
+                                       return directory / segment;
+                                   }
+                               );
                     }
                 );
                 if (!archivePath)

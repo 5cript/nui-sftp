@@ -1,6 +1,8 @@
 #include <frontend/documents/document_origin.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <algorithm>
 
@@ -40,8 +42,8 @@ namespace Documents
             return name.value();
         };
         if (auto const* remote = std::get_if<RemoteOrigin>(&origin))
-            return remote->path.filename().transform(valueOf);
-        return std::get<Paths::LocalPath>(origin).filename().transform(valueOf);
+            return remote->path.filename() >>= gimo::and_map(valueOf);
+        return std::get<Paths::LocalPath>(origin).filename() >>= gimo::and_map(valueOf);
     }
 
     std::string fileNameOf(Origin const& origin)
