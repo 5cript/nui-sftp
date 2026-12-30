@@ -1,11 +1,34 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import {Fixture, Suite} from "../framework/index.ts";
 import type {Application} from "../framework/index.ts";
-import {listensOnPort} from "../framework/utility.ts";
+import {devToolsAddress} from "../framework/devtools_connection.ts";
+import {applicationExecutable} from "../framework/paths.ts";
+import {listensOn} from "../framework/utility.ts";
 
 const configFileName = "persistence.json";
+/** Listens on the port of its first argument and says so on stdout. */
+const occupyPort = `require("node:net").createServer().listen(Number(process.argv[1]), "127.0.0.1", () => console.log("taken"))`;
+
+/**
+ * An executable that starts the application, but first lets another process take the DevTools port it was given. That
+ * process belongs to the process group of the application and ends with it.
+ */
+function writePortThief(directory: string): string {
+    const file = path.join(directory, "port-thief.sh");
+    const lines = [
+        "#!/bin/sh",
+        `taken="${directory}/taken"`,
+        'mkfifo "$taken"',
+        `'${process.execPath}' -e '${occupyPort}' "$NUI_CEF_REMOTE_DEBUGGING_PORT" >"$taken" &`,
+        'read -r _ <"$taken"',
+        `exec '${applicationExecutable()}' "$@"`,
+    ];
+    fs.writeFileSync(file, `${lines.join("\n")}\n`, {mode: 0o755});
+    return file;
+}
 
 /** One application on an empty home, both of the test alone. */
 class StartedApplication extends Fixture {
@@ -24,7 +47,7 @@ new Suite("Application start").define((suite) => {
     });
 
     suite.test(StartedApplication, "the DevTools port answers", async (fixture) => {
-        const response = await fetch(`http://127.0.0.1:${fixture.application.devToolsPort}/json/version`);
+        const response = await fetch(`http://${devToolsAddress}:${fixture.application.devToolsPort}/json/version`);
         assert.equal(response.status, 200);
     });
 
@@ -53,10 +76,33 @@ new Suite("Application start").define((suite) => {
         const home = fixture.createHome();
         const first = await fixture.startApplication({home, name: "first"});
         const second = await fixture.startApplication({home, name: "second"});
-        assert.ok(listensOnPort(first.processId, first.devToolsPort));
-        assert.ok(listensOnPort(second.processId, second.devToolsPort));
-        assert.ok(!listensOnPort(first.processId, second.devToolsPort));
-        assert.ok(!listensOnPort(second.processId, first.devToolsPort));
+        assert.ok(listensOn(first.processId, devToolsAddress, first.devToolsPort));
+        assert.ok(listensOn(second.processId, devToolsAddress, second.devToolsPort));
+        assert.ok(!listensOn(first.processId, devToolsAddress, second.devToolsPort));
+        assert.ok(!listensOn(second.processId, devToolsAddress, first.devToolsPort));
+    });
+
+    suite.test(Fixture, "a port that something else takes during the start does not keep the application from it", async (fixture) => {
+        const application = await fixture.startApplication({
+            home: fixture.createHome(),
+            executable: writePortThief(fixture.directory),
+        });
+        assert.equal(await application.hasTestInjections(), true);
+    });
+
+    suite.test(Fixture, "a DevTools port on another address than the one the tests connect to is refused", async (fixture) => {
+        const other = net.createServer();
+        await new Promise<void>((resolve) => other.listen(0, devToolsAddress, resolve));
+        const {port} = other.address() as net.AddressInfo;
+        try {
+            const start = fixture.startApplication({
+                home: fixture.createHome(),
+                environment: {NUI_CEF_REMOTE_DEBUGGING_PORT: String(port)},
+            });
+            await assert.rejects(start, new RegExp(`does not listen on ${devToolsAddress}:${port}`));
+        } finally {
+            other.close();
+        }
     });
 
     suite.test(Fixture, "the environment of a start wins over what the tests keep away", async (fixture) => {
