@@ -136,6 +136,14 @@ namespace NuiFileExplorer
         virtual void navigateTo(std::filesystem::path const& path) = 0;
 
         /**
+         * @brief Shows the first directory of a new side, the one another side of its kind is at. It may be gone.
+         */
+        virtual void startIn(std::filesystem::path const& directory)
+        {
+            navigateTo(directory);
+        }
+
+        /**
          * @brief Called when an item is double clicked or ENTER is pressed while an item is selected.
          *
          * @param callback

@@ -284,6 +284,8 @@ void SideModel::openRestored()
 
 void SideModel::onOutdated()
 {
+    if (currentPath_.value().empty())
+        return;
     reapplySelectionOnce_ = true;
     // A directory the user is just opening is not left, its error is for them to see.
     const auto whenGone = currentPath_.value() == listedPath_ ? WhenGone::ShowParent : WhenGone::ShowError;
@@ -298,7 +300,9 @@ bool SideModel::showParentOfGone(std::filesystem::path const& directory, WhenGon
     if (!parent)
         return false;
     unopenedPath_ = directory;
+    auto previous = preNavigatePath_;
     listDirectory(*parent, whenGone);
+    preNavigatePath_ = FileExplorer::isAtOrBelow(previous, directory) ? std::filesystem::path{} : std::move(previous);
     return true;
 }
 
@@ -540,6 +544,9 @@ void SideModel::enter(std::filesystem::path directory)
 {
     if (unopenedPath_ == directory)
         unopenedPath_.reset();
+    // Listing a directory again is no step to go back from.
+    if (currentPath_.value() != directory)
+        preNavigatePath_ = currentPath_.value();
     currentPath_ = std::move(directory);
 }
 

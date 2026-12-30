@@ -820,7 +820,6 @@ void LocalSideModel::listDirectory(std::filesystem::path const& path, WhenGone w
 {
     const auto target = FileExplorer::navigationTarget<Paths::LocalPath>(path.generic_string());
     Log::info("Local navigating to: {}", target);
-    preNavigatePath_ = currentPath_.value();
     enter(target);
 
     Nui::val args = Nui::val::object();

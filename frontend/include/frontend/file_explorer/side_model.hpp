@@ -89,6 +89,10 @@ class SideModel
     {
         listDirectory(path, WhenGone::ShowError);
     }
+    void startIn(std::filesystem::path const& directory) override
+    {
+        listDirectory(directory, WhenGone::ShowParent);
+    }
     void onRefresh() override
     {
         reapplySelectionOnce_ = true;
@@ -97,7 +101,7 @@ class SideModel
 
     /**
      * @brief Lists the shown directory again. One that is gone, as after deleting or moving it on another side, is left
-     *        for the nearest parent that is still there.
+     *        for the nearest parent that is still there. A side that shows no directory stays as it is.
      */
     void onOutdated() override;
 
@@ -236,7 +240,7 @@ class SideModel
 
     /**
      * @brief Lists the parent of @p directory, which does not exist, when @p whenGone asks for that and the side did
-     *        not move on.
+     *        not move on. goBack() then leads to where the side was before, nowhere when that is gone as well.
      *
      * @return Whether it does, the missing directory is an error otherwise.
      */
@@ -763,7 +767,7 @@ class SideModel
     virtual std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const = 0;
 
     /**
-     * @brief Makes @p directory the current one, its listing is still to come.
+     * @brief Makes @p directory the current one, its listing is still to come. goBack() leads to the one before.
      */
     void enter(std::filesystem::path directory);
 
@@ -798,6 +802,7 @@ class SideModel
     /** @brief The directory of the side this one replaces, until this side listed one. */
     std::optional<std::filesystem::path> restoredDirectory_{};
     TEST_ONLY(Nui::Observed<bool> hasListing_{false};)
+    /** @brief Where goBack() leads. */
     std::filesystem::path preNavigatePath_{};
     std::function<void(bool, bool)> refreshCallback_{nullptr};
     std::function<void(std::vector<std::filesystem::path> const&)> pendingDeleteCallback_{};
