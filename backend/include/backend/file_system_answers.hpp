@@ -18,14 +18,17 @@
 namespace FileSystemAnswers
 {
     /**
-     * @brief The entries of the directory @p path.
+     * @brief The entries of the directory @p path. A failure says whether there is no such directory.
      */
     inline auto listing(std::string path)
     {
         return [path = std::move(path)](auto const& reply, auto const& result)
         {
             if (!result.has_value())
-                return reply.error(result.error().message);
+            {
+                const bool isGone = result.error().kind == RemoteIo::RemoteErrorKind::NoSuchFile;
+                return reply({{"success", false}, {"error", result.error().message}, {"isGone", isGone}});
+            }
 
             Log::info("Listed directory '{}', got {} entries", path, result->size());
             reply({{"entries", *result}});

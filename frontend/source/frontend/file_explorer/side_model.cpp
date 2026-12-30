@@ -278,8 +278,28 @@ void SideModel::openRestored()
         return;
     reapplySelectionOnce_ = true;
     const auto previous = preNavigatePath_;
-    openRestoredDirectory(*restoredDirectory_);
+    listDirectory(*restoredDirectory_, WhenGone::ShowParent);
     preNavigatePath_ = previous;
+}
+
+void SideModel::onOutdated()
+{
+    reapplySelectionOnce_ = true;
+    // A directory the user is just opening is not left, its error is for them to see.
+    const auto whenGone = currentPath_.value() == listedPath_ ? WhenGone::ShowParent : WhenGone::ShowError;
+    listDirectory(currentPath_.value(), whenGone);
+}
+
+bool SideModel::showParentOfGone(std::filesystem::path const& directory, WhenGone whenGone)
+{
+    if (whenGone != WhenGone::ShowParent || directory != currentPath_.value())
+        return false;
+    const auto parent = parentOf(directory);
+    if (!parent)
+        return false;
+    unopenedPath_ = directory;
+    listDirectory(*parent, whenGone);
+    return true;
 }
 
 std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(

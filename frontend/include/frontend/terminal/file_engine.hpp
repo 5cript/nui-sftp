@@ -17,9 +17,12 @@
 #include <roar/detail/pimpl_special_functions.hpp>
 #include <nui/utility/move_detector.hpp>
 
+#include <expected>
 #include <filesystem>
-#include <vector>
+#include <functional>
 #include <optional>
+#include <string>
+#include <vector>
 
 class RemoteSessionEngine;
 
@@ -67,16 +70,18 @@ class FileEngine
      */
     void capabilities(std::function<void(std::optional<Capabilities> const&, std::string const& info)> onComplete);
 
+    struct ListingFailure
+    {
+        std::string reason{};
+        /** @brief The server has no such directory. */
+        bool isGone{false};
+    };
+    using Listing = std::expected<std::vector<SharedData::DirectoryEntry>, ListingFailure>;
+
     /**
      * @brief Lists the remote directory @p path.
-     *
-     * @param onComplete Receives the entries, or std::nullopt and the reason on failure.
      */
-    void listDirectory(
-        std::filesystem::path const& path,
-        std::function<void(std::optional<std::vector<SharedData::DirectoryEntry>> entries, std::string const& info)>
-            onComplete
-    );
+    void listDirectory(std::filesystem::path const& path, std::function<void(Listing)> onComplete);
 
     /**
      * @brief Asks the backend for the remote home directory.

@@ -77,7 +77,7 @@ namespace Test
         EXPECT_EQ(reply.answers(), 1u);
     }
 
-    TEST_F(FileSystemAnswerTests, AListingOfAMissingDirectoryAnswersWithTheServersMessage)
+    TEST_F(FileSystemAnswerTests, AListingOfAMissingDirectoryAnswersWithTheServersMessageAndThatItIsGone)
     {
         const RecordingReply reply{};
 
@@ -87,8 +87,33 @@ namespace Test
         );
 
         const auto answer = answerOf(reply);
-        EXPECT_FALSE(answer.json.has_value());
-        EXPECT_EQ(answer.error, "'/home/test/missing' does not exist");
+        ASSERT_TRUE(answer.json.has_value()) << answer.error.value_or("");
+        EXPECT_EQ(answer.json->at("success"), false);
+        EXPECT_EQ(answer.json->at("error"), "'/home/test/missing' does not exist");
+        EXPECT_EQ(answer.json->at("isGone"), true);
+        EXPECT_FALSE(answer.json->contains("entries"));
+    }
+
+    TEST_F(FileSystemAnswerTests, AListingThatFailsForAnotherReasonDoesNotCallTheDirectoryGone)
+    {
+        fileSystem_->failWhen<RemoteIo::ListDirectory>(
+            [](RemoteIo::ListDirectory const&)
+            {
+                return true;
+            },
+            RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::PermissionDenied, .message = "Permission denied"}
+        );
+        const RecordingReply reply{};
+
+        fileSystem_->later(
+            RemoteIo::ListDirectory{.path = remote("/home/test")},
+            RpcHelper::answerOnCompletion(reply, FileSystemAnswers::listing("/home/test"))
+        );
+
+        const auto answer = answerOf(reply);
+        ASSERT_TRUE(answer.json.has_value()) << answer.error.value_or("");
+        EXPECT_EQ(answer.json->at("error"), "Permission denied");
+        EXPECT_EQ(answer.json->at("isGone"), false);
     }
 
     TEST_F(FileSystemAnswerTests, AStatOfAFileAnswersWithIt)
