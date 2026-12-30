@@ -279,8 +279,7 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief Items of a side of this kind were pasted on this one or sent to it with "Copy to Other Side" or "Move
-         *        to Other Side", see @ref actionsOnSide.
+         * @brief Items of a side of this kind were pasted on this one, see @ref actionsOnSide.
          *
          * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
          * @param onQueued Called once the items are on their way, a cut is then taken off the clipboard. May be empty.
@@ -291,6 +290,13 @@ namespace NuiFileExplorer
             DropAction /*action*/,
             std::function<void()> /*onQueued*/
         )
+        {}
+
+        /**
+         * @brief Items of another side of this kind were sent to this one with "Copy to Other Side" or "Move to Other
+         *        Side", see @ref actionsOnSide. They go to @ref currentPath, also while that is still loading.
+         */
+        virtual void onSendToSide(std::vector<Item> const& /*items*/, DropAction /*action*/)
         {}
 
         /**

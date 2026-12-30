@@ -123,13 +123,8 @@ class ConnectedToServer extends Fixture {
     }
 
     /** Holds back the calls of the only function whose name ends like that. */
-    async holdSessionCalls(nameEnd: string): Promise<HeldBackendCalls> {
-        const {page} = this.application;
-        const names = await page.evaluate<string[]>(
-            `Object.keys(nui_rpc.backend).filter((name) => name.endsWith(${JSON.stringify(nameEnd)}))`,
-        );
-        assert.equal(names.length, 1);
-        return page.holdBackendCalls(names[0]);
+    holdSessionCalls(nameEnd: string): Promise<HeldBackendCalls> {
+        return this.application.page.holdOnlyBackendCalls(nameEnd);
     }
 
     /** Opens the directory of the server and hides that side while the listing is still on its way. */

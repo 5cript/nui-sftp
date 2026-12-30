@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {byTestId, confirmDialog, Fixture, skipOnboarding, sshSession, Suite, trustHostKeys} from "../framework/index.ts";
-import type {Application, FileGrid, HeldFutureCalls, Home, Relay, SshServer} from "../framework/index.ts";
+import type {Application, FileGrid, HeldBackendCalls, HeldFutureCalls, Home, Relay, SshServer} from "../framework/index.ts";
 
 /** The places of the sides in the page, in the order they were made. */
 const local = 0;
@@ -27,6 +27,8 @@ const onlyLocalAndRemote = "Only a local and a remote side can be synchronized."
 const cannotCopy = "This server cannot copy files itself.";
 const notSaidYet = "The server has not said yet whether it can move and copy files.";
 const capabilitiesCall = "::sftp::capabilities";
+const listingCall = "::sftp::listDirectory";
+const existenceCall = "::sftp::existsBatch";
 const originChipSelector = ".nui-file-grid-path-bar .nui-file-grid-origin-chip";
 const placeSelector = ".nui-file-grid-places-item";
 const sideSelector = ".nui-file-grid-side";
@@ -84,6 +86,23 @@ class TwoRemoteSides extends Fixture {
     async openDirectory(side: number): Promise<void> {
         await this.fileGrid.item(side, directory).doubleClick();
         await this.fileGrid.item(side, innerFile).waitForCount(1);
+    }
+
+    /** Begins to open the directory on the second side, resolves while its listing is still on its way. */
+    async beginOpeningDirectory(): Promise<HeldBackendCalls> {
+        const listings = await this.application.page.holdOnlyBackendCalls(listingCall);
+        await this.fileGrid.item(secondRemote, directory).doubleClick();
+        await listings.waitForHeld(1);
+        return listings;
+    }
+
+    /** Deletes an item of the first side, resolves once it is gone there. A directory with content asks twice. */
+    async deleteOnFirstSide(name: string, questions = 1): Promise<void> {
+        await this.fileGrid.item(remote, name).click();
+        await this.application.page.press("Delete");
+        for (let question = 0; question < questions; ++question)
+            await confirmDialog(this.application).press("yes");
+        await this.fileGrid.item(remote, name).waitForCount(0);
     }
 
     /** Opens the context menu of an item. */
@@ -211,6 +230,43 @@ new Suite("The server in both columns of the file explorer").define((suite) => {
             await fixture.waitForMovedFile();
         });
     }
+
+    for (const entry of [copyToOtherSide, moveToOtherSide]) {
+        suite.test(TwoRemoteSides, `"${entry}" goes to the directory the other side is still opening`, async (fixture) => {
+            const {fileGrid} = fixture;
+            const listings = await fixture.beginOpeningDirectory();
+            await fixture.openMenu(remote, file);
+            await fileGrid.chooseMenuEntry(entry);
+            await listings.release();
+
+            await fileGrid.item(secondRemote, innerFile).waitForCount(1);
+            await fileGrid.item(secondRemote, file).waitForCount(1);
+            assert.equal(await fixture.textOnServer(directory, file), fileContent);
+            await fileGrid.item(remote, file).waitForCount(entry === copyToOtherSide ? 1 : 0);
+            assert.equal(await fileGrid.item(remote, "file (copy).txt").count(), 0);
+        });
+    }
+
+    suite.test(TwoRemoteSides, "nothing goes to a directory the other side fails to open", async (fixture) => {
+        const {application, fileGrid, server} = fixture;
+        const dialog = confirmDialog(application);
+        const checks = await application.page.holdOnlyBackendCalls(existenceCall);
+        const listings = await fixture.beginOpeningDirectory();
+        await fixture.openMenu(remote, file);
+        await fileGrid.chooseMenuEntry(moveToOtherSide);
+        await checks.waitForHeld(1);
+        // Only the listing fails, the file could be moved there.
+        await listings.answer(0, {success: false, error: "the listing failed", isGone: false});
+        await dialog.press("ok");
+
+        await checks.release();
+
+        await dialog.waitUntilOpen();
+        assert.ok((await dialog.text()).includes(fixture.onServer(directory)));
+        await dialog.press("ok");
+        assert.equal(await fixture.textOnServer(file), fileContent);
+        assert.ok(!(await server.run(["ls", fixture.onServer(directory)])).includes(file));
+    });
 
     suite.test(TwoRemoteSides, "a file dropped on the other side moves there", async (fixture) => {
         const {application, fileGrid} = fixture;
