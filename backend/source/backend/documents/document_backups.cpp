@@ -5,6 +5,8 @@
 #include <utility/flush_to_disk.hpp>
 
 #include <nlohmann/json.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -140,13 +142,12 @@ namespace Documents
             .mode = facts.mode,
             .expected = facts.expected,
         };
-        const auto written = writeOwnerOnly(partial / contentName, bytes)
-                                 .and_then(
-                                     [&partial, &backup]()
-                                     {
-                                         return writeOwnerOnly(partial / factsName, nlohmann::json(backup).dump(4));
-                                     }
-                                 );
+        const auto written = writeOwnerOnly(partial / contentName, bytes) >>= gimo::and_then(
+            [&partial, &backup]()
+            {
+                return writeOwnerOnly(partial / factsName, nlohmann::json(backup).dump(4));
+            }
+        );
         if (!written)
             return std::unexpected(written.error());
 

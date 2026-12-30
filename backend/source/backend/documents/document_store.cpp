@@ -3,6 +3,8 @@
 #include <utility/error_message.hpp>
 #include <utility/extended_length_path.hpp>
 #include <utility/flush_to_disk.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <optional>
@@ -69,9 +71,8 @@ namespace Documents
             std::optional<LocalFileFacts> const& expected
         )
         {
-            return stat(target)
-                .transform_error(saveErrorOf)
-                .and_then(
+            return stat(target) >>= gimo::or_map_error(&saveErrorOf) |
+                gimo::and_then(
                     [&expected](LocalFileFacts facts) -> std::expected<LocalFileFacts, SaveError>
                     {
                         if (expected && (facts.size != expected->size || facts.modified != expected->modified))
@@ -138,9 +139,8 @@ namespace Documents
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::NotAFile});
         if (facts->size > sizeLimit)
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::TooLarge, .size = facts->size});
-        return readBytes(native, facts->size)
-            .transform_error(openErrorOf)
-            .transform(
+        return readBytes(native, facts->size) >>= gimo::or_map_error(&openErrorOf) |
+            gimo::and_map(
                 [&facts](std::string bytes)
                 {
                     return ReadFile{.facts = *facts, .bytes = std::move(bytes)};
@@ -152,8 +152,8 @@ namespace Documents
     DocumentStore::openLocal(Paths::LocalPath const& path, std::optional<std::uintmax_t> sizeLimit)
     {
         const auto limit = std::min(sizeLimit_, sizeLimit.value_or(sizeLimit_));
-        return readFile(path, limit)
-            .transform(
+        return readFile(path, limit) >>=
+            gimo::and_map(
                 [this, &path](ReadFile read)
                 {
                     const auto readOnly = readOnlyReasonOf(read.facts);
@@ -175,8 +175,8 @@ namespace Documents
         if (found == entries_.end())
             return std::unexpected(OpenError{.failure = DocumentOpenFailure::UnknownDocument});
         auto& entry = found->second;
-        return readFile(entry.path, sizeLimit_)
-            .transform(
+        return readFile(entry.path, sizeLimit_) >>=
+            gimo::and_map(
                 [&entry](ReadFile read)
                 {
                     auto revision = Ids::generateId().value();
@@ -212,19 +212,20 @@ namespace Documents
             return std::unexpected(SaveError{.failure = DocumentSaveFailure::ReadOnly});
         const auto kept = LocalFileFacts{.size = entry.size, .modified = entry.modified};
         const auto expected = check == SaveCheck::Unchanged ? std::optional{kept} : std::nullopt;
-        return resolvedTarget(entry.path)
-            .and_then(
+        return resolvedTarget(entry.path) >>=
+            gimo::and_then(
                 [this, bytes, &expected](std::filesystem::path const& target)
                 {
                     return replaceFile(target, bytes, expected);
                 }
-            )
-            .transform(
+            ) |
+            gimo::and_tap(
                 [&entry, bytes](std::optional<LocalFileFacts> const& saved)
                 {
                     noteSaved(entry, saved, bytes.size());
                 }
-            );
+            ) |
+            gimo::drop_value();
     }
 
     std::expected<void, SaveError> DocumentStore::saveAs(
@@ -253,7 +254,7 @@ namespace Documents
                 return std::unexpected(createFailureOf(created.error()));
         }
         const auto target = resolvedTarget(path);
-        const auto written = target.and_then(
+        const auto written = target >>= gimo::and_then(
             [this, bytes](std::filesystem::path const& resolved)
             {
                 return replaceFile(resolved, bytes, std::nullopt);

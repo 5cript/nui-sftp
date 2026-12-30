@@ -1,4 +1,6 @@
 #include <backend/file_tracking/bulk_entry_progress.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -151,19 +153,19 @@ namespace FileTracking
         };
         for (auto const& file : progress.inFlight)
         {
-            const auto local = Paths::RemotePath::make(file.file)
-                                   .and_then(
-                                       [&directory](Paths::RemotePath const& remote)
-                                       {
-                                           return remote.relativeTo(directory.destination);
-                                       }
-                                   )
-                                   .and_then(
-                                       [&directory](Paths::RelativePath const& relative)
-                                       {
-                                           return directory.source.join(relative);
-                                       }
-                                   );
+            const auto local = Paths::RemotePath::make(file.file) >>=
+                gimo::and_then(
+                    [&directory](Paths::RemotePath const& remote)
+                    {
+                        return remote.relativeTo(directory.destination);
+                    }
+                ) |
+                gimo::and_then(
+                    [&directory](Paths::RelativePath const& relative)
+                    {
+                        return directory.source.join(relative);
+                    }
+                );
             if (local)
                 now.inFlight.push_back({.path = *local, .bytes = file.bytes, .totalBytes = file.totalBytes});
         }
