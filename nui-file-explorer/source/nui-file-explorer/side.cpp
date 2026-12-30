@@ -973,7 +973,7 @@ namespace NuiFileExplorer
         {
             return [items, &other, action]()
             {
-                other.model().onPasteOnSide(items, std::nullopt, action, {});
+                other.model().onSendToSide(items, action);
             };
         };
         auto const& texts = impl_->texts.value().contextMenu;

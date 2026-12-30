@@ -109,6 +109,25 @@ class MovingSideModel : public SideModel
         copyOrMove(*std::move(candidates), action, std::move(onQueued));
     }
 
+    /**
+     * @brief Moves or copies @p items into the directory this side is at or still opens, asking only about
+     *        destinations that exist. Nothing goes there when the side fails to open it.
+     */
+    void onSendToSide(std::vector<NuiFileExplorer::Item> const& items, NuiFileExplorer::DropAction action) override
+    {
+        const auto header = language->get("sideModel", "copyFailedTitle");
+        auto candidates = FileExplorer::parsePath<Path>(currentPath_.value().generic_string())
+                              .and_then(
+                                  [this, &items](Path const& directory)
+                                  {
+                                      return candidatesInto(items, directory);
+                                  }
+                              );
+        if (!candidates)
+            return showPathRefused(header, candidates.error());
+        copyOrMove(*std::move(candidates), action, {}, checkOfEnteredDirectory(*this, header));
+    }
+
   protected:
     using Entry = typename decltype(RequestT::entries)::value_type;
     using Path = decltype(Entry::source);
@@ -194,15 +213,24 @@ class MovingSideModel : public SideModel
         return targetDirectory(subDir).and_then(
             [this, &items](Path const& directory)
             {
-                return transferCandidates<Entry>(
-                    items,
-                    [this](NuiFileExplorer::Item const& item)
-                    {
-                        return pathOf(item);
-                    },
-                    directory
-                );
+                return candidatesInto(items, directory);
             }
+        );
+    }
+
+    /**
+     * @brief The entries that copy or move @p items into @p directory.
+     */
+    std::expected<std::vector<Entry>, Paths::PathError>
+    candidatesInto(std::vector<NuiFileExplorer::Item> const& items, Path const& directory) const
+    {
+        return transferCandidates<Entry>(
+            items,
+            [this](NuiFileExplorer::Item const& item)
+            {
+                return pathOf(item);
+            },
+            directory
         );
     }
 
@@ -218,10 +246,14 @@ class MovingSideModel : public SideModel
     /**
      * @brief Copies or moves @p candidates after asking about each existing destination. A move of an item to where it
      *        is does nothing, a copy of it is put next to it under a free name. @p onQueued runs once the backend
-     *        queued them.
+     *        queued them. Nothing is queued when @p mayTransfer refuses once the destinations are checked.
      */
-    void
-    copyOrMove(std::vector<Entry> candidates, NuiFileExplorer::DropAction action, std::function<void()> onQueued = {})
+    void copyOrMove(
+        std::vector<Entry> candidates,
+        NuiFileExplorer::DropAction action,
+        std::function<void()> onQueued = {},
+        TargetCheck mayTransfer = {}
+    )
     {
         using NuiFileExplorer::DropAction;
 
@@ -272,7 +304,7 @@ class MovingSideModel : public SideModel
                 .overwriteHeaderText = language->get("sideModel", "copyOverwriteHeader"),
                 .overwriteText = language->get("sideModel", "copyOverwriteText"),
             },
-            {},
+            std::move(mayTransfer),
             std::move(enqueue)
         );
     }

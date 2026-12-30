@@ -430,6 +430,16 @@ export class Page {
         };
     }
 
+    /** holdBackendCalls() of the only function whose name ends like that, such as one of the only session. */
+    async holdOnlyBackendCalls(nameEnd: string): Promise<HeldBackendCalls> {
+        const names = await this.evaluate<string[]>(
+            `Object.keys(nui_rpc.backend).filter((name) => name.endsWith(${JSON.stringify(nameEnd)}))`,
+        );
+        if (names.length !== 1)
+            throw new Error(`${names.length} functions end with ${nameEnd}`);
+        return this.holdBackendCalls(names[0]);
+    }
+
     /**
      * Holds back the calls of every function whose name ends like that, also of functions that do not exist, such as
      * those of a session that still connects or that lost its server. Resolves with the way to let them through.
