@@ -4,6 +4,8 @@
 #include <log/log.hpp>
 #include <utility/link_safe_remove.hpp>
 #include <utility/permissions.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <algorithm>
 #include <ranges>
@@ -163,7 +165,7 @@ void BulkDownloadOperation::deferDirectoryPermissions(
     // Unknown permissions (the scan root carries none) leave the directory as created.
     const auto permissions = individualOptions_.inheritPermissions
         ? Utility::inheritablePermissions(entryToInheritFrom.permissions)
-        : individualOptions_.directoryPermissions.and_then(Utility::sanitizePermissions);
+        : (individualOptions_.directoryPermissions >>= gimo::and_then(&Utility::sanitizePermissions));
     if (permissions)
         deferredDirectoryPermissions_.emplace_back(path, *permissions);
 }

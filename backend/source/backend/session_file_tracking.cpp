@@ -16,6 +16,8 @@
 
 #include <boost/asio/post.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -206,7 +208,7 @@ namespace
                        Paths::LocalPath const& source, std::optional<UploadOperation::SentSource> const& unchanged
                    )
             {
-                const auto state = unchanged.transform(
+                const auto state = unchanged >>= gimo::and_map(
                     [](UploadOperation::SentSource const& sent)
                     {
                         return FileTracking::SourceState{.size = sent.size, .modified = sent.modified};

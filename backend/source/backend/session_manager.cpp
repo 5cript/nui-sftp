@@ -22,6 +22,8 @@
 #include <roar/utility/base64.hpp>
 #include <roar/filesystem/special_paths.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <cassert>
 #include <optional>
@@ -606,16 +608,15 @@ SessionManager::Connect SessionManager::secureShellConnect(Persistence::SshSessi
         std::pair<SessionManager*, std::string> askPassUserDataKeyPhrase{this, "keyPhrase"};
         std::pair<SessionManager*, std::string> askPassUserDataPassword{this, "password"};
         return SecureShell::makeSession(
-            sessionOptions,
-            askPassDefault,
-            &askPassUserDataKeyPhrase,
-            &askPassUserDataPassword,
-            nullptr,
-            hostKeySource(),
-            std::move(onConnectionLoss),
-            proxyAccess()
-        )
-            .transform(&SessionConnection::fromSecureShell);
+                   sessionOptions,
+                   askPassDefault,
+                   &askPassUserDataKeyPhrase,
+                   &askPassUserDataPassword,
+                   nullptr,
+                   hostKeySource(),
+                   std::move(onConnectionLoss),
+                   proxyAccess()
+               ) >>= gimo::and_map(&SessionConnection::fromSecureShell);
     };
 }
 
@@ -824,16 +825,16 @@ void SessionManager::registerRpcStopFileTracking()
 std::expected<SessionManager::ConnectRequest, std::string>
 SessionManager::connectRequestOf(nlohmann::json const& parameters, std::shared_ptr<bool> passwordDeclined)
 {
-    return connectedEngineOf(parameters)
-        .and_then(
-            [this,
-                &parameters,
-                &passwordDeclined](Persistence::TerminalEngineType engine) -> std::expected<ConnectRequest, std::string>
+    return connectedEngineOf(parameters) >>=
+        gimo::and_then(
+            [this, &parameters, &passwordDeclined](
+                Persistence::TerminalEngineType engine
+            ) -> std::expected<ConnectRequest, std::string>
             {
                 if (engine == Persistence::TerminalEngineType::ftp)
                 {
-                    return engineOptionsOf<Persistence::FtpSessionOptions>(parameters)
-                        .transform(
+                    return engineOptionsOf<Persistence::FtpSessionOptions>(parameters) >>=
+                        gimo::and_map(
                             [this, &passwordDeclined](Persistence::FtpSessionOptions sessionOptions)
                             {
                                 // Not logged as a whole.
@@ -853,8 +854,8 @@ SessionManager::connectRequestOf(nlohmann::json const& parameters, std::shared_p
                             }
                         );
                 }
-                return engineOptionsOf<Persistence::SshSessionOptions>(parameters)
-                    .transform(
+                return engineOptionsOf<Persistence::SshSessionOptions>(parameters) >>=
+                    gimo::and_map(
                         [this, &passwordDeclined](Persistence::SshSessionOptions sessionOptions)
                         {
                             // Not logged as a whole, a ProxyCommand may hold a password.

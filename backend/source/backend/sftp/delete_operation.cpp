@@ -1,5 +1,7 @@
 #include <backend/sftp/compared_state_check.hpp>
 #include <backend/sftp/delete_operation.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <functional>
@@ -81,12 +83,12 @@ std::expected<DeleteOperation::WorkStatus, DeleteOperation::Error> DeleteOperati
     }
     if (state_ == NotStarted && !directoriesToAsk_.empty())
     {
-        return askBeforeDescent().transform(
-            []()
-            {
-                return WorkStatus::MoreWork;
-            }
-        );
+        return askBeforeDescent() >>= gimo::and_map(
+                   []()
+                   {
+                       return WorkStatus::MoreWork;
+                   }
+               );
     }
 
     switch (state_)
@@ -195,8 +197,8 @@ std::expected<void, DeleteOperation::Error> DeleteOperation::removeOnce(Target c
             const auto session = weak.lock();
             if (!session)
                 return std::unexpected(channelClosedError());
-            return ComparedStateCheck::requireUnchangedRemoteInStrand(*session, path, compared)
-                .and_then(
+            return ComparedStateCheck::requireUnchangedRemoteInStrand(*session, path, compared) >>=
+                gimo::and_then(
                     [&]() -> std::expected<void, Error>
                     {
                         const auto knownType = compared ? std::optional{compared->type} : std::nullopt;

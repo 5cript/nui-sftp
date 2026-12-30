@@ -2,6 +2,8 @@
 #include <backend/sftp/transfer_path.hpp>
 #include <log/log.hpp>
 #include <utility/directory_traversal.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <iterator>
@@ -662,21 +664,21 @@ namespace BulkTransferDetail
                 return Operation::Error{.type = ErrorType::ImplementationError, .extraInfo = "Parent out of range"};
             return Operation::Error{.type = ErrorType::InvalidName, .extraInfo = error.toString()};
         };
-        return Utility::walkedRelativePath(entries, entries[entryIndex])
-            .and_then(
+        return Utility::walkedRelativePath(entries, entries[entryIndex]) >>=
+            gimo::and_then(
                 [&](Paths::RelativePath const& relative)
                 {
-                    return localRoot.join(relative).transform(
-                        [&](Paths::LocalPath local)
-                        {
-                            return BulkTransferOperation::EntryPaths{
-                                .remote = remoteRoot / relative, .local = std::move(local)
-                            };
-                        }
-                    );
+                    return localRoot.join(relative) >>= gimo::and_map(
+                               [&](Paths::LocalPath local)
+                               {
+                                   return BulkTransferOperation::EntryPaths{
+                                       .remote = remoteRoot / relative, .local = std::move(local)
+                                   };
+                               }
+                           );
                 }
-            )
-            .transform_error(refused);
+            ) |
+            gimo::or_map_error(refused);
     }
 }
 

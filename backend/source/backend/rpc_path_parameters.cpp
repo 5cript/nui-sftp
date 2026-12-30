@@ -1,6 +1,8 @@
 #include <backend/rpc_path_parameters.hpp>
 
 #include <paths/path_error.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <utility>
 
@@ -26,12 +28,12 @@ namespace RpcHelper
 
     std::expected<Paths::RemotePath, std::string> parseRemotePath(std::string const& path)
     {
-        return Paths::RemotePath::make(path).transform_error(
-            [](Paths::PathError const& error)
-            {
-                return fmt::format("Invalid remote path: {}", error.toString());
-            }
-        );
+        return Paths::RemotePath::make(path) >>= gimo::or_map_error(
+                   [](Paths::PathError const& error)
+                   {
+                       return fmt::format("Invalid remote path: {}", error.toString());
+                   }
+               );
     }
 
     std::expected<std::vector<Paths::RemotePath>, std::string> parseRemotePaths(std::vector<std::string> const& paths)
@@ -41,12 +43,12 @@ namespace RpcHelper
 
     std::expected<Paths::LocalPath, std::string> parseLocalPath(std::string const& path)
     {
-        return Paths::LocalPath::fromUtf8(path).transform_error(
-            [](Paths::PathError const& error)
-            {
-                return fmt::format("Invalid local path: {}", error.toString());
-            }
-        );
+        return Paths::LocalPath::fromUtf8(path) >>= gimo::or_map_error(
+                   [](Paths::PathError const& error)
+                   {
+                       return fmt::format("Invalid local path: {}", error.toString());
+                   }
+               );
     }
 
     std::expected<std::vector<Paths::LocalPath>, std::string> parseLocalPaths(std::vector<std::string> const& paths)
