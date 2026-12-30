@@ -14,6 +14,8 @@
 #include <utility>
 
 #include <fcntl.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 namespace SecureShell
 {
@@ -780,8 +782,8 @@ namespace SecureShell
         };
         if (canonical == nullptr)
             return std::unexpected(lastError());
-        return Paths::RemotePath::make(canonical.get())
-            .transform_error(
+        return Paths::RemotePath::make(canonical.get()) >>=
+            gimo::or_map_error(
                 [](Paths::PathError const& error)
                 {
                     return toRemoteError(
@@ -951,12 +953,12 @@ namespace SecureShell
 
     RemoteIo::OperationResult<RemoteIo::ReadTransferLimits> SftpSession::run(RemoteIo::ReadTransferLimits const&)
     {
-        return limitsInStrand().transform(
-            [](sftp_limits_struct const& limits)
-            {
-                return RemoteIo::TransferLimits{.maxWriteLength = limits.max_write_length};
-            }
-        );
+        return limitsInStrand() >>= gimo::and_map(
+                   [](sftp_limits_struct const& limits)
+                   {
+                       return RemoteIo::TransferLimits{.maxWriteLength = limits.max_write_length};
+                   }
+               );
     }
 
     std::expected<std::shared_ptr<FileStream>, SftpSession::Error>
@@ -995,13 +997,12 @@ namespace SecureShell
 
     RemoteIo::OperationResult<RemoteIo::OpenFile> SftpSession::run(RemoteIo::OpenFile const& operation)
     {
-        return openStreamInStrand(operation.path, openFlagsOf(operation.mode), operation.permissions)
-            .transform(
-                [](std::shared_ptr<FileStream> const& stream)
-                {
-                    return std::weak_ptr<RemoteIo::IRemoteFileStream>{stream};
-                }
-            );
+        return openStreamInStrand(operation.path, openFlagsOf(operation.mode), operation.permissions) >>= gimo::and_map(
+                   [](std::shared_ptr<FileStream> const& stream)
+                   {
+                       return std::weak_ptr<RemoteIo::IRemoteFileStream>{stream};
+                   }
+               );
     }
 
     RemoteIo::OperationResult<RemoteIo::ReadFile> SftpSession::run(RemoteIo::ReadFile const& operation)
@@ -1014,13 +1015,12 @@ namespace SecureShell
     {
         if (auto valid = requireSetInStrand(path); !valid)
             return std::unexpected(valid.error());
-        return openStreamInStrand(path, static_cast<int>(openType), permissions)
-            .transform(
-                [](std::shared_ptr<FileStream> const& stream)
-                {
-                    return std::weak_ptr<FileStream>{stream};
-                }
-            );
+        return openStreamInStrand(path, static_cast<int>(openType), permissions) >>= gimo::and_map(
+                   [](std::shared_ptr<FileStream> const& stream)
+                   {
+                       return std::weak_ptr<FileStream>{stream};
+                   }
+               );
     }
 
     std::future<std::expected<std::weak_ptr<FileStream>, SftpSession::Error>>

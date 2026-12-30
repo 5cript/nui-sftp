@@ -1,4 +1,6 @@
 #include <utility/link_copy.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #ifdef _WIN32
 #    ifndef WIN32_LEAN_AND_MEAN
@@ -58,8 +60,8 @@ namespace Utility
          */
         std::expected<std::vector<std::byte>, std::error_code> reparseDataOf(std::filesystem::path const& path)
         {
-            return openReparsePoint(path, FILE_READ_ATTRIBUTES)
-                .and_then(
+            return openReparsePoint(path, FILE_READ_ATTRIBUTES) >>=
+                gimo::and_then(
                     [](Handle const& handle) -> std::expected<std::vector<std::byte>, std::error_code>
                     {
                         std::vector<std::byte> data(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
@@ -97,25 +99,24 @@ namespace Utility
         {
             if (::CreateDirectoryW(destination.c_str(), nullptr) == 0)
                 return std::unexpected(lastError());
-            auto applied = openReparsePoint(destination, GENERIC_WRITE)
-                               .and_then(
-                                   [&data](Handle const& handle) -> std::expected<void, std::error_code>
-                                   {
-                                       DWORD unused = 0;
-                                       if (::DeviceIoControl(
-                                               handle.get(),
-                                               FSCTL_SET_REPARSE_POINT,
-                                               const_cast<std::byte*>(data.data()),
-                                               static_cast<DWORD>(data.size()),
-                                               nullptr,
-                                               0,
-                                               &unused,
-                                               nullptr
-                                           ) == 0)
-                                           return std::unexpected(lastError());
-                                       return {};
-                                   }
-                               );
+            auto applied = openReparsePoint(destination, GENERIC_WRITE) >>= gimo::and_then(
+                [&data](Handle const& handle) -> std::expected<void, std::error_code>
+                {
+                    DWORD unused = 0;
+                    if (::DeviceIoControl(
+                            handle.get(),
+                            FSCTL_SET_REPARSE_POINT,
+                            const_cast<std::byte*>(data.data()),
+                            static_cast<DWORD>(data.size()),
+                            nullptr,
+                            0,
+                            &unused,
+                            nullptr
+                        ) == 0)
+                        return std::unexpected(lastError());
+                    return {};
+                }
+            );
             if (!applied)
                 ::RemoveDirectoryW(destination.c_str());
             return applied;

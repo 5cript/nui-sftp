@@ -3,6 +3,8 @@
 #include <paths/relative_path.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -32,13 +34,12 @@ namespace RemoteIo
         {
             if (knownType.has_value())
                 return *knownType;
-            return fileSystem.inStrand(Lstat{.path = path})
-                .transform(
-                    [](FileInformation const& information)
-                    {
-                        return information.type;
-                    }
-                );
+            return fileSystem.inStrand(Lstat{.path = path}) >>= gimo::and_map(
+                       [](FileInformation const& information)
+                       {
+                           return information.type;
+                       }
+                   );
         }
 
         /**
@@ -245,12 +246,12 @@ namespace RemoteIo
             if (!bytesRead.has_value())
                 return std::unexpected(bytesRead.error());
             if (*bytesRead == 0)
-                return stream->finishInStrand().transform(
-                    [&content]()
-                    {
-                        return std::move(content);
-                    }
-                );
+                return stream->finishInStrand() >>= gimo::and_map(
+                           [&content]()
+                           {
+                               return std::move(content);
+                           }
+                       );
             content.append(buffer.data(), *bytesRead);
         }
         return content;
@@ -274,14 +275,14 @@ namespace RemoteIo
             );
         }
         const auto file = home / *Paths::RelativePath::make(".config/user-dirs.dirs");
-        return fileSystem.inStrand(ReadFile{.path = file, .maximumSize = maximumFileSize})
-            .transform(
+        return fileSystem.inStrand(ReadFile{.path = file, .maximumSize = maximumFileSize}) >>=
+            gimo::and_map(
                 [&home](std::string const& content)
                 {
                     return Utility::parseUserDirectories(content, home.value());
                 }
-            )
-            .or_else(
+            ) |
+            gimo::or_else_error(
                 [](RemoteError const& error) -> std::expected<std::vector<Utility::UserDirectory>, RemoteError>
                 {
                     if (isMissing(error))

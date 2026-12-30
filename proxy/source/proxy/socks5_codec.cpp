@@ -2,6 +2,8 @@
 
 #include <boost/asio/ip/address.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <cstdint>
 #include <utility>
@@ -112,13 +114,12 @@ namespace Proxy
             return failure(ProxyErrorKind::InvalidRequest, "A SOCKS5 proxy takes user names of up to 255 bytes only");
         if (route.password && route.password->size() > longestField)
             return failure(ProxyErrorKind::InvalidRequest, "A SOCKS5 proxy takes passwords of up to 255 bytes only");
-        return connectRequest(route, target)
-            .transform(
-                [&route](std::string request)
-                {
-                    return Socks5Codec{route, std::move(request)};
-                }
-            );
+        return connectRequest(route, target) >>= gimo::and_map(
+                   [&route](std::string request)
+                   {
+                       return Socks5Codec{route, std::move(request)};
+                   }
+               );
     }
 
     Socks5Codec::Socks5Codec(ProxyRoute const& route, std::string request)
