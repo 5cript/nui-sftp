@@ -11,15 +11,20 @@ import {Layouts} from "./controls/layouts.ts";
 import {SessionConfigurations} from "./controls/session_configurations.ts";
 import {Sessions} from "./controls/sessions.ts";
 import {Settings} from "./controls/settings.ts";
+import {devToolsAddress} from "./devtools_connection.ts";
 import type {Home} from "./home.ts";
 import {byTestId, defaultPageTimeoutMilliseconds, Page} from "./page.ts";
 import {atProcessExit} from "./process_exit.ts";
 import type {WaitOptions} from "./page.ts";
 import type {Session} from "./controls/sessions.ts";
-import {findFreePort, listensOnPort, sleep, TimeoutError} from "./utility.ts";
+import {listensOn, sleep, TimeoutError} from "./utility.ts";
 
 const devToolsArgument = "--enable-dev-tools";
 const devToolsPortVariable = "NUI_CEF_REMOTE_DEBUGGING_PORT";
+/** Lets Chromium bind a free port. A port that is chosen for it can be taken by something else before it binds it. */
+const anyPort = "0";
+/** Chromium tells with this line which port it bound. */
+const devToolsPortPattern = /^DevTools listening on ws:\/\/\S+:(\d+)\//m;
 const chromiumArgumentsVariable = "NUI_CEF_ARGUMENTS";
 const headlessSwitch = "--ozone-platform=headless";
 const screenSizeSwitch = "--ozone-override-screen-size";
@@ -86,8 +91,6 @@ export class Application {
     private outputStart = 0;
     /** Up to where the output of this start was searched for the line of the finished setup. */
     private outputSearched = 0;
-    /** A stop that arrives while a start is under way ends that start. */
-    private stopRequested = false;
     private stoppedForGood = false;
     private startupDuration: number | null = null;
     /** What broke in the pages of earlier starts. */
@@ -117,14 +120,10 @@ export class Application {
             throw new Error(`${this.name} is running already`);
         // An application that ended on its own was never stopped.
         this.release();
-        this.stopRequested = false;
-        this.port = await findFreePort();
-        if (this.stopRequested)
-            throw new Error(`${this.name} was stopped before it started`);
         const startedAt = performance.now();
         this.spawnProcess();
         try {
-            await this.waitUntilReady();
+            this.port = await this.waitUntilReady();
             this.refuseForeignDevToolsPort();
             this.connectedPage = await this.connectPage(startedAt + this.options.startupTimeoutMilliseconds - performance.now());
         } catch (error) {
@@ -144,7 +143,6 @@ export class Application {
 
     /** Ends the application with SIGTERM. Its process group is killed when it outlives the grace period. */
     async stop({gracePeriodMilliseconds = defaultStopGracePeriodMilliseconds}: StopOptions = {}): Promise<void> {
-        this.stopRequested = true;
         if (this.process === null)
             return;
         this.closePage();
@@ -232,7 +230,7 @@ export class Application {
         return this.page.element(testBuildMarker).exists();
     }
 
-    /** The DevTools protocol port, bound to the loopback interface. */
+    /** The DevTools protocol port that Chromium picked, bound to the loopback interface. */
     get devToolsPort(): number {
         if (this.port === null)
             throw new Error(`${this.name} is not running`);
@@ -310,12 +308,12 @@ export class Application {
     }
 
     /**
-     * The port was only free a moment before the start. When something else took it meanwhile, the page on it is
-     * not the page of this application.
+     * Chromium falls back to the IPv6 loopback address when it cannot bind the IPv4 one. Whatever answers on the
+     * IPv4 one is not the page of this application then.
      */
     private refuseForeignDevToolsPort(): void {
-        if (!listensOnPort(this.processId, this.devToolsPort))
-            throw new Error(`${this.name} does not listen on its DevTools port ${this.devToolsPort}, something else took the port before it`);
+        if (!listensOn(this.processId, devToolsAddress, this.devToolsPort))
+            throw new Error(`${this.name} does not listen on ${devToolsAddress}:${this.devToolsPort}, something else has its DevTools port there`);
     }
 
     private commandLine(): string[] {
@@ -338,7 +336,7 @@ export class Application {
             LANG: locale,
             LC_ALL: locale,
             ...this.home.environment(),
-            [devToolsPortVariable]: String(this.port),
+            [devToolsPortVariable]: anyPort,
             [chromiumArgumentsVariable]: this.chromiumSwitches().join(" "),
             ...this.options.environment,
         };
@@ -381,25 +379,36 @@ export class Application {
         return unread.includes(setupCompleteLine);
     }
 
-    private async waitUntilReady(): Promise<void> {
+    private pickedDevToolsPort(): number | null {
+        const port = devToolsPortPattern.exec(this.output())?.[1];
+        return port === undefined ? null : Number(port);
+    }
+
+    /** Resolves the DevTools port once the setup is finished and Chromium told the port. */
+    private async waitUntilReady(): Promise<number> {
         const deadline = Date.now() + this.options.startupTimeoutMilliseconds;
-        let ready = this.setupComplete();
-        while (!ready && this.running && Date.now() < deadline) {
+        let setupDone = this.setupComplete();
+        let port = this.pickedDevToolsPort();
+        while ((!setupDone || port === null) && this.running && Date.now() < deadline) {
             await sleep(readinessPollMilliseconds);
-            ready = this.setupComplete();
+            setupDone ||= this.setupComplete();
+            port ??= this.pickedDevToolsPort();
         }
-        if (!ready)
-            throw this.startupFailure();
+        if (!setupDone)
+            throw this.startupFailure("finish its setup");
+        if (port === null)
+            throw this.startupFailure("tell its DevTools port");
+        return port;
     }
 
     private connectPage(timeoutMilliseconds: number): Promise<Page> {
         return Page.connect({port: this.devToolsPort, timeoutMilliseconds, isAlive: () => this.running});
     }
 
-    private startupFailure(): Error {
+    private startupFailure(missing: string): Error {
         const output = `its output:\n${this.outputTail(failureOutputLines)}`;
         if (this.running)
-            return new TimeoutError(`${this.name} did not finish its setup within ${this.options.startupTimeoutMilliseconds} ms, ${output}`);
+            return new TimeoutError(`${this.name} did not ${missing} within ${this.options.startupTimeoutMilliseconds} ms, ${output}`);
         return new Error(`${this.name} ended with ${this.exitStatus} during its start, ${output}`);
     }
 }

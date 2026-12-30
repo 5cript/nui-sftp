@@ -1,7 +1,8 @@
 // A DevTools protocol connection to the page of an application. CEF and WebView2 both speak the protocol.
 import {sleep, TimeoutError} from "./utility.ts";
 
-const loopbackAddress = "127.0.0.1";
+/** Where the DevTools port of an application is reached. */
+export const devToolsAddress = "127.0.0.1";
 const pageTargetType = "page";
 const devToolsPagePrefix = "devtools://";
 const targetPollMilliseconds = 5;
@@ -52,7 +53,7 @@ export class ProtocolError extends Error {
 async function findPageTarget(port: number, deadline: number): Promise<Target | null> {
     const patience = Math.max(1, Math.min(targetAttemptMilliseconds, deadline - Date.now()));
     try {
-        const response = await fetch(`http://${loopbackAddress}:${port}/json/list`, {signal: AbortSignal.timeout(patience)});
+        const response = await fetch(`http://${devToolsAddress}:${port}/json/list`, {signal: AbortSignal.timeout(patience)});
         const targets = (await response.json()) as Target[];
         return targets.find((target) => target.type === pageTargetType && !target.url.startsWith(devToolsPagePrefix)) ?? null;
     } catch {

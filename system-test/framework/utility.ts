@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import net from "node:net";
 
 export class TimeoutError extends Error {
     constructor(message: string) {
@@ -17,35 +16,36 @@ export function sleepSync(milliseconds: number): void {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
 
-/** A TCP port on the loopback interface that was free a moment ago. */
-export function findFreePort(): Promise<number> {
-    return new Promise((resolve, reject) => {
-        const server = net.createServer();
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", () => {
-            const {port} = server.address() as net.AddressInfo;
-            server.close(() => resolve(port));
-        });
-    });
+const listenState = "0A";
+const socketTable = "/proc/net/tcp";
+
+function hexadecimal(value: number, digits: number): string {
+    return value.toString(16).toUpperCase().padStart(digits, "0");
 }
 
-const listenState = "0A";
-const socketTables = ["/proc/net/tcp", "/proc/net/tcp6"];
+/** An IPv4 address and port as /proc/net/tcp writes them on a little endian machine: 127.0.0.1:80 is 0100007F:0050. */
+function socketTableAddress(address: string, port: number): string {
+    const bytes = address.split(".").map((byte) => hexadecimal(Number(byte), 2));
+    return `${bytes.reverse().join("")}:${hexadecimal(port, 4)}`;
+}
 
-/** The inodes of the sockets that listen on a TCP port, as /proc/net/tcp lists them. */
-function listenerInodes(port: number): string[] {
-    const portSuffix = `:${port.toString(16).toUpperCase().padStart(4, "0")}`;
-    return socketTables
-        .filter((table) => fs.existsSync(table))
-        .flatMap((table) => fs.readFileSync(table, "utf8").split("\n"))
+/** The inodes of the sockets that listen on exactly this IPv4 address and TCP port. */
+function listenerInodes(address: string, port: number): string[] {
+    const localAddress = socketTableAddress(address, port);
+    return fs
+        .readFileSync(socketTable, "utf8")
+        .split("\n")
         .map((line) => line.trim().split(/\s+/))
-        .filter((fields) => fields[1]?.endsWith(portSuffix) && fields[3] === listenState)
+        .filter((fields) => fields[1] === localAddress && fields[3] === listenState)
         .map((fields) => fields[9] ?? "");
 }
 
-/** Whether a socket of the process listens on the TCP port. It reads /proc, so it is for Linux. */
-export function listensOnPort(processId: number, port: number): boolean {
-    const sockets = new Set(listenerInodes(port).map((inode) => `socket:[${inode}]`));
+/**
+ * Whether a socket of the process listens on the TCP port of the IPv4 address. The same port of another address may
+ * belong to another process. It reads /proc, so it is for Linux.
+ */
+export function listensOn(processId: number, address: string, port: number): boolean {
+    const sockets = new Set(listenerInodes(address, port).map((inode) => `socket:[${inode}]`));
     const descriptors = `/proc/${processId}/fd`;
     return fs.readdirSync(descriptors).some((descriptor) => {
         try {
