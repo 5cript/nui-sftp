@@ -128,12 +128,13 @@ namespace CommandStore::SnippetTransfer
         if (snippets == document.end())
         {
             if (document.contains("name") || document.contains("command"))
-                return Detail::entryFromJson(document, 0) >>= gimo::and_map(
-                           [](TransferSnippet snippet)
-                           {
-                               return std::vector<TransferSnippet>{std::move(snippet)};
-                           }
-                       );
+                return Detail::entryFromJson(document, 0) >>=
+                    gimo::and_map(
+                        [](TransferSnippet snippet)
+                        {
+                            return std::vector<TransferSnippet>{std::move(snippet)};
+                        }
+                    );
             return Utility::Unexpected{ParseFailure{.error = ParseError::UnsupportedDocument}};
         }
 

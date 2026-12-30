@@ -827,9 +827,8 @@ SessionManager::connectRequestOf(nlohmann::json const& parameters, std::shared_p
 {
     return connectedEngineOf(parameters) >>=
         gimo::and_then(
-            [this, &parameters, &passwordDeclined](
-                Persistence::TerminalEngineType engine
-            ) -> std::expected<ConnectRequest, std::string>
+            [this, &parameters, &passwordDeclined](Persistence::TerminalEngineType engine)
+                -> std::expected<ConnectRequest, std::string>
             {
                 if (engine == Persistence::TerminalEngineType::ftp)
                 {

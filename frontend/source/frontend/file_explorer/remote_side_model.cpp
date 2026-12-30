@@ -248,12 +248,13 @@ std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::remotePathOf
 {
     if (item.isParentLink)
         return std::unexpected(Paths::PathError{.reason = Paths::PathRejection::DotOrDotDot, .input = ".."});
-    return item.nameSegment() >>= gimo::and_then(
-               [&item](Paths::PathSegment const&)
-               {
-                   return Paths::RemotePath::make(item.fullPath.generic_string());
-               }
-           );
+    return item.nameSegment() >>=
+        gimo::and_then(
+            [&item](Paths::PathSegment const&)
+            {
+                return Paths::RemotePath::make(item.fullPath.generic_string());
+            }
+        );
 }
 
 std::optional<std::filesystem::path> RemoteSideModel::parentOf(std::filesystem::path const& directory) const
@@ -263,12 +264,13 @@ std::optional<std::filesystem::path> RemoteSideModel::parentOf(std::filesystem::
 
 std::expected<std::string, Paths::PathError> RemoteSideModel::itemPathText(NuiFileExplorer::Item const& item) const
 {
-    return remotePathOf(item) >>= gimo::and_map(
-               [](Paths::RemotePath const& path)
-               {
-                   return path.value();
-               }
-           );
+    return remotePathOf(item) >>=
+        gimo::and_map(
+            [](Paths::RemotePath const& path)
+            {
+                return path.value();
+            }
+        );
 }
 
 bool RemoteSideModel::isComplete() const
@@ -780,12 +782,13 @@ void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> con
                 auto archivePath = localModel_->currentLocalPath() >>= gimo::and_then(
                     [&filename](Paths::LocalPath const& directory)
                     {
-                        return Paths::LocalPathSegment::make(filename) >>= gimo::and_map(
-                                   [&directory](Paths::LocalPathSegment const& segment)
-                                   {
-                                       return directory / segment;
-                                   }
-                               );
+                        return Paths::LocalPathSegment::make(filename) >>=
+                            gimo::and_map(
+                                [&directory](Paths::LocalPathSegment const& segment)
+                                {
+                                    return directory / segment;
+                                }
+                            );
                     }
                 );
                 if (!archivePath)

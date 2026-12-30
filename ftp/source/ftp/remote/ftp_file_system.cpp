@@ -271,12 +271,13 @@ namespace FileTransferProtocol
     FtpFileSystem::answer(RemoteIo::CanonicalHomeDirectory const&) const
     {
         // PWD names the directory as the server resolves it.
-        return Paths::RemotePath::make(session_.homeDirectory) >>= gimo::or_map_error(
-                   [](Paths::PathError const&)
-                   {
-                       return errorOf(RemoteErrorKind::Failure, "The server named no usable home directory");
-                   }
-               );
+        return Paths::RemotePath::make(session_.homeDirectory) >>=
+            gimo::or_map_error(
+                [](Paths::PathError const&)
+                {
+                    return errorOf(RemoteErrorKind::Failure, "The server named no usable home directory");
+                }
+            );
     }
 
     RemoteIo::OperationResult<RemoteIo::ReadTransferLimits>

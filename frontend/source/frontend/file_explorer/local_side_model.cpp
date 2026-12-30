@@ -1324,12 +1324,13 @@ std::expected<Paths::LocalPath, Paths::PathError> LocalSideModel::currentLocalPa
 
 std::expected<std::string, Paths::PathError> LocalSideModel::itemPathText(NuiFileExplorer::Item const& item) const
 {
-    return localPathOf(item) >>= gimo::and_map(
-               [](Paths::LocalPath const& path)
-               {
-                   return path.toUtf8();
-               }
-           );
+    return localPathOf(item) >>=
+        gimo::and_map(
+            [](Paths::LocalPath const& path)
+            {
+                return path.toUtf8();
+            }
+        );
 }
 
 std::expected<Paths::LocalPath, Paths::PathError> LocalSideModel::localPathOf(NuiFileExplorer::Item const& item) const
@@ -1408,12 +1409,13 @@ void LocalSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> cons
                 auto archivePath = remoteModel_->currentRemotePath() >>= gimo::and_then(
                     [&filename](Paths::RemotePath const& directory)
                     {
-                        return Paths::PathSegment::make(filename) >>= gimo::and_map(
-                                   [&directory](Paths::PathSegment const& segment)
-                                   {
-                                       return directory / segment;
-                                   }
-                               );
+                        return Paths::PathSegment::make(filename) >>=
+                            gimo::and_map(
+                                [&directory](Paths::PathSegment const& segment)
+                                {
+                                    return directory / segment;
+                                }
+                            );
                     }
                 );
                 if (!archivePath)

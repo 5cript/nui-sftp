@@ -77,15 +77,16 @@ namespace FileTransferProtocol
 
         std::expected<Paths::RemotePath, RemoteIo::RemoteError> remotePathOf(std::string const& path)
         {
-            return Paths::RemotePath::make(path) >>= gimo::or_map_error(
-                       [](Paths::PathError const& error)
-                       {
-                           return errorOf(
-                               RemoteErrorKind::ProtocolViolation,
-                               fmt::format("The server named an unusable path: {}", error.toString())
-                           );
-                       }
-                   );
+            return Paths::RemotePath::make(path) >>=
+                gimo::or_map_error(
+                    [](Paths::PathError const& error)
+                    {
+                        return errorOf(
+                            RemoteErrorKind::ProtocolViolation,
+                            fmt::format("The server named an unusable path: {}", error.toString())
+                        );
+                    }
+                );
         }
 
         /**

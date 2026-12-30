@@ -1824,12 +1824,13 @@ void Session::registerRpcSftpKeptTransfers()
                         OperationQueue& queue, std::shared_ptr<RemoteIo::IRemoteFileSystem> const& channel
                     ) -> std::expected<nlohmann::json, std::string>
                     {
-                        return queue.continueKept(channel, operationId) >>= gimo::and_map(
-                                   []()
-                                   {
-                                       return nlohmann::json{{"success", true}};
-                                   }
-                               );
+                        return queue.continueKept(channel, operationId) >>=
+                            gimo::and_map(
+                                []()
+                                {
+                                    return nlohmann::json{{"success", true}};
+                                }
+                            );
                     }
                 );
             }

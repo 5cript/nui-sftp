@@ -91,12 +91,13 @@ namespace FileTracking
         Paths::RemotePath const& remotePath
     )
     {
-        return changed.relativeTo(item) >>= gimo::and_map(
-                   [&remotePath](Paths::RelativePath const& relative)
-                   {
-                       return remotePath / relative;
-                   }
-               );
+        return changed.relativeTo(item) >>=
+            gimo::and_map(
+                [&remotePath](Paths::RelativePath const& relative)
+                {
+                    return remotePath / relative;
+                }
+            );
     }
 
     /**

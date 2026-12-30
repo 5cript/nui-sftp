@@ -52,12 +52,13 @@ namespace FileExplorer
     inline std::expected<Paths::RemotePath, Paths::PathError>
     childOf(Paths::RemotePath const& directory, std::string_view name)
     {
-        return Paths::PathSegment::make(name) >>= gimo::and_map(
-                   [&directory](Paths::PathSegment const& segment)
-                   {
-                       return directory / segment;
-                   }
-               );
+        return Paths::PathSegment::make(name) >>=
+            gimo::and_map(
+                [&directory](Paths::PathSegment const& segment)
+                {
+                    return directory / segment;
+                }
+            );
     }
 
     inline std::expected<Paths::RemotePath, Paths::PathError>
@@ -73,23 +74,25 @@ namespace FileExplorer
     inline std::expected<Paths::LocalPath, Paths::PathError>
     childOf(Paths::LocalPath const& directory, std::string_view name)
     {
-        return Paths::LocalPathSegment::make(name, directory.platform()) >>= gimo::and_map(
-                   [&directory](Paths::LocalPathSegment const& segment)
-                   {
-                       return directory / segment;
-                   }
-               );
+        return Paths::LocalPathSegment::make(name, directory.platform()) >>=
+            gimo::and_map(
+                [&directory](Paths::LocalPathSegment const& segment)
+                {
+                    return directory / segment;
+                }
+            );
     }
 
     inline std::expected<Paths::LocalPath, Paths::PathError>
     childOf(Paths::LocalPath const& directory, Paths::PathSegment const& name)
     {
-        return Paths::LocalPathSegment::make(name, directory.platform()) >>= gimo::and_map(
-                   [&directory](Paths::LocalPathSegment const& segment)
-                   {
-                       return directory / segment;
-                   }
-               );
+        return Paths::LocalPathSegment::make(name, directory.platform()) >>=
+            gimo::and_map(
+                [&directory](Paths::LocalPathSegment const& segment)
+                {
+                    return directory / segment;
+                }
+            );
     }
 
     /**
@@ -123,12 +126,13 @@ namespace FileExplorer
         const auto parsed = parsePath<PathT>(directory);
         if (!parsed)
             return std::nullopt;
-        return parsed->parent() >>= gimo::and_map(
-                   [](PathT const& parent)
-                   {
-                       return pathText(parent);
-                   }
-               );
+        return parsed->parent() >>=
+            gimo::and_map(
+                [](PathT const& parent)
+                {
+                    return pathText(parent);
+                }
+            );
     }
 
     /**

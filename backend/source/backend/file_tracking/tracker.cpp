@@ -302,12 +302,13 @@ namespace FileTracking
          */
         std::optional<std::uint64_t> fileSizeOf(Paths::LocalPath const& path)
         {
-            return sourceStateOf(path.native()) >>= gimo::and_map(
-                       [](SourceState const& state)
-                       {
-                           return state.size;
-                       }
-                   );
+            return sourceStateOf(path.native()) >>=
+                gimo::and_map(
+                    [](SourceState const& state)
+                    {
+                        return state.size;
+                    }
+                );
         }
 
         /**
@@ -518,12 +519,13 @@ namespace FileTracking
                 gimo::and_then(
                     [&instanceDirectory](Paths::LocalPathSegment const& segment)
                     {
-                        return Paths::LocalPath::make(instanceDirectory) >>= gimo::and_map(
-                                   [&segment](Paths::LocalPath const& directory)
-                                   {
-                                       return directory / segment;
-                                   }
-                               );
+                        return Paths::LocalPath::make(instanceDirectory) >>=
+                            gimo::and_map(
+                                [&segment](Paths::LocalPath const& directory)
+                                {
+                                    return directory / segment;
+                                }
+                            );
                     }
                 ) |
                 gimo::or_map_error(
@@ -983,14 +985,15 @@ namespace FileTracking
 
         std::expected<std::shared_ptr<Claim>, std::string> claimRemote(Paths::RemotePath const& remotePath)
         {
-            return refuseRemoteOverlap(remotePath) >>= gimo::and_map(
-                       [this, &remotePath]()
-                       {
-                           const auto claimId = nextClaimId++;
-                           claims.emplace(claimId, remotePath);
-                           return std::make_shared<Claim>(weak_from_this(), claimId);
-                       }
-                   );
+            return refuseRemoteOverlap(remotePath) >>=
+                gimo::and_map(
+                    [this, &remotePath]()
+                    {
+                        const auto claimId = nextClaimId++;
+                        claims.emplace(claimId, remotePath);
+                        return std::make_shared<Claim>(weak_from_this(), claimId);
+                    }
+                );
         }
 
         /**
@@ -1135,12 +1138,13 @@ namespace FileTracking
                 gimo::and_then(
                     [](std::filesystem::path const& canonical)
                     {
-                        return Paths::LocalPath::make(canonical) >>= gimo::or_map_error(
-                                   [](Paths::PathError const& error)
-                                   {
-                                       return error.toString();
-                                   }
-                               );
+                        return Paths::LocalPath::make(canonical) >>=
+                            gimo::or_map_error(
+                                [](Paths::PathError const& error)
+                                {
+                                    return error.toString();
+                                }
+                            );
                     }
                 ) |
                 gimo::and_then(
@@ -1153,12 +1157,13 @@ namespace FileTracking
                                     .toString()
                             };
                         const auto target = UploadTarget{.item = canonical, .destination = directory / *name};
-                        return refuseRemoteOverlap(target.destination) >>= gimo::and_map(
-                                   [&target]()
-                                   {
-                                       return target;
-                                   }
-                               );
+                        return refuseRemoteOverlap(target.destination) >>=
+                            gimo::and_map(
+                                [&target]()
+                                {
+                                    return target;
+                                }
+                            );
                     }
                 );
         }
