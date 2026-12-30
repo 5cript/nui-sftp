@@ -85,11 +85,21 @@ class SideModel
     {
         navigateTo(path);
     }
+    void navigateTo(std::filesystem::path const& path) override
+    {
+        listDirectory(path, WhenGone::ShowError);
+    }
     void onRefresh() override
     {
         reapplySelectionOnce_ = true;
         navigateTo(currentPath_.value());
     }
+
+    /**
+     * @brief Lists the shown directory again. One that is gone, as after deleting or moving it on another side, is left
+     *        for the nearest parent that is still there.
+     */
+    void onOutdated() override;
 
     /**
      * @brief What a side that replaces this one shows. The restored directory counts until this side listed any, which
@@ -103,7 +113,8 @@ class SideModel
     virtual void showSnapshot(SideModelSnapshot const& snapshot);
 
     /**
-     * @brief Lists the directory of the snapshot shown last. Its old listing goes when that fails.
+     * @brief Lists the directory of the snapshot shown last, or the nearest parent that is still there. The old listing
+     *        goes when that fails.
      */
     virtual void openRestored();
 
@@ -203,12 +214,26 @@ class SideModel
 
   protected:
     /**
-     * @brief Opens @p directory for openRestored().
+     * @brief What a listing does when its directory does not exist.
      */
-    virtual void openRestoredDirectory(std::filesystem::path const& directory)
+    enum class WhenGone
     {
-        navigateTo(directory);
-    }
+        ShowError,
+        ShowParent
+    };
+
+    /**
+     * @brief Navigates to @p path. Any other failure than a missing directory shows the error and stays.
+     */
+    virtual void listDirectory(std::filesystem::path const& path, WhenGone whenGone) = 0;
+
+    /**
+     * @brief Lists the parent of @p directory, which does not exist, when @p whenGone asks for that and the side did
+     *        not move on.
+     *
+     * @return Whether it does, the missing directory is an error otherwise.
+     */
+    bool showParentOfGone(std::filesystem::path const& directory, WhenGone whenGone);
 
     /**
      * @brief Answers the questions about paths on the server, nullptr for a side that reaches none.

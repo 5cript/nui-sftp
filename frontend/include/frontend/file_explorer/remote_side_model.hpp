@@ -106,7 +106,6 @@ class RemoteSideModel
     {
         return SideOrigin::Remote;
     }
-    void navigateTo(std::filesystem::path const& path) override;
     /**
      * @brief Sets the local side that knows how files open on this machine and that uploads what the desktop drops
      *        here.
@@ -174,6 +173,8 @@ class RemoteSideModel
     ) override;
 
   private:
+    void listDirectory(std::filesystem::path const& path, WhenGone whenGone) override;
+
     /**
      * @brief Where @p item is on the server, below the directory it was listed from. A listed name that is no
      *        single path segment, like "..", names no item.

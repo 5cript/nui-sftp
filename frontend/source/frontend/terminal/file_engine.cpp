@@ -185,11 +185,7 @@ void FileEngine::capabilities(
     );
 }
 
-void FileEngine::listDirectory(
-    std::filesystem::path const& path,
-    std::function<void(std::optional<std::vector<SharedData::DirectoryEntry>> entries, std::string const& info)>
-        onComplete
-)
+void FileEngine::listDirectory(std::filesystem::path const& path, std::function<void(Listing)> onComplete)
 {
     lazyOpen(
         [this, path, onComplete = std::move(onComplete)](auto const& channelId, std::string const& info)
@@ -197,7 +193,7 @@ void FileEngine::listDirectory(
             if (!channelId)
             {
                 Log::error("Cannot list directory, no sftp channel");
-                onComplete(std::nullopt, info);
+                onComplete(std::unexpected(ListingFailure{.reason = info}));
                 return;
             }
 
@@ -210,24 +206,18 @@ void FileEngine::listDirectory(
 
                     if (val.hasOwnProperty("error") || !val.hasOwnProperty("entries"))
                     {
-                        if (val.hasOwnProperty("error"))
-                        {
-                            Log::error("(Frontend) Failed to list directory: {}", val["error"].as<std::string>());
-                        }
-                        else
-                        {
-                            Log::error("(Frontend) Failed to list directory: no entries");
-                        }
-                        onComplete(
-                            std::nullopt, val.hasOwnProperty("error") ? val["error"].as<std::string>() : "No entries"
-                        );
-                        return;
+                        ListingFailure failure{
+                            .reason = val.hasOwnProperty("error") ? val["error"].as<std::string>()
+                                                                  : std::string{"No entries"},
+                            .isGone = val.hasOwnProperty("isGone") && val["isGone"].as<bool>(),
+                        };
+                        Log::error("(Frontend) Failed to list directory: {}", failure.reason);
+                        return onComplete(std::unexpected(std::move(failure)));
                     }
 
                     onComplete(
                         nlohmann::json::parse(Nui::JSON::stringify(val))["entries"]
-                            .get<std::vector<SharedData::DirectoryEntry>>(),
-                        "Success"
+                            .get<std::vector<SharedData::DirectoryEntry>>()
                     );
                 },
                 channelId.value().value(),
