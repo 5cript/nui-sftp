@@ -140,8 +140,8 @@ namespace CommandStore
         auto writeReturningRow(
             sqlite3* database,
             std::string_view what,
-            std::string_view sql,
             ReaderT reader,
+            std::string_view sql,
             ValuesT const&... values
         ) -> Result<std::invoke_result_t<ReaderT, Sqlite::Statement const&>>
         {
@@ -217,7 +217,7 @@ namespace CommandStore
         }
 
         /**
-         * @brief Fails when the last statement changed no row, naming the @p what with @p id it was meant for.
+         * @brief Fails with "no <what> with id <id>" when the last statement changed no row.
          */
         template <typename IdT>
         Result<void> requireChange(sqlite3* database, std::string_view what, IdT const& id)
@@ -272,13 +272,13 @@ namespace CommandStore
             return writeReturningRow(
                 database,
                 "snippet upsert",
+                readSnippet,
                 "INSERT INTO snippets(id, name, command, folder, tags, favorite, uses, last_used, danger) "
                 "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) "
                 "ON CONFLICT(id) DO UPDATE SET "
                 "name = excluded.name, command = excluded.command, folder = excluded.folder, "
                 "tags = excluded.tags, favorite = excluded.favorite, danger = excluded.danger "
                 "RETURNING id, name, command, folder, tags, favorite, uses, last_used, danger",
-                readSnippet,
                 snippet.id,
                 snippet.name,
                 snippet.command,
@@ -299,11 +299,11 @@ namespace CommandStore
             return writeReturningRow(
                 database,
                 "folder upsert",
+                readFolder,
                 "INSERT INTO snippet_folders(id, name, icon, position) VALUES(?1, ?2, ?3, ?4) "
                 "ON CONFLICT(id) DO UPDATE SET "
                 "name = excluded.name, icon = excluded.icon, position = excluded.position "
                 "RETURNING id, name, icon, position",
-                readFolder,
                 folder.id,
                 folder.name,
                 folder.icon,
@@ -312,7 +312,7 @@ namespace CommandStore
         }
 
         /**
-         * @brief Adds a run of @p command on @p host at @p nowEpoch, the first or another one.
+         * @brief Records a run of @p command, as a new entry or as one more run of the existing one.
          */
         Result<HistoryEntry>
         writeExecution(sqlite3* database, std::string const& host, std::string const& command, std::int64_t nowEpoch)
@@ -320,12 +320,12 @@ namespace CommandStore
             return writeReturningRow(
                 database,
                 "history upsert",
+                readHistoryEntry,
                 "INSERT INTO history(host, command, first_run, last_run, runs, pinned, favorite) "
                 "VALUES(?1, ?2, ?3, ?3, 1, 0, 0) "
                 "ON CONFLICT(host, command) DO UPDATE SET "
                 "runs = runs + 1, last_run = excluded.last_run "
                 "RETURNING id, host, command, first_run, last_run, runs, pinned, favorite",
-                readHistoryEntry,
                 host,
                 command,
                 nowEpoch
