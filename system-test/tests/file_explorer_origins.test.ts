@@ -303,7 +303,11 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         assert.deepEqual(await fileGrid.originsByColumn(), ["local"]);
     });
 
-    suite.test(ConnectedToServer, "a column says why it cannot show the server while the other one does", async ({fileGrid}) => {
+    suite.test(ConnectedToServer, "a column can show the server while the other one does", async ({fileGrid}) => {
+        assert.equal(await fileGrid.originRefusal(0, "remote"), "");
+    });
+
+    suite.test(ConnectedToFtpServer, "a column says why it cannot show an FTP server while the other one does", async ({fileGrid}) => {
         assert.equal(await fileGrid.originRefusal(0, "remote"), remoteOnlyOnce);
         assert.equal(await fileGrid.originRefusal(1, "local"), "");
 

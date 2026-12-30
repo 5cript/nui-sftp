@@ -29,9 +29,6 @@ const otherFile = "other.txt";
 const addCopyCall = "::sftp::addCopy";
 const capabilitiesCall = "::sftp::capabilities";
 const capabilitiesWaitMilliseconds = 10_000;
-/** It is measured for a frame before, a click then does not close it. */
-const menuInPlaceSelector = ".script-nui-popup-menu:not(.script-nui-popup-menu--measuring)";
-const menuItemSelector = ".script-nui-popup-menu__item";
 const notSaidYet = "The server has not said yet whether it can move and copy files.";
 const cannotCopy = "This server cannot copy files itself.";
 const completedCardSelector = ".opq-card.opq-completed";
@@ -126,15 +123,8 @@ class ConnectedToServer extends Fixture {
             assert.ok(Date.now() < deadline, refusal);
             await this.fileGrid.openRemoteMenu(file);
             refusal = await this.fileGrid.menuEntryHint("Cut");
-            await this.closeMenu();
+            await this.fileGrid.closeMenu();
         }
-    }
-
-    /** Clicks outside of the open menu, which closes it. */
-    async closeMenu(): Promise<void> {
-        await this.application.page.element(menuInPlaceSelector).waitForCount(1);
-        await this.application.page.evaluate("document.body.click()");
-        await this.application.page.element(menuItemSelector).waitForCount(0);
     }
 
     async waitForCards(selector: string, count: number): Promise<void> {
@@ -387,7 +377,7 @@ new Suite("Copies and moves within the server").define((suite) => {
 
         await fileGrid.openRemoteMenu(target);
         assert.equal(await fileGrid.disabledMenuEntryHint("Paste"), cannotCopy);
-        await fixture.closeMenu();
+        await fixture.fileGrid.closeMenu();
         await fixture.pasteOnto(target);
 
         await fixture.acceptMessage(cannotCopy);
@@ -449,7 +439,7 @@ new Suite("Copies and moves within the server").define((suite) => {
         await fileGrid.openRemoteMenu(target);
         for (const entry of ["Cut", "Paste"])
             assert.ok((await fileGrid.disabledMenuEntryHint(entry))?.startsWith(notSaidYet), entry);
-        await fixture.closeMenu();
+        await fixture.fileGrid.closeMenu();
         await fixture.pasteOnto(target);
         await fixture.acceptMessage(notSaidYet);
         await fixture.take(directory, "x");
@@ -460,7 +450,7 @@ new Suite("Copies and moves within the server").define((suite) => {
         // The refused cut left nothing to paste, not what was copied before.
         await fileGrid.openRemoteMenu(target);
         await fileGrid.disabledMenuEntry("Paste").waitForCount(1);
-        await fixture.closeMenu();
+        await fixture.fileGrid.closeMenu();
         await fixture.take(directory, "x");
         await fixture.pasteOnto(target);
         await fileGrid.remoteItem(directory).waitForCount(0);
@@ -485,7 +475,7 @@ new Suite("Copies and moves within the server").define((suite) => {
         const labels = await fileGrid.menuLabels();
         assert.ok(labels.includes("Rename"), labels.join(", "));
         assert.deepEqual(["Cut", "Copy", "Paste"].filter((entry) => labels.includes(entry)), []);
-        await fixture.closeMenu();
+        await fixture.fileGrid.closeMenu();
 
         const drag = await fileGrid.remoteItem(file).startDrag();
         assert.equal(await drag.over(fileGrid.remoteItem(target)), "none");
