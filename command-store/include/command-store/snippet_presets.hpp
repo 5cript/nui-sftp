@@ -5,6 +5,8 @@
 #include <utility/expected.hpp>
 
 #include <nlohmann/json.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <map>
 #include <string>
@@ -79,16 +81,16 @@ namespace CommandStore::SnippetPresets
             }
         }
 
-        return SnippetTransfer::fromJson(document).and_then(
-            [&preset](std::vector<TransferSnippet> snippets) -> ParseResult
-            {
-                if (snippets.empty())
-                    return Utility::Unexpected{ParseFailure{.error = ParseError::UnsupportedDocument}};
-                for (auto& snippet : snippets)
-                    snippet.folder = preset.name;
-                preset.snippets = std::move(snippets);
-                return std::move(preset);
-            }
-        );
+        return SnippetTransfer::fromJson(document) >>= gimo::and_then(
+                   [&preset](std::vector<TransferSnippet> snippets) -> ParseResult
+                   {
+                       if (snippets.empty())
+                           return Utility::Unexpected{ParseFailure{.error = ParseError::UnsupportedDocument}};
+                       for (auto& snippet : snippets)
+                           snippet.folder = preset.name;
+                       preset.snippets = std::move(snippets);
+                       return std::move(preset);
+                   }
+               );
     }
 }
