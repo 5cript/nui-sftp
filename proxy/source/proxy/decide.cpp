@@ -3,6 +3,8 @@
 #include <proxy/environment_url.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <array>
 #include <span>
@@ -38,14 +40,14 @@ namespace Proxy
             if (const auto noProxy = noProxyVariable(lookup);
                 noProxy && bypasses(bypassEntriesOf(noProxy->value), targetHost))
                 return std::nullopt;
-            return parseProxyUrl(proxy->value, proxy->name)
-                .transform(
+            return parseProxyUrl(proxy->value, proxy->name) >>=
+                gimo::and_map(
                     [](ProxyRoute route)
                     {
                         return std::optional<ProxyRoute>{std::move(route)};
                     }
-                )
-                .transform_error(&ProxyUrlError::toString);
+                ) |
+                gimo::or_map_error(&ProxyUrlError::toString);
         }
 
         std::expected<std::optional<ProxyRoute>, std::string>

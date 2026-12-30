@@ -3,6 +3,8 @@
 #include <paths/native.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #ifdef _WIN32
 #    include <winsock2.h>
@@ -419,20 +421,19 @@ namespace SecureShell
 
             std::expected<ConfigEntry, std::string> read(ConfigQuery const& query)
             {
-                const auto outcome = applyOptions(query).and_then(
+                const auto outcome = applyOptions(query) >>= gimo::and_then(
                     [this, &query]() -> Outcome
                     {
                         if (!query.processConfig)
                             return {};
-                        return readTopLevel(files_.userConfig, false)
-                            .and_then(
-                                [this]() -> Outcome
-                                {
-                                    if (!files_.globalConfig)
-                                        return {};
-                                    return readTopLevel(*files_.globalConfig, true);
-                                }
-                            );
+                        return readTopLevel(files_.userConfig, false) >>= gimo::and_then(
+                                   [this]() -> Outcome
+                                   {
+                                       if (!files_.globalConfig)
+                                           return {};
+                                       return readTopLevel(*files_.globalConfig, true);
+                                   }
+                               );
                     }
                 );
                 if (!outcome)
@@ -734,17 +735,19 @@ namespace SecureShell
             {
                 if (!parsing || value.empty())
                     return {};
-                return expandEscapes(value).transform(
-                    [this](std::string const& expanded)
-                    {
-                        if (const auto parts = parseUri(expanded, true, true))
+                return expandEscapes(value) >>=
+                    gimo::and_tap(
+                        [this](std::string const& expanded)
                         {
-                            if (parts->user)
-                                entry_.user = parts->user;
-                            entry_.host = parts->host;
+                            if (const auto parts = parseUri(expanded, true, true))
+                            {
+                                if (parts->user)
+                                    entry_.user = parts->user;
+                                entry_.host = parts->host;
+                            }
                         }
-                    }
-                );
+                    ) |
+                    gimo::drop_value();
             }
 
             /**
@@ -875,6 +878,6 @@ namespace SecureShell
     std::expected<SessionConnection, std::string>
     sessionConnectionOf(ConfigQuery const& query, ConfigFiles const& files)
     {
-        return scanConfig(query, files).transform(connectionOf);
+        return scanConfig(query, files) >>= gimo::and_map(&connectionOf);
     }
 }

@@ -1,6 +1,8 @@
 #include <shared_data/sync/case_fold.hpp>
 #include <shared_data/sync/diff.hpp>
 #include <shared_data/sync/diff_tree_node.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <algorithm>
 #include <compare>
@@ -193,7 +195,13 @@ namespace SharedData::Sync
             auto const& options = walk.options;
             auto& sink = walk.sink;
             // Unknown or untransferable on one side: neither side may be changed for this name.
-            if (auto reason = blockReasonOf(localChild).or_else([&]() { return blockReasonOf(remoteChild); }); reason)
+            if (auto reason = blockReasonOf(localChild) >>= gimo::or_else(
+                    [&]()
+                    {
+                        return blockReasonOf(remoteChild);
+                    }
+                );
+                reason)
             {
                 sink.onBlocked(relKey, *reason);
                 return;

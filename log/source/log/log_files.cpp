@@ -10,6 +10,8 @@
 
 #include <boost/algorithm/string/replace.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <array>
@@ -180,17 +182,16 @@ namespace Log
 
         std::expected<void, std::error_code> wipe(fs::path const& file, std::mt19937_64& generator)
         {
-            return overwriteWithRandomData(file, generator)
-                .and_then(
-                    [&file]() -> std::expected<void, std::error_code>
-                    {
-                        std::error_code error{};
-                        Utility::removeNoFollow(file, error);
-                        if (error)
-                            return std::unexpected(error);
-                        return {};
-                    }
-                );
+            return overwriteWithRandomData(file, generator) >>= gimo::and_then(
+                       [&file]() -> std::expected<void, std::error_code>
+                       {
+                           std::error_code error{};
+                           Utility::removeNoFollow(file, error);
+                           if (error)
+                               return std::unexpected(error);
+                           return {};
+                       }
+                   );
         }
 
         void

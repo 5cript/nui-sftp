@@ -9,6 +9,8 @@
 
 #include <fmt/format.h>
 #include <libssh/sftp.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -382,12 +384,13 @@ namespace SecureShell
         return processingThread_.pushPromiseTask(
             [this]()
             {
-                return createSftpSessionInThread().transform(
-                    [](std::weak_ptr<SftpSession> const& sftpSession) -> std::weak_ptr<RemoteIo::IRemoteFileSystem>
-                    {
-                        return sftpSession;
-                    }
-                );
+                return createSftpSessionInThread() >>=
+                    gimo::and_map(
+                        [](std::weak_ptr<SftpSession> const& sftpSession) -> std::weak_ptr<RemoteIo::IRemoteFileSystem>
+                        {
+                            return sftpSession;
+                        }
+                    );
             }
         );
     }

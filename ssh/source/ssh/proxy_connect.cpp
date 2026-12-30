@@ -4,6 +4,8 @@
 #include <proxy/tunnel.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #ifdef _WIN32
 #    include <winsock2.h>
@@ -44,23 +46,23 @@ namespace SecureShell
         std::expected<SessionConnection, std::string>
         connectionOf(Persistence::SshSessionOptions const& sessionOptions, Persistence::SshOptions const& sshOptions)
         {
-            return systemConfigFiles().and_then(
-                [&](ConfigFiles const& files)
-                {
-                    return sessionConnectionOf(
-                        ConfigQuery{
-                            .host = sessionOptions.host,
-                            .user = sessionOptions.loginUser().name,
-                            .port = static_cast<std::uint16_t>(sessionOptions.port.value_or(22)),
-                            .proxyJump = sshOptions.proxyJump,
-                            .proxyCommand = sshOptions.proxyCommand,
-                            .sshDirectory = sshOptions.sshDirectory,
-                            .processConfig = !sshOptions.bypassConfig.value_or(false),
-                        },
-                        files
-                    );
-                }
-            );
+            return systemConfigFiles() >>= gimo::and_then(
+                       [&](ConfigFiles const& files)
+                       {
+                           return sessionConnectionOf(
+                               ConfigQuery{
+                                   .host = sessionOptions.host,
+                                   .user = sessionOptions.loginUser().name,
+                                   .port = static_cast<std::uint16_t>(sessionOptions.port.value_or(22)),
+                                   .proxyJump = sshOptions.proxyJump,
+                                   .proxyCommand = sshOptions.proxyCommand,
+                                   .sshDirectory = sshOptions.sshDirectory,
+                                   .processConfig = !sshOptions.bypassConfig.value_or(false),
+                               },
+                               files
+                           );
+                       }
+                   );
         }
 
         std::unexpected<std::string> failure(std::string_view reason)

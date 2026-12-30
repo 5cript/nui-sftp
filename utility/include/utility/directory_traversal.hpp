@@ -6,6 +6,8 @@
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <string>
 #include <string_view>
@@ -185,12 +187,12 @@ namespace Utility
                     Paths::PathError{.reason = Paths::PathRejection::UnknownParent, .input = entry.name}
                 );
             // Only valid segments are adopted, see moveEntries.
-            return entry.nameSegment().transform(
-                [this, parentIndex](Paths::PathSegment const& segment)
-                {
-                    return directoryPaths_[parentIndex] / segment;
-                }
-            );
+            return entry.nameSegment() >>= gimo::and_map(
+                       [this, parentIndex](Paths::PathSegment const& segment)
+                       {
+                           return directoryPaths_[parentIndex] / segment;
+                       }
+                   );
         }
 
         /**
