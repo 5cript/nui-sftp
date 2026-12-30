@@ -258,6 +258,57 @@ struct Session::ServerSide
         ));
     }
 
+    /**
+     * @brief Lets the remote sides move items within the server once its file system is open, and copy them when the
+     *        server can do that itself.
+     */
+    void allowMovesWithinServer(std::shared_ptr<FileEngine> const& fileEngine)
+    {
+        fileEngine->whenOpen(lifetime.guarded(
+            [this, fileEngine = std::weak_ptr{fileEngine}](bool opened)
+            {
+                const auto engine = fileEngine.lock();
+                if (!opened || !engine)
+                    return;
+                local->parts.fileExplorerPanel.configureRemoteSides(&RemoteSideModel::awaitCapabilities);
+                askForCopies(*engine);
+            }
+        ));
+    }
+
+    /**
+     * @brief Asks whether the server can copy files itself, and again after the next listing when nobody answers.
+     */
+    void askForCopies(FileEngine& fileEngine)
+    {
+        fileEngine.capabilities(lifetime.guarded(
+            [this](std::optional<FileEngine::Capabilities> const& capabilities, std::string const& info)
+            {
+                auto& panel = local->parts.fileExplorerPanel;
+                if (capabilities)
+                {
+                    return panel.configureRemoteSides(
+                        [canCopy = capabilities->serverSideCopy](RemoteSideModel& side)
+                        {
+                            side.allowMoves(canCopy);
+                        }
+                    );
+                }
+                Log::warn("Could not ask the server whether it can copy files: {}", info);
+                auto* const side = panel.remoteSideModel();
+                if (side == nullptr)
+                    return;
+                side->retryCapabilities(lifetime.guarded(
+                    [this, side]()
+                    {
+                        if (const auto engine = side->engine(); engine)
+                            askForCopies(*engine);
+                    }
+                ));
+            }
+        ));
+    }
+
     /** @brief Drops the replies of the backend that arrive after this session is gone. Last, so it goes first. */
     Utility::LifetimeToken lifetime{};
 };
@@ -389,6 +440,8 @@ void Session::openFileSystem(std::string const& user, bool isResumed)
     // A reconnect only marks the remote side again, the user heard about it when the session started.
     if (std::holds_alternative<Persistence::FtpSessionOptions>(local.engineOptions.engine))
         server_->checkUploadDestinations(*fileEngine, !isResumed);
+    else
+        server_->allowMovesWithinServer(fileEngine);
 
     if (auto binding = remoteBindingOf(local.engineOptions, remoteSession->sessionId(), user))
     {

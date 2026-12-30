@@ -5,6 +5,7 @@
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/archive_download_root.hpp>
 #include <shared_data/file_operations/bulk_delete_request.hpp>
+#include <shared_data/file_operations/remote_copy_request.hpp>
 #include <shared_data/sync/diff.hpp>
 #include <shared_data/sync/diff_snapshot.hpp>
 #include <shared_data/sync/diff_summary.hpp>
@@ -41,6 +42,8 @@ class FileEngine
          *        unsafe fast mode sends them straight to their destination.
          */
         bool probeEntries{false};
+        /** @brief Whether the server copies files itself, without their content passing through this computer. */
+        bool serverSideCopy{false};
     };
 
     std::optional<Ids::ChannelId> release();
@@ -285,6 +288,15 @@ class FileEngine
         bool insertRefresh,
         SharedData::OperationMode mode,
         std::function<void(bool success, std::string const& info)> onBulkCreated
+    );
+
+    /**
+     * @brief Queues the copy or move of items within the server as the operation @p operationId.
+     */
+    void addCopy(
+        SharedData::RemoteCopyRequest request,
+        Ids::OperationId const& operationId,
+        std::function<void(bool success, std::string const& info)> onQueued
     );
 
     /**

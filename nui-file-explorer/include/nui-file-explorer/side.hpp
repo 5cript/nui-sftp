@@ -283,14 +283,30 @@ namespace NuiFileExplorer
 
         /**
          * @brief Puts @p items on the clipboard, @p cut moves them when they are pasted on a side of this kind. Only a
-         *        side that can move items within itself can cut.
+         *        side that can move items within itself can cut. Any other empties the clipboard, so that no later
+         * paste takes what was on it before.
          */
         void copyToClipboard(std::vector<Item> items, bool cut);
 
         /**
-         * @brief Why this side cannot paste at the moment what comes from a side of another kind, empty otherwise.
+         * @brief Why this side cannot paste what is on the clipboard, empty when it can or does not say.
          */
         std::string pasteRefusal() const;
+
+        /**
+         * @brief Why this side cannot move or copy its own items, empty when it can or does not say.
+         */
+        std::string refusalOf(DropAction action) const;
+
+        /**
+         * @brief Tells the user what @ref refusalOf says, if there is a reason.
+         */
+        void showRefusalOf(DropAction action);
+
+        /**
+         * @brief Tells the user why this side cannot paste what is on the clipboard, if there is a reason.
+         */
+        void showPasteRefused();
 
         /**
          * @brief The clipboard if this side can paste what is on it, nullptr otherwise.

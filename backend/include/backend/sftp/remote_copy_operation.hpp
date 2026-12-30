@@ -9,6 +9,7 @@
 #include <paths/remote_path.hpp>
 #include <remote_io/remote_file_system.hpp>
 #include <shared_data/directory_entry.hpp>
+#include <shared_data/file_operations/operation_completed.hpp>
 #include <shared_data/file_operations/remote_copy_request.hpp>
 
 #include <chrono>
@@ -121,6 +122,11 @@ class RemoteCopyOperation : public Operation
      * @brief What is complete stays. The server removes the unfinished files some time later.
      */
     std::expected<void, Error> cancel(bool adoptCancelState) override;
+    /**
+     * @brief The unfinished files of the copies that were under way. Their names are random, so nobody else has them,
+     *        and every source is still there.
+     */
+    KeptPartialFiles partialFilesAfterLoss() const override;
 
     /**
      * @brief The items that were not copied and why.
@@ -128,6 +134,11 @@ class RemoteCopyOperation : public Operation
     std::vector<std::pair<std::string, Error>> const& getFailed() const noexcept
     {
         return failedEntries_;
+    }
+
+    SharedData::EntryCount entryCount() const noexcept
+    {
+        return {.arrived = entriesDone_ - sourcesLeft_, .total = entriesTotal_};
     }
 
   private:
@@ -466,6 +477,8 @@ class RemoteCopyOperation : public Operation
     std::vector<Item> copying_{};
     /** @brief They wait for other transfers to their destinations. */
     std::vector<Item> waiting_{};
+    /** @brief The temporary files of the items that were cut off by an error, which may not be removable any more. */
+    std::vector<Paths::RemotePath> cutOff_{};
     /** @brief A directory comes before those in it. */
     std::vector<std::pair<Paths::RemotePath, std::filesystem::perms>> createdDirectories_{};
     /** @brief The users and groups the server gives nothing to. */
@@ -476,6 +489,8 @@ class RemoteCopyOperation : public Operation
     bool paused_{false};
     std::uint64_t entriesTotal_{0u};
     std::uint64_t entriesDone_{0u};
+    /** @brief The entries that arrived but could not be removed from where they were. */
+    std::uint64_t sourcesLeft_{0u};
     std::uint64_t bytesTotal_{0u};
     std::uint64_t bytesDone_{0u};
     TransferRate rate_{};

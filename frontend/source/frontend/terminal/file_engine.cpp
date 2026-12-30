@@ -61,6 +61,8 @@ namespace
             return std::unexpected{std::string{"Malformed capabilities response"}};
         return FileEngine::Capabilities{
             .probeEntries = reply["capabilities"]["probeEntries"].as<bool>(),
+            .serverSideCopy = reply["capabilities"].hasOwnProperty("serverSideCopy") &&
+                reply["capabilities"]["serverSideCopy"].as<bool>(),
         };
     }
 }
@@ -1040,6 +1042,38 @@ void FileEngine::addBulkDelete(
                 },
                 channelId.value().value(),
                 bulkOperationId.value(),
+                request
+            );
+        }
+    );
+}
+
+void FileEngine::addCopy(
+    SharedData::RemoteCopyRequest request,
+    Ids::OperationId const& operationId,
+    std::function<void(bool success, std::string const& info)> onQueued
+)
+{
+    lazyOpen(
+        [this, request = std::move(request), operationId, onQueued = std::move(onQueued)](
+            auto const& channelId, std::string const& info
+        )
+        {
+            if (!channelId)
+            {
+                Log::error("Cannot copy or move on the server, no channel");
+                return onQueued(false, info);
+            }
+            Nui::RpcClient::callWithBackChannel(
+                fmt::format("Session::{}::sftp::addCopy", impl_->engine->sessionId().value()),
+                [onQueued](Nui::val reply)
+                {
+                    if (reply.hasOwnProperty("error"))
+                        return onQueued(false, reply["error"].as<std::string>());
+                    onQueued(true, "Success");
+                },
+                channelId->value(),
+                operationId.value(),
                 request
             );
         }

@@ -19,6 +19,8 @@ const password = "test";
 const authorizedKeyVariable = "AUTHORIZED_KEY";
 /** The image's start script makes this the .profile of the user. */
 const loginScriptVariable = "LOGIN_SCRIPT";
+/** With it the image's start script takes the extension away that copies files on the server. */
+const withoutServerSideCopyVariable = "WITHOUT_SERVER_SIDE_COPY";
 const keyFileName = "id_ed25519";
 const keyType = "ed25519";
 const bannerStart = "SSH-";
@@ -35,6 +37,8 @@ export interface SshServerOptions {
      * is run over SSH and the file transfer do not run them.
      */
     loginScript?: string;
+    /** Whether the server can copy files itself, as OpenSSH does since 9.0. It can unless a test says no. */
+    copiesFiles?: boolean;
     startupTimeoutMilliseconds?: number;
     /** Puts the server on the network alone, where only its proxies reach it. */
     network?: IsolatedNetwork;
@@ -46,6 +50,7 @@ export class SshServer extends ContainerServer {
     /** A private key without a passphrase that logs in as the user. */
     readonly privateKeyFile: string;
     private readonly loginScript: string | undefined;
+    private readonly copiesFiles: boolean;
 
     constructor(options: SshServerOptions) {
         super({
@@ -58,6 +63,7 @@ export class SshServer extends ContainerServer {
         });
         this.privateKeyFile = path.join(options.directory, keyFileName);
         this.loginScript = options.loginScript;
+        this.copiesFiles = options.copiesFiles ?? true;
     }
 
     /** The public key that belongs to privateKeyFile. */
@@ -101,6 +107,7 @@ export class SshServer extends ContainerServer {
             environment: {
                 [authorizedKeyVariable]: this.createKeyPair(),
                 ...(this.loginScript === undefined ? {} : {[loginScriptVariable]: this.loginScript}),
+                ...(this.copiesFiles ? {} : {[withoutServerSideCopyVariable]: "yes"}),
             },
         };
     }

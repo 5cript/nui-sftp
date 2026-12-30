@@ -202,12 +202,12 @@ namespace
         const auto removed = fileSystem.inStrand(RemoteIo::RemoveFile{.path = path});
         if (removed)
         {
-            Log::info("Removed the partial upload '{}'.", path.value());
+            Log::info("Removed the partial file '{}'.", path.value());
             return true;
         }
         if (removed.error().kind == RemoteIo::RemoteErrorKind::NoSuchFile)
             return true;
-        Log::warn("Cannot remove the partial upload '{}': {}", path.value(), removed.error().toString());
+        Log::warn("Cannot remove the partial file '{}': {}", path.value(), removed.error().toString());
         return false;
     }
 
@@ -272,6 +272,8 @@ namespace
         {
             completed.failedEntries = bulk.getFailed();
             completed.indexedFailures = bulk.indexedFailures();
+            if (completed.reason == OperationQueue::CompletionReason::Completed)
+                completed.entryCount = bulk.entryCount();
         };
         operation.visit(
             Utility::overloaded(
@@ -308,6 +310,8 @@ namespace
                 [&](RemoteCopyOperation const& copy)
                 {
                     completed.failedEntries = copy.getFailed();
+                    if (completed.reason == OperationQueue::CompletionReason::Completed)
+                        completed.entryCount = copy.entryCount();
                 },
                 [&](RenameOperation const& rename)
                 {
@@ -3417,6 +3421,54 @@ std::size_t OperationQueue::addBulkDeleteOperation(
     }
 
     return queued;
+}
+
+std::expected<void, Operation::Error> OperationQueue::addRemoteCopyOperation(
+    std::shared_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem,
+    Ids::OperationId const& operationId,
+    SharedData::RemoteCopyRequest request
+)
+{
+    const WakeOnReturn wakeOnReturn{*this};
+    // Assumed in strand
+    const auto sourceParent = commonParentOf(request.entries, &SharedData::RemoteCopyEntry::source);
+    const auto destinationParent = commonParentOf(request.entries, &SharedData::RemoteCopyEntry::destination);
+    auto operation = std::make_unique<RemoteCopyOperation>(
+        fileSystem,
+        RemoteCopyOperation::RemoteCopyOperationOptions{
+            .progress = makeBulkProgressCallback("onRemoteCopyProgress", operationId),
+            .scanProgress =
+                [report = makeScanProgressCallback("onScanProgress", operationId)](
+                    std::uint64_t bytes, std::uint64_t entries
+                )
+            {
+                report(bytes, entries, entries);
+            },
+            .entries = std::move(request.entries),
+            .move = request.move,
+            .temporarySuffix = Persistence::effectiveTempFileSuffix(
+                sftpOpts_.uploadOptions.value_or(Persistence::UploadOptions{}).tempFileSuffix
+            ),
+            .futureTimeout = sftpOpts_.operationTimeout.value_or(defaultFutureTimeout),
+        }
+    );
+    const auto type = operation->type();
+    enqueue(SharedData::OperationMode::Queued, operationId, std::move(operation));
+
+    RpcHelper::callRemoteSafely(
+        *hub_,
+        rpcName("onOperationAdded"),
+        SharedData::OperationAdded{
+            .operationId = operationId,
+            .type = type,
+            .mode = SharedData::OperationMode::Queued,
+            .insertRefresh = true,
+            .source = sourceParent,
+            .destination = destinationParent,
+            .scanPhase = true,
+        }
+    );
+    return {};
 }
 
 std::expected<void, Operation::Error> OperationQueue::addRenameOperation(

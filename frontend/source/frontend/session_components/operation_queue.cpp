@@ -810,6 +810,23 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 added.scanPhase.value_or(false)
             );
         }
+        else if (SharedData::isTransferWithinServer(added.type))
+        {
+            return std::make_unique<DisplayedBulkOperation>(
+                added.operationId,
+                *impl_->confirmDialog,
+                added.type,
+                added.source.value_or(Paths::RemotePath{}).value(),
+                added.destination.value_or(Paths::RemotePath{}).value(),
+                [this](OperationCard<DisplayedBulkOperation> const& operation)
+                {
+                    cancelOperation(operation);
+                },
+                impl_->autoClean,
+                remoteRefresh,
+                added.scanPhase.value_or(false)
+            );
+        }
         else if (added.type == SharedData::OperationType::BulkDownload)
         {
             if (!added.localPath)
@@ -1099,6 +1116,8 @@ void OperationQueue::onScanProgress(SharedData::ScanProgress const& progress)
         case SharedData::OperationType::BulkUpload:
         case SharedData::OperationType::LocalCopy:
         case SharedData::OperationType::LocalMove:
+        case SharedData::OperationType::RemoteCopy:
+        case SharedData::OperationType::RemoteMove:
         {
             if (auto* card = operation->getCardSpecifically<DisplayedBulkOperation>(); card)
                 card->setScanProgress(progress.totalBytes, progress.totalScanned);
@@ -1169,6 +1188,8 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
         );
         operation->failedEntries(std::move(completed.failedEntries));
     }
+    if (auto* const card = operation->getCardSpecifically<DisplayedBulkOperation>(); card && completed.entryCount)
+        card->setEntryCount(*completed.entryCount);
     // A card that a cancel showed as ended already was revealed then, or belongs to a Cancel All.
     const bool endsNow = !operation->isCompletedState();
     // A cancel may have shown the card as keeping its partial files. Only now it is known whether there are any.
@@ -1722,13 +1743,14 @@ void OperationQueue::endUnfinished(Ids::OperationId const& operationId)
         return impl_->eraseOperation(operationId);
     if (!operation->isInterrupted())
         return;
-    if (!SharedData::isArchiveTransfer(operation->type()))
+    const auto isWithinServer = SharedData::isTransferWithinServer(operation->type());
+    if (!isWithinServer && !SharedData::isArchiveTransfer(operation->type()))
         return impl_->eraseOperation(operationId);
     operation->card().unfinished(SharedData::UnfinishedState::None);
     operation->setError(
         SharedData::OperationError{
             .type = SharedData::OperationErrorType::ChannelClosed,
-            .extraInfo = language->get("operationQueue", "archiveCannotGoOn"),
+            .extraInfo = language->get("operationQueue", isWithinServer ? "serverCopyCannotGoOn" : "archiveCannotGoOn"),
         }
     );
     operation->state(SharedData::OperationState::Failed);

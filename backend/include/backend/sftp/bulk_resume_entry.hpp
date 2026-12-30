@@ -26,6 +26,8 @@ struct BulkResumeProgress
 {
     std::uint64_t entries{0};
     std::uint64_t bytes{0};
+    /** @brief How many of @ref entries are at their destination. The others are in @ref leftOut. */
+    std::uint64_t arrived{0};
     /**
      * @brief What cannot be transferred at all, by its source path. The resumed bulk does not find it again and lists
      *        it as failed.

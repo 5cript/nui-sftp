@@ -38,6 +38,17 @@ namespace SharedData
     };
     BOOST_DESCRIBE_STRUCT(IndexedFailure, (), (index, type, localProblem, remoteErrorKind, remoteMessage))
 
+    /**
+     * @brief How many of the entries of a transfer are at their destination, and nowhere else for a move. The total
+     *        includes what was left out before the transfer began.
+     */
+    struct EntryCount
+    {
+        std::uint64_t arrived{0};
+        std::uint64_t total{0};
+    };
+    BOOST_DESCRIBE_STRUCT(EntryCount, (), (arrived, total))
+
     struct OperationCompleted
     {
         OperationCompletionReason reason;
@@ -50,6 +61,8 @@ namespace SharedData
         std::vector<std::pair<std::string, OperationError>> failedEntries{};
         /** @brief The skipped entries of a prescanned bulk up- or download by their index. */
         std::vector<IndexedFailure> indexedFailures{};
+        /** @brief Of a transfer of several entries that completed, also when some of them failed. */
+        std::optional<EntryCount> entryCount{};
         /** @brief What is to become of a canceled operation. */
         UnfinishedState unfinished{UnfinishedState::None};
     };
@@ -57,13 +70,14 @@ namespace SharedData
         OperationCompleted,
         (),
         (reason,
-         operationId,
-         completionTime,
-         localPath,
-         remotePath,
-         error,
-         failedEntries,
-         indexedFailures,
-         unfinished)
+            operationId,
+            completionTime,
+            localPath,
+            remotePath,
+            error,
+            failedEntries,
+            indexedFailures,
+            entryCount,
+            unfinished)
     )
 }

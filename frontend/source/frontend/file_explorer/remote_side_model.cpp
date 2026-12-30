@@ -63,9 +63,7 @@ RemoteSideModel::RemoteSideModel(
     FilePropertyDialog* filePropertyDialog,
     ArchiveTransferDialog* archiveTransferDialog
 )
-    : SideModel{
-          std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
-      }
+    : MovingSideModel{std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog}
     , pathSuggestionCache_{
           [this](
               std::filesystem::path const& dirPath,
@@ -346,7 +344,11 @@ void RemoteSideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
 {
     // Replies of the server still under way would use it.
     if (remoteOperations_ && !remoteOperations)
+    {
         lifetime_.renew();
+        if (std::exchange(unconfirmedCopies_, 0u) > 0u)
+            showCopyFailed(language->get("remoteSideModel", "copyNotConfirmed"));
+    }
     remoteOperations_ = remoteOperations;
     fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
 }
@@ -758,17 +760,68 @@ RemoteSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
     if (dragged.origin == Origin::NoItem)
         return refusedDropHint();
     if (dragged.origin == Origin::SameKind)
-        return std::nullopt;
-    const auto directory = currentRemotePath().and_then(
-        [&dragged](Paths::RemotePath const& listed)
-        {
-            return FileExplorer::targetDirectoryOf(listed, dragged.subDir);
-        }
-    );
+        return dropHintWithinSide(dragged);
+    const auto directory = targetDirectory(dragged.subDir);
     if (!directory)
         return std::nullopt;
     return dropHintTo(
         Ui5Icons::upload(), language->get("fileExplorer", "contextMenu", "uploadTarget"), directory->value()
+    );
+}
+
+NuiFileExplorer::SideActions RemoteSideModel::actionsOnSide() const
+{
+    if (!remoteOperations_)
+        return {};
+    if (awaitsCapabilities_)
+    {
+        const auto reason = language->get("remoteSideModel", "capabilitiesUnknown");
+        return {.moveRefusal = reason, .copyRefusal = reason};
+    }
+    if (!canMove_)
+        return {};
+    return {
+        .move = true,
+        .copy = canCopy_,
+        .copyRefusal = canCopy_ ? std::string{} : language->get("remoteSideModel", "serverCannotCopy"),
+    };
+}
+
+void RemoteSideModel::showActionRefused(NuiFileExplorer::DropAction action)
+{
+    const auto actions = actionsOnSide();
+    showCopyFailed(action == NuiFileExplorer::DropAction::Move ? actions.moveRefusal : actions.copyRefusal);
+}
+
+void RemoteSideModel::onDirectoryListing(
+    std::filesystem::path const& directory,
+    std::optional<std::vector<SharedData::DirectoryEntry>> directoryEntries,
+    std::string const& reason
+)
+{
+    const auto isAnswered = directoryEntries.has_value();
+    MovingSideModel::onDirectoryListing(directory, std::move(directoryEntries), reason);
+    if (const auto askAgain = isAnswered ? std::exchange(askAgain_, {}) : nullptr; askAgain)
+        askAgain();
+}
+
+void RemoteSideModel::enqueueCopy(
+    SharedData::RemoteCopyRequest request,
+    std::function<void(std::optional<std::string> const& error)> onAck
+)
+{
+    if (!remoteOperations_)
+        return onAck(transferRefusal());
+    ++unconfirmedCopies_;
+    remoteOperations_->enqueueCopy(
+        std::move(request),
+        lifetime_.guarded(
+            [this, onAck = std::move(onAck)](std::optional<std::string> const& error)
+            {
+                --unconfirmedCopies_;
+                onAck(error);
+            }
+        )
     );
 }
 

@@ -244,16 +244,15 @@ new Suite("Drag and drop, cut and paste in the file explorer").define((suite) =>
         await confirmDialog(application).press("cancel");
     });
 
-    suite.test(ConnectedToServer, "a drag of a remote file names the local directory it is downloaded to", async (fixture) => {
-        const {application, fileGrid, localHome} = fixture;
+    suite.test(ConnectedToServer, "a drag of a remote file names the directory of either side it goes to", async (fixture) => {
+        const {application, fileGrid, localHome, remoteHome} = fixture;
         await fileGrid.remoteItem(remoteFile).click();
         const drag = await fileGrid.remoteItem(remoteFile).startDrag();
 
         await drag.over(fileGrid.localItem(localDirectory));
         await fixture.waitForDropHint(local, `Download to ${localHome}/${localDirectory}`);
-        // The server cannot move files within itself yet.
         await drag.over(fileGrid.remoteItem(remoteDirectory));
-        await fixture.waitForNoDropHint();
+        await fixture.waitForDropHint(remote, `Move or copy to ${remoteHome}/${remoteDirectory}`);
 
         await drag.over(fileGrid.localItem(localFile));
         await drag.drop();

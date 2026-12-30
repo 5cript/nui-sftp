@@ -233,7 +233,7 @@ class Session
 
     /**
      * Handles calls from the frontend for what a file system channel can do, with the channel id as its argument.
-     * Answers {success, capabilities: {probeEntries, symlinks, setModificationTime}}.
+     * Answers {success, capabilities: {probeEntries, symlinks, setModificationTime, serverSideCopy}}.
      */
     void registerRpcSftpCapabilities();
 
@@ -319,6 +319,12 @@ class Session
     void registerRpcSftpAddBulkDownloadOperation();
     void registerRpcSftpAddBulkUploadOperation();
     void registerRpcSftpAddBulkDeleteOperation();
+
+    /**
+     * Handles calls from the frontend to copy or move items within the server, with the channel id, the operation id
+     * and a SharedData::RemoteCopyRequest. Answers {success} once it is queued.
+     */
+    void registerRpcSftpAddCopyOperation();
 
     /**
      * @brief Handles "Session::{id}::sftp::continueKept" (channel id, operation id) and

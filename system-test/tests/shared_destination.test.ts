@@ -23,6 +23,7 @@ const completedCardSelector = ".opq-card.opq-completed";
 const waitingCardSelector = ".opq-card.opq-waiting";
 const failedCardSelector = ".opq-card.opq-failed";
 const partialSuccessCardSelector = ".opq-card.opq-partial-success";
+const countSelector = ".opq-status-count";
 const noteSelector = ".opq-note";
 const fileRowSelector = ".opq-bulk-file-row";
 const cancelButtonSelector = ".opq-cancel-main";
@@ -305,6 +306,7 @@ new Suite("Transfers to the same file").define((suite) => {
         await fixture.waitForCards(waitingCardSelector, 0);
         await fixture.waitForCards(completedCardSelector, 1);
         await fixture.waitForCards(partialSuccessCardSelector, 1);
+        assert.deepEqual(await fixture.cards(partialSuccessCardSelector).element(countSelector).texts(), ["1/2"]);
         assert.ok((await fixture.uploaded()).equals(fixture.contentOf(firstDirectory)), "nobody allowed to replace it");
     });
 

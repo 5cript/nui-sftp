@@ -43,6 +43,7 @@ const interruptedCardSelector = ".opq-card.opq-interrupted";
 const refusedCardSelector = ".opq-card.opq-refused";
 const waitingCardSelector = ".opq-card.opq-waiting";
 const completedCardSelector = ".opq-card.opq-completed";
+const failedCardSelector = ".opq-card.opq-failed";
 const continueRefusedSelector = `${refusedCardSelector} .opq-actions .script-nui-button`;
 const continueInterruptedSelector = `${interruptedCardSelector} .opq-actions .script-nui-button`;
 const canceledCardSelector = ".opq-card.opq-canceled";
@@ -53,6 +54,12 @@ const moreCancelButtonSelector = ".opq-card .opq-cancel-more";
 const discardButtonSelector = ".opq-discard-btn";
 const continueButtonSelector = ".opq-kept .opq-actions .script-nui-button";
 const menuItemSelector = ".script-nui-popup-menu__item";
+const interruptedForGood = "Interrupted, cannot go on";
+/** Takes seconds to copy, a loss right after the start is in the middle of it. The file on the server has no content. */
+const largeCopySize = "4G";
+const manyFiles = 3000;
+/** What the moves of some of these files send. */
+const sentForSomeMoves = 100 * 1024;
 const waitsForConnection = "Waits for the connection";
 const waitsForOtherConnection = "Waits for the connection of another operation";
 const deletedLater = "deleted on the next connection";
@@ -262,14 +269,21 @@ class ConnectedBehindRelay extends Fixture {
         return names.toString().split("\n").filter((name) => name !== "");
     }
 
+    /** Waits until the names in the directory on the server are as expected. */
+    async waitForNamesOnServer(directory: string, areExpected: (names: string[]) => boolean): Promise<void> {
+        const deadline = Date.now() + fileWaitMilliseconds;
+        let names = await this.namesOnServer(directory);
+        while (!areExpected(names)) {
+            if (Date.now() > deadline)
+                throw new TimeoutError(`on the server there is still ${names.join(", ") || "nothing"}`);
+            await new Promise((resolve) => setTimeout(resolve, filePollMilliseconds));
+            names = await this.namesOnServer(directory);
+        }
+    }
+
     /** Waits until the partial file of the upload is gone from the server. */
     async waitUntilPartIsGone(directory = ""): Promise<void> {
-        const deadline = Date.now() + fileWaitMilliseconds;
-        while ((await this.namesOnServer(directory)).includes(uploadName + partialFileSuffix)) {
-            if (Date.now() > deadline)
-                throw new TimeoutError("the partial file is still on the server");
-            await new Promise((resolve) => setTimeout(resolve, filePollMilliseconds));
-        }
+        await this.waitForNamesOnServer(directory, (names) => !names.includes(uploadName + partialFileSuffix));
     }
 
     /** How many cards of the queue match the selector. */
@@ -586,6 +600,145 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         assert.ok(!(await fixture.namesOnServer()).includes(downloadName));
     });
 
+    suite.test(ConnectedBehindRelay, "an interrupted move within the server does not go on and can be asked for again", async (fixture) => {
+        const {page} = fixture.application;
+        const moveOnServer = async (): Promise<void> => {
+            await fixture.fileGrid.remoteItem(downloadName).click();
+            await page.press("Control+x");
+            await fixture.fileGrid.remoteItem(remoteDirectory).click();
+            await page.press("Control+v");
+        };
+        await fixture.togglePause();
+        await fixture.waitForPaused(true);
+        await moveOnServer();
+        await fixture.waitForCards(".opq-card", 1);
+        await fixture.loseConnection();
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        const [card] = await fixture.queue.element.element(interruptedCardSelector).texts();
+        assert.ok(card!.includes(interruptedForGood), card);
+
+        await fixture.reconnect();
+        await fixture.togglePause();
+        await fixture.waitForPaused(false);
+        await fixture.waitForCards(failedCardSelector, 1);
+        await fixture.queue.element.element(`${failedCardSelector} .opq-cancel-btn`).click();
+        const dialog = confirmDialog(fixture.application);
+        await dialog.waitUntilOpen();
+        const reason = await dialog.text();
+        assert.ok(reason.includes("cannot go on after the connection was lost"), reason);
+        await dialog.press("ok");
+        assert.ok((await fixture.namesOnServer()).includes(downloadName));
+
+        await moveOnServer();
+        await fixture.fileGrid.remoteItem(downloadName).waitForCount(0);
+        assert.deepEqual(await fixture.namesOnServer(remoteDirectory), [downloadName]);
+    });
+
+    suite.test(ConnectedBehindRelay, "a copy within the server that is cut off leaves nothing behind after the reconnect", async (fixture) => {
+        const {server} = fixture;
+        const {page} = fixture.application;
+        await server.run(["truncate", "-s", largeCopySize, `${server.homeDirectory}/${downloadName}`]);
+        await fixture.fileGrid.remoteItem(downloadName).click();
+        await page.press("Control+c");
+        await fixture.fileGrid.remoteItem(remoteDirectory).click();
+        await page.press("Control+v");
+        await fixture.waitForNamesOnServer(remoteDirectory, (names) => names.length === 1);
+        await fixture.loseConnection();
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        const [unfinished] = await fixture.namesOnServer(remoteDirectory);
+        assert.ok(unfinished!.endsWith(partialFileSuffix), unfinished);
+
+        await fixture.reconnect();
+        await fixture.waitForCards(failedCardSelector, 1);
+        await fixture.waitForNamesOnServer(remoteDirectory, (names) => names.length === 0);
+        await fixture.waitForCards(failedCardSelector, 1);
+        assert.ok((await fixture.namesOnServer()).includes(downloadName));
+    });
+
+    suite.test(ConnectedBehindRelay, "a loss while the directories of a copy are created leaves no unfinished file", async (fixture) => {
+        const {server} = fixture;
+        const {page} = fixture.application;
+        const source = "tree";
+        const target = `${remoteDirectory}/${source}`;
+        // The directories take longer than it takes to see that a file is being copied.
+        const make = 'mkdir "$1" && cd "$1" && truncate -s "$2" 1.bin 2.bin 3.bin && seq "$3" | xargs mkdir';
+        await server.run(["sh", "-c", make, "sh", `${server.homeDirectory}/${source}`, largeCopySize, String(manyFiles)]);
+        await fixture.fileGrid.remoteItem(downloadName).click();
+        await page.press("F5");
+        await fixture.fileGrid.remoteItem(source).click();
+        await page.press("Control+c");
+        await fixture.fileGrid.remoteItem(remoteDirectory).click();
+        await page.press("Control+v");
+        const isUnfinished = (name: string): boolean => name.endsWith(partialFileSuffix);
+        await fixture.waitForNamesOnServer(remoteDirectory, (names) => names.includes(source));
+        await fixture.waitForNamesOnServer(target, (names) => names.some(isUnfinished));
+        await fixture.loseConnection();
+        await fixture.waitForCards(interruptedCardSelector, 1);
+        const cutOff = await fixture.namesOnServer(target);
+        assert.ok(cutOff.some(isUnfinished));
+        assert.ok(cutOff.length < manyFiles, `${cutOff.length} were there already`);
+
+        await fixture.reconnect();
+        await fixture.waitForCards(failedCardSelector, 1);
+        await fixture.waitForNamesOnServer(target, (names) => !names.some(isUnfinished));
+        assert.equal((await fixture.namesOnServer(source)).length, manyFiles + 3);
+    });
+
+    suite.test(ConnectedBehindRelay, "a move within the server that is cut off leaves every file at one place", async (fixture) => {
+        const {relay, server} = fixture;
+        const {page} = fixture.application;
+        const source = "many";
+        const make = 'mkdir "$1" "$2" && cd "$1" && for i in $(seq "$3"); do echo "$i" > "$i"; done';
+        const [from, to] = [`${server.homeDirectory}/${source}`, `${server.homeDirectory}/${remoteDirectory}/${source}`];
+        await server.run(["sh", "-c", make, "sh", from, to, String(manyFiles)]);
+        await fixture.fileGrid.remoteItem(downloadName).click();
+        await page.press("F5");
+        await fixture.fileGrid.remoteItem(source).click();
+        await page.press("Control+x");
+        await fixture.fileGrid.remoteItem(remoteDirectory).click();
+        await page.press("Control+v");
+        await confirmDialog(fixture.application).waitUntilOpen();
+        const before = relay.bytesToTarget;
+        await confirmDialog(fixture.application).press("yes");
+        await relay.waitForBytesToTarget(before + sentForSomeMoves, uploadWaitMilliseconds);
+        await fixture.loseConnection();
+        await fixture.waitForCards(interruptedCardSelector, 1);
+
+        const left = await fixture.namesOnServer(source);
+        const moved = await fixture.namesOnServer(`${remoteDirectory}/${source}`);
+        assert.ok(left.length > 0 && moved.length > 0, `${left.length} left, ${moved.length} moved`);
+        assert.equal(left.length + moved.length, manyFiles);
+        assert.equal(new Set([...left, ...moved]).size, manyFiles);
+
+        await fixture.reconnect();
+        await fixture.waitForCards(failedCardSelector, 1);
+        assert.deepEqual(await fixture.namesOnServer(source), left);
+    });
+
+    suite.test(ConnectedBehindRelay, "a paste the loss swallowed says so and works after the reconnect", async (fixture) => {
+        const {page} = fixture.application;
+        const dialog = confirmDialog(fixture.application);
+        const requests = await page.holdFutureBackendCalls("::sftp::addCopy");
+        await fixture.fileGrid.remoteItem(downloadName).click();
+        await page.press("Control+x");
+        await fixture.fileGrid.remoteItem(remoteDirectory).click();
+        await page.press("Control+v");
+        await requests.waitForHeld(1);
+
+        await fixture.loseConnection();
+        await dialog.waitUntilOpen();
+        const swallowed = await dialog.text();
+        assert.ok(swallowed.includes("before the copy or move was confirmed"), swallowed);
+        await dialog.press("ok");
+        await requests.release();
+
+        await fixture.reconnect();
+        await fixture.fileGrid.remoteItem(remoteDirectory).click();
+        await page.press("Control+v");
+        await fixture.fileGrid.remoteItem(downloadName).waitForCount(0);
+        assert.deepEqual(await fixture.namesOnServer(remoteDirectory), [downloadName]);
+    });
+
     suite.test(ConnectedBehindRelay, "a Cancel All just before the loss is noticed cancels the upload", async (fixture) => {
         await fixture.startUpload(uploadName);
         const cancels = await fixture.application.page.holdFutureBackendCalls("::cancelAll");
@@ -642,6 +795,7 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.startUpload(uploadName);
         await fixture.cancelKeepingPart();
         await fixture.loseConnection();
+        await fixture.dismissFailedListing();
         await fixture.queue.element.element(discardButtonSelector).click();
         await fixture.application.page.evaluate(`(() => {
             const functions = globalThis.nui_rpc.frontend;
@@ -759,6 +913,8 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.chooseInMenu("Cancel and keep partial files");
         await fixture.waitForCards(keptCardSelector, 1);
         await fixture.loseConnection();
+        // The end of the upload lists the directory again.
+        await fixture.dismissFailedListing();
 
         await fixture.queue.element.element(discardButtonSelector).click();
 

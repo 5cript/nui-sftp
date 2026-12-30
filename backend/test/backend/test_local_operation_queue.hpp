@@ -485,6 +485,12 @@ namespace Test
         EXPECT_EQ(finished[0].reason, SharedData::OperationCompletionReason::Completed);
         EXPECT_EQ(finished[1].operationId, moveId);
         EXPECT_EQ(finished[1].reason, SharedData::OperationCompletionReason::Completed);
+        for (auto const& completed : finished)
+        {
+            ASSERT_TRUE(completed.entryCount.has_value());
+            EXPECT_GT(completed.entryCount->arrived, 0u);
+            EXPECT_EQ(completed.entryCount->arrived, completed.entryCount->total);
+        }
         EXPECT_FALSE(std::filesystem::exists(moved));
         EXPECT_TRUE(std::filesystem::exists(target / "moved" / "inner" / "a.txt"));
         EXPECT_TRUE(std::filesystem::exists(copied / "inner" / "a.txt"));

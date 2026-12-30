@@ -2027,6 +2027,9 @@ namespace Test
         ASSERT_EQ(finished.size(), 1u);
         EXPECT_EQ(finished.front().reason, SharedData::OperationCompletionReason::Completed);
         ASSERT_EQ(finished.front().failedEntries.size(), 1u) << "an unreadable directory is never a silent success";
+        ASSERT_TRUE(finished.front().entryCount.has_value());
+        EXPECT_EQ(finished.front().entryCount->arrived, 1u);
+        EXPECT_EQ(finished.front().entryCount->total, 2u);
         EXPECT_EQ(finished.front().failedEntries.front().first, Paths::nativeToUtf8(localPath / "locked"));
         EXPECT_EQ(finished.front().failedEntries.front().second.type, SharedData::OperationErrorType::DirectoryUnreadable);
         EXPECT_EQ(remoteNames(*sftp, "/home/test/withLocked"), (std::set<std::string>{"a.txt"}))

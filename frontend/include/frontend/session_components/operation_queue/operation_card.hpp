@@ -41,6 +41,8 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -198,11 +200,13 @@ class OperationCard : public OperationCardInterface
                     {
                         return Ui5Icons::delete_();
                     }
-                    else if (type_ == SharedData::OperationType::LocalCopy)
+                    else if (type_ == SharedData::OperationType::LocalCopy ||
+                        type_ == SharedData::OperationType::RemoteCopy)
                     {
                         return Ui5Icons::copy();
                     }
-                    else if (type_ == SharedData::OperationType::LocalMove)
+                    else if (type_ == SharedData::OperationType::LocalMove ||
+                        type_ == SharedData::OperationType::RemoteMove)
                     {
                         return Ui5Icons::move();
                     }
@@ -385,7 +389,10 @@ class OperationCard : public OperationCardInterface
     std::string makeError() const
     {
         std::string error;
-        if (!error_.value().has_value())
+        // The list next to it has the reasons already.
+        const auto isListed = !failedEntries_.value().empty() && error_.value() &&
+            error_.value()->type == SharedData::OperationErrorType::CopyFailed;
+        if (!error_.value().has_value() || isListed)
         {
             if (failedEntries_.value().empty())
                 return language->get("operationQueue", "noError");
@@ -647,6 +654,8 @@ class OperationCard : public OperationCardInterface
     {
         if (isRefused())
             return language->get("operationQueue", "couldNotGoOn");
+        if (SharedData::isTransferWithinServer(type_) || SharedData::isArchiveTransfer(type_))
+            return language->get("operationQueue", "interruptedForGood");
         return language->get(
             "operationQueue", waitsForConfirmation() ? "deleteNeedsConfirmation" : "waitsForConnection"
         );

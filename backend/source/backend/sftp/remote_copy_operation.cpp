@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <iterator>
 #include <atomic>
 #include <deque>
 #include <future>
@@ -379,7 +380,10 @@ RemoteCopyOperation::step(RemoteIo::IRemoteFileSystem& fileSystem)
                 ));
             while (entryIndex_ < options_.entries.size() && !fatalError_)
             {
+                const auto failuresBefore = failureCount_;
                 prepare(fileSystem, options_.entries[entryIndex_++]);
+                // Nothing else counts what was refused.
+                entriesTotal_ += failureCount_ - failuresBefore;
                 if (std::chrono::steady_clock::now() >= deadline)
                     break;
             }
@@ -703,6 +707,7 @@ void RemoteCopyOperation::scanTrees()
         [this, takeScanned](ScanOperation& scan, Error const& error)
         {
             takeScanned().entries.clear();
+            ++entriesTotal_;
             recordFailure(scan.remotePath().value(), error);
         }
     );
@@ -832,6 +837,8 @@ bool RemoteCopyOperation::startNext(
         auto& tree = trees_[treeIndex_];
         if (entryIndex_ == tree.entries.size())
         {
+            // The scan did not count them, nor what is in them.
+            entriesTotal_ += tree.unread.size();
             for (auto const& [path, error] : tree.unread)
                 recordFailure(path, error);
             // Its entries may be many.
@@ -1094,6 +1101,8 @@ void RemoteCopyOperation::failItem(RemoteIo::IRemoteFileSystem& fileSystem, Item
 {
     if (item.duplicateNumber && error.type == ErrorType::FileExists)
         return copyUnderNextName(fileSystem, std::move(item));
+    if (concernsEveryItem(error))
+        cutOff_.push_back(std::move(item.temporary));
     recordFailure(item.source.value(), std::move(error));
 }
 
@@ -1337,7 +1346,10 @@ void RemoteCopyOperation::removeSource(RemoteIo::IRemoteFileSystem& fileSystem, 
             return;
         // Why something in it stays is listed already.
         if (tree.isComplete || concernsEveryItem(removed.error()))
+        {
+            ++sourcesLeft_;
             recordFailure(source.value(), removed.error());
+        }
     }
     if (entry.parent)
         tree.outcomes[*entry.parent].keepsContent = true;
@@ -1695,18 +1707,30 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::cancel(bool
 
 void RemoteCopyOperation::cancelCopies()
 {
-    for (auto const& item : std::exchange(copying_, {}))
+    for (auto& item : std::exchange(copying_, {}))
     {
         item.context->cancel();
-        // Any other is looked after once it settled, see startFile.
-        if (item.context->outcome() != Outcome::Completed)
-            continue;
-        if (item.movedHere)
-            removeLater(fileSystem_, item.turn, item.temporary);
-        else
+        const bool isComplete = item.context->outcome() == Outcome::Completed;
+        if (isComplete && !item.movedHere)
+        {
             tellArrived(fileSystem_, item.turn, item.destination);
+            continue;
+        }
+        // Any other is looked after once it settled, see startFile.
+        if (isComplete)
+            removeLater(fileSystem_, item.turn, item.temporary);
+        // The connection may be what failed, then neither removes anything.
+        if (state_ == OperationState::Failed)
+            cutOff_.push_back(std::move(item.temporary));
     }
     waiting_.clear();
+}
+
+Operation::KeptPartialFiles RemoteCopyOperation::partialFilesAfterLoss() const
+{
+    KeptPartialFiles left{.remote = cutOff_};
+    std::ranges::transform(copying_, std::back_inserter(left.remote), &Item::temporary);
+    return left;
 }
 
 PathClaims::Uses RemoteCopyOperation::uses() const

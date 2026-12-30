@@ -107,6 +107,16 @@ struct DisplayedBulkOperation
         Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
+    /**
+     * @brief What arrived, told when the operation completed. The progress counts what failed as done in some
+     * transfers.
+     */
+    void setEntryCount(SharedData::EntryCount const& count)
+    {
+        fileCurrentIndex = count.arrived;
+        fileCount = count.total;
+    }
+
     Nui::ElementRenderer body() const override
     {
         using namespace Nui::Elements;
@@ -152,12 +162,9 @@ struct DisplayedBulkOperation
                         // On successful completion, pin the numerator to the
                         // total so a dropped or late terminal progress tick
                         // can't leave the card stuck at (N-1)/N.
-                        const auto finished = state_.value() == SharedData::OperationState::Completed ||
-                            state_.value() == SharedData::OperationState::PartialSuccess;
-                        const auto current = (finished && fileCount.value() > 0)
-                            ? fileCount.value()
-                            : fileCurrentIndex.value();
-                        return fmt::format("{}/{}", current, fileCount.value());
+                        if (state_.value() == SharedData::OperationState::Completed && fileCount.value() > 0)
+                            return fmt::format("{}/{}", fileCount.value(), fileCount.value());
+                        return fmt::format("{}/{}", fileCurrentIndex.value(), fileCount.value());
                     }
                 ),
                 span{
@@ -203,11 +210,18 @@ struct DisplayedBulkOperation
             // terminal progress tick can otherwise leave the bar short of 100%
             // and the speed frozen at its last sample. Mirrors the count-pin in
             // body(). In-flight rows are gone by then; clear any leftovers.
-            if (newState == SharedData::OperationState::Completed ||
-                newState == SharedData::OperationState::PartialSuccess)
+            if (newState == SharedData::OperationState::Completed)
             {
                 bytesPerSecond = 0;
                 totalProgressBar_.setProgress(totalProgressBar_.maximum());
+            }
+            // The bytes of what failed count as done in some transfers, the entries tell what arrived.
+            if (newState == SharedData::OperationState::PartialSuccess)
+            {
+                bytesPerSecond = 0;
+                totalProgressBar_.setTextMode(ScriptNuiComponents::ProgressBarTextMode::Counts);
+                totalProgressBar_.setMaximum(static_cast<long long>(fileCount.value()));
+                totalProgressBar_.setProgress(static_cast<long long>(fileCurrentIndex.value()));
             }
             if (totalProgressBar_.textMode() == ScriptNuiComponents::ProgressBarTextMode::Percent)
                 totalProgressBar_.setTextMode(ScriptNuiComponents::ProgressBarTextMode::Bytes);
