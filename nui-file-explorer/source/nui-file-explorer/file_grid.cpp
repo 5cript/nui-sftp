@@ -192,7 +192,7 @@ namespace NuiFileExplorer
                 side->initialize(*this);
                 renderedSides.push_back(side);
                 if (const auto directory = columns.firstOf(side->identity().kind)->path(); !directory.empty())
-                    side->path(directory);
+                    side->model().startIn(directory);
             }
             for (auto const& side : columns.all() | std::views::take(madeBefore))
             {

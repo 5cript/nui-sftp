@@ -401,6 +401,90 @@ new Suite("The server in both columns of the file explorer").define((suite) => {
         assert.equal(await confirmDialog(application).question(), null);
     });
 
+    suite.test(TwoRemoteSides, "a second side starts in the parent of a directory that is gone", async (fixture) => {
+        const {application, server} = fixture;
+        const other = await fixture.connect();
+        await other.item(remote, directory).doubleClick();
+        await other.item(remote, innerFile).waitForCount(1);
+        await server.run(["rm", "-r", fixture.onServer(directory)]);
+
+        await other.showOrigin(0, "remote");
+
+        await other.item(secondRemote, file).waitForCount(1);
+        assert.equal(await confirmDialog(application).question(), null);
+    });
+
+    suite.test(TwoRemoteSides, "a side that never opened a directory shows its error only once", async (fixture) => {
+        const {application, server} = fixture;
+        const other = await fixture.connect();
+        await other.item(remote, directory).doubleClick();
+        await other.item(remote, innerFile).waitForCount(1);
+        await server.run(["chmod", "000", fixture.onServer(directory)]);
+        await other.showOrigin(0, "remote");
+        const dialog = confirmDialog(application);
+        await dialog.press("ok");
+        await server.run(["chmod", "755", fixture.onServer(directory)]);
+
+        await other.item(remote, innerFile).click();
+        await application.page.press("Delete");
+        await dialog.press("yes");
+
+        await other.item(remote, innerFile).waitForCount(0);
+        assert.equal(await dialog.question(), null);
+    });
+
+    suite.test(TwoRemoteSides, "going back leads past a directory that is gone", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fixture.server.writeFile(fixture.onServer(emptyDirectory, "kept.txt"), "kept\n");
+        await fixture.openMenu(secondRemote, directory);
+        await fileGrid.chooseMenuEntry("Add to Favorites");
+        await fileGrid.item(secondRemote, emptyDirectory).doubleClick();
+        await fileGrid.item(secondRemote, "kept.txt").waitForCount(1);
+        await fileGrid.favorite(secondRemote, directory).click();
+        await fileGrid.item(secondRemote, innerFile).waitForCount(1);
+        await fixture.deleteOnFirstSide(directory, 2);
+        await fileGrid.item(secondRemote, file).click();
+
+        await application.page.press("Backspace");
+
+        await fileGrid.item(secondRemote, "kept.txt").waitForCount(1);
+        assert.equal(await confirmDialog(application).question(), null);
+    });
+
+    suite.test(TwoRemoteSides, "going back leads nowhere when all of it is gone", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const deep = "deep";
+        await fixture.server.run(["mkdir", fixture.onServer(directory, deep)]);
+        await fixture.openDirectory(secondRemote);
+        await fileGrid.item(secondRemote, deep).doubleClick();
+        await fileGrid.item(secondRemote, innerFile).waitForCount(0);
+        await fileGrid.item(secondRemote, "..").doubleClick();
+        await fileGrid.item(secondRemote, innerFile).waitForCount(1);
+        await fixture.deleteOnFirstSide(directory, 2);
+        await fileGrid.item(secondRemote, file).click();
+
+        await application.page.press("Backspace");
+
+        // Listed after anything the key would have asked for.
+        await fileGrid.item(secondRemote, emptyDirectory).doubleClick();
+        await fileGrid.item(secondRemote, file).waitForCount(0);
+        assert.equal(await confirmDialog(application).question(), null);
+    });
+
+    suite.test(TwoRemoteSides, "going back works after the side was refreshed", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        await fixture.openDirectory(secondRemote);
+        await fixture.deleteOnFirstSide(emptyDirectory);
+        await fixture.openMenu(remote, file);
+        await fileGrid.chooseMenuEntry(copyToOtherSide);
+        await fileGrid.item(secondRemote, file).waitForCount(1);
+        await fileGrid.item(secondRemote, innerFile).click();
+
+        await application.page.press("Backspace");
+
+        await fileGrid.item(secondRemote, directory).waitForCount(1);
+    });
+
     suite.test(TwoRemoteSides, "each side of the server has its own view and hidden files, also after a restart", async (fixture) => {
         const {application, fileGrid} = fixture;
         await fileGrid.item(secondRemote, file).click();

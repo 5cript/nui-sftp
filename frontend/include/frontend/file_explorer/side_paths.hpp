@@ -5,6 +5,7 @@
 #include <gimo_ext/std-expected.hpp>
 #include <gimo_ext/std-optional.hpp>
 
+#include <algorithm>
 #include <expected>
 #include <filesystem>
 #include <optional>
@@ -134,6 +135,14 @@ namespace FileExplorer
                     return pathText(parent);
                 }
             );
+    }
+
+    /**
+     * @brief Whether the normalized @p path is @p directory or below it.
+     */
+    inline bool isAtOrBelow(std::filesystem::path const& path, std::filesystem::path const& directory)
+    {
+        return std::ranges::mismatch(directory, path).in1 == directory.end();
     }
 
     /**

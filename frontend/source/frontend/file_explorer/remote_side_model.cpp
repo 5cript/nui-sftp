@@ -1030,7 +1030,6 @@ void RemoteSideModel::listDirectory(std::filesystem::path const& path, WhenGone 
     CHECK_COMPLETE();
     const auto target = FileExplorer::navigationTarget<Paths::RemotePath>(path.generic_string());
     Log::info("Navigating to: {}", target);
-    preNavigatePath_ = currentPath_.value();
     enter(target);
     fileEngine_->listDirectory(
         currentPath_.value(),
