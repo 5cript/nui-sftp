@@ -153,7 +153,7 @@ class SideModel
     {
         if (preNavigatePath_.empty())
             return;
-        navigateTo(preNavigatePath_);
+        listDirectory(preNavigatePath_, WhenGone::ShowParent);
     }
 
     /**
@@ -804,6 +804,8 @@ class SideModel
     TEST_ONLY(Nui::Observed<bool> hasListing_{false};)
     /** @brief Where goBack() leads. */
     std::filesystem::path preNavigatePath_{};
+    /** @brief Where goBack() leads from the directory of the shown items, for when the next one cannot be opened. */
+    std::filesystem::path previousOfListed_{};
     std::function<void(bool, bool)> refreshCallback_{nullptr};
     std::function<void(std::vector<std::filesystem::path> const&)> pendingDeleteCallback_{};
     bool reapplySelectionOnce_{false};

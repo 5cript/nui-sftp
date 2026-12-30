@@ -471,6 +471,38 @@ new Suite("The server in both columns of the file explorer").define((suite) => {
         assert.equal(await confirmDialog(application).question(), null);
     });
 
+    suite.test(TwoRemoteSides, "going back to a directory that is gone shows its parent", async (fixture) => {
+        const {application, fileGrid, server} = fixture;
+        const deep = "deep";
+        await server.run(["mkdir", fixture.onServer(directory, deep)]);
+        await fixture.openDirectory(secondRemote);
+        await fileGrid.item(secondRemote, deep).doubleClick();
+        await fileGrid.item(secondRemote, innerFile).waitForCount(0);
+        await fileGrid.element.element(sideSelector).at(secondRemote).element(placeSelector, "Home").click();
+        await fileGrid.item(secondRemote, file).waitForCount(1);
+        await server.run(["rmdir", fixture.onServer(directory, deep)]);
+        await fileGrid.item(secondRemote, file).click();
+
+        await application.page.press("Backspace");
+
+        await fileGrid.item(secondRemote, innerFile).waitForCount(1);
+        assert.equal(await confirmDialog(application).question(), null);
+    });
+
+    suite.test(TwoRemoteSides, "going back works after a directory could not be opened", async (fixture) => {
+        const {application, fileGrid, server} = fixture;
+        const closed = "closed";
+        await server.run(["mkdir", "-m", "000", fixture.onServer(directory, closed)]);
+        await fixture.openDirectory(secondRemote);
+        await fileGrid.item(secondRemote, closed).doubleClick();
+        await confirmDialog(application).press("ok");
+        await fileGrid.item(secondRemote, innerFile).click();
+
+        await application.page.press("Backspace");
+
+        await fileGrid.item(secondRemote, file).waitForCount(1);
+    });
+
     suite.test(TwoRemoteSides, "going back works after the side was refreshed", async (fixture) => {
         const {application, fileGrid} = fixture;
         await fixture.openDirectory(secondRemote);
