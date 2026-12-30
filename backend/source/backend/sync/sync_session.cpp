@@ -73,12 +73,13 @@ ScanTrees SyncSession::scanTrees() const
 std::expected<SyncSession::ResolvedPaths, Paths::PathError>
 SyncSession::resolve(Paths::RelativePath const& relative) const
 {
-    return options_.localRoot.join(relative) >>= gimo::and_map(
-               [this, &relative](Paths::LocalPath local)
-               {
-                   return ResolvedPaths{.local = std::move(local), .remote = options_.remoteRoot / relative};
-               }
-           );
+    return options_.localRoot.join(relative) >>=
+        gimo::and_map(
+            [this, &relative](Paths::LocalPath local)
+            {
+                return ResolvedPaths{.local = std::move(local), .remote = options_.remoteRoot / relative};
+            }
+        );
 }
 
 DiffSummary SyncSession::recomputeDiffInStrand(

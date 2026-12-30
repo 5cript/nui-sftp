@@ -668,14 +668,15 @@ namespace BulkTransferDetail
             gimo::and_then(
                 [&](Paths::RelativePath const& relative)
                 {
-                    return localRoot.join(relative) >>= gimo::and_map(
-                               [&](Paths::LocalPath local)
-                               {
-                                   return BulkTransferOperation::EntryPaths{
-                                       .remote = remoteRoot / relative, .local = std::move(local)
-                                   };
-                               }
-                           );
+                    return localRoot.join(relative) >>=
+                        gimo::and_map(
+                            [&](Paths::LocalPath local)
+                            {
+                                return BulkTransferOperation::EntryPaths{
+                                    .remote = remoteRoot / relative, .local = std::move(local)
+                                };
+                            }
+                        );
                 }
             ) |
             gimo::or_map_error(refused);

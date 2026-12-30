@@ -1024,12 +1024,13 @@ std::expected<void, UploadOperation::Error> UploadOperation::prepareInStrand(Rem
         // 0 is no limit, the buffer keeps its size.
         const auto lengthLimit = limits->maxWriteLength == 0u ? std::numeric_limits<std::size_t>::max()
                                                               : static_cast<std::size_t>(limits->maxWriteLength);
-        return leaseBufferInStrand(fileSystem, lengthLimit) >>= gimo::and_then(
-                   [this, &fileSystem]()
-                   {
-                       return openDestinationInStrand(fileSystem);
-                   }
-               );
+        return leaseBufferInStrand(fileSystem, lengthLimit) >>=
+            gimo::and_then(
+                [this, &fileSystem]()
+                {
+                    return openDestinationInStrand(fileSystem);
+                }
+            );
     }
 
     if (auto result = openOrAdoptFileInStrand(fileSystem); !result.has_value())

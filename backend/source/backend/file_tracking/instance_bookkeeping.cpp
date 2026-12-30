@@ -120,12 +120,13 @@ namespace FileTracking
         }();
         if (!metadata)
             return std::optional<nlohmann::json>{};
-        return readJsonFile(*metadata) >>= gimo::and_map(
-                   [](nlohmann::json json)
-                   {
-                       return std::optional<nlohmann::json>{std::move(json)};
-                   }
-               );
+        return readJsonFile(*metadata) >>=
+            gimo::and_map(
+                [](nlohmann::json json)
+                {
+                    return std::optional<nlohmann::json>{std::move(json)};
+                }
+            );
     }
 
     std::expected<void, std::string>

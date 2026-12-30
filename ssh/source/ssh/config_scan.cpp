@@ -426,14 +426,15 @@ namespace SecureShell
                     {
                         if (!query.processConfig)
                             return {};
-                        return readTopLevel(files_.userConfig, false) >>= gimo::and_then(
-                                   [this]() -> Outcome
-                                   {
-                                       if (!files_.globalConfig)
-                                           return {};
-                                       return readTopLevel(*files_.globalConfig, true);
-                                   }
-                               );
+                        return readTopLevel(files_.userConfig, false) >>=
+                            gimo::and_then(
+                                [this]() -> Outcome
+                                {
+                                    if (!files_.globalConfig)
+                                        return {};
+                                    return readTopLevel(*files_.globalConfig, true);
+                                }
+                            );
                     }
                 );
                 if (!outcome)

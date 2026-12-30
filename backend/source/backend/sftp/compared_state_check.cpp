@@ -106,13 +106,14 @@ namespace ComparedStateCheck
             auto state = SharedData::comparedStateOf(*information);
             if (state.type != SharedData::FileType::Symlink)
                 return state;
-            return fileSystem.inStrand(RemoteIo::ReadLink{.path = path}) >>= gimo::and_map(
-                       [&state](std::string literal)
-                       {
-                           state.linkTarget = std::move(literal);
-                           return state;
-                       }
-                   );
+            return fileSystem.inStrand(RemoteIo::ReadLink{.path = path}) >>=
+                gimo::and_map(
+                    [&state](std::string literal)
+                    {
+                        state.linkTarget = std::move(literal);
+                        return state;
+                    }
+                );
         }
 
         /**

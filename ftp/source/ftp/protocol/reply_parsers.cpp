@@ -208,13 +208,14 @@ namespace FileTransferProtocol
     {
         if (reply.code != 213)
             return std::unexpected(replyError(reply, Verb::ModificationTime));
-        return parseTimeVal(Detail::trimmedSpaces(textOfLine(reply.lines.front()))) >>= gimo::or_map_error(
-                   [&reply](RemoteIo::RemoteError error)
-                   {
-                       error.protocolCode = reply.code;
-                       return error;
-                   }
-               );
+        return parseTimeVal(Detail::trimmedSpaces(textOfLine(reply.lines.front()))) >>=
+            gimo::or_map_error(
+                [&reply](RemoteIo::RemoteError error)
+                {
+                    error.protocolCode = reply.code;
+                    return error;
+                }
+            );
     }
 
     std::expected<PassiveEndpoint, RemoteIo::RemoteError> parsePassiveReply(Reply const& reply)

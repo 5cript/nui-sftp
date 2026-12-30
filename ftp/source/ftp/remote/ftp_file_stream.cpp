@@ -180,12 +180,13 @@ namespace FileTransferProtocol
         }
         if (direction_ == Direction::Upload)
             return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "An upload cannot move once it started"));
-        return callOnConnection<void>(seekOn(transfer_, position), options_.transferCallLimits) >>= gimo::or_map_error(
-                   [this](Error error)
-                   {
-                       return broke(std::move(error));
-                   }
-               );
+        return callOnConnection<void>(seekOn(transfer_, position), options_.transferCallLimits) >>=
+            gimo::or_map_error(
+                [this](Error error)
+                {
+                    return broke(std::move(error));
+                }
+            );
     }
 
     std::expected<RemoteIo::FileInformation, RemoteIo::RemoteError> FtpFileStream::statInStrand()
@@ -608,12 +609,13 @@ namespace FileTransferProtocol
         }
         if (!read)
             return std::unexpected(std::move(read).error());
-        return finishInStrand() >>= gimo::and_map(
-                   [total]()
-                   {
-                       return total;
-                   }
-               );
+        return finishInStrand() >>=
+            gimo::and_map(
+                [total]()
+                {
+                    return total;
+                }
+            );
     }
 
     MetadataSession FtpFileStream::Transfer::metadata() const

@@ -545,12 +545,13 @@ DownloadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileStream& stream)
         {
             if (existingSize == 0 || existingSize > options_.entry->size)
                 return false;
-            return ResumeCheck::tailsMatchInStrand(stream, tempPath, existingSize) >>= gimo::or_map_error(
-                       [](RemoteIo::RemoteError const& error)
-                       {
-                           return Error{.type = ErrorType::SftpError, .remoteError = error};
-                       }
-                   );
+            return ResumeCheck::tailsMatchInStrand(stream, tempPath, existingSize) >>=
+                gimo::or_map_error(
+                    [](RemoteIo::RemoteError const& error)
+                    {
+                        return Error{.type = ErrorType::SftpError, .remoteError = error};
+                    }
+                );
         }();
         if (!belongsToSource)
             return std::unexpected(belongsToSource.error());

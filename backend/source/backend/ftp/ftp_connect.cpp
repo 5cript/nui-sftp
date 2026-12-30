@@ -654,17 +654,17 @@ namespace FtpConnect
             const auto reached = reach(engine, options, refusal, stop);
             if (reached)
                 return options;
-            return trustedAfterRefusal(std::move(options), reached.error(), session, deciders, stop) >>= gimo::and_then(
-                       [&engine, &session, &refusal, &stop](
-                           FtpConnectionOptions pinned
-                       ) -> std::expected<FtpConnectionOptions, std::string>
-                       {
-                           const auto reachedAgain = reach(engine, pinned, refusal, stop);
-                           if (!reachedAgain)
-                               return std::unexpected(reachFailureMessage(reachedAgain.error(), session, stop));
-                           return pinned;
-                       }
-                   );
+            return trustedAfterRefusal(std::move(options), reached.error(), session, deciders, stop) >>=
+                gimo::and_then(
+                    [&engine, &session, &refusal, &stop](FtpConnectionOptions pinned)
+                        -> std::expected<FtpConnectionOptions, std::string>
+                    {
+                        const auto reachedAgain = reach(engine, pinned, refusal, stop);
+                        if (!reachedAgain)
+                            return std::unexpected(reachFailureMessage(reachedAgain.error(), session, stop));
+                        return pinned;
+                    }
+                );
         }
 
         std::expected<SessionConnection, std::string> logIn(
@@ -867,15 +867,16 @@ namespace FtpConnect
             gimo::and_then(
                 [&session, &proxyAccess, &refusal](FtpConnectionOptions options)
                 {
-                    return proxyChoiceOf(session, proxyAccess) >>= gimo::and_map(
-                               [&options, &refusal](ProxyChoice choice)
-                               {
-                                   if (choice.passwordAsked)
-                                       refusal.askedRoute = choice.route;
-                                   options.pool.proxy = std::move(choice.route);
-                                   return std::move(options);
-                               }
-                           );
+                    return proxyChoiceOf(session, proxyAccess) >>=
+                        gimo::and_map(
+                            [&options, &refusal](ProxyChoice choice)
+                            {
+                                if (choice.passwordAsked)
+                                    refusal.askedRoute = choice.route;
+                                options.pool.proxy = std::move(choice.route);
+                                return std::move(options);
+                            }
+                        );
                 }
             ) |
             gimo::and_then(

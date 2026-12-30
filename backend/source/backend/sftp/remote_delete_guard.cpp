@@ -159,29 +159,30 @@ std::expected<void, RemoteDeleteRefusal> RemoteDeleteGuard::check(Paths::RemoteP
         return {};
     };
 
-    return home(target) >>= gimo::and_then(
-               [&](std::optional<Paths::RemotePath> const& home) -> std::expected<void, RemoteDeleteRefusal>
-               {
-                   if (auto refused = refuseFor(home); !refused || !home)
-                       return refused;
-                   return canonicalDirectory(*target.parent(), target) >>= gimo::and_then(
-                              [&](
-                                  std::optional<Paths::RemotePath> const& directory
-                              ) -> std::expected<void, RemoteDeleteRefusal>
-                              {
-                                  if (!directory || !containsHome(*directory / *target.filename(), *home))
-                                      return {};
-                                  return std::unexpected(
-                                      RemoteDeleteRefusal{
-                                          .reason = RemoteDeleteRefusal::Reason::ContainsHome,
-                                          .target = target.value(),
-                                          .home = home->value(),
-                                      }
-                                  );
-                              }
-                          );
-               }
-           );
+    return home(target) >>=
+        gimo::and_then(
+            [&](std::optional<Paths::RemotePath> const& home) -> std::expected<void, RemoteDeleteRefusal>
+            {
+                if (auto refused = refuseFor(home); !refused || !home)
+                    return refused;
+                return canonicalDirectory(*target.parent(), target) >>=
+                    gimo::and_then(
+                        [&](std::optional<Paths::RemotePath> const& directory)
+                            -> std::expected<void, RemoteDeleteRefusal>
+                        {
+                            if (!directory || !containsHome(*directory / *target.filename(), *home))
+                                return {};
+                            return std::unexpected(
+                                RemoteDeleteRefusal{
+                                    .reason = RemoteDeleteRefusal::Reason::ContainsHome,
+                                    .target = target.value(),
+                                    .home = home->value(),
+                                }
+                            );
+                        }
+                    );
+            }
+        );
 }
 
 std::optional<Paths::RemotePath> RemoteDeleteGuard::homeDirectory()
@@ -226,16 +227,16 @@ RemoteDeleteGuard::canonicalDirectory(Paths::RemotePath const& directory, Paths:
     );
     if (scannedRoot == scannedRoots_.end())
         return lookUpCanonical(directory, target);
-    return lookUpCanonical(*scannedRoot, target) >>= gimo::and_map(
-               [&directory, &root = *scannedRoot](
-                   std::optional<Paths::RemotePath> const& canonicalRoot
-               ) -> std::optional<Paths::RemotePath>
-               {
-                   if (!canonicalRoot)
-                       return std::nullopt;
-                   return *canonicalRoot / *directory.relativeTo(root);
-               }
-           );
+    return lookUpCanonical(*scannedRoot, target) >>=
+        gimo::and_map(
+            [&directory, &root = *scannedRoot](std::optional<Paths::RemotePath> const& canonicalRoot)
+                -> std::optional<Paths::RemotePath>
+            {
+                if (!canonicalRoot)
+                    return std::nullopt;
+                return *canonicalRoot / *directory.relativeTo(root);
+            }
+        );
 }
 
 std::expected<std::optional<Paths::RemotePath>, RemoteDeleteRefusal>

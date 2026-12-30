@@ -83,12 +83,13 @@ std::expected<DeleteOperation::WorkStatus, DeleteOperation::Error> DeleteOperati
     }
     if (state_ == NotStarted && !directoriesToAsk_.empty())
     {
-        return askBeforeDescent() >>= gimo::and_map(
-                   []()
-                   {
-                       return WorkStatus::MoreWork;
-                   }
-               );
+        return askBeforeDescent() >>=
+            gimo::and_map(
+                []()
+                {
+                    return WorkStatus::MoreWork;
+                }
+            );
     }
 
     switch (state_)

@@ -103,12 +103,13 @@ namespace FileTracking
             )};
         if (!canonical.has_relative_path())
             return std::unexpected{Utility::localizedMessage("backend.fileTracking.watchRoot", Paths::nativeToUtf8(item))};
-        return refuseOverlapWithWatches(canonical) >>= gimo::and_map(
-                   [&canonical]()
-                   {
-                       return std::move(canonical);
-                   }
-               );
+        return refuseOverlapWithWatches(canonical) >>=
+            gimo::and_map(
+                [&canonical]()
+                {
+                    return std::move(canonical);
+                }
+            );
     }
 
     std::expected<void, std::string> LocalWatchManager::refuseOverlapWithWatches(

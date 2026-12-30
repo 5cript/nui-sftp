@@ -37,12 +37,13 @@ namespace
      */
     std::expected<std::filesystem::path, std::string> localPathParameter(std::string const& utf8)
     {
-        return RpcHelper::parseLocalPath(utf8) >>= gimo::and_map(
-                   [](Paths::LocalPath const& path)
-                   {
-                       return path.native();
-                   }
-               );
+        return RpcHelper::parseLocalPath(utf8) >>=
+            gimo::and_map(
+                [](Paths::LocalPath const& path)
+                {
+                    return path.native();
+                }
+            );
     }
 
 #ifndef _WIN32

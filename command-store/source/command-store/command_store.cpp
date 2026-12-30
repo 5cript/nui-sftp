@@ -146,20 +146,22 @@ namespace CommandStore
         ) -> Result<std::invoke_result_t<ReaderT, Sqlite::Statement const&>>
         {
             using RowResult = Result<std::invoke_result_t<ReaderT, Sqlite::Statement const&>>;
-            return Sqlite::Statement::prepare(database, sql) >>= gimo::and_then(
-                       [&](Sqlite::Statement statement)
-                       {
-                           bindAll(statement, values...);
-                           return statement.step() >>= gimo::and_then(
-                                      [&](bool hasRow) -> RowResult
-                                      {
-                                          if (!hasRow)
-                                              return Sqlite::failure(fmt::format("{} returned no row", what));
-                                          return reader(statement);
-                                      }
-                                  );
-                       }
-                   );
+            return Sqlite::Statement::prepare(database, sql) >>=
+                gimo::and_then(
+                    [&](Sqlite::Statement statement)
+                    {
+                        bindAll(statement, values...);
+                        return statement.step() >>=
+                            gimo::and_then(
+                                [&](bool hasRow) -> RowResult
+                                {
+                                    if (!hasRow)
+                                        return Sqlite::failure(fmt::format("{} returned no row", what));
+                                    return reader(statement);
+                                }
+                            );
+                    }
+                );
         }
 
         /**
@@ -167,17 +169,19 @@ namespace CommandStore
          */
         Result<std::int64_t> selectInteger(sqlite3* database, std::string_view sql)
         {
-            return Sqlite::Statement::prepare(database, sql) >>= gimo::and_then(
-                       [](Sqlite::Statement query)
-                       {
-                           return query.step() >>= gimo::and_map(
-                                      [&query](bool hasRow)
-                                      {
-                                          return hasRow ? query.columnInt64(0) : std::int64_t{0};
-                                      }
-                                  );
-                       }
-                   );
+            return Sqlite::Statement::prepare(database, sql) >>=
+                gimo::and_then(
+                    [](Sqlite::Statement query)
+                    {
+                        return query.step() >>=
+                            gimo::and_map(
+                                [&query](bool hasRow)
+                                {
+                                    return hasRow ? query.columnInt64(0) : std::int64_t{0};
+                                }
+                            );
+                    }
+                );
         }
 
         /**
@@ -186,12 +190,13 @@ namespace CommandStore
         template <typename ReaderT>
         auto selectAll(sqlite3* database, std::string_view sql, ReaderT reader)
         {
-            return Sqlite::Statement::prepare(database, sql) >>= gimo::and_then(
-                       [&reader](Sqlite::Statement list)
-                       {
-                           return fetchAll(list, reader);
-                       }
-                   );
+            return Sqlite::Statement::prepare(database, sql) >>=
+                gimo::and_then(
+                    [&reader](Sqlite::Statement list)
+                    {
+                        return fetchAll(list, reader);
+                    }
+                );
         }
 
         /**
@@ -200,20 +205,21 @@ namespace CommandStore
         template <typename IdT>
         Result<void> runForEachId(sqlite3* database, std::string_view sql, std::vector<IdT> const& ids)
         {
-            return Sqlite::Statement::prepare(database, sql) >>= gimo::and_then(
-                       [&ids](Sqlite::Statement statement) -> Result<void>
-                       {
-                           for (auto const& id : ids)
-                           {
-                               statement.bind(1, id);
-                               auto stepped = statement.step();
-                               if (!stepped)
-                                   return Sqlite::failure(std::move(stepped.error()));
-                               statement.reset();
-                           }
-                           return {};
-                       }
-                   );
+            return Sqlite::Statement::prepare(database, sql) >>=
+                gimo::and_then(
+                    [&ids](Sqlite::Statement statement) -> Result<void>
+                    {
+                        for (auto const& id : ids)
+                        {
+                            statement.bind(1, id);
+                            auto stepped = statement.step();
+                            if (!stepped)
+                                return Sqlite::failure(std::move(stepped.error()));
+                            statement.reset();
+                        }
+                        return {};
+                    }
+                );
         }
 
         /**
@@ -482,17 +488,19 @@ namespace CommandStore
          */
         Result<HistoryEntry> recordExecution(std::string const& host, std::string const& command, std::int64_t nowEpoch)
         {
-            return writeExecution(database.get(), host, command, nowEpoch) >>= gimo::and_then(
-                       [this](HistoryEntry entry)
-                       {
-                           return trimHistory() >>= gimo::and_map(
-                                      [&entry]()
-                                      {
-                                          return std::move(entry);
-                                      }
-                                  );
-                       }
-                   );
+            return writeExecution(database.get(), host, command, nowEpoch) >>=
+                gimo::and_then(
+                    [this](HistoryEntry entry)
+                    {
+                        return trimHistory() >>=
+                            gimo::and_map(
+                                [&entry]()
+                                {
+                                    return std::move(entry);
+                                }
+                            );
+                    }
+                );
         }
 
         /**

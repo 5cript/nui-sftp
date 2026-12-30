@@ -187,12 +187,13 @@ namespace Utility
                     Paths::PathError{.reason = Paths::PathRejection::UnknownParent, .input = entry.name}
                 );
             // Only valid segments are adopted, see moveEntries.
-            return entry.nameSegment() >>= gimo::and_map(
-                       [this, parentIndex](Paths::PathSegment const& segment)
-                       {
-                           return directoryPaths_[parentIndex] / segment;
-                       }
-                   );
+            return entry.nameSegment() >>=
+                gimo::and_map(
+                    [this, parentIndex](Paths::PathSegment const& segment)
+                    {
+                        return directoryPaths_[parentIndex] / segment;
+                    }
+                );
         }
 
         /**
