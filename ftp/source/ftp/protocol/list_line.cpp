@@ -1,5 +1,7 @@
 #include "listing_lines.hpp"
 #include "text.hpp"
+#include <gimo.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <algorithm>
 #include <array>
@@ -269,12 +271,12 @@ namespace FileTransferProtocol::Detail
                     sizeText.find(',') == std::string_view::npos && endsDeviceMajor(tokens[index - 1u].text);
                 return SizeColumn{.index = majorApart ? index - 1u : index};
             }
-            return decimalOf<std::uint64_t>(sizeText).transform(
-                [index](std::uint64_t size)
-                {
-                    return SizeColumn{.index = index, .size = size};
-                }
-            );
+            return decimalOf<std::uint64_t>(sizeText) >>= gimo::and_map(
+                       [index](std::uint64_t size)
+                       {
+                           return SizeColumn{.index = index, .size = size};
+                       }
+                   );
         }
 
         struct OwnerAndGroup
@@ -312,13 +314,12 @@ namespace FileTransferProtocol::Detail
             const auto timeOrYear = tokens[dateIndex + 2u].text;
             if (const auto clock = clockOf(timeOrYear))
             {
-                return recentDate(month, day, today)
-                    .transform(
-                        [clock](std::chrono::local_days date)
-                        {
-                            return ListedTime{.time = date + *clock, .precision = ListedTimePrecision::Minute};
-                        }
-                    );
+                return recentDate(month, day, today) >>= gimo::and_map(
+                           [clock](std::chrono::local_days date)
+                           {
+                               return ListedTime{.time = date + *clock, .precision = ListedTimePrecision::Minute};
+                           }
+                       );
             }
             const std::chrono::year_month_day date{std::chrono::year{*yearOf(timeOrYear)} / month / day};
             if (!date.ok())

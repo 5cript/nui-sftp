@@ -4,6 +4,8 @@
 #include <boost/asio/error.hpp>
 #include <boost/asio/socket_base.hpp>
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #if defined(_WIN32)
 #    include <winsock2.h>
@@ -160,32 +162,32 @@ namespace FileTransferProtocol
     Result applyControlSocketOptions(tcp::socket& socket, ControlSocketOptions const& options)
     {
         auto const& keepalive = options.keepalive;
-        return setOption(socket, tcp::no_delay{true}, "TCP_NODELAY")
-            .and_then(
+        return setOption(socket, tcp::no_delay{true}, "TCP_NODELAY") >>=
+            gimo::and_then(
                 [&]()
                 {
                     return setOption(socket, boost::asio::socket_base::keep_alive{keepalive.enabled}, "SO_KEEPALIVE");
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&]()
                 {
                     return keepalive.enabled ? setKeepaliveIdle(socket, keepalive.idle) : Result{};
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&]()
                 {
                     return keepalive.enabled ? setKeepaliveInterval(socket, keepalive.interval) : Result{};
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&]()
                 {
                     return keepalive.enabled ? setKeepaliveCount(socket, keepalive.count) : Result{};
                 }
-            )
-            .and_then(
+            ) |
+            gimo::and_then(
                 [&]()
                 {
                     return setUserTimeout(socket, effectiveUserTimeout(options));

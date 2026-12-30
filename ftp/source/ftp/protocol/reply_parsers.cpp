@@ -4,6 +4,8 @@
 #include "text.hpp"
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -206,14 +208,13 @@ namespace FileTransferProtocol
     {
         if (reply.code != 213)
             return std::unexpected(replyError(reply, Verb::ModificationTime));
-        return parseTimeVal(Detail::trimmedSpaces(textOfLine(reply.lines.front())))
-            .transform_error(
-                [&reply](RemoteIo::RemoteError error)
-                {
-                    error.protocolCode = reply.code;
-                    return error;
-                }
-            );
+        return parseTimeVal(Detail::trimmedSpaces(textOfLine(reply.lines.front()))) >>= gimo::or_map_error(
+                   [&reply](RemoteIo::RemoteError error)
+                   {
+                       error.protocolCode = reply.code;
+                       return error;
+                   }
+               );
     }
 
     std::expected<PassiveEndpoint, RemoteIo::RemoteError> parsePassiveReply(Reply const& reply)
