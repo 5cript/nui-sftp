@@ -134,4 +134,14 @@ namespace FileExplorer::Test
         EXPECT_EQ(childOf(posixDirectory, std::string_view{"CON"}).value().toUtf8(), "/data/CON");
         EXPECT_EQ(targetDirectoryOf(posixDirectory, std::string{".."}).value().toUtf8(), "/");
     }
+
+    TEST(SidePathsTests, ADirectoryHoldsItselfAndWhatIsBelowIt)
+    {
+        EXPECT_TRUE(isAtOrBelow("/home/test", "/home/test"));
+        EXPECT_TRUE(isAtOrBelow("/home/test/deep/er", "/home/test"));
+        EXPECT_TRUE(isAtOrBelow("/home", "/"));
+        EXPECT_FALSE(isAtOrBelow("/home", "/home/test"));
+        EXPECT_FALSE(isAtOrBelow("/home/tester", "/home/test"));
+        EXPECT_FALSE(isAtOrBelow("", "/home/test"));
+    }
 }

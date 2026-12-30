@@ -607,6 +607,43 @@ namespace FileTransferProtocol
                 dialect.learnListAll(Support::Refused);
             co_return plain;
         }
+
+        /**
+         * @brief listDirectory() for the working directory, which is @p path.
+         */
+        asio::awaitable<std::expected<Listing, RemoteIo::RemoteError>>
+        listWorkingDirectory(MetadataSession session, std::string path)
+        {
+            auto listed = co_await listWithList(session);
+            if (listed)
+            {
+                auto corrected = co_await makeListedTimesUtc(session.transfer, std::move(path), listed->entries);
+                if (!corrected)
+                    co_return std::unexpected(std::move(corrected).error());
+            }
+            auto& dialect = *session.dialect;
+            if (!listed || listed->unreadableLines == 0u || dialect.machineListing() == Support::Refused)
+                co_return listed;
+
+            // A LIST format the parser cannot read, MLSD may list what it left out. Not more: it leaves out links.
+            auto machine = co_await fetchListing(
+                session.transfer,
+                Command{.verb = Verb::MachineListDirectory},
+                ListingParser::machineListing(session.limits),
+                session.options
+            );
+            if (machine)
+            {
+                dialect.learnMachineListing(Support::Works);
+                addMissingEntries(*listed, std::move(*machine), session.limits);
+                co_return listed;
+            }
+            if (lacksTheCommand(machine.error()))
+                dialect.learnMachineListing(Support::Refused);
+            if (isCancelled(co_await asio::this_coro::cancellation_state))
+                co_return machine;
+            co_return listed;
+        }
     }
 
     Support ServerDialect::statusListsDots() const
@@ -713,35 +750,29 @@ namespace FileTransferProtocol
     {
         if (auto entered = co_await changeDirectory(session.transfer.control, path); !entered)
             co_return std::unexpected(std::move(entered).error());
-        auto listed = co_await listWithList(session);
-        if (listed)
-        {
-            auto corrected = co_await makeListedTimesUtc(session.transfer, std::move(path), listed->entries);
-            if (!corrected)
-                co_return std::unexpected(std::move(corrected).error());
-        }
-        auto& dialect = *session.dialect;
-        if (!listed || listed->unreadableLines == 0u || dialect.machineListing() == Support::Refused)
-            co_return listed;
+        co_return co_await listWorkingDirectory(std::move(session), std::move(path));
+    }
 
-        // A LIST format the parser cannot read, MLSD may list what it left out. Not more: it leaves out links.
-        auto machine = co_await fetchListing(
-            session.transfer,
-            Command{.verb = Verb::MachineListDirectory},
-            ListingParser::machineListing(session.limits),
-            session.options
+    asio::awaitable<std::expected<Listing, RemoteIo::RemoteError>>
+    listDirectoryExplained(MetadataSession session, std::string path)
+    {
+        auto entered = co_await changeDirectory(session.transfer.control, path);
+        if (entered)
+            co_return co_await listWorkingDirectory(std::move(session), std::move(path));
+        // A refusal for now (4yz) tells nothing of the path.
+        if (!untold(entered.error()) || classifyReply(entered.error().protocolCode) == ReplyClass::TransientNegative)
+            co_return std::unexpected(std::move(entered).error());
+        co_return std::unexpected(
+            co_await explain(
+                std::move(session),
+                std::move(path),
+                std::move(entered).error(),
+                [](ListingEntry const&)
+                {
+                    return RemoteErrorKind::Failure;
+                }
+            )
         );
-        if (machine)
-        {
-            dialect.learnMachineListing(Support::Works);
-            addMissingEntries(*listed, std::move(*machine), session.limits);
-            co_return listed;
-        }
-        if (lacksTheCommand(machine.error()))
-            dialect.learnMachineListing(Support::Refused);
-        if (isCancelled(co_await asio::this_coro::cancellation_state))
-            co_return machine;
-        co_return listed;
     }
 
     asio::awaitable<std::expected<ListingEntry, RemoteIo::RemoteError>>

@@ -101,6 +101,8 @@ export interface HeldFutureCalls {
     waitForHeld(count: number, options?: WaitOptions): Promise<void>;
     /** How many calls are held right now. */
     heldCount(): Promise<number>;
+    /** Answers the oldest held call in place of the backend, which never gets it. */
+    answerFirst(value: unknown): Promise<void>;
     /** Lets the calls held so far and every later one through. */
     release(): Promise<void>;
 }
@@ -428,6 +430,16 @@ export class Page {
         };
     }
 
+    /** holdBackendCalls() of the only function whose name ends like that, such as one of the only session. */
+    async holdOnlyBackendCalls(nameEnd: string): Promise<HeldBackendCalls> {
+        const names = await this.evaluate<string[]>(
+            `Object.keys(nui_rpc.backend).filter((name) => name.endsWith(${JSON.stringify(nameEnd)}))`,
+        );
+        if (names.length !== 1)
+            throw new Error(`${names.length} functions end with ${nameEnd}`);
+        return this.holdBackendCalls(names[0]);
+    }
+
     /**
      * Holds back the calls of every function whose name ends like that, also of functions that do not exist, such as
      * those of a session that still connects or that lost its server. Resolves with the way to let them through.
@@ -460,6 +472,13 @@ export class Page {
                 await this.waitFor(`${calls}.held.length >= ${count}`, `${count} held calls of ...${nameEnd}`, options);
             },
             heldCount: () => this.evaluate<number>(`${calls}.held.length`),
+            answerFirst: async (value: unknown) => {
+                await this.evaluate(`(() => {
+                    const [, [first]] = ${calls}.held.shift();
+                    const callbackId = typeof first === "string" ? first : first.callbackId;
+                    globalThis.nui_rpc.frontend[callbackId](${JSON.stringify(value)});
+                })()`);
+            },
             release: async () => {
                 await this.evaluate(`${calls}.release()`);
             },

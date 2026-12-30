@@ -75,17 +75,15 @@ RemoteSideModel::RemoteSideModel(
               fileEngine_->listDirectory(
                   dirPath,
                   lifetime_.guarded(
-                      [this, onResultsAvailable = std::move(onResultsAvailable)](
-                          std::optional<std::vector<SharedData::DirectoryEntry>> entries, std::string const& info
-                      )
+                      [this, onResultsAvailable = std::move(onResultsAvailable)](FileEngine::Listing entries)
                       {
                           if (!entries)
                           {
-                              Log::error("Failed to list files from remote side: {}", info);
+                              Log::error("Failed to list files from remote side: {}", entries.error().reason);
                               confirmDialog_->open({
                                   .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
                                   .headerText = "",
-                                  .text = info,
+                                  .text = entries.error().reason,
                                   .buttons = ConfirmDialog::Button::Ok,
                               });
                               onResultsAvailable({});
@@ -176,7 +174,10 @@ std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::contextMenuItems(
 
     auto items = renameAndDeleteMenuItems(selectedItems);
     if (otherSide)
+    {
+        std::ranges::copy(otherSide->transferMenuItems, std::back_inserter(items));
         std::ranges::move(downloadMenuItems(selectedItems, *otherSide), std::back_inserter(items));
+    }
 
     // "Open" variants on the remote side ultimately route the downloaded file through the
     // local Opener (xdg-desktop-portal / ShellExecute), so gate them on the same capability
@@ -353,11 +354,6 @@ void RemoteSideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
     fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
 }
 
-std::shared_ptr<FileEngine> RemoteSideModel::engine() const
-{
-    return fileEngine_;
-}
-
 void RemoteSideModel::onActivateItem(NuiFileExplorer::Item const& item)
 {
     CHECK_COMPLETE();
@@ -393,7 +389,10 @@ void RemoteSideModel::onNewItem(NuiFileExplorer::Item::Type type)
                 [this, isDirectory](bool success, std::string const& info)
                 {
                     if (success)
+                    {
+                        announceFilesChanged();
                         return navigateTo(currentPath_.value());
+                    }
                     Log::error("Failed to create {}: {}", isDirectory ? "directory" : "file", info);
                     confirmDialog_->open({
                         .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
@@ -1023,21 +1022,22 @@ void RemoteSideModel::onProperties(NuiFileExplorer::Item const& item)
     );
 }
 
-void RemoteSideModel::navigateTo(std::filesystem::path const& path)
+void RemoteSideModel::listDirectory(std::filesystem::path const& path, WhenGone whenGone)
 {
     CHECK_COMPLETE();
     const auto target = FileExplorer::navigationTarget<Paths::RemotePath>(path.generic_string());
     Log::info("Navigating to: {}", target);
-    preNavigatePath_ = currentPath_.value();
     enter(target);
     fileEngine_->listDirectory(
         currentPath_.value(),
         lifetime_.guarded(
-            [this, directory = currentPath_.value()](
-                std::optional<std::vector<SharedData::DirectoryEntry>> entries, std::string const& info
-            )
+            [this, whenGone, directory = currentPath_.value()](FileEngine::Listing entries)
             {
-                onDirectoryListing(directory, std::move(entries), info);
+                if (entries)
+                    return onDirectoryListing(directory, *std::move(entries));
+                if (entries.error().isGone && showParentOfGone(directory, whenGone))
+                    return;
+                onDirectoryListing(directory, std::nullopt, entries.error().reason);
             }
         )
     );
@@ -1185,15 +1185,15 @@ void RemoteSideModel::placesFromHomeListing()
     fileEngine_->listDirectory(
         places_.home,
         lifetime_.guarded(
-            [this, home = places_.home](
-                std::optional<std::vector<SharedData::DirectoryEntry>> const& entries, std::string const& info
-            )
+            [this, home = places_.home](FileEngine::Listing const& entries)
             {
                 if (home != places_.home)
                     return retryPlacesRequests();
                 if (!entries)
                 {
-                    Log::warn("Failed to list the remote home directory for the default places: {}", info);
+                    Log::warn(
+                        "Failed to list the remote home directory for the default places: {}", entries.error().reason
+                    );
                     return finishPlacesRequests();
                 }
 

@@ -85,11 +85,25 @@ class SideModel
     {
         navigateTo(path);
     }
+    void navigateTo(std::filesystem::path const& path) override
+    {
+        listDirectory(path, WhenGone::ShowError);
+    }
+    void startIn(std::filesystem::path const& directory) override
+    {
+        listDirectory(directory, WhenGone::ShowParent);
+    }
     void onRefresh() override
     {
         reapplySelectionOnce_ = true;
         navigateTo(currentPath_.value());
     }
+
+    /**
+     * @brief Lists the shown directory again. One that is gone, as after deleting or moving it on another side, is left
+     *        for the nearest parent that is still there. A side that shows no directory stays as it is.
+     */
+    void onOutdated() override;
 
     /**
      * @brief What a side that replaces this one shows. The restored directory counts until this side listed any, which
@@ -103,7 +117,8 @@ class SideModel
     virtual void showSnapshot(SideModelSnapshot const& snapshot);
 
     /**
-     * @brief Lists the directory of the snapshot shown last. Its old listing goes when that fails.
+     * @brief Lists the directory of the snapshot shown last, or the nearest parent that is still there. The old listing
+     *        goes when that fails.
      */
     virtual void openRestored();
 
@@ -138,7 +153,7 @@ class SideModel
     {
         if (preNavigatePath_.empty())
             return;
-        navigateTo(preNavigatePath_);
+        listDirectory(preNavigatePath_, WhenGone::ShowParent);
     }
 
     /**
@@ -198,17 +213,38 @@ class SideModel
         return this;
     }
     std::shared_ptr<Nui::Observed<std::vector<std::filesystem::path>>> favorites() const override;
+    /**
+     * @brief Shares the favorites of @p first, for a second side of its kind. Before anything shows them.
+     */
+    void shareFavoritesOf(SideModel const& first)
+    {
+        favorites_ = first.favorites_;
+    }
     void addFavorite(std::filesystem::path const& path) override;
     void removeFavorite(std::filesystem::path const& path) override;
 
   protected:
     /**
-     * @brief Opens @p directory for openRestored().
+     * @brief What a listing does when its directory does not exist.
      */
-    virtual void openRestoredDirectory(std::filesystem::path const& directory)
+    enum class WhenGone
     {
-        navigateTo(directory);
-    }
+        ShowError,
+        ShowParent
+    };
+
+    /**
+     * @brief Navigates to @p path. Any other failure than a missing directory shows the error and stays.
+     */
+    virtual void listDirectory(std::filesystem::path const& path, WhenGone whenGone) = 0;
+
+    /**
+     * @brief Lists the parent of @p directory, which does not exist, when @p whenGone asks for that and the side did
+     *        not move on. goBack() then leads to where the side was before, nowhere when that is gone as well.
+     *
+     * @return Whether it does, the missing directory is an error otherwise.
+     */
+    bool showParentOfGone(std::filesystem::path const& directory, WhenGone whenGone);
 
     /**
      * @brief Answers the questions about paths on the server, nullptr for a side that reaches none.
@@ -731,7 +767,7 @@ class SideModel
     virtual std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const = 0;
 
     /**
-     * @brief Makes @p directory the current one, its listing is still to come.
+     * @brief Makes @p directory the current one, its listing is still to come. goBack() leads to the one before.
      */
     void enter(std::filesystem::path directory);
 
@@ -766,7 +802,10 @@ class SideModel
     /** @brief The directory of the side this one replaces, until this side listed one. */
     std::optional<std::filesystem::path> restoredDirectory_{};
     TEST_ONLY(Nui::Observed<bool> hasListing_{false};)
+    /** @brief Where goBack() leads. */
     std::filesystem::path preNavigatePath_{};
+    /** @brief Where goBack() leads from the directory of the shown items, for when the next one cannot be opened. */
+    std::filesystem::path previousOfListed_{};
     std::function<void(bool, bool)> refreshCallback_{nullptr};
     std::function<void(std::vector<std::filesystem::path> const&)> pendingDeleteCallback_{};
     bool reapplySelectionOnce_{false};

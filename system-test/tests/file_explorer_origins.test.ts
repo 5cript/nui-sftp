@@ -123,13 +123,8 @@ class ConnectedToServer extends Fixture {
     }
 
     /** Holds back the calls of the only function whose name ends like that. */
-    async holdSessionCalls(nameEnd: string): Promise<HeldBackendCalls> {
-        const {page} = this.application;
-        const names = await page.evaluate<string[]>(
-            `Object.keys(nui_rpc.backend).filter((name) => name.endsWith(${JSON.stringify(nameEnd)}))`,
-        );
-        assert.equal(names.length, 1);
-        return page.holdBackendCalls(names[0]);
+    holdSessionCalls(nameEnd: string): Promise<HeldBackendCalls> {
+        return this.application.page.holdOnlyBackendCalls(nameEnd);
     }
 
     /** Opens the directory of the server and hides that side while the listing is still on its way. */
@@ -303,7 +298,11 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         assert.deepEqual(await fileGrid.originsByColumn(), ["local"]);
     });
 
-    suite.test(ConnectedToServer, "a column says why it cannot show the server while the other one does", async ({fileGrid}) => {
+    suite.test(ConnectedToServer, "a column can show the server while the other one does", async ({fileGrid}) => {
+        assert.equal(await fileGrid.originRefusal(0, "remote"), "");
+    });
+
+    suite.test(ConnectedToFtpServer, "a column says why it cannot show an FTP server while the other one does", async ({fileGrid}) => {
         assert.equal(await fileGrid.originRefusal(0, "remote"), remoteOnlyOnce);
         assert.equal(await fileGrid.originRefusal(1, "local"), "");
 
@@ -311,6 +310,20 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
 
         assert.equal(await fileGrid.originRefusal(0, "remote"), "");
         assert.equal(await fileGrid.originRefusal(1, "remote"), "");
+    });
+
+    suite.test(ConnectedToFtpServer, "a directory of an FTP server that is gone gives way to its parent", async (fixture) => {
+        const {application, fileGrid, server} = fixture;
+        await fileGrid.item(remote, remoteDirectory).doubleClick();
+        await fileGrid.item(remote, remoteFile).waitForCount(0);
+        await fileGrid.otherColumnButton(local).click();
+        await server.run(["rmdir", fixture.remotePath(remoteDirectory)]);
+
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.item(remote, remoteFile).waitForCount(1);
+        await fileGrid.item(remote, remoteDirectory).waitForCount(0);
+        assert.equal(await confirmDialog(application).question(), null);
     });
 
     suite.test(ConnectedToServer, "only a local and a remote side next to each other can be swapped", async ({fileGrid}) => {

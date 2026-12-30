@@ -32,8 +32,6 @@ class UnreachableSideModel
     void openRestored() override
     {}
 
-    void navigateTo(std::filesystem::path const&) override
-    {}
     void onActivateItem(NuiFileExplorer::Item const&) override
     {}
     void onNewItem(NuiFileExplorer::Item::Type) override
@@ -80,6 +78,8 @@ class UnreachableSideModel
     }
 
   private:
+    void listDirectory(std::filesystem::path const&, WhenGone) override
+    {}
     std::expected<std::string, Paths::PathError> itemPathText(NuiFileExplorer::Item const& item) const override
     {
         return item.fullPath.generic_string();

@@ -43,8 +43,7 @@ class LocalSideModel
         ConfirmDialog* confirmDialog,
         InputDialog* inputDialog,
         FilePropertyDialog* filePropertyDialog,
-        ArchiveTransferDialog* archiveTransferDialog,
-        LocalSideModel const* firstSide = nullptr
+        ArchiveTransferDialog* archiveTransferDialog
     );
 
     // --- IPlacesProvider ---
@@ -62,11 +61,6 @@ class LocalSideModel
 
     void onActivateItem(NuiFileExplorer::Item const& item) override;
     void onNewItem(NuiFileExplorer::Item::Type type) override;
-    /**
-     * @brief Lists the shown directory again. One that is gone, as after deleting or moving it on another side, is left
-     *        for the nearest parent that is still there.
-     */
-    void onOutdated() override;
     void onDelete(std::vector<NuiFileExplorer::Item> const& items) override;
     void onTransfer(
         NuiFileExplorer::ISideModel& target,
@@ -155,11 +149,6 @@ class LocalSideModel
      * @brief Takes the uploads, nullptr without a connection.
      */
     void uploadQueue(RemoteOperationQueue* uploadQueue);
-    void navigateTo(std::filesystem::path const& path) override;
-    /**
-     * @brief Shows the next parent that still exists when @p directory is gone.
-     */
-    void openRestoredDirectory(std::filesystem::path const& directory) override;
     std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const override;
 
     void generatePathBoxSuggestions(
@@ -253,19 +242,7 @@ class LocalSideModel
     void showDeleteFailed(std::string const& reason);
 
   private:
-    /**
-     * @brief What a listing does when its directory does not exist.
-     */
-    enum class WhenGone
-    {
-        ShowError,
-        ShowParent
-    };
-
-    /**
-     * @brief Navigates to @p path. Any other failure than a missing directory shows the error and stays.
-     */
-    void listDirectory(std::filesystem::path const& path, WhenGone whenGone);
+    void listDirectory(std::filesystem::path const& path, WhenGone whenGone) override;
 
     /**
      *  @brief Ask the backend once which external-open operations the platform can perform

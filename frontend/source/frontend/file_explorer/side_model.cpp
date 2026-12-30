@@ -278,8 +278,32 @@ void SideModel::openRestored()
         return;
     reapplySelectionOnce_ = true;
     const auto previous = preNavigatePath_;
-    openRestoredDirectory(*restoredDirectory_);
+    listDirectory(*restoredDirectory_, WhenGone::ShowParent);
     preNavigatePath_ = previous;
+}
+
+void SideModel::onOutdated()
+{
+    if (currentPath_.value().empty())
+        return;
+    reapplySelectionOnce_ = true;
+    // A directory the user is just opening is not left, its error is for them to see.
+    const auto whenGone = currentPath_.value() == listedPath_ ? WhenGone::ShowParent : WhenGone::ShowError;
+    listDirectory(currentPath_.value(), whenGone);
+}
+
+bool SideModel::showParentOfGone(std::filesystem::path const& directory, WhenGone whenGone)
+{
+    if (whenGone != WhenGone::ShowParent || directory != currentPath_.value())
+        return false;
+    const auto parent = parentOf(directory);
+    if (!parent)
+        return false;
+    unopenedPath_ = directory;
+    auto previous = preNavigatePath_;
+    listDirectory(*parent, whenGone);
+    preNavigatePath_ = FileExplorer::isAtOrBelow(previous, directory) ? std::filesystem::path{} : std::move(previous);
+    return true;
 }
 
 std::vector<NuiFileExplorer::ContextMenuItem> SideModel::synchronizeMenuItems(
@@ -520,6 +544,11 @@ void SideModel::enter(std::filesystem::path directory)
 {
     if (unopenedPath_ == directory)
         unopenedPath_.reset();
+    if (currentPath_.value() == listedPath_)
+        previousOfListed_ = preNavigatePath_;
+    // Listing a directory again is no step to go back from.
+    if (currentPath_.value() != directory)
+        preNavigatePath_ = currentPath_.value();
     currentPath_ = std::move(directory);
 }
 
@@ -534,6 +563,7 @@ void SideModel::revertNavigation()
     if (currentPath_.value() != listedPath_)
     {
         unopenedPath_ = currentPath_.value();
+        preNavigatePath_ = previousOfListed_;
         currentPath_ = listedPath_;
         currentPath_.modifyNow();
     }

@@ -41,8 +41,7 @@ LocalSideModel::LocalSideModel(
     ConfirmDialog* confirmDialog,
     InputDialog* inputDialog,
     FilePropertyDialog* filePropertyDialog,
-    ArchiveTransferDialog* archiveTransferDialog,
-    LocalSideModel const* firstSide
+    ArchiveTransferDialog* archiveTransferDialog
 )
     : MovingSideModel{std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog}
     , pathSuggestionCache_{
@@ -93,10 +92,7 @@ LocalSideModel::LocalSideModel(
           0.,
       }
 {
-    if (firstSide)
-        favorites_ = firstSide->favorites_;
-    else
-        setFavorites(uiOptions_.localFavorites);
+    setFavorites(uiOptions_.localFavorites);
     probeOpenerCapabilities();
 }
 
@@ -820,29 +816,10 @@ std::optional<std::filesystem::path> LocalSideModel::parentOf(std::filesystem::p
     return FileExplorer::parentOf<Paths::LocalPath>(directory.generic_string());
 }
 
-void LocalSideModel::onOutdated()
-{
-    reapplySelectionOnce_ = true;
-    // A directory the user is just opening is not left, its error is for them to see.
-    const auto whenGone = currentPath_.value() == listedPath_ ? WhenGone::ShowParent : WhenGone::ShowError;
-    listDirectory(currentPath_.value(), whenGone);
-}
-
-void LocalSideModel::openRestoredDirectory(std::filesystem::path const& directory)
-{
-    listDirectory(directory, WhenGone::ShowParent);
-}
-
-void LocalSideModel::navigateTo(std::filesystem::path const& path)
-{
-    listDirectory(path, WhenGone::ShowError);
-}
-
 void LocalSideModel::listDirectory(std::filesystem::path const& path, WhenGone whenGone)
 {
     const auto target = FileExplorer::navigationTarget<Paths::LocalPath>(path.generic_string());
     Log::info("Local navigating to: {}", target);
-    preNavigatePath_ = currentPath_.value();
     enter(target);
 
     Nui::val args = Nui::val::object();
@@ -857,13 +834,9 @@ void LocalSideModel::listDirectory(std::filesystem::path const& path, WhenGone w
                     return onDirectoryListing(
                         directory, std::nullopt, language->get("localSideModel", "invalidResponseFromBackend")
                     );
-                const bool leaves = whenGone == WhenGone::ShowParent && val.hasOwnProperty("isGone") &&
-                    val["isGone"].as<bool>() && directory == currentPath_.value();
-                if (const auto parent = leaves ? parentOf(directory) : std::nullopt)
-                {
-                    unopenedPath_ = directory;
-                    return listDirectory(*parent, whenGone);
-                }
+                const bool isGone = val.hasOwnProperty("isGone") && val["isGone"].as<bool>();
+                if (isGone && showParentOfGone(directory, whenGone))
+                    return;
                 if (!val["success"].as<bool>())
                     return onDirectoryListing(
                         directory, std::nullopt, language->translate(val["error"].as<std::string>())

@@ -139,6 +139,13 @@ namespace FileTransferProtocol
     listDirectory(MetadataSession session, std::string path);
 
     /**
+     * @brief listDirectory() that also tells NoSuchFile where the refusal of the CWD does not say why, as with vsftpd:
+     *        the path is looked up then.
+     */
+    boost::asio::awaitable<std::expected<Listing, RemoteIo::RemoteError>>
+    listDirectoryExplained(MetadataSession session, std::string path);
+
+    /**
      * @brief What the absolute @p path is, itself when it is a symlink: the one line STAT lists for a file or a link,
      *        else its entry in the LIST of its parent. STAT lists the content of a directory, and proftpd's STAT
      *        follows links, so it misses dangling ones: only the parent tells that a path does not exist. Where the
