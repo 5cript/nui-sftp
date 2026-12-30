@@ -193,8 +193,10 @@ new Suite("The server in both columns of the file explorer").define((suite) => {
             await sides.at(secondRemote).element(originChipSelector).attribute("title"),
             await sides.at(remote).element(originChipSelector).attribute("title"),
         );
+        // The server answers each side for itself where its places are.
+        for (const side of [remote, secondRemote])
+            await sides.at(side).element(placeSelector, "Home").waitForCount(1);
         assert.deepEqual(await sides.at(secondRemote).element(placeSelector).texts(), await sides.at(remote).element(placeSelector).texts());
-        assert.ok((await sides.at(secondRemote).element(placeSelector).texts()).includes("Home"));
     });
 
     suite.test(TwoRemoteSides, "a column goes back to the local side and keeps the directory of the server", async (fixture) => {

@@ -14,6 +14,13 @@ transfer that can keep its partial file was queued.
 
 An archive transfer never keeps its partial archive, nothing continues it. Every cancel of one gives ES.
 
+A copy or move, on this computer or within the server, is never continued either, so every cancel of one gives ES. What
+was complete before the cancel stays at its destination. A cancelled move removes no original that was only copied so
+far, that item is at both places then.
+
+A delete that waits to remove the source of the cancelled operation keeps waiting. Cancel it and ask for it again. A
+delete that waits to remove the destination goes on.
+
 A transfer that fails is no cancel: a failed upload keeps its partial file, a failed download deletes it unless
 "Delete Partial Files on Failure" is off in the download options.
 
@@ -54,16 +61,24 @@ was cancelled: the server may be out of reach already, and then the file stays t
 
 ## While the connection is lost
 
-A running or queued operation waits for the next connection, its card says so. Cancelling it gives the same results as
-above. A partial file on the server cannot be deleted before a session is connected: the card stays, says that it is
-deleted on the next connection, and goes once that happened. The same holds for a card that kept its partial file and
-is removed with it. Nothing takes such a card away before, a Cancel All neither. When the next connection cannot
-delete the file either, the card stays: its trashcan tries again, and so does every connection after that.
+A running or queued operation waits for the next connection, its card says so. Copies and moves within the server,
+archive transfers and deletes are different, see below. Cancelling an operation gives the same results as above.
+
+A partial file on the server cannot be deleted before a session is connected: the card stays, says that it is deleted
+on the next connection, and goes once that happened. The same holds for a card that kept its partial file and is
+removed with it. Nothing takes such a card away before, a Cancel All neither. When the next connection cannot delete
+the file either, the card stays: its trashcan tries again, and so does every connection after that.
 
 A cancel that the connection did not live to confirm is carried out like one after the loss.
 
-An operation the next connection cannot go on with stays too. Its card says why and offers Continue and Cancel, and the
-connection after that tries again.
+A copy or move within the server, and an archive transfer, cannot go on after a loss, also when it was still queued. Its
+card says so and counts as failed after the reconnect. The unfinished files of the copy are deleted on the next
+connection.
+
+A delete on the server does not go on by itself. After the reconnect its card asks for Continue or Cancel.
+
+Any other operation the next connection cannot go on with stays too. Its card says why and offers Continue
+and Cancel, and the connection after that tries again.
 
 Continue is not available until a session is connected.
 

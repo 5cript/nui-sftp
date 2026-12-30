@@ -146,6 +146,7 @@ You can download and upload files and folders directly as tar archives, no manua
 - Continue interrupted downloads and uploads.
 - Delete file.
 - Rename file.
+- Copy and move files and directories within the server without transferring their content. Copies need a server that can copy files itself, see [File transfer behavior](docs/file-transfer-behavior.md#copies-and-moves-within-the-server).
 - Create file.
 - Create directory.
 - Recursive folder delete.
@@ -162,7 +163,7 @@ You can download and upload files and folders directly as tar archives, no manua
 
 ## FTP & FTPS
 - Plain FTP, explicit FTP over TLS and implicit FTP over TLS.
-- Everything of the SFTP and Operation Queue lists above, with the same file view, queue and synchronization.
+- Everything of the SFTP and Operation Queue lists above, with the same file view, queue and synchronization. Left out are copies and moves within the server, and showing the server in both columns.
 - Certificates are verified with the certificate authorities of the system, on Linux, Windows and macOS.
 - An unverified certificate (self-signed, expired, issued for another server) is shown with its details and fingerprints. You can reject it, trust it once or trust it always.
 - Anonymous login and several users per server.
@@ -183,7 +184,7 @@ You can download and upload files and folders directly as tar archives, no manua
 - If it's configurable, it's in the settings.
 
 ## File View UI
-- Local and remote files side by side.
+- One or two columns. Each shows the local or the remote side, so both can also show this computer or the same SFTP server.
 - Grid view.
 - Table view with sortable and resizable columns.
 - Box drag select for icon view.
@@ -200,7 +201,8 @@ You can download and upload files and folders directly as tar archives, no manua
 - Keyboard: F2 rename, F5 refresh, Delete, Enter, Backspace, Ctrl+C/X/V and selecting by typing a name.
 
 # Documentation
-- [File transfer behavior](docs/file-transfer-behavior.md): how uploads check, replace and continue files, per protocol.
+- [File transfer behavior](docs/file-transfer-behavior.md): how uploads check, replace and continue files, per protocol, and how files are copied and moved within a server.
+- [Cancel behavior](docs/cancel-behavior.md): what a cancel does with partial files and cards, also while the connection is lost.
 - [Proxies](docs/proxies.md): settings, environment variables and what a proxy has to allow for FTP.
 
 # No intention to support for now:
