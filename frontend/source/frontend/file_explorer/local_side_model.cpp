@@ -41,8 +41,7 @@ LocalSideModel::LocalSideModel(
     ConfirmDialog* confirmDialog,
     InputDialog* inputDialog,
     FilePropertyDialog* filePropertyDialog,
-    ArchiveTransferDialog* archiveTransferDialog,
-    LocalSideModel const* firstSide
+    ArchiveTransferDialog* archiveTransferDialog
 )
     : MovingSideModel{std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog}
     , pathSuggestionCache_{
@@ -93,10 +92,7 @@ LocalSideModel::LocalSideModel(
           0.,
       }
 {
-    if (firstSide)
-        favorites_ = firstSide->favorites_;
-    else
-        setFavorites(uiOptions_.localFavorites);
+    setFavorites(uiOptions_.localFavorites);
     probeOpenerCapabilities();
 }
 

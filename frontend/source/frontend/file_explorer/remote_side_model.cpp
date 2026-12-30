@@ -174,7 +174,10 @@ std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::contextMenuItems(
 
     auto items = renameAndDeleteMenuItems(selectedItems);
     if (otherSide)
+    {
+        std::ranges::copy(otherSide->transferMenuItems, std::back_inserter(items));
         std::ranges::move(downloadMenuItems(selectedItems, *otherSide), std::back_inserter(items));
+    }
 
     // "Open" variants on the remote side ultimately route the downloaded file through the
     // local Opener (xdg-desktop-portal / ShellExecute), so gate them on the same capability
@@ -349,11 +352,6 @@ void RemoteSideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
     }
     remoteOperations_ = remoteOperations;
     fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
-}
-
-std::shared_ptr<FileEngine> RemoteSideModel::engine() const
-{
-    return fileEngine_;
 }
 
 void RemoteSideModel::onActivateItem(NuiFileExplorer::Item const& item)

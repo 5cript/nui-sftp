@@ -101,7 +101,7 @@ class FileExplorerPanel
     void setup();
 
     /**
-     * @brief Sets the user, host and port the remote side names as its origin. Syncing the change is left
+     * @brief Sets the user, host and port the remote sides name as their origin. Syncing the change is left
      * to the caller.
      */
     void setRemoteOrigin(std::string userAndHost);
@@ -181,9 +181,14 @@ class FileExplorerPanel
     void refreshSidesShowing(SideOrigin origin, std::filesystem::path const& directory);
 
     /**
-     * @brief Shows @p directory on the local sides that show none yet.
+     * @brief Shows @p directory on the sides of @p origin that show none yet.
      */
-    void showFirstLocalDirectory(std::filesystem::path const& directory);
+    void showFirstDirectory(SideOrigin origin, std::filesystem::path const& directory);
+
+    /**
+     * @brief Shows the default places of the remote sides, see RemoteSideModel::setRemoteHome().
+     */
+    void setRemoteHome(std::filesystem::path const& home, bool readUserDirectories);
 
     /**
      * @brief The columns and all sides as the user sees them now.
@@ -209,11 +214,6 @@ class FileExplorerPanel
     NuiFileExplorer::Side& localFileGridSide();
     NuiFileExplorer::Side* remoteFileGridSide();
     LocalSideModel& localSideModel();
-
-    /**
-     * @brief The model of the server's side, nullptr for a session without a connection.
-     */
-    RemoteSideModel* remoteSideModel();
 
     /**
      * @brief Raw access to the Observed element handle used by the Lumino

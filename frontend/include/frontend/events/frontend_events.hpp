@@ -89,6 +89,10 @@ struct FrontendEvents : public AppWideEvents
      * also saves it.
      */
     Nui::Observed<std::optional<SharedData::FileGridViewMode>> fileGridSecondLocalSideViewMode{};
+    /**
+     * @brief The same for the second remote side, see fileGridSecondLocalSideViewMode.
+     */
+    Nui::Observed<std::optional<SharedData::FileGridViewMode>> fileGridSecondRemoteSideViewMode{};
 
     /// Open the settings dialog and scroll it to the element with the given
     /// DOM id. The id must be present on something inside a rendered settings

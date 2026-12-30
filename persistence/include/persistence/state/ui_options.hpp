@@ -59,7 +59,7 @@ namespace Persistence
          */
         std::optional<SharedData::FileGridViewMode> fileGridRightSideViewMode{std::nullopt};
         /**
-         * @brief View mode of the second local side of a local session. Nothing until the user picks one, the side then
+         * @brief View mode of the second local side. Nothing until the user picks one, the side then
          * starts like the first one.
          */
         std::optional<SharedData::FileGridViewMode> fileGridSecondLocalSideViewMode{std::nullopt};
@@ -67,6 +67,14 @@ namespace Persistence
          * @brief Whether the second local side shows hidden files, see fileGridSecondLocalSideViewMode.
          */
         std::optional<bool> showHiddenFilesOnSecondLocalSide{std::nullopt};
+        /**
+         * @brief View mode of the second remote side, see fileGridSecondLocalSideViewMode.
+         */
+        std::optional<SharedData::FileGridViewMode> fileGridSecondRemoteSideViewMode{std::nullopt};
+        /**
+         * @brief Whether the second remote side shows hidden files, see fileGridSecondLocalSideViewMode.
+         */
+        std::optional<bool> showHiddenFilesOnSecondRemoteSide{std::nullopt};
         std::set<std::string> neverShowAgainDialogs{};
         std::vector<std::string> localFavorites{};
         // Whether the first-launch onboarding flow has been completed
@@ -111,6 +119,8 @@ namespace Persistence
             fileGridRightSideViewMode,
             fileGridSecondLocalSideViewMode,
             showHiddenFilesOnSecondLocalSide,
+            fileGridSecondRemoteSideViewMode,
+            showHiddenFilesOnSecondRemoteSide,
             neverShowAgainDialogs,
             localFavorites,
             onboardingCompleted,

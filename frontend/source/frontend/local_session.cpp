@@ -589,7 +589,9 @@ void LocalSession::openLocalFilesystem()
                     });
                     return;
                 }
-                impl_->parts.fileExplorerPanel.showFirstLocalDirectory(response["path"].as<std::string>());
+                impl_->parts.fileExplorerPanel.showFirstDirectory(
+                    SideOrigin::Local, response["path"].as<std::string>()
+                );
             }
         )
     );

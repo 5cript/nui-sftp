@@ -130,7 +130,6 @@ class RemoteSideModel
      * @brief The operations on the server and its file system, nullptr once the connection is gone.
      */
     void remoteOperations(RemoteOperationQueue* remoteOperations);
-    std::shared_ptr<FileEngine> engine() const;
 
     /**
      * @brief The server was asked what it can do. Until allowMoves() the side says that it does not know yet.

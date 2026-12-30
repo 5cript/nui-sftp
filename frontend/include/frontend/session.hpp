@@ -7,7 +7,7 @@
 #include <string>
 
 class ProtoSession;
-class RemoteSideModel;
+class FileEngine;
 class TerminalEngine;
 
 /**
@@ -57,7 +57,7 @@ class Session : public LocalSession
      */
     void openFileSystem(std::string const& user, bool isResumed);
 
-    void showRemoteDirectory(RemoteSideModel& model, std::string const& user);
+    void showRemoteDirectory(FileEngine& fileEngine, std::string const& user);
     void onConnectionLoss();
 
   private:
