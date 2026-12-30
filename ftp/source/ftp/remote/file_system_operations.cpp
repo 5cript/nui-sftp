@@ -190,7 +190,7 @@ namespace FileTransferProtocol
     asio::awaitable<std::expected<ListedDirectory, RemoteIo::RemoteError>>
     listEntries(MetadataSession session, RemoteIo::ListDirectory operation)
     {
-        auto listing = co_await listDirectory(std::move(session), operation.path.value());
+        auto listing = co_await listDirectoryExplained(std::move(session), operation.path.value());
         if (!listing)
             co_return std::unexpected(std::move(listing).error());
         reportLeftOut(*listing);
