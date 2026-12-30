@@ -295,16 +295,18 @@ struct Session::ServerSide
                     );
                 }
                 Log::warn("Could not ask the server whether it can copy files: {}", info);
-                auto* const side = panel.remoteSideModel();
-                if (side == nullptr)
-                    return;
-                side->retryCapabilities(lifetime.guarded(
-                    [this, side]()
+                panel.configureRemoteSides(
+                    [askAgain = lifetime.guarded(
+                         [this]()
+                         {
+                             if (remoteOperations)
+                                 askForCopies(*remoteOperations->fileEngine());
+                         }
+                     )](RemoteSideModel& side)
                     {
-                        if (const auto engine = side->engine(); engine)
-                            askForCopies(*engine);
+                        side.retryCapabilities(askAgain);
                     }
-                ));
+                );
             }
         ));
     }
@@ -467,43 +469,34 @@ void Session::openFileSystem(std::string const& user, bool isResumed)
         .documentTabs = &local.parts.documentTabs,
     });
     local.parts.fileTrackingPanel.activate(remoteSession->sessionId());
-    if (auto* const model = local.parts.fileExplorerPanel.remoteSideModel())
-        showRemoteDirectory(*model, user);
+    showRemoteDirectory(*fileEngine, user);
     openLocalFilesystem();
 }
 
-void Session::showRemoteDirectory(RemoteSideModel& model, std::string const& user)
+void Session::showRemoteDirectory(FileEngine& fileEngine, std::string const& user)
 {
     auto& panel = implementation().parts.fileExplorerPanel;
     auto const* const transferOptions = transferOptionsOf(implementation().engineOptions);
     if (transferOptions->defaultDirectory)
     {
-        panel.remoteFileGridSide()->path(
+        panel.showFirstDirectory(
+            SideOrigin::Remote,
             fmt::format(fmt::runtime(transferOptions->defaultDirectory->generic_string()), fmt::arg("user", user))
         );
     }
-    model.engine()->homeDirectory(server_->lifetime.guarded(
+    fileEngine.homeDirectory(server_->lifetime.guarded(
         [&panel, readUserDirectories = transferOptions->readUserDirectories.value_or(true)](
             std::optional<std::filesystem::path> const& home, std::string const& info
         )
         {
-            auto* const model = panel.remoteSideModel();
-            auto* const side = panel.remoteFileGridSide();
-            if (!model || !side)
-                return;
+            // The session before this one or the user may have navigated already.
             if (!home)
             {
                 Log::error("Failed to determine the remote home directory: {}", info);
-                if (side->path().empty())
-                    side->path("/");
-                return;
+                return panel.showFirstDirectory(SideOrigin::Remote, "/");
             }
-            model->setRemoteHome(*home, readUserDirectories);
-            // The session before this one or the user may have navigated already.
-            if (side->path().empty())
-                side->path(*home);
-            if (auto* const places = side->places())
-                places->reloadDefaultPlaces();
+            panel.setRemoteHome(*home, readUserDirectories);
+            panel.showFirstDirectory(SideOrigin::Remote, *home);
         }
     ));
 }

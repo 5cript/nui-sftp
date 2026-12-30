@@ -15,6 +15,8 @@ namespace Test
         ASSERT_FALSE(json.contains("fileGridRightSideViewMode"));
         ASSERT_FALSE(json.contains("fileGridSecondLocalSideViewMode"));
         ASSERT_FALSE(json.contains("showHiddenFilesOnSecondLocalSide"));
+        ASSERT_FALSE(json.contains("fileGridSecondRemoteSideViewMode"));
+        ASSERT_FALSE(json.contains("showHiddenFilesOnSecondRemoteSide"));
 
         const auto options = json.get<Persistence::UiOptions>();
 
@@ -22,6 +24,8 @@ namespace Test
         EXPECT_FALSE(options.fileGridRightSideViewMode.has_value());
         EXPECT_FALSE(options.fileGridSecondLocalSideViewMode.has_value());
         EXPECT_FALSE(options.showHiddenFilesOnSecondLocalSide.has_value());
+        EXPECT_FALSE(options.fileGridSecondRemoteSideViewMode.has_value());
+        EXPECT_FALSE(options.showHiddenFilesOnSecondRemoteSide.has_value());
         EXPECT_TRUE(options.defaultedMissingMembers().empty());
     }
 
@@ -52,5 +56,21 @@ namespace Test
         EXPECT_EQ(json["fileGridSecondLocalSideViewMode"], "Table");
         EXPECT_EQ(readBack.fileGridSecondLocalSideViewMode, SharedData::FileGridViewMode::Table);
         EXPECT_EQ(readBack.showHiddenFilesOnSecondLocalSide, false);
+        EXPECT_FALSE(readBack.fileGridSecondRemoteSideViewMode.has_value());
+    }
+
+    TEST(FileGridViewModeTests, TheSettingsOfTheSecondRemoteSideAreWrittenAndRead)
+    {
+        Persistence::UiOptions options{};
+        options.fileGridSecondRemoteSideViewMode = SharedData::FileGridViewMode::Tiles;
+        options.showHiddenFilesOnSecondRemoteSide = true;
+
+        const auto json = nlohmann::json(options);
+        const auto readBack = json.get<Persistence::UiOptions>();
+
+        EXPECT_EQ(json["fileGridSecondRemoteSideViewMode"], "Tiles");
+        EXPECT_EQ(readBack.fileGridSecondRemoteSideViewMode, SharedData::FileGridViewMode::Tiles);
+        EXPECT_EQ(readBack.showHiddenFilesOnSecondRemoteSide, true);
+        EXPECT_FALSE(readBack.showHiddenFilesOnSecondLocalSide.has_value());
     }
 }

@@ -209,6 +209,13 @@ class SideModel
         return this;
     }
     std::shared_ptr<Nui::Observed<std::vector<std::filesystem::path>>> favorites() const override;
+    /**
+     * @brief Shares the favorites of @p first, for a second side of its kind. Before anything shows them.
+     */
+    void shareFavoritesOf(SideModel const& first)
+    {
+        favorites_ = first.favorites_;
+    }
     void addFavorite(std::filesystem::path const& path) override;
     void removeFavorite(std::filesystem::path const& path) override;
 

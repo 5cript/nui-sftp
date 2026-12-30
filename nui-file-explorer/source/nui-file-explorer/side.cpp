@@ -965,7 +965,8 @@ namespace NuiFileExplorer
         namespace Snc = ScriptNuiComponents;
 
         const auto actions = other.model().actionsOnSide();
-        if (dropHandlerOf(identity().kind, other.identity().kind) != DropHandler::TargetSide || !actions.any())
+        const bool saysAnything = actions.any() || !actions.moveRefusal.empty();
+        if (dropHandlerOf(identity().kind, other.identity().kind) != DropHandler::TargetSide || !saysAnything)
             return {};
 
         const auto transfer = [&items, &other](DropAction action)
@@ -978,14 +979,21 @@ namespace NuiFileExplorer
         auto const& texts = impl_->texts.value().contextMenu;
         return {
             Snc::PopupMenu::item(
-                texts.copyToOtherSide, Ui5Icons::copy(), transfer(DropAction::Copy), items.empty() || !actions.copy
+                texts.copyToOtherSide,
+                Ui5Icons::copy(),
+                transfer(DropAction::Copy),
+                items.empty() || !actions.copy,
+                /*shortcut=*/{},
+                actions.copyRefusal
             ),
             // A move to the directory the items are in would do nothing.
             Snc::PopupMenu::item(
                 texts.moveToOtherSide,
                 Ui5Icons::move(),
                 transfer(DropAction::Move),
-                items.empty() || !actions.move || other.path() == path()
+                items.empty() || !actions.move || other.path() == path(),
+                /*shortcut=*/{},
+                actions.moveRefusal
             ),
             Snc::PopupMenu::separator(),
         };

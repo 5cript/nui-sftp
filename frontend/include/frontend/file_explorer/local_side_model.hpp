@@ -43,8 +43,7 @@ class LocalSideModel
         ConfirmDialog* confirmDialog,
         InputDialog* inputDialog,
         FilePropertyDialog* filePropertyDialog,
-        ArchiveTransferDialog* archiveTransferDialog,
-        LocalSideModel const* firstSide = nullptr
+        ArchiveTransferDialog* archiveTransferDialog
     );
 
     // --- IPlacesProvider ---
