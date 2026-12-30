@@ -24,6 +24,9 @@
 #include <nui/rpc.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <algorithm>
 #include <functional>
@@ -535,7 +538,7 @@ void LocalSideModel::onUploadAndWatch(NuiFileExplorer::Item const& item, std::op
     const auto path = localPathOf(item);
     if (!path)
         return showPathRefused(refusedTitle, path.error());
-    const auto targetDirectory = remoteModel_->currentRemotePath().and_then(
+    const auto targetDirectory = remoteModel_->currentRemotePath() >>= gimo::and_then(
         [&subDir](Paths::RemotePath const& directory)
         {
             return FileExplorer::targetDirectoryOf(directory, subDir);
@@ -610,7 +613,7 @@ void LocalSideModel::confirmUploads(
     {
         showPathRefused(language->get("localSideModel", "transferFailedTitle"), error);
     };
-    const auto destinationDirectory = remoteModel_->currentRemotePath().and_then(
+    const auto destinationDirectory = remoteModel_->currentRemotePath() >>= gimo::and_then(
         [&subDir](Paths::RemotePath const& directory)
         {
             return FileExplorer::targetDirectoryOf(directory, subDir);
@@ -666,14 +669,14 @@ std::expected<std::vector<SharedData::LocalCopyEntry>, Paths::PathError> LocalSi
     std::optional<std::string> const& subDir
 ) const
 {
-    return currentLocalPath()
-        .and_then(
+    return currentLocalPath() >>=
+        gimo::and_then(
             [&subDir](Paths::LocalPath const& directory)
             {
                 return FileExplorer::targetDirectoryOf(directory, subDir);
             }
-        )
-        .and_then(
+        ) |
+        gimo::and_then(
             [this, &items](Paths::LocalPath const& directory)
             {
                 return transferCandidates<SharedData::LocalCopyEntry>(
@@ -872,14 +875,14 @@ namespace
     template <typename ValueT>
     ValueT fieldOrDefault(Nui::val const& source, char const* key)
     {
-        return presentField(source, key)
-            .transform(
+        return presentField(source, key) >>=
+            gimo::and_map(
                 [](Nui::val const& value)
                 {
                     return value.as<ValueT>();
                 }
-            )
-            .value_or(ValueT{});
+            ) |
+            gimo::value_or(ValueT{});
     }
 
     /**
@@ -1136,22 +1139,24 @@ LocalSideModel::contextMenuItems(
                 /*shortcut=*/{},
                 fmt::format(
                     fmt::runtime(language->get(
-                        "fileExplorer", "contextMenu", watchTarget ? "uploadAndWatchIntoSelectionHint" : "uploadAndWatchHint"
+                        "fileExplorer",
+                        "contextMenu",
+                        watchTarget ? "uploadAndWatchIntoSelectionHint" : "uploadAndWatchHint"
                     )),
-                    remoteModel_->currentRemotePath()
-                        .and_then(
-                            [&watchTarget](Paths::RemotePath const& directory)
-                            {
-                                return FileExplorer::targetDirectoryOf(directory, watchTarget);
-                            }
-                        )
-                        .transform(
+                    remoteModel_->currentRemotePath() >>=
+                    gimo::and_then(
+                        [&watchTarget](Paths::RemotePath const& directory)
+                        {
+                            return FileExplorer::targetDirectoryOf(directory, watchTarget);
+                        }
+                    ) |
+                        gimo::and_map(
                             [](Paths::RemotePath const& directory)
                             {
                                 return directory.value();
                             }
-                        )
-                        .value_or(std::string{})
+                        ) |
+                        gimo::value_or(std::string{})
                 )
             )
         );
@@ -1319,26 +1324,26 @@ std::expected<Paths::LocalPath, Paths::PathError> LocalSideModel::currentLocalPa
 
 std::expected<std::string, Paths::PathError> LocalSideModel::itemPathText(NuiFileExplorer::Item const& item) const
 {
-    return localPathOf(item).transform(
-        [](Paths::LocalPath const& path)
-        {
-            return path.toUtf8();
-        }
-    );
+    return localPathOf(item) >>= gimo::and_map(
+               [](Paths::LocalPath const& path)
+               {
+                   return path.toUtf8();
+               }
+           );
 }
 
 std::expected<Paths::LocalPath, Paths::PathError> LocalSideModel::localPathOf(NuiFileExplorer::Item const& item) const
 {
     if (item.isParentLink)
         return std::unexpected(Paths::PathError{.reason = Paths::PathRejection::DotOrDotDot, .input = ".."});
-    return item.nameSegment()
-        .and_then(
+    return item.nameSegment() >>=
+        gimo::and_then(
             [](Paths::PathSegment const& segment)
             {
                 return Paths::LocalPathSegment::make(segment);
             }
-        )
-        .and_then(
+        ) |
+        gimo::and_then(
             [&item](Paths::LocalPathSegment const&)
             {
                 return Paths::LocalPath::fromUtf8(item.fullPath.generic_string());
@@ -1400,15 +1405,15 @@ void LocalSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> cons
                     return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
-                auto archivePath = remoteModel_->currentRemotePath().and_then(
+                auto archivePath = remoteModel_->currentRemotePath() >>= gimo::and_then(
                     [&filename](Paths::RemotePath const& directory)
                     {
-                        return Paths::PathSegment::make(filename).transform(
-                            [&directory](Paths::PathSegment const& segment)
-                            {
-                                return directory / segment;
-                            }
-                        );
+                        return Paths::PathSegment::make(filename) >>= gimo::and_map(
+                                   [&directory](Paths::PathSegment const& segment)
+                                   {
+                                       return directory / segment;
+                                   }
+                               );
                     }
                 );
                 if (!archivePath)
