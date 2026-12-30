@@ -103,34 +103,167 @@ namespace CommandStore
             }
         }
 
-        Result<std::vector<Snippet>> selectSnippets(sqlite3* database)
+        /**
+         * @brief Binds @p values to the parameters of @p statement in order, from 1 on.
+         */
+        template <typename... ValuesT>
+        void bindAll(Sqlite::Statement& statement, ValuesT const&... values)
         {
-            return Sqlite::Statement::prepare(
-                       database,
-                       "SELECT id, name, command, folder, tags, favorite, uses, last_used, danger FROM snippets "
-                       "ORDER BY name COLLATE NOCASE ASC, id ASC"
-            )
+            int index = 0;
+            (statement.bind(++index, values), ...);
+        }
+
+        /**
+         * @brief Runs @p sql with @p values bound, for a statement whose rows do not matter.
+         */
+        template <typename... ValuesT>
+        Result<void> runStatement(sqlite3* database, std::string_view sql, ValuesT const&... values)
+        {
+            return Sqlite::Statement::prepare(database, sql)
                 .and_then(
-                    [](Sqlite::Statement list)
+                    [&](Sqlite::Statement statement)
                     {
-                        return fetchAll(list, readSnippet);
+                        bindAll(statement, values...);
+                        return statement.step();
+                    }
+                )
+                .transform([](bool) {});
+        }
+
+        /**
+         * @brief Runs @p sql with @p values bound and reads the row it returns; no row is a failure that names
+         *        @p what.
+         */
+        template <typename ReaderT, typename... ValuesT>
+        auto writeReturningRow(
+            sqlite3* database,
+            std::string_view what,
+            std::string_view sql,
+            ReaderT reader,
+            ValuesT const&... values
+        ) -> Result<std::invoke_result_t<ReaderT, Sqlite::Statement const&>>
+        {
+            using RowResult = Result<std::invoke_result_t<ReaderT, Sqlite::Statement const&>>;
+            return Sqlite::Statement::prepare(database, sql)
+                .and_then(
+                    [&](Sqlite::Statement statement)
+                    {
+                        bindAll(statement, values...);
+                        return statement.step().and_then(
+                            [&](bool hasRow) -> RowResult
+                            {
+                                if (!hasRow)
+                                    return Sqlite::failure(fmt::format("{} returned no row", what));
+                                return reader(statement);
+                            }
+                        );
                     }
                 );
         }
 
-        Result<std::vector<SnippetFolder>> selectFolders(sqlite3* database)
+        /**
+         * @brief The integer @p sql selects, 0 when it selects no row.
+         */
+        Result<std::int64_t> selectInteger(sqlite3* database, std::string_view sql)
         {
-            return Sqlite::Statement::prepare(
-                       database,
-                       "SELECT id, name, icon, position FROM snippet_folders "
-                       "ORDER BY position ASC, name COLLATE NOCASE ASC, id ASC"
-            )
+            return Sqlite::Statement::prepare(database, sql)
                 .and_then(
-                    [](Sqlite::Statement list)
+                    [](Sqlite::Statement query)
                     {
-                        return fetchAll(list, readFolder);
+                        return query.step().transform(
+                            [&query](bool hasRow)
+                            {
+                                return hasRow ? query.columnInt64(0) : std::int64_t{0};
+                            }
+                        );
                     }
                 );
+        }
+
+        /**
+         * @brief All rows of @p sql, each read by @p reader.
+         */
+        template <typename ReaderT>
+        auto selectAll(sqlite3* database, std::string_view sql, ReaderT reader)
+        {
+            return Sqlite::Statement::prepare(database, sql)
+                .and_then(
+                    [&reader](Sqlite::Statement list)
+                    {
+                        return fetchAll(list, reader);
+                    }
+                );
+        }
+
+        /**
+         * @brief Runs @p sql once per id, which is its only parameter.
+         */
+        template <typename IdT>
+        Result<void> runForEachId(sqlite3* database, std::string_view sql, std::vector<IdT> const& ids)
+        {
+            return Sqlite::Statement::prepare(database, sql)
+                .and_then(
+                    [&ids](Sqlite::Statement statement) -> Result<void>
+                    {
+                        for (auto const& id : ids)
+                        {
+                            statement.bind(1, id);
+                            auto stepped = statement.step();
+                            if (!stepped)
+                                return Sqlite::failure(std::move(stepped.error()));
+                            statement.reset();
+                        }
+                        return {};
+                    }
+                );
+        }
+
+        /**
+         * @brief Fails when the last statement changed no row, naming the @p what with @p id it was meant for.
+         */
+        template <typename IdT>
+        Result<void> requireChange(sqlite3* database, std::string_view what, IdT const& id)
+        {
+            if (sqlite3_changes(database) == 0)
+                return Sqlite::failure(fmt::format("no {} with id {}", what, id));
+            return {};
+        }
+
+        /**
+         * @brief Runs @p action in a transaction, which is committed when it succeeds and rolled back otherwise.
+         */
+        template <typename ActionT>
+        auto inTransaction(sqlite3* database, ActionT&& action) -> std::invoke_result_t<ActionT>
+        {
+            auto transaction = Sqlite::Transaction::begin(database);
+            if (!transaction)
+                return Sqlite::failure(std::move(transaction.error()));
+            auto result = std::forward<ActionT>(action)();
+            if (!result)
+                return result;
+            if (auto committed = transaction->commit(); !committed)
+                return Sqlite::failure(std::move(committed.error()));
+            return result;
+        }
+
+        Result<std::vector<Snippet>> selectSnippets(sqlite3* database)
+        {
+            return selectAll(
+                database,
+                "SELECT id, name, command, folder, tags, favorite, uses, last_used, danger FROM snippets "
+                "ORDER BY name COLLATE NOCASE ASC, id ASC",
+                readSnippet
+            );
+        }
+
+        Result<std::vector<SnippetFolder>> selectFolders(sqlite3* database)
+        {
+            return selectAll(
+                database,
+                "SELECT id, name, icon, position FROM snippet_folders "
+                "ORDER BY position ASC, name COLLATE NOCASE ASC, id ASC",
+                readFolder
+            );
         }
 
         /**
@@ -138,37 +271,26 @@ namespace CommandStore
          */
         Result<Snippet> writeSnippet(sqlite3* database, Snippet const& snippet)
         {
-            return Sqlite::Statement::prepare(
-                       database,
-                       "INSERT INTO snippets(id, name, command, folder, tags, favorite, uses, last_used, danger) "
-                       "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) "
-                       "ON CONFLICT(id) DO UPDATE SET "
-                       "name = excluded.name, command = excluded.command, folder = excluded.folder, "
-                       "tags = excluded.tags, favorite = excluded.favorite, danger = excluded.danger "
-                       "RETURNING id, name, command, folder, tags, favorite, uses, last_used, danger"
-            )
-                .and_then(
-                    [&](Sqlite::Statement upsert) -> Result<Snippet>
-                    {
-                        upsert.bind(1, snippet.id)
-                            .bind(2, snippet.name)
-                            .bind(3, snippet.command)
-                            .bind(4, snippet.folder)
-                            .bind(5, tagsToJson(snippet.tags))
-                            .bind(6, static_cast<std::int64_t>(snippet.favorite ? 1 : 0))
-                            .bind(7, snippet.uses)
-                            .bind(8, snippet.lastUsed)
-                            .bind(9, std::string{toString(snippet.danger)});
-                        return upsert.step().and_then(
-                            [&](bool hasRow) -> Result<Snippet>
-                            {
-                                if (!hasRow)
-                                    return Sqlite::failure("snippet upsert returned no row");
-                                return readSnippet(upsert);
-                            }
-                        );
-                    }
-                );
+            return writeReturningRow(
+                database,
+                "snippet upsert",
+                "INSERT INTO snippets(id, name, command, folder, tags, favorite, uses, last_used, danger) "
+                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) "
+                "ON CONFLICT(id) DO UPDATE SET "
+                "name = excluded.name, command = excluded.command, folder = excluded.folder, "
+                "tags = excluded.tags, favorite = excluded.favorite, danger = excluded.danger "
+                "RETURNING id, name, command, folder, tags, favorite, uses, last_used, danger",
+                readSnippet,
+                snippet.id,
+                snippet.name,
+                snippet.command,
+                snippet.folder,
+                tagsToJson(snippet.tags),
+                static_cast<std::int64_t>(snippet.favorite ? 1 : 0),
+                snippet.uses,
+                snippet.lastUsed,
+                std::string{toString(snippet.danger)}
+            );
         }
 
         /**
@@ -176,27 +298,40 @@ namespace CommandStore
          */
         Result<SnippetFolder> writeFolder(sqlite3* database, SnippetFolder const& folder)
         {
-            return Sqlite::Statement::prepare(
-                       database,
-                       "INSERT INTO snippet_folders(id, name, icon, position) VALUES(?1, ?2, ?3, ?4) "
-                       "ON CONFLICT(id) DO UPDATE SET "
-                       "name = excluded.name, icon = excluded.icon, position = excluded.position "
-                       "RETURNING id, name, icon, position"
-            )
-                .and_then(
-                    [&](Sqlite::Statement upsert) -> Result<SnippetFolder>
-                    {
-                        upsert.bind(1, folder.id).bind(2, folder.name).bind(3, folder.icon).bind(4, folder.position);
-                        return upsert.step().and_then(
-                            [&](bool hasRow) -> Result<SnippetFolder>
-                            {
-                                if (!hasRow)
-                                    return Sqlite::failure("folder upsert returned no row");
-                                return readFolder(upsert);
-                            }
-                        );
-                    }
-                );
+            return writeReturningRow(
+                database,
+                "folder upsert",
+                "INSERT INTO snippet_folders(id, name, icon, position) VALUES(?1, ?2, ?3, ?4) "
+                "ON CONFLICT(id) DO UPDATE SET "
+                "name = excluded.name, icon = excluded.icon, position = excluded.position "
+                "RETURNING id, name, icon, position",
+                readFolder,
+                folder.id,
+                folder.name,
+                folder.icon,
+                folder.position
+            );
+        }
+
+        /**
+         * @brief Adds a run of @p command on @p host at @p nowEpoch, the first or another one.
+         */
+        Result<HistoryEntry>
+        writeExecution(sqlite3* database, std::string const& host, std::string const& command, std::int64_t nowEpoch)
+        {
+            return writeReturningRow(
+                database,
+                "history upsert",
+                "INSERT INTO history(host, command, first_run, last_run, runs, pinned, favorite) "
+                "VALUES(?1, ?2, ?3, ?3, 1, 0, 0) "
+                "ON CONFLICT(host, command) DO UPDATE SET "
+                "runs = runs + 1, last_run = excluded.last_run "
+                "RETURNING id, host, command, first_run, last_run, runs, pinned, favorite",
+                readHistoryEntry,
+                host,
+                command,
+                nowEpoch
+            );
         }
 
         constexpr char const* schemaVersion1 = R"sql(
@@ -241,38 +376,31 @@ namespace CommandStore
          */
         constexpr char const* migrations[] = {schemaVersion1, schemaVersion2};
 
+        Result<void> runMigrationsFrom(sqlite3* database, std::int64_t version)
+        {
+            for (auto step = static_cast<std::size_t>(version); step < std::size(migrations); ++step)
+            {
+                if (auto migrated = Sqlite::execute(database, migrations[step]); !migrated)
+                    return migrated;
+            }
+            return {};
+        }
+
         Result<void> migrate(sqlite3* database)
         {
-            return Sqlite::Statement::prepare(database, "PRAGMA user_version")
-                .and_then(
-                    [](Sqlite::Statement query)
-                    {
-                        return query.step().transform(
-                            [&query](bool hasRow)
-                            {
-                                return hasRow ? query.columnInt64(0) : std::int64_t{0};
-                            }
-                        );
-                    }
-                )
+            return selectInteger(database, "PRAGMA user_version")
                 .and_then(
                     [database](std::int64_t version) -> Result<void>
                     {
                         if (version >= static_cast<std::int64_t>(std::size(migrations)))
                             return {};
-                        return Sqlite::Transaction::begin(database)
-                            .and_then(
-                                [database, version](Sqlite::Transaction transaction) -> Result<void>
-                                {
-                                    for (auto step = static_cast<std::size_t>(version); step < std::size(migrations);
-                                         ++step)
-                                    {
-                                        if (auto migrated = Sqlite::execute(database, migrations[step]); !migrated)
-                                            return migrated;
-                                    }
-                                    return transaction.commit();
-                                }
-                            );
+                        return inTransaction(
+                            database,
+                            [database, version]()
+                            {
+                                return runMigrationsFrom(database, version);
+                            }
+                        );
                     }
                 );
         }
@@ -334,37 +462,52 @@ namespace CommandStore
 
         Result<void> trimHistory()
         {
-            return Sqlite::Statement::prepare(database.get(), "SELECT COUNT(*) FROM history")
-                .and_then(
-                    [](Sqlite::Statement count)
-                    {
-                        return count.step().transform(
-                            [&count](bool hasRow)
-                            {
-                                return hasRow ? count.columnInt64(0) : std::int64_t{0};
-                            }
-                        );
-                    }
-                )
+            return selectInteger(database.get(), "SELECT COUNT(*) FROM history")
                 .and_then(
                     [this](std::int64_t total) -> Result<void>
                     {
                         const auto excess = total - static_cast<std::int64_t>(historyCap);
                         if (excess <= 0)
                             return {};
-                        return Sqlite::Statement::prepare(
-                                   database.get(),
-                                   "DELETE FROM history WHERE id IN "
-                                   "(SELECT id FROM history WHERE pinned = 0 ORDER BY last_run ASC, id ASC LIMIT ?1)"
-                        )
-                            .and_then(
-                                [excess](Sqlite::Statement trim)
-                                {
-                                    trim.bind(1, excess);
-                                    return trim.step();
-                                }
-                            )
-                            .transform([](bool) {});
+                        return runStatement(
+                            database.get(),
+                            "DELETE FROM history WHERE id IN "
+                            "(SELECT id FROM history WHERE pinned = 0 ORDER BY last_run ASC, id ASC LIMIT ?1)",
+                            excess
+                        );
+                    }
+                );
+        }
+
+        /**
+         * @brief Adds a run to the history and trims it; runs inside the caller's transaction.
+         */
+        Result<HistoryEntry> recordExecution(std::string const& host, std::string const& command, std::int64_t nowEpoch)
+        {
+            return writeExecution(database.get(), host, command, nowEpoch)
+                .and_then(
+                    [this](HistoryEntry entry)
+                    {
+                        return trimHistory().transform(
+                            [&entry]()
+                            {
+                                return std::move(entry);
+                            }
+                        );
+                    }
+                );
+        }
+
+        /**
+         * @brief Deletes the folder and moves its snippets out of it; runs inside the caller's transaction.
+         */
+        Result<void> deleteFolder(std::string const& id)
+        {
+            return runStatement(database.get(), "UPDATE snippets SET folder = '' WHERE folder = ?1", id)
+                .and_then(
+                    [this, &id]()
+                    {
+                        return runStatement(database.get(), "DELETE FROM snippet_folders WHERE id = ?1", id);
                     }
                 );
         }
@@ -517,53 +660,13 @@ namespace CommandStore
             {
                 complete<HistoryEntry>(
                     onComplete,
-                    Sqlite::Transaction::begin(impl->database.get())
-                        .and_then(
-                            [&](Sqlite::Transaction transaction)
-                            {
-                                return Sqlite::Statement::prepare(
-                                           impl->database.get(),
-                                           "INSERT INTO history(host, command, first_run, last_run, runs, pinned, "
-                                           "favorite) "
-                                           "VALUES(?1, ?2, ?3, ?3, 1, 0, 0) "
-                                           "ON CONFLICT(host, command) DO UPDATE SET "
-                                           "runs = runs + 1, last_run = excluded.last_run "
-                                           "RETURNING id, host, command, first_run, last_run, runs, pinned, favorite"
-                                )
-                                    .and_then(
-                                        [&](Sqlite::Statement upsert) -> Result<HistoryEntry>
-                                        {
-                                            upsert.bind(1, host).bind(2, command).bind(3, nowEpoch);
-                                            return upsert.step().and_then(
-                                                [&](bool hasRow) -> Result<HistoryEntry>
-                                                {
-                                                    if (!hasRow)
-                                                        return Sqlite::failure("history upsert returned no row");
-                                                    return readHistoryEntry(upsert);
-                                                }
-                                            );
-                                        }
-                                    )
-                                    .and_then(
-                                        [&](HistoryEntry entry)
-                                        {
-                                            return impl->trimHistory()
-                                                .and_then(
-                                                    [&]()
-                                                    {
-                                                        return transaction.commit();
-                                                    }
-                                                )
-                                                .transform(
-                                                    [&]()
-                                                    {
-                                                        return std::move(entry);
-                                                    }
-                                                );
-                                        }
-                                    );
-                            }
-                        )
+                    inTransaction(
+                        impl->database.get(),
+                        [&]()
+                        {
+                            return impl->recordExecution(host, command, nowEpoch);
+                        }
+                    )
                 );
             }
         );
@@ -627,24 +730,18 @@ namespace CommandStore
             {
                 complete<void>(
                     onComplete,
-                    Sqlite::Statement::prepare(
+                    runStatement(
                         impl->database.get(),
                         "UPDATE history SET pinned = COALESCE(?1, pinned), favorite = COALESCE(?2, favorite) "
-                        "WHERE id = ?3"
+                        "WHERE id = ?3",
+                        pinned,
+                        favorite,
+                        id
                     )
                         .and_then(
-                            [&](Sqlite::Statement update)
+                            [&]()
                             {
-                                update.bind(1, pinned).bind(2, favorite).bind(3, id);
-                                return update.step();
-                            }
-                        )
-                        .and_then(
-                            [&](bool) -> Result<void>
-                            {
-                                if (sqlite3_changes(impl->database.get()) == 0)
-                                    return Sqlite::failure(fmt::format("no history entry with id {}", id));
-                                return {};
+                                return requireChange(impl->database.get(), "history entry", id);
                             }
                         )
                 );
@@ -660,35 +757,13 @@ namespace CommandStore
             {
                 complete<void>(
                     onComplete,
-                    Sqlite::Transaction::begin(impl->database.get())
-                        .and_then(
-                            [&](Sqlite::Transaction transaction)
-                            {
-                                return Sqlite::Statement::prepare(
-                                           impl->database.get(), "DELETE FROM history WHERE id = ?1"
-                                )
-                                    .and_then(
-                                        [&](Sqlite::Statement remove) -> Result<void>
-                                        {
-                                            for (const auto id : ids)
-                                            {
-                                                remove.bind(1, id);
-                                                auto stepped = remove.step();
-                                                if (!stepped)
-                                                    return Sqlite::failure(std::move(stepped.error()));
-                                                remove.reset();
-                                            }
-                                            return {};
-                                        }
-                                    )
-                                    .and_then(
-                                        [&]()
-                                        {
-                                            return transaction.commit();
-                                        }
-                                    );
-                            }
-                        )
+                    inTransaction(
+                        impl->database.get(),
+                        [&]()
+                        {
+                            return runForEachId(impl->database.get(), "DELETE FROM history WHERE id = ?1", ids);
+                        }
+                    )
                 );
             }
         );
@@ -737,16 +812,7 @@ namespace CommandStore
             [impl = impl_, id = std::move(id), onComplete = std::move(onComplete)]()
             {
                 complete<void>(
-                    onComplete,
-                    Sqlite::Statement::prepare(impl->database.get(), "DELETE FROM snippets WHERE id = ?1")
-                        .and_then(
-                            [&](Sqlite::Statement remove)
-                            {
-                                remove.bind(1, id);
-                                return remove.step();
-                            }
-                        )
-                        .transform([](bool) {})
+                    onComplete, runStatement(impl->database.get(), "DELETE FROM snippets WHERE id = ?1", id)
                 );
             }
         );
@@ -760,35 +826,13 @@ namespace CommandStore
             {
                 complete<void>(
                     onComplete,
-                    Sqlite::Transaction::begin(impl->database.get())
-                        .and_then(
-                            [&](Sqlite::Transaction transaction)
-                            {
-                                return Sqlite::Statement::prepare(
-                                           impl->database.get(), "DELETE FROM snippets WHERE id = ?1"
-                                )
-                                    .and_then(
-                                        [&](Sqlite::Statement remove) -> Result<void>
-                                        {
-                                            for (auto const& id : ids)
-                                            {
-                                                remove.bind(1, id);
-                                                auto stepped = remove.step();
-                                                if (!stepped)
-                                                    return Sqlite::failure(std::move(stepped.error()));
-                                                remove.reset();
-                                            }
-                                            return {};
-                                        }
-                                    )
-                                    .and_then(
-                                        [&]()
-                                        {
-                                            return transaction.commit();
-                                        }
-                                    );
-                            }
-                        )
+                    inTransaction(
+                        impl->database.get(),
+                        [&]()
+                        {
+                            return runForEachId(impl->database.get(), "DELETE FROM snippets WHERE id = ?1", ids);
+                        }
+                    )
                 );
             }
         );
@@ -802,22 +846,16 @@ namespace CommandStore
             {
                 complete<void>(
                     onComplete,
-                    Sqlite::Statement::prepare(
-                        impl->database.get(), "UPDATE snippets SET uses = uses + 1, last_used = ?1 WHERE id = ?2"
+                    runStatement(
+                        impl->database.get(),
+                        "UPDATE snippets SET uses = uses + 1, last_used = ?1 WHERE id = ?2",
+                        nowEpoch,
+                        id
                     )
                         .and_then(
-                            [&](Sqlite::Statement update)
+                            [&]()
                             {
-                                update.bind(1, nowEpoch).bind(2, id);
-                                return update.step();
-                            }
-                        )
-                        .and_then(
-                            [&](bool) -> Result<void>
-                            {
-                                if (sqlite3_changes(impl->database.get()) == 0)
-                                    return Sqlite::failure(fmt::format("no snippet with id {}", id));
-                                return {};
+                                return requireChange(impl->database.get(), "snippet", id);
                             }
                         )
                 );
@@ -858,23 +896,13 @@ namespace CommandStore
             {
                 complete<ImportSummary>(
                     onComplete,
-                    Sqlite::Transaction::begin(impl->database.get())
-                        .and_then(
-                            [&](Sqlite::Transaction transaction)
-                            {
-                                return impl->importSnippets(entries).and_then(
-                                    [&](ImportSummary summary)
-                                    {
-                                        return transaction.commit().transform(
-                                            [summary]()
-                                            {
-                                                return summary;
-                                            }
-                                        );
-                                    }
-                                );
-                            }
-                        )
+                    inTransaction(
+                        impl->database.get(),
+                        [&]()
+                        {
+                            return impl->importSnippets(entries);
+                        }
+                    )
                 );
             }
         );
@@ -888,44 +916,13 @@ namespace CommandStore
             {
                 complete<void>(
                     onComplete,
-                    Sqlite::Transaction::begin(impl->database.get())
-                        .and_then(
-                            [&](Sqlite::Transaction transaction)
-                            {
-                                return Sqlite::Statement::prepare(
-                                           impl->database.get(), "UPDATE snippets SET folder = '' WHERE folder = ?1"
-                                )
-                                    .and_then(
-                                        [&](Sqlite::Statement orphan)
-                                        {
-                                            orphan.bind(1, id);
-                                            return orphan.step();
-                                        }
-                                    )
-                                    .and_then(
-                                        [&](bool)
-                                        {
-                                            return Sqlite::Statement::prepare(
-                                                       impl->database.get(),
-                                                       "DELETE FROM snippet_folders WHERE id = ?1"
-                                            )
-                                                .and_then(
-                                                    [&](Sqlite::Statement remove)
-                                                    {
-                                                        remove.bind(1, id);
-                                                        return remove.step();
-                                                    }
-                                                );
-                                        }
-                                    )
-                                    .and_then(
-                                        [&](bool)
-                                        {
-                                            return transaction.commit();
-                                        }
-                                    );
-                            }
-                        )
+                    inTransaction(
+                        impl->database.get(),
+                        [&]()
+                        {
+                            return impl->deleteFolder(id);
+                        }
+                    )
                 );
             }
         );
