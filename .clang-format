@@ -58,6 +58,7 @@ IndentPPDirectives: AfterHash
 IndentWidth: 4
 Language: Cpp
 NamespaceIndentation: All
+PenaltyIndentedWhitespace: 1
 PointerAlignment: Left
 ReflowComments: true
 SortIncludes: false
