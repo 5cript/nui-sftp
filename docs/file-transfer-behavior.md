@@ -97,11 +97,14 @@ server. The content does not pass through this computer. FTP sessions do not off
 | Action | Needs | Without it |
 |---|---|---|
 | Move on one file system | nothing, it is a rename | |
-| Copy | the SFTP extension `copy-data` | Paste and "Copy to Other Side" are disabled and say why |
+| Copy | the SFTP extension `copy-data` | Paste and "Copy to Other Side" are disabled and say why, a drop only moves |
 | Move to another file system of the server | `copy-data`, to copy and then remove the source | fails and says why |
 
 The server lists its extensions when the session opens, nothing is remembered per host. Copied items can always be
 pasted on the local side, as a download.
+
+A copy opens another SFTP channel on the same connection. A server that limits its channels (`MaxSessions` in OpenSSH)
+has to allow one more.
 
 Checked servers:
 
@@ -118,14 +121,17 @@ An administrator can switch the extension off, in OpenSSH with `sftp-server -P c
 
 - Everything is scanned first, then up to 64 files are copied at once.
 - A file is copied to `.nui-sftp-copy-<random>-<number>.filepart` next to its destination, its size is compared, then it
-  is renamed into place. A failure or a cancel leaves no half file under the real name.
+  is renamed into place. A failure or a cancel leaves no half file under the real name. The ending is the
+  "Temporary File Suffix" of the upload options.
 - An existing file is only replaced, and an existing directory only merged, when that was allowed. A file and a
   directory never replace each other.
 - A copy pasted where it comes from gets a free name: `name (copy).ext`.
-- Links are copied as links and never followed.
-- Permissions and modification time are kept, setuid and setgid are not. Owner, group, extended attributes and hard
-  links are not kept either. A copy that is part of a move keeps owner and group where the server allows it.
-- What fails is listed on the card, the rest goes on.
+- Links are copied as links and never followed. Pipes, sockets and devices are not copied, they are listed as failed.
+- Files keep their permissions and modification time, but not setuid and setgid. Directories keep their permissions and
+  get a new modification time.
+- Owner, group, extended attributes and hard links are not kept. A copy that is part of a move keeps owner and group
+  where the server allows it.
+- What fails is listed on the card, the rest goes on. A lost connection ends the whole copy.
 
 ### Move
 
@@ -133,24 +139,31 @@ An administrator can switch the extension off, in OpenSSH with `sftp-server -P c
   renamed.
 - SFTP reports a rename between two file systems only as a general failure. After one the item is copied. Its sources
   are removed at the end, and only when everything in it arrived and neither source nor copy changed meanwhile.
-- After a failure nothing is deleted to undo the move. An item can then be at both places, it is listed.
+- After a failure nothing is deleted to undo the move. When one file of a directory could not be copied, the originals
+  of the whole directory stay, so the files that were copied are at both places. The card lists what failed.
 - The home directory, the directories above it and the root are not moved.
 
-A copy or move is not continued after a lost connection. Its card says so, start it again for what is left.
+A copy or move is not continued after a lost connection, its card says so. Started again, a move goes on with what is
+still at its source. A copy starts from the beginning and asks before it replaces what has arrived.
 
 ## Operations on the same files
 
 Two transfers to the same file run one after the other, also from two tabs. The second one waits, its card is yellow and
-names what it waits for. Then it replaces what the first one wrote. When the first one failed or was cancelled, it only
-replaces a file of somebody else if overwriting was allowed. A folder transfer waits with the one file only, the others
-go on.
+names what it waits for. A single file or an archive then replaces what the first one wrote. When the first one failed
+or was cancelled, it only replaces a file of somebody else if overwriting was allowed.
 
-A delete, a move or a copy waits for the earlier operations that use the same files, those of other tabs included. A
-delete keeps waiting when the operation before it did not get everything done, also when that one was cancelled. Cancel
-the delete and ask for it again.
+In a folder transfer, and in a copy or move within the server, only the one file waits and the others go on. It replaces
+what is there only if overwriting was allowed, otherwise it is listed as failed.
 
-Two ways to the same file are not noticed: through a link, another name of the server, or in other upper and lower
-case.
+A delete or a move waits for every earlier operation on the same files, and every later one waits for it, those of other
+tabs included. A copy also waits for what is still written to its source.
+
+A delete of the source keeps waiting when the operation before it did not get everything done, also when that one was
+cancelled: the source may be the only complete copy. Cancel the delete and ask for it again. A delete of the destination
+goes on.
+
+Two ways to the same file are not noticed: through a link, in other upper and lower case, or in sessions with another
+user, protocol, proxy or name for the same server.
 
 ## Transfer rate limit
 
