@@ -101,6 +101,8 @@ export interface HeldFutureCalls {
     waitForHeld(count: number, options?: WaitOptions): Promise<void>;
     /** How many calls are held right now. */
     heldCount(): Promise<number>;
+    /** Answers the oldest held call in place of the backend, which never gets it. */
+    answerFirst(value: unknown): Promise<void>;
     /** Lets the calls held so far and every later one through. */
     release(): Promise<void>;
 }
@@ -460,6 +462,13 @@ export class Page {
                 await this.waitFor(`${calls}.held.length >= ${count}`, `${count} held calls of ...${nameEnd}`, options);
             },
             heldCount: () => this.evaluate<number>(`${calls}.held.length`),
+            answerFirst: async (value: unknown) => {
+                await this.evaluate(`(() => {
+                    const [, [first]] = ${calls}.held.shift();
+                    const callbackId = typeof first === "string" ? first : first.callbackId;
+                    globalThis.nui_rpc.frontend[callbackId](${JSON.stringify(value)});
+                })()`);
+            },
             release: async () => {
                 await this.evaluate(`${calls}.release()`);
             },

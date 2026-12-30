@@ -47,6 +47,8 @@ const hiddenStyle = /display:\s*none/;
 const sideIdPrefix = "nfe-new-";
 /** The popup menu component renders the entries of a context menu with this class. */
 const menuItemSelector = ".script-nui-popup-menu__item";
+/** The menu is measured for a frame before it is in its place, a click then does not close it. */
+const menuInPlaceSelector = ".script-nui-popup-menu:not(.script-nui-popup-menu--measuring)";
 const disabledMenuItemSelector = ".script-nui-popup-menu__item--disabled";
 const openInEditorLabel = "Open in Editor";
 /** SharedData::FileType::Regular. */
@@ -252,6 +254,14 @@ export class FileGrid extends SessionComponent {
         const item = this.remoteItem(name);
         await item.click(options);
         await item.rightClick(options);
+    }
+
+    /** Clicks outside of the open menu, which closes it. */
+    async closeMenu(): Promise<void> {
+        const {page} = this.session.owner;
+        await page.element(menuInPlaceSelector).waitForCount(1);
+        await page.evaluate("document.body.click()");
+        await page.element(menuItemSelector).waitForCount(0);
     }
 
     /** The labels of the context menu that is open. */
