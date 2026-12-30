@@ -358,6 +358,9 @@ namespace FileTransferProtocol::Test
         const auto gone = later(RemoteIo::Lstat{.path = remotePathOf("made")});
         ASSERT_FALSE(gone) << "the directory is still there";
         EXPECT_EQ(gone.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << gone.error().toString();
+        const auto unlisted = later(RemoteIo::ListDirectory{.path = remotePathOf("made")});
+        ASSERT_FALSE(unlisted) << "listed a directory that is gone";
+        EXPECT_EQ(unlisted.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << unlisted.error().toString();
 
         const auto canonical = later(RemoteIo::CanonicalPath{.path = remotePathOf("link-to-plain.txt")});
         ASSERT_TRUE(canonical) << canonical.error().toString();

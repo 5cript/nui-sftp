@@ -746,6 +746,27 @@ namespace FileTransferProtocol
         co_return listed;
     }
 
+    asio::awaitable<std::expected<Listing, RemoteIo::RemoteError>>
+    listDirectoryExplained(MetadataSession session, std::string path)
+    {
+        auto listed = co_await listDirectory(session, path);
+        // A refusal for now (4yz) tells nothing of the path.
+        if (listed || !untold(listed.error()) ||
+            classifyReply(listed.error().protocolCode) == ReplyClass::TransientNegative)
+            co_return listed;
+        co_return std::unexpected(
+            co_await explain(
+                std::move(session),
+                std::move(path),
+                std::move(listed).error(),
+                [](ListingEntry const&)
+                {
+                    return RemoteErrorKind::Failure;
+                }
+            )
+        );
+    }
+
     asio::awaitable<std::expected<ListingEntry, RemoteIo::RemoteError>>
     lstatPath(MetadataSession session, std::string path)
     {

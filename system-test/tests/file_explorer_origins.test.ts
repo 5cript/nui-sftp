@@ -317,6 +317,20 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         assert.equal(await fileGrid.originRefusal(1, "remote"), "");
     });
 
+    suite.test(ConnectedToFtpServer, "a directory of an FTP server that is gone gives way to its parent", async (fixture) => {
+        const {application, fileGrid, server} = fixture;
+        await fileGrid.item(remote, remoteDirectory).doubleClick();
+        await fileGrid.item(remote, remoteFile).waitForCount(0);
+        await fileGrid.otherColumnButton(local).click();
+        await server.run(["rmdir", fixture.remotePath(remoteDirectory)]);
+
+        await fileGrid.otherColumnButton(local).click();
+
+        await fileGrid.item(remote, remoteFile).waitForCount(1);
+        await fileGrid.item(remote, remoteDirectory).waitForCount(0);
+        assert.equal(await confirmDialog(application).question(), null);
+    });
+
     suite.test(ConnectedToServer, "only a local and a remote side next to each other can be swapped", async ({fileGrid}) => {
         assert.ok(await fileGrid.offersSwap(0));
 

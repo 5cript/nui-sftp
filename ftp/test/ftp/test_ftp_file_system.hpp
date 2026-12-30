@@ -476,6 +476,29 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(removed.error().message, "Delete operation failed.") << removed.error().toString();
     }
 
+    TEST_P(FtpFileSystemTests, AListingTellsThatItsDirectoryIsGoneAndKeepsAnyOtherRefusal)
+    {
+        // vsftpd refuses both alike, the listing of the parent tells them apart.
+        auto script = loggedInScript();
+        script.expect("CWD", "/dir/gone").reply("550 Failed to change directory.");
+        listsIn(script, "/dir", std::string{listedDirectory});
+        script.expect("CWD", "/dir/b").reply("550 Failed to change directory.");
+        listsIn(script, "/dir", std::string{listedDirectory});
+        script.expect("CWD", "/dir/busy").reply("450 Try again later.").expectDisconnect();
+        connect(std::move(script));
+
+        const auto gone = later(RemoteIo::ListDirectory{.path = remote("/dir/gone")});
+        ASSERT_FALSE(gone);
+        EXPECT_EQ(gone.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << gone.error().toString();
+        const auto denied = later(RemoteIo::ListDirectory{.path = remote("/dir/b")});
+        ASSERT_FALSE(denied);
+        EXPECT_NE(denied.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << denied.error().toString();
+        EXPECT_EQ(denied.error().protocolCode, 550);
+        const auto busy = later(RemoteIo::ListDirectory{.path = remote("/dir/busy")});
+        ASSERT_FALSE(busy);
+        EXPECT_EQ(busy.error().protocolCode, 450);
+    }
+
     TEST_P(FtpFileSystemTests, FiltersOutEmptyDirectoriesAndWhatIsNoDirectory)
     {
         auto script = loggedInScript();
