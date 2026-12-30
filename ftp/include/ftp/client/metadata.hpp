@@ -139,8 +139,8 @@ namespace FileTransferProtocol
     listDirectory(MetadataSession session, std::string path);
 
     /**
-     * @brief listDirectory() that also tells NoSuchFile where the refusal does not say why, as with vsftpd: the path is
-     *        looked up then.
+     * @brief listDirectory() that also tells NoSuchFile where the refusal of the CWD does not say why, as with vsftpd:
+     *        the path is looked up then.
      */
     boost::asio::awaitable<std::expected<Listing, RemoteIo::RemoteError>>
     listDirectoryExplained(MetadataSession session, std::string path);

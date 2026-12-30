@@ -499,6 +499,20 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(busy.error().protocolCode, 450);
     }
 
+    TEST_P(FtpFileSystemTests, ADirectoryThatIsEnteredButNotListedIsNotGone)
+    {
+        // A lookup would not find it, its parent hides it.
+        auto script = loggedInScript();
+        enters(script, "/dir/hidden").expect("EPSV").passive(DataPlan{}).expect("LIST").reply("550 Failed.");
+        script.expectDisconnect();
+        connect(std::move(script));
+
+        const auto listed = later(RemoteIo::ListDirectory{.path = remote("/dir/hidden")});
+        ASSERT_FALSE(listed);
+        EXPECT_NE(listed.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << listed.error().toString();
+        EXPECT_EQ(listed.error().protocolCode, 550);
+    }
+
     TEST_P(FtpFileSystemTests, FiltersOutEmptyDirectoriesAndWhatIsNoDirectory)
     {
         auto script = loggedInScript();
