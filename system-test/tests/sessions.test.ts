@@ -75,6 +75,79 @@ new Suite("Sessions").define((suite) => {
         assert.deepEqual([await first.isSelected(), await second.isSelected(), await third.isSelected()], [true, false, false]);
     });
 
+    suite.test(ApplicationWithShells, "a click on a tab counts when the titles change while the button is down", async (fixture) => {
+        const {application} = fixture;
+        const {page} = application;
+        // The tab of a local shell gets its title with the answer of this call.
+        const titleQueries = await page.holdBackendCalls("ProcessStore::ptyProcesses");
+        const first = await application.connect();
+        const second = await application.connect();
+        await titleQueries.waitForHeld(2);
+        assert.equal(await second.isSelected(), true);
+
+        const [firstTab] = await page.byTestId("session-tabs").element(".script-nui-tab").boxes();
+        const x = firstTab.x + firstTab.width / 2;
+        const y = firstTab.y + firstTab.height / 2;
+        await page.mouseDownAt(x, y);
+        await titleQueries.release();
+        for (const session of [first, second])
+            await page.waitFor(`${session.element.lookup()}.getAttribute("data-test-title").includes("/bin/bash")`, "the title of the shell");
+        await page.mouseUpAt(x, y);
+
+        await first.element.waitForAttribute("data-test-selected", true);
+    });
+
+    suite.test(ApplicationWithShells, "a click on a tab counts when another tab is closed while the button is down", async (fixture) => {
+        const {application} = fixture;
+        const {page} = application;
+        const first = await application.connect();
+        const second = await application.connect();
+        const third = await application.connect();
+        const tabs = page.byTestId("session-tabs").element(".script-nui-tab");
+        for (const session of [first, second, third])
+            await page.waitFor(`${session.element.lookup()}.getAttribute("data-test-title").includes("/bin/bash")`, "the title of the shell");
+
+        const [firstTab] = await tabs.boxes();
+        const x = firstTab.x + firstTab.width / 2;
+        const y = firstTab.y + firstTab.height / 2;
+        await page.mouseDownAt(x, y);
+        await page.evaluate(`${tabs.at(1).lookup()}.querySelector("button").click()`);
+        await second.waitUntilGone();
+        await tabs.waitForCount(2);
+        await page.mouseUpAt(x, y);
+
+        await first.element.waitForAttribute("data-test-selected", true);
+    });
+
+    suite.test(ApplicationWithShells, "a tab is dragged to its new place after another one was closed", async (fixture) => {
+        const {application} = fixture;
+        const {page} = application;
+        const first = await application.connect();
+        const second = await application.connect();
+        const third = await application.connect();
+        const tabs = page.byTestId("session-tabs").element(".script-nui-tab");
+        await first.end();
+        await tabs.waitForCount(2);
+
+        await page.evaluate(`(() => {
+            const target = ${tabs.at(0).lookup()};
+            const dragged = ${tabs.at(1).lookup()};
+            const clientX = target.getBoundingClientRect().left + 1;
+            const dataTransfer = new DataTransfer();
+            const send = (element, type) =>
+                element.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, clientX, dataTransfer}));
+            send(dragged, "dragstart");
+            send(target, "dragover");
+            send(target, "drop");
+        })()`);
+
+        await second.select();
+        await tabs.at(0).click();
+        await third.element.waitForAttribute("data-test-selected", true);
+        await tabs.at(1).click();
+        await second.element.waitForAttribute("data-test-selected", true);
+    });
+
     suite.test(ApplicationWithShells, "ending a session removes it", async (fixture) => {
         const {application} = fixture;
         const session = await application.connect();
