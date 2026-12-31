@@ -130,10 +130,17 @@ namespace Utility
                 return std::nullopt;
             return serial;
         };
+        // A share of this computer has the serial number of the drive behind it, but Windows does not rename there.
+        const auto isInNetwork = [](std::wstring const& root)
+        {
+            return root.starts_with(LR"(\\)") || ::GetDriveTypeW(root.c_str()) == DRIVE_REMOTE;
+        };
         const auto volume = volumeOf(path);
         const auto otherVolume = volumeOf(other);
         if (volume.empty() || otherVolume.empty() || volume == otherVolume)
             return false;
+        if (isInNetwork(volume) != isInNetwork(otherVolume))
+            return true;
         const auto serial = serialOf(volume);
         return !serial || serial != serialOf(otherVolume);
     }

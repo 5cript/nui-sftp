@@ -4,6 +4,7 @@
 #include <paths/local_path.hpp>
 #include <shared_data/file_operations/local_copy_request.hpp>
 #include <shared_data/file_operations/operation_completed.hpp>
+#include <utility/hard_link.hpp>
 #include <utility/link_copy.hpp>
 #include <utility/link_safe_remove.hpp>
 #include <utility/no_follow_tree_walk.hpp>
@@ -171,6 +172,11 @@ class LocalCopyOperation : public Operation
         std::uint64_t size{0};
         std::filesystem::file_time_type modified{};
         std::filesystem::path linkTarget{};
+        /**
+         * @brief Only where the copy replaces something. That may be the source itself under another name, which then
+         *        leads to the copy. Some file systems give the same item another number later, it is kept there.
+         */
+        std::optional<Utility::ItemIdentity> identity{};
 
         bool operator==(CopiedSource const&) const = default;
     };
@@ -258,11 +264,12 @@ class LocalCopyOperation : public Operation
      */
     static bool isSameEntry(std::filesystem::path const& path, std::filesystem::path const& other, Listing& listing);
     static std::expected<CopiedSource, std::error_code>
-    inspectSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
+    inspectSource(std::filesystem::path const& source, Utility::NoFollowKind kind, bool withIdentity);
     /**
      * @brief For a move, remembers @p source as it is now, before it is copied.
+     * @param replaces Whether the copy replaces a file or link.
      */
-    void rememberSource(std::filesystem::path const& source, Utility::NoFollowKind kind);
+    void rememberSource(std::filesystem::path const& source, Utility::NoFollowKind kind, bool replaces);
     /**
      * @brief Whether @p source was copied, is still the same and its copy is there. Lists it as failed otherwise.
      */
@@ -331,6 +338,10 @@ class LocalCopyOperation : public Operation
     bool countRenamed(std::chrono::steady_clock::time_point deadline);
     void reportProgress(bool final);
     Progress currentProgress() const;
+    /**
+     * @brief How many of the asked for items the scan has not counted yet. What is below them is not known.
+     */
+    std::uint64_t entriesLeftToScan() const;
 
   private:
     LocalCopyOperationOptions options_;

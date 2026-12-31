@@ -35,6 +35,30 @@ namespace Test
 #endif
     }
 
+    TEST(HardLinkTests, TheIdentityIsThatOfTheItemAndNotOfItsName)
+    {
+        const Utility::TemporaryDirectory root{temporaryRoot, true};
+        const auto file = root.path() / "file";
+        const auto other = root.path() / "other";
+        std::ofstream{file} << "content";
+        std::ofstream{other} << "content";
+        const auto before = Utility::identityNoFollow(file).value();
+        EXPECT_NE(before, Utility::identityNoFollow(other).value());
+        EXPECT_FALSE(Utility::identityNoFollow(root.path() / "missing").has_value());
+
+        std::filesystem::rename(file, root.path() / "renamed");
+        EXPECT_EQ(before, Utility::identityNoFollow(root.path() / "renamed").value());
+        std::filesystem::rename(other, root.path() / "renamed");
+        EXPECT_NE(before, Utility::identityNoFollow(root.path() / "renamed").value());
+#ifndef _WIN32
+        std::filesystem::create_symlink("renamed", root.path() / "link");
+        EXPECT_NE(
+            Utility::identityNoFollow(root.path() / "link").value(),
+            Utility::identityNoFollow(root.path() / "renamed").value()
+        );
+#endif
+    }
+
     TEST(HardLinkTests, OnlyAFileWithTwoNamesHasOtherNames)
     {
         const Utility::TemporaryDirectory root{temporaryRoot, true};
