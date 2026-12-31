@@ -206,6 +206,7 @@ operationQueue:
   errorButton: "Erreur !"
   livePage: "Direct"
   noError: "Aucune erreur"
+  cannotMoveWithoutCopy: "Le serveur n'a pas pu déplacer cet élément. La destination se trouve peut-être sur un autre système de fichiers, et ce serveur ne peut pas copier lui-même des fichiers."
   renameCard: "Renommage : « {} » -> « {} »"
   scanCard: "Analyse de « {} »"
   scanningItems: "Analyse... Éléments : {} ({})"

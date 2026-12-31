@@ -206,6 +206,7 @@ operationQueue:
   errorButton: "오류!"
   livePage: "실시간"
   noError: "오류 없음"
+  cannotMoveWithoutCopy: "서버가 이 항목을 이동하지 못했습니다. 대상이 다른 파일 시스템에 있을 수 있으며, 이 서버는 파일을 자체적으로 복사할 수 없습니다."
   renameCard: "이름 바꾸기: '{}' -> '{}'"
   scanCard: "'{}' 스캔"
   scanningItems: "스캔 중... 항목 {}개 ({})"

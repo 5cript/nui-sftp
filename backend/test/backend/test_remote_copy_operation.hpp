@@ -596,7 +596,8 @@ namespace Test
         EXPECT_FALSE(runToEnd(*operation).has_value());
         EXPECT_EQ(operation->getFailed().size(), 1u);
         EXPECT_EQ(
-            fake_->started<RemoteIo::CopyRemoteFile>(), static_cast<std::size_t>(2 * RemoteCopyOperation::maximumAttempts)
+            fake_->started<RemoteIo::CopyRemoteFile>(),
+            static_cast<std::size_t>(2 * RemoteCopyOperation::maximumAttempts)
         );
     }
 
@@ -1949,10 +1950,10 @@ namespace Test
         EXPECT_EQ(
             failuresOf(*operation),
             (std::map<std::string, ErrorType>{
-                {"/from/file", ErrorType::RenameFailure},
-                {"/from/merged/a", ErrorType::RenameFailure},
-                {"/from/merged/deep", ErrorType::RenameFailure},
-                {"/from/tree", ErrorType::RenameFailure},
+                {"/from/file", ErrorType::CannotMoveWithoutCopy},
+                {"/from/merged/a", ErrorType::CannotMoveWithoutCopy},
+                {"/from/merged/deep", ErrorType::CannotMoveWithoutCopy},
+                {"/from/tree", ErrorType::CannotMoveWithoutCopy},
             })
         );
         for (auto const& [path, error] : operation->getFailed())

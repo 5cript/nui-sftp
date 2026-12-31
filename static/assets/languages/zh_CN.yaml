@@ -206,6 +206,7 @@ operationQueue:
   errorButton: "错误！"
   livePage: "实时"
   noError: "无错误"
+  cannotMoveWithoutCopy: "服务器无法移动此项目。目标可能位于另一个文件系统，而此服务器无法自行复制文件。"
   renameCard: "重命名：“{}” -> “{}”"
   scanCard: "扫描“{}”"
   scanningItems: "正在扫描…… 项目数：{}（{}）"
