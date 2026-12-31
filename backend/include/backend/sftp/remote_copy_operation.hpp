@@ -58,7 +58,7 @@ class RemoteCopyOperation : public Operation
         /** @brief After this long a work step starts no further call to the server. */
         std::chrono::milliseconds stepBudget{20};
         std::chrono::milliseconds progressInterval{100};
-        std::chrono::seconds futureTimeout{5};
+        std::chrono::milliseconds futureTimeout{5000};
     };
 
     /** @brief How many files the file system is given at once, so that it never waits for the next one. */
@@ -434,7 +434,10 @@ class RemoteCopyOperation : public Operation
         Paths::RemotePath const& destination
     );
     std::expected<WorkStatus, Error> finish();
-    void cancelCopies();
+    /**
+     * @param hasFailed The connection may be what failed, the temporary files are remembered for the next one then.
+     */
+    void cancelCopies(bool hasFailed);
     /**
      * @brief For a cancel, reports what arrived by now and has @ref lateArrivals_ go on from there.
      */
