@@ -1094,12 +1094,7 @@ namespace NuiFileExplorer
 
     void Side::focus()
     {
-        const auto sideElement = impl_->sideElement.lock();
-        if (!sideElement)
-            return;
-        auto options = Nui::val::object();
-        options.set("preventScroll", true);
-        sideElement->val().call<void>("focus", options);
+        impl_->focusSide();
     }
 
     std::filesystem::path Side::path()
@@ -1572,9 +1567,9 @@ namespace NuiFileExplorer
                     }
                 });
             }(),
-            impl_->newItemMenu(toolbarText(&Texts::Toolbar::newMenu), "nfe-new-" + sideId),
-            impl_->sortMenu(toolbarText(&Texts::Toolbar::sortMenu), "nfe-sort-" + sideId),
-            impl_->viewMenu(toolbarText(&Texts::Toolbar::viewMenu), "nfe-view-" + sideId),
+            impl_->newItemMenu(toolbarText(&Texts::Toolbar::newMenu), "nfe-new-" + sideId, {"aria-haspopup"_attr = "menu"}),
+            impl_->sortMenu(toolbarText(&Texts::Toolbar::sortMenu), "nfe-sort-" + sideId, {"aria-haspopup"_attr = "menu"}),
+            impl_->viewMenu(toolbarText(&Texts::Toolbar::viewMenu), "nfe-view-" + sideId, {"aria-haspopup"_attr = "menu"}),
             div{}(
                 observe(impl_->showHiddenFiles),
                 [this]() -> Nui::ElementRenderer {

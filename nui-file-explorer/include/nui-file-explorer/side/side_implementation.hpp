@@ -30,6 +30,8 @@
 #include <functional>
 #include <optional>
 #include <unordered_map>
+#include <utility>
+#include <variant>
 #include <vector>
 
 using namespace std::string_literals;
@@ -197,6 +199,36 @@ namespace NuiFileExplorer
             );
         }
 
+        void focusSide()
+        {
+            const auto side = sideElement.lock();
+            if (!side)
+                return;
+            auto options = Nui::val::object();
+            options.set("preventScroll", true);
+            side->val().call<void>("focus", options);
+        }
+
+        /**
+         * @brief Lets the keys go to the items again once one of @p entries was picked, the menu it was in is gone.
+         */
+        std::vector<ScriptNuiComponents::PopupMenu::Entry>
+        focusingSide(std::vector<ScriptNuiComponents::PopupMenu::Entry> entries)
+        {
+            for (auto& entry : entries)
+            {
+                auto* const item = std::get_if<ScriptNuiComponents::PopupMenu::MenuItem>(&entry);
+                if (!item)
+                    continue;
+                item->action = [this, action = std::move(item->action)]()
+                {
+                    action();
+                    focusSide();
+                };
+            }
+            return entries;
+        }
+
         /**
          * @brief Fills the dropdown menus with the current texts.
          */
@@ -223,7 +255,7 @@ namespace NuiFileExplorer
                 ),
             });
 
-            sortMenu.setItems({
+            sortMenu.setItems(focusingSide({
                 Snc::PopupMenu::item(
                     texts.value().sortMenu.nameAscending,
                     std::string{},
@@ -304,7 +336,7 @@ namespace NuiFileExplorer
                         items.modifyNow();
                     }
                 ),
-            });
+            }));
 
             std::vector<Snc::PopupMenu::Entry> viewItems{
                 Snc::PopupMenu::sectionHeader(texts.value().viewMenu.style),
@@ -354,7 +386,7 @@ namespace NuiFileExplorer
                     }
                 ));
             }
-            viewMenu.setItems(std::move(viewItems));
+            viewMenu.setItems(focusingSide(std::move(viewItems)));
         }
 
         /**
