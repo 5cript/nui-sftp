@@ -435,6 +435,10 @@ class RemoteCopyOperation : public Operation
     );
     std::expected<WorkStatus, Error> finish();
     void cancelCopies();
+    /**
+     * @brief For a cancel, reports what arrived by now and has @ref lateArrivals_ go on from there.
+     */
+    void reportWhatArrived();
 
     /** @brief Nothing is left to start. */
     bool startedAll() const;
@@ -496,6 +500,8 @@ class RemoteCopyOperation : public Operation
     bool paused_{false};
     std::uint64_t entriesTotal_{0u};
     std::uint64_t entriesDone_{0u};
+    /** @brief Those of @ref entriesDone_ that are directories which were there before. */
+    std::uint64_t entriesMerged_{0u};
     /** @brief The entries that arrived but could not be removed from where they were. */
     std::uint64_t sourcesLeft_{0u};
     std::uint64_t bytesTotal_{0u};

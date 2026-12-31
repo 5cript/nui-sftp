@@ -215,7 +215,7 @@ namespace Test
         const auto target = root_.path() / "target.txt";
         const auto smallSteps = [this, &target](std::string const& source)
         {
-            auto stepping = options({entry(root_.path() / source, target)}, false);
+            auto stepping = options({entry(root_.path() / source, target, true)}, false);
             stepping.chunkSize = 1024u;
             stepping.stepBudget = std::chrono::milliseconds{0};
             return stepping;
@@ -369,6 +369,121 @@ namespace Test
         ASSERT_TRUE(result.has_value()) << result.error().toString();
         EXPECT_EQ(operation.getFailed().size(), 1u);
         EXPECT_EQ(read(root_.path() / "target" / "good"), "good");
+    }
+
+    TEST_F(LocalCopyOperationTests, ADirectoryOfWhichNothingArrivesFails)
+    {
+        write(root_.path() / "folder" / "file", "file");
+        // Nothing replaces a directory by a file.
+        std::filesystem::create_directories(root_.path() / "target" / "folder" / "file");
+        LocalCopyOperation operation{
+            options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, false)
+        };
+        EXPECT_FALSE(workToEnd(operation).has_value());
+        EXPECT_EQ(operation.getFailed().size(), 1u);
+    }
+
+    TEST_F(LocalCopyOperationTests, AFileThatAppearsWhileItIsCopiedStays)
+    {
+        const auto target = root_.path() / "target";
+        write(root_.path() / "file", std::string(64, 'x'));
+        write(root_.path() / "folder" / "file", std::string(64, 'x'));
+        std::filesystem::create_directories(target);
+        for (
+            auto const& [name, file] :
+            std::map<std::string, std::filesystem::path>{{"file", "file"}, {"folder", "folder/file"}}
+        )
+        {
+            auto settings = options({entry(root_.path() / name, target / name)}, false);
+            settings.stepBudget = std::chrono::milliseconds{0};
+            settings.progressInterval = std::chrono::milliseconds{0};
+            settings.chunkSize = 8u;
+            LocalCopyOperation operation{std::move(settings)};
+            ASSERT_TRUE(workUntilBytes(operation, 8u)) << name;
+            write(target / file, "of another program");
+
+            std::ignore = workToEnd(operation);
+            ASSERT_EQ(operation.getFailed().size(), 1u) << name;
+            EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::FileExists) << name;
+            EXPECT_EQ(read(target / file), "of another program") << name;
+            EXPECT_EQ(countEntries((target / file).parent_path()), 1u) << name;
+            std::filesystem::remove_all(target / name);
+        }
+    }
+
+    TEST_F(LocalCopyOperationTests, ACancelTellsWhatWasRenamedByThen)
+    {
+        constexpr std::size_t files = 20u;
+        std::filesystem::create_directories(root_.path() / "target");
+        std::vector<SharedData::LocalCopyEntry> entries{};
+        for (std::size_t index = 0; index < files; ++index)
+        {
+            const auto name = std::to_string(index);
+            write(root_.path() / "source" / name, name);
+            entries.push_back(entry(root_.path() / "source" / name, root_.path() / "target" / name));
+        }
+        auto settings = options(std::move(entries), true);
+        settings.stepBudget = std::chrono::milliseconds{0};
+        LocalCopyOperation operation{std::move(settings)};
+        for (int step = 0; step < 7; ++step)
+            std::ignore = operation.work();
+        ASSERT_TRUE(operation.cancel(true).has_value());
+
+        const auto arrived = countEntries(root_.path() / "target");
+        EXPECT_GT(arrived, 0u);
+        EXPECT_LT(arrived, files);
+        ASSERT_FALSE(progress_.empty());
+        EXPECT_TRUE(progress_.back().isWhatArrived);
+        EXPECT_EQ(progress_.back().entriesDone, arrived);
+        EXPECT_EQ(progress_.back().entriesTotal, files);
+    }
+
+    TEST_F(LocalCopyOperationTests, ACancelCountsWhatIsInARenamedDirectory)
+    {
+        const auto target = root_.path() / "target" / "folder";
+        for (auto const* const name : {"1", "2", "3"})
+        {
+            write(root_.path() / "folder" / "a" / name, "content");
+            write(root_.path() / "folder" / "b" / name, "content");
+        }
+        std::filesystem::create_directories(target);
+        auto settings = options({entry(root_.path() / "folder", target, true)}, true);
+        settings.stepBudget = std::chrono::milliseconds{0};
+        LocalCopyOperation operation{std::move(settings)};
+        for (int step = 0; step < 1000 && countEntries(target) == 0u; ++step)
+            std::ignore = operation.work();
+        ASSERT_EQ(countEntries(target), 1u);
+        ASSERT_TRUE(operation.cancel(true).has_value());
+        ASSERT_FALSE(progress_.empty());
+        EXPECT_EQ(progress_.back().entriesDone, 4u);
+    }
+
+    /**
+     * @brief Needs one directory under two names with different devices. The environment variable
+     *        NUI_SFTP_TEST_TWO_DEVICES names a directory whose "disk" and "pool" are the same, as with an overlay.
+     */
+    TEST_F(LocalCopyOperationTests, WhatIsMovedOntoItselfThroughAnotherDeviceStays)
+    {
+        auto const* const variable = std::getenv("NUI_SFTP_TEST_TWO_DEVICES");
+        if (variable == nullptr)
+            GTEST_SKIP() << "NUI_SFTP_TEST_TWO_DEVICES is not set";
+        const std::filesystem::path base{variable};
+        write(base / "pool" / "file", "content");
+        write(base / "pool" / "folder" / "inner", "content");
+        std::filesystem::create_directories(base / "pool" / "folder" / "empty");
+        std::filesystem::create_symlink("file", base / "pool" / "link");
+        for (auto const* const name : {"file", "folder", "link"})
+        {
+            LocalCopyOperation operation{options({entry(base / "disk" / name, base / "pool" / name, true)}, true)};
+            EXPECT_FALSE(workToEnd(operation).has_value()) << name;
+            ASSERT_EQ(operation.getFailed().size(), 1u) << name;
+            EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::CopyIntoItself) << name;
+        }
+        EXPECT_EQ(read(base / "pool" / "file"), "content");
+        EXPECT_EQ(read(base / "pool" / "folder" / "inner"), "content");
+        EXPECT_TRUE(std::filesystem::exists(base / "pool" / "folder" / "empty"));
+        EXPECT_TRUE(std::filesystem::is_symlink(base / "pool" / "link"));
+        EXPECT_EQ(countEntries(base / "pool"), 3u);
     }
 
     TEST_F(LocalCopyOperationTests, ADirectoryIsNotMergedWithTheOneItLiesIn)
@@ -843,7 +958,7 @@ namespace Test
             std::filesystem::permissions(source.parent_path(), std::filesystem::perms::owner_all);
             // The same as a disk that cannot read further, where the standard library calls that the end.
             std::filesystem::resize_file(source, 8 * 1024);
-            EXPECT_TRUE(workToEnd(operation).has_value()) << "the directory is there";
+            EXPECT_FALSE(workToEnd(operation).has_value()) << "nothing arrived in the directory";
             ASSERT_EQ(operation.getFailed().size(), 1u);
             EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::SourceFileNotGood);
             EXPECT_EQ(std::filesystem::file_size(source), 8u * 1024u);

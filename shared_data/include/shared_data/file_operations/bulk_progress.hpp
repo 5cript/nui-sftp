@@ -42,10 +42,23 @@ namespace SharedData
         // because the frontend converts integer vectors through a typed array, and a 64-bit
         // view rejects the plain numbers the backend sends.
         std::vector<std::uint32_t> failedEntryIndices;
+        /**
+         * @brief Of a canceled copy: the entries count what arrived, maybe only after the cancel. How far it was stays
+         *        as the progress before told.
+         */
+        bool isWhatArrived{false};
     };
     BOOST_DESCRIBE_STRUCT(
         BulkProgress,
         (),
-        (operationId, fileCurrentIndex, fileCount, bytesCurrent, bytesTotal, bytesPerSecond, inFlight, failedEntryIndices)
+        (operationId,
+            fileCurrentIndex,
+            fileCount,
+            bytesCurrent,
+            bytesTotal,
+            bytesPerSecond,
+            inFlight,
+            failedEntryIndices,
+            isWhatArrived)
     )
 }

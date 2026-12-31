@@ -34,6 +34,13 @@ namespace Utility::Test
         EXPECT_FALSE(isExtendedLengthPath(std::filesystem::path{L"C:/file.txt"}));
         EXPECT_EQ(withoutExtendedLengthPrefix(std::filesystem::path{L"C:/file.txt"}).native(), L"C:/file.txt");
     }
+
+    TEST(ExtendedLengthPathTests, TheRootOfADriveKeepsItsBackslash)
+    {
+        EXPECT_EQ(directoryOf(std::filesystem::path{LR"(\\?\C:\file.txt)"}).native(), LR"(\\?\C:\)");
+        EXPECT_EQ(directoryOf(std::filesystem::path{LR"(\\?\C:\folder\file.txt)"}).native(), LR"(\\?\C:\folder)");
+        EXPECT_EQ(directoryOf(std::filesystem::path{LR"(C:\file.txt)"}).native(), LR"(C:\)");
+    }
 #else
     TEST(ExtendedLengthPathTests, PathsStayAsTheyAreOutsideWindows)
     {
@@ -42,6 +49,7 @@ namespace Utility::Test
         EXPECT_EQ(extendedLengthPath(path), path);
         EXPECT_FALSE(isExtendedLengthPath(path));
         EXPECT_EQ(withoutExtendedLengthPrefix(path), path);
+        EXPECT_EQ(directoryOf(path), path.parent_path());
     }
 #endif
 }

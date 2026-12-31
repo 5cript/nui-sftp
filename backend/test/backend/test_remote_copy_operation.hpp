@@ -332,6 +332,7 @@ namespace Test
             fake_->addDirectory(remote("/to/tree/link"));
             fake_->addFile(remote("/to/tree/directory"), "kept");
             fake_->addSymlink(remote("/to/tree/linkedDirectory"), "/from");
+            fake_->addFile(remote("/from/tree/other"), "other");
 
             const auto failures = copy({entry("/from/tree", "/to/tree", true)});
             EXPECT_EQ(failures.size(), 4u);
@@ -425,6 +426,7 @@ namespace Test
             fake_->addSymlink(remote("/from/tree/report"), "../../to/tree/report");
             fake_->addSymlink(remote("/from/tree/chained"), "/from/next");
             fake_->addSymlink(remote("/from/next"), "/to/tree/chained");
+            fake_->addFile(remote("/from/tree/other"), "other");
             const auto failures =
                 copy({entry("/from/report", "/to/report", true), entry("/from/tree", "/to/tree", true)});
             EXPECT_EQ(
@@ -1009,6 +1011,43 @@ namespace Test
         }
     }
 
+    TEST_F(RemoteCopyOperationTests, ADirectoryOfWhichNothingArrivesFails)
+    {
+        fake_->addFile(remote("/from/tree/file"), "file");
+        fake_->addFile(remote("/to/tree/file/kept"), "kept");
+        const auto operation = makeOperation({entry("/from/tree", "/to/tree", true)});
+        EXPECT_FALSE(runToEnd(*operation).has_value());
+        EXPECT_EQ(operation->getFailed().size(), 1u);
+        EXPECT_EQ(contentOf("/to/tree/file/kept"), "kept");
+    }
+
+    TEST_F(RemoteCopyOperationTests, ACancelTellsWhatWasRenamedByThen)
+    {
+        constexpr std::uint64_t directories = 10u;
+        std::vector<SharedData::RemoteCopyEntry> entries{};
+        fake_->addDirectory(remote("/to"));
+        for (std::uint64_t index = 0u; index < directories; ++index)
+        {
+            fake_->addFile(remote(fmt::format("/from/{}/inside", index)), "content");
+            entries.push_back(entry(fmt::format("/from/{}", index), fmt::format("/to/{}", index)));
+        }
+        stepBudget_ = std::chrono::milliseconds{0};
+        const auto operation = makeOperation(std::move(entries), true);
+        ASSERT_TRUE(workUntil(
+            *operation,
+            [this]()
+            {
+                return fake_->exists(remote("/to/3"));
+            }
+        ));
+        ASSERT_TRUE(operation->cancel(true).has_value());
+
+        ASSERT_FALSE(progress_.empty());
+        EXPECT_TRUE(progress_.back().isWhatArrived);
+        EXPECT_EQ(progress_.back().fileCurrentIndex, 4u);
+        EXPECT_EQ(progress_.back().fileCount, directories);
+    }
+
     TEST_F(RemoteCopyOperationTests, ACancelDuringTheScanCopiesNothing)
     {
         fake_->addFile(remote("/from/tree/deep/a"), "a");
@@ -1444,6 +1483,7 @@ namespace Test
             fake_->addSymlink(remote("/from/report"), "/to/report");
             fake_->addFile(remote("/to/tree/report"), "precious");
             fake_->addSymlink(remote("/from/tree/report"), "../../to/tree/report");
+            fake_->addFile(remote("/from/tree/other"), "other");
             EXPECT_EQ(
                 move({entry("/from/report", "/to/report", true), entry("/from/tree", "/to/tree", true)}),
                 (std::map<std::string, ErrorType>{
