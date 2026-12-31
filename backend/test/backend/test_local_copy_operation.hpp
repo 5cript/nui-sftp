@@ -1389,7 +1389,7 @@ namespace Test
                 ASSERT_TRUE(std::filesystem::exists(target / "NOTES"));
 
                 LocalCopyOperation operation{options({entry(from, target, true)}, move)};
-                EXPECT_FALSE(workToEnd(operation).has_value()) << "the only entry did not arrive completely";
+                EXPECT_TRUE(workToEnd(operation).has_value()) << "one of each two names arrives";
                 EXPECT_EQ(operation.getFailed().size(), 4u);
                 // Which of two comes first is up to the file system.
                 for (auto const* const names : {"Notes\nnotes", "Sub/x\nsub/x", "Straße\nSTRASSE"})
