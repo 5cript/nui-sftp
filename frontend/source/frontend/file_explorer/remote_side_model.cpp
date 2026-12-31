@@ -82,12 +82,14 @@ RemoteSideModel::RemoteSideModel(
                           if (!entries)
                           {
                               Log::error("Failed to list files from remote side: {}", entries.error().reason);
-                              confirmDialog_->open({
-                                  .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                                  .headerText = "",
-                                  .text = entries.error().reason,
-                                  .buttons = ConfirmDialog::Button::Ok,
-                              });
+                              // The session tells of a lost connection itself.
+                              if (!entries.error().isConnectionLost)
+                                  confirmDialog_->open({
+                                      .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+                                      .headerText = "",
+                                      .text = entries.error().reason,
+                                      .buttons = ConfirmDialog::Button::Ok,
+                                  });
                               onResultsAvailable({});
                               return;
                           }
