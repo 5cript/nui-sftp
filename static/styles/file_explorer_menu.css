@@ -6,10 +6,6 @@
     color: var(--script-nui-components-toast-error, #d9534f);
 }
 
-.script-nui-popup-menu:has(.file-explorer-menu-target) {
-    --max-width: 360px;
-}
-
 /* The band reaches the edges of the menu, so it does not look like an entry. */
 .script-nui-popup-menu__separator:has(+ .script-nui-popup-menu__custom .file-explorer-menu-target) {
     margin: 0.3rem -0.35rem 0;
@@ -30,7 +26,9 @@
     line-height: 1.35;
 }
 
+/* A long path wraps instead of widening the menu, the labels alone may do that. */
 .file-explorer-menu-target {
+    max-width: calc(358px - 2.4rem);
     font-size: 0.8125rem;
     cursor: default;
     user-select: none;

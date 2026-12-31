@@ -621,7 +621,7 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.togglePause();
         await fixture.waitForPaused(false);
         await fixture.waitForCards(failedCardSelector, 1);
-        await fixture.queue.element.element(`${failedCardSelector} .opq-cancel-btn`).click();
+        await fixture.queue.element.element(`${failedCardSelector} .opq-error-btn`).click();
         const dialog = confirmDialog(fixture.application);
         await dialog.waitUntilOpen();
         const reason = await dialog.text();

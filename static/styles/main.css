@@ -145,6 +145,7 @@
 
     /* Popup menu */
     --script-nui-popup-menu-primary-color: var(--theme-color);
+    --script-nui-popup-menu-max-width: 500px;
 
     /* Dialog — keep body / header / footer surfaces on the host theme. */
     --script-nui-components-dialog-cell-background: var(--background-color);
@@ -274,6 +275,9 @@
     --anti-brightness-mixin-percent: 60%;
 
     --settings-group-header-title-color: color-mix(in srgb, var(--theme-color) 80%, var(--anti-brightness-mixin) var(--anti-brightness-mixin-percent));
+
+    --opq-warn: #8a4b00;
+    --opq-red: #b3261e;
 
     & .script-nui-tab-bar[data-class="session-area-tabs"] {
         box-shadow: 1px 4px 10px 0px rgb(199, 199, 199);

@@ -20,6 +20,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <bit>
 #include <functional>
 #include <optional>
 #include <utility>
@@ -113,20 +114,24 @@ void ConfirmDialog::open(OpenOptions const& options)
     impl_->dialog->setButtonLabels(options.buttonLabels.value_or(localizedButtonLabels()));
     impl_->pendingOnClose = options.onClose;
     impl_->askedBy = options.askedBy;
+    // Enter and Escape press the only button.
+    const auto onlyButton =
+        std::has_single_bit(static_cast<unsigned>(options.buttons)) ? std::optional{options.buttons} : std::nullopt;
     impl_->dialog->open(
         {.styleVariant = options.styleVariant,
             .headerText = options.headerText,
             .buttons = options.buttons,
-            .initialFocus = options.focusButton,
+            .initialFocus = options.focusButton ? options.focusButton : onlyButton,
             .onClose =
-                [implementation = impl_.get()](std::optional<Button> button)
+                [implementation = impl_.get(), onlyButton](std::optional<Button> button)
             {
                 if (auto onClose = std::exchange(implementation->pendingOnClose, {}))
-                    onClose(button);
+                    onClose(button ? button : onlyButton);
             },
             .modal = true,
-            .mayCloseWithoutButton = (options.buttons & ScriptNuiComponents::Dialog::Button::Cancel) !=
-                ScriptNuiComponents::Dialog::Button::Unknown}
+            .mayCloseWithoutButton = onlyButton ||
+                (options.buttons & ScriptNuiComponents::Dialog::Button::Cancel) !=
+                    ScriptNuiComponents::Dialog::Button::Unknown}
     );
 }
 

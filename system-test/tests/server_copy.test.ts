@@ -37,7 +37,7 @@ const failedCardSelector = ".opq-card.opq-failed";
 const routeSelector = ".opq-route-segment";
 const pathInputSelector = ".nui-file-grid-path-bar input";
 const countSelector = `${partialSuccessCardSelector} .opq-status-count`;
-const errorButtonSelector = `${failedCardSelector} .opq-cancel-btn`;
+const errorButtonSelector = `${failedCardSelector} .opq-error-btn`;
 
 /** An application with a session on an SSH server that has a file, a directory with a file, and an empty directory. */
 class ConnectedToServer extends Fixture {
@@ -427,7 +427,10 @@ new Suite("Copies and moves within the server").define((suite) => {
         await dialog.waitUntilOpen();
         const reasons = (await dialog.text()).split("this server cannot copy files itself");
         assert.equal(reasons.length, 2, `the reason is there once: ${reasons.join("...")}`);
-        await dialog.press("ok");
+        assert.ok(!reasons.join("").includes("SFTP"), reasons.join("..."));
+        await dialog.waitForFocus("ok");
+        await fixture.application.page.press("Escape");
+        await dialog.waitUntilClosed();
         assert.equal(await fixture.textOnServer(file), fileContent);
         assert.ok(!await fixture.exists(`${otherFileSystem}/${file}`));
     });
