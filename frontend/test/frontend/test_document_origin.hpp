@@ -35,7 +35,7 @@ namespace Documents::Test
 
     TEST(DocumentOriginTests, ALocalOriginIsItsPath)
     {
-        const auto path = Paths::LocalPath::make("/home/test/notes.txt").value();
+        const auto path = Paths::LocalPath::fromUtf8("/home/test/notes.txt", Paths::LocalPlatform::Posix).value();
         const Origin origin = path;
 
         EXPECT_FALSE(isRemote(origin));
@@ -65,7 +65,7 @@ namespace Documents::Test
         otherPort.server.port = 2222;
         auto otherProtocol = remote("/srv/deploy.sh");
         otherProtocol.server.protocol = RemoteProtocol::Ftp;
-        const Origin local = Paths::LocalPath::make("/srv/deploy.sh").value();
+        const Origin local = Paths::LocalPath::fromUtf8("/srv/deploy.sh", Paths::LocalPlatform::Posix).value();
 
         EXPECT_TRUE(sameFile(first, otherSession));
         EXPECT_FALSE(sameFile(first, remote("/srv/other.sh")));
@@ -74,7 +74,7 @@ namespace Documents::Test
         EXPECT_FALSE(sameFile(first, otherPort));
         EXPECT_FALSE(sameFile(first, otherProtocol));
         EXPECT_FALSE(sameFile(first, local));
-        EXPECT_TRUE(sameFile(local, Origin{Paths::LocalPath::make("/srv/deploy.sh").value()}));
+        EXPECT_TRUE(sameFile(local, Origin{local}));
     }
 
     TEST(DocumentOriginTests, APathOutsideAsciiIsAnotherFileInAnotherCharacterSet)
