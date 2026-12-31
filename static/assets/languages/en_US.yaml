@@ -10,6 +10,7 @@ confirmDialog:
   andMore: "... and {} more"
   holdToClose: "Hold {} to close."
   holdToChoose: "Hold {} for “{}”."
+  spaceKey: "Space"
 fileExplorer:
   openRiskyHeader: "Open File That Can Run Code?"
   openRiskyText: "'{}' {}. Opening it can run it. Only open it if you trust where it came from.\n\nOpen it anyway?"

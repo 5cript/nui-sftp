@@ -495,13 +495,10 @@ new Suite("Editor").define((suite) => {
         const before = await cursor.texts();
 
         await fixture.requestCloseAndConfirm(document);
-        const question = await fixture.dialog.question();
-        await fixture.application.page.evaluate(`document.querySelector('dialog[open] [id$="_cancel"]').focus()`);
-        await fixture.dialog.waitForFocus("cancel");
-        await fixture.application.page.press("Enter");
-        await fixture.application.page.press("Space");
-        await fixture.application.page.nextFrames();
-        assert.equal(await fixture.dialog.question(), question);
+        await fixture.dialog.focus("cancel");
+        assert.ok(await fixture.dialog.staysAfterShort("Enter"));
+        assert.ok(await fixture.dialog.staysAfterShort("Space"));
+        assert.ok(await fixture.dialog.staysAfterShort("Escape"));
 
         await fixture.dialog.holdToClose("Enter");
         await document.waitForTextFocused();

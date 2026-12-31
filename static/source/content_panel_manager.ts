@@ -101,11 +101,13 @@ class ContentPanelManager {
     private pendingFileTrackingAttention: Map<string, FileTrackingAttention> = new Map();
     /** The tab area the user last worked in, see currentTab. */
     private lastTabArea: TabArea | undefined;
+    private typingHadFocusLast = false;
 
     constructor() {
         const note = (event: Event) => this.noteTabAreaOf(event.target);
         document.addEventListener('pointerdown', note, true);
         document.addEventListener('focusin', note, true);
+        document.addEventListener('focusin', this.noteTypingFocus, true);
     }
 
     addPanel(args: addPanelArguments): boolean {
@@ -358,8 +360,23 @@ class ContentPanelManager {
     /** Brings the File Explorer tab of a panel to the front, for Reveal on Server. */
     activateFileExplorer = (panelId: string): boolean => this.panels.get(panelId)?.activateFileExplorer() ?? false;
 
-    /** Whether a terminal or an editor has the keyboard. */
-    isTypingFocused = (): boolean => document.activeElement?.matches(keyboardInput) ?? false;
+    /** Remembers whether a terminal or an editor had the focus last, a dialog that takes it for a while aside. */
+    private noteTypingFocus = (event: Event) => {
+        if (event.target instanceof Element && event.target.closest('dialog') === null)
+            this.typingHadFocusLast = event.target.matches(keyboardInput);
+    };
+
+    /**
+     * Whether a terminal or an editor has the keyboard. One that was hidden meanwhile still counts while nothing but a
+     * dialog took the focus: the next of several questions brings its document to the front first. The button that
+     * answered the last one still has the focus then.
+     */
+    isTypingFocused = (): boolean => {
+        const focused = document.activeElement;
+        if (focused === null || focused === document.body || focused.closest('dialog') !== null)
+            return this.typingHadFocusLast;
+        return focused.matches(keyboardInput);
+    };
 
     /** Takes the tab area that holds node, where the user typed, as the one the user works in. */
     noteTypingIn = (node: EventTarget | null) => {
