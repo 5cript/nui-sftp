@@ -7,6 +7,7 @@
 
 #include <nui/utility/scope_exit.hpp>
 
+#include <fmt/format.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -31,6 +32,7 @@
 #else
 #    include <fcntl.h>
 #    include <sys/stat.h>
+#    include <sys/wait.h>
 #    include <unistd.h>
 #endif
 
@@ -485,6 +487,39 @@ namespace Test
         EXPECT_TRUE(std::filesystem::is_symlink(base / "pool" / "link"));
         EXPECT_EQ(countEntries(base / "pool"), 3u);
     }
+
+#ifdef __linux__
+    /**
+     * @brief Runs the test above in a mount namespace of its own, with an overlay whose upper directory is the disk.
+     */
+    TEST_F(LocalCopyOperationTests, WhatIsMovedOntoItselfThroughAnOverlayStays)
+    {
+        constexpr int noOverlay = 77;
+        for (auto const* const name : {"lower", "disk", "work", "pool"})
+            std::filesystem::create_directories(root_.path() / name);
+        const auto script = root_.path() / "run.sh";
+        write(
+            script,
+            "cd \"$1\" || exit 77\n"
+            "mount -t overlay overlay -o lowerdir=lower,upperdir=disk,workdir=work pool || exit 77\n"
+            "NUI_SFTP_TEST_TWO_DEVICES=\"$1\" exec \"$2\" "
+            "--gtest_filter=LocalCopyOperationTests.WhatIsMovedOntoItselfThroughAnotherDeviceStays\n"
+        );
+        const auto command = fmt::format(
+            "unshare --map-root-user --mount sh '{}' '{}' '{}' > '{}' 2>&1 || exit $?",
+            script.string(),
+            root_.path().string(),
+            std::filesystem::read_symlink("/proc/self/exe").string(),
+            (root_.path() / "output.txt").string()
+        );
+        const auto status = std::system(command.c_str());
+        const auto output = read(root_.path() / "output.txt");
+        if (WIFEXITED(status) && (WEXITSTATUS(status) == noOverlay || !output.contains("[==========]")))
+            GTEST_SKIP() << "No overlay can be mounted here: " << output;
+        EXPECT_EQ(status, 0) << output;
+        EXPECT_TRUE(output.contains("[  PASSED  ] 1 test")) << output;
+    }
+#endif
 
     TEST_F(LocalCopyOperationTests, ADirectoryIsNotMergedWithTheOneItLiesIn)
     {
@@ -1030,6 +1065,67 @@ namespace Test
         // The other file, the folder itself, the directory in it and its three files.
         EXPECT_EQ(operation.entryCount().arrived, 6u);
         EXPECT_EQ(operation.entryCount().total, 7u);
+    }
+
+    TEST_F(LocalCopyOperationTests, WhatTheCopyMayHaveReplacedUnderAnotherNameStays)
+    {
+        // As in a pool that has the source on one of its disks: the path of the source leads to the copy then.
+        const auto source = root_.path() / "folder" / "big";
+        const auto target = root_.path() / "target" / "folder" / "big";
+        const std::string content(20 * 1024, 'c');
+        write(source, content);
+        write(target, "old");
+        if (!preventRenames(source.parent_path()))
+            GTEST_SKIP() << "Files cannot be kept from being renamed here";
+        auto settings = options({entry(root_.path() / "folder", root_.path() / "target" / "folder", true)}, true);
+        settings.stepBudget = std::chrono::milliseconds{0};
+        settings.progressInterval = std::chrono::milliseconds{0};
+        settings.chunkSize = 1024;
+        LocalCopyOperation operation{std::move(settings)};
+        ASSERT_TRUE(workUntilBytes(operation, 4 * 1024));
+        std::filesystem::permissions(source.parent_path(), std::filesystem::perms::owner_all);
+        const auto other = root_.path() / "other";
+        write(other, content);
+        std::filesystem::last_write_time(other, std::filesystem::last_write_time(source));
+        std::filesystem::rename(other, source);
+
+        ASSERT_TRUE(workToEnd(operation).has_value());
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::ChangedSinceCompare);
+        EXPECT_EQ(read(source), content);
+        EXPECT_EQ(read(target), content);
+    }
+
+    TEST_F(LocalCopyOperationTests, ACancelDuringTheScanTellsThatTheRestIsLeft)
+    {
+        const auto target = root_.path() / "target";
+        write(root_.path() / "file", "file");
+        for (int index = 0; index < 50; ++index)
+            write(root_.path() / "folder" / std::to_string(index), "content");
+        std::filesystem::create_directories(target / "folder");
+        for (const bool isFileFirst : {true, false})
+        {
+            write(root_.path() / "file", "file");
+            std::vector<SharedData::LocalCopyEntry> entries{
+                entry(root_.path() / "file", target / "file", true),
+                entry(root_.path() / "folder", target / "folder", true),
+            };
+            if (!isFileFirst)
+                std::swap(entries.front(), entries.back());
+            auto settings = options(std::move(entries), true);
+            settings.stepBudget = std::chrono::milliseconds{0};
+            LocalCopyOperation operation{std::move(settings)};
+            for (int step = 0; step < 100 && std::filesystem::exists(root_.path() / "file"); ++step)
+                std::ignore = operation.work();
+            // The scan of the directory has begun or is about to.
+            std::ignore = operation.work();
+            progress_.clear();
+            ASSERT_TRUE(operation.cancel(true).has_value());
+            ASSERT_FALSE(progress_.empty());
+            EXPECT_EQ(progress_.back().entriesDone, 1u);
+            EXPECT_GE(progress_.back().entriesTotal, 2u);
+            EXPECT_EQ(countEntries(root_.path() / "folder"), 50u);
+        }
     }
 
     TEST_F(LocalCopyOperationTests, AFileWrittenToWhileItIsCopiedStaysAtTheSource)

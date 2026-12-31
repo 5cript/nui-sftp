@@ -128,7 +128,7 @@ namespace Utility
     }
 
     std::expected<void, std::error_code>
-    copyAttributes(std::filesystem::path const& from, std::filesystem::path const& to)
+    copyAttributes(std::filesystem::path const& from, std::filesystem::path const& to, bool withCreationTime)
     {
 #ifdef _WIN32
         const auto lastError = []()
@@ -138,6 +138,7 @@ namespace Utility
         WIN32_FILE_ATTRIBUTE_DATA source{};
         if (::GetFileAttributesExW(from.c_str(), GetFileExInfoStandard, &source) == 0)
             return lastError();
+        if (withCreationTime)
         {
             struct HandleCloser
             {
@@ -170,6 +171,7 @@ namespace Utility
 #else
         static_cast<void>(from);
         static_cast<void>(to);
+        static_cast<void>(withCreationTime);
 #endif
         return {};
     }

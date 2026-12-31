@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cerrno>
 #include <deque>
+#include <ranges>
 #include <system_error>
 #include <utility>
 
@@ -48,13 +49,13 @@ namespace
 
     /**
      * @brief Whether what is created in @p directory shows up in @p other, so that both are one directory. Unlike a
-     *        comparison this also tells where they have different devices, as a disk and a pool it belongs to.
+     *        comparison this also tells where they have different devices, as a disk and a pool it belongs to. A pool
+     *        that spreads its content may hide it, see CopiedSource::identity.
      */
     bool showsUpIn(std::filesystem::path const& other, std::filesystem::path const& directory)
     {
         const auto marker = temporaryNextTo(directory / "marker");
         std::error_code error{};
-        // Where nothing can be created nothing is replaced either.
         if (!std::filesystem::create_directory(marker, error))
             return false;
         const bool shows =
@@ -166,7 +167,9 @@ namespace
             const auto directory = std::exchange(place, place / name);
             std::error_code error{};
             if (name == other.filename() &&
-                std::filesystem::equivalent(Utility::extendedLengthPath(directory), other.parent_path(), error) &&
+                std::filesystem::equivalent(
+                    Utility::extendedLengthPath(directory), Utility::directoryOf(other), error
+                ) &&
                 !error)
                 return true;
             const auto target = std::filesystem::read_symlink(Utility::extendedLengthPath(place), error);
@@ -628,7 +631,7 @@ bool LocalCopyOperation::isSameEntry(
 }
 
 std::expected<LocalCopyOperation::CopiedSource, std::error_code>
-LocalCopyOperation::inspectSource(std::filesystem::path const& source, Utility::NoFollowKind kind)
+LocalCopyOperation::inspectSource(std::filesystem::path const& source, Utility::NoFollowKind kind, bool withIdentity)
 {
     CopiedSource inspected{.kind = kind};
     std::error_code error{};
@@ -640,14 +643,21 @@ LocalCopyOperation::inspectSource(std::filesystem::path const& source, Utility::
         inspected.modified = std::filesystem::last_write_time(source, error);
     if (error)
         return std::unexpected(error);
+    if (withIdentity)
+    {
+        const auto identity = Utility::identityNoFollow(source);
+        if (!identity)
+            return std::unexpected(identity.error());
+        inspected.identity = *identity;
+    }
     return inspected;
 }
 
-void LocalCopyOperation::rememberSource(std::filesystem::path const& source, Utility::NoFollowKind kind)
+void LocalCopyOperation::rememberSource(std::filesystem::path const& source, Utility::NoFollowKind kind, bool replaces)
 {
     if (!options_.move)
         return;
-    copiedSources_.insert_or_assign(source.native(), inspectSource(source, kind));
+    copiedSources_.insert_or_assign(source.native(), inspectSource(source, kind, replaces));
 }
 
 bool LocalCopyOperation::mayRemoveSource(std::filesystem::path const& source, Utility::NoFollowKind kind)
@@ -665,7 +675,8 @@ bool LocalCopyOperation::mayRemoveSource(std::filesystem::path const& source, Ut
     const auto copied = copiedSources_.find(source.native());
     if (copied == copiedSources_.end())
         return list("it was added while the others were moved");
-    const auto current = inspectSource(source, kind);
+    const bool withIdentity = copied->second && copied->second->identity;
+    const auto current = inspectSource(source, kind, withIdentity);
     if (!copied->second || !current)
     {
         const auto error = copied->second ? current.error() : copied->second.error();
@@ -938,7 +949,7 @@ void LocalCopyOperation::copyItem(
                 return;
             if (destinationKind != NoFollowKind::Missing && replacesItself(source, destination))
                 return;
-            rememberSource(source, kind);
+            rememberSource(source, kind, destinationKind != NoFollowKind::Missing);
             if (destinationKind != NoFollowKind::Missing)
             {
                 if (const auto replaced = Utility::replaceByLink(source, temporaryNextTo(destination), destination);
@@ -968,7 +979,7 @@ void LocalCopyOperation::copyItem(
                 return recordFailure(
                     source, Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is the item itself"}
                 );
-            rememberSource(source, kind);
+            rememberSource(source, kind, false);
             if (destinationKind == NoFollowKind::Missing)
                 noteCopied();
             std::filesystem::directory_iterator iterator{source, error};
@@ -996,7 +1007,7 @@ void LocalCopyOperation::copyItem(
                 );
             if (destinationKind != NoFollowKind::Missing && replacesItself(source, destination))
                 return;
-            rememberSource(source, kind);
+            rememberSource(source, kind, destinationKind != NoFollowKind::Missing);
             return startFile(source, destination, replace);
         }
     }
@@ -1117,7 +1128,7 @@ void LocalCopyOperation::finishFile()
             Utility::errorMessage(error)
         );
 
-    if (const auto kept = Utility::copyAttributes(file_->source, file_->partial); !kept)
+    if (const auto kept = Utility::copyAttributes(file_->source, file_->partial, options_.move); !kept)
         Log::warn(
             "LocalCopyOperation: The attributes of '{}' were not copied: {}",
             shownPath(file_->destination),
@@ -1236,10 +1247,19 @@ void LocalCopyOperation::reportProgress(bool final)
     options_.progress(currentProgress());
 }
 
+std::uint64_t LocalCopyOperation::entriesLeftToScan() const
+{
+    if (phase_ != Phase::Prepare && phase_ != Phase::Scan)
+        return 0u;
+    const auto isPreparing = phase_ == Phase::Prepare;
+    const auto prepared = prepared_ | std::views::drop(isPreparing ? 0u : entryIndex_);
+    const auto unprepared = isPreparing ? options_.entries.size() - entryIndex_ : 0u;
+    return unprepared + static_cast<std::uint64_t>(std::ranges::count(prepared, false, &PreparedEntry::settled));
+}
+
 LocalCopyOperation::Progress LocalCopyOperation::currentProgress() const
 {
-    // The scan counts what is left of the others.
-    const auto left = phase_ == Phase::Prepare ? options_.entries.size() - entryIndex_ : 0u;
+    const auto left = entriesLeftToScan();
     return Progress{
         .currentItem = lastItem_,
         .entriesDone = entriesDone_,
