@@ -104,6 +104,9 @@ namespace NuiFileExplorer
         Nui::val typeAheadTimerHandle{Nui::val::undefined()};
 
         Nui::Observed<std::vector<std::filesystem::path>> pathBoxSuggestions{};
+        bool isEnterDownInPathBox{false};
+        /** @brief The button that got the last press of the mouse, null for none. */
+        Nui::val buttonPressedByMouse{Nui::val::null()};
         std::map<long long, std::weak_ptr<Nui::Dom::BasicElement>> searchResultElements;
         std::weak_ptr<Nui::Dom::BasicElement> pathBoxElement{};
 
