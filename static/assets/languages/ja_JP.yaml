@@ -173,6 +173,7 @@ operationQueue:
   transferLimitDownloadUnit: "ダウンロード制限値の単位"
   transferLimitUploadUnit: "アップロード制限値の単位"
   cancelledAt: "{:.0f}%でキャンセル"
+  cancelledAtArrived: "{:.0f}%でキャンセル、{}/{}項目が完了"
   cancelledAtDeleted: "{:.0f}%でキャンセル、部分ファイルは削除済み"
   cancelledAtDeletedLater: "{:.0f}%でキャンセル、サーバー上の部分ファイルは次回の接続時に削除"
   waitsForConnection: "接続を待機中"

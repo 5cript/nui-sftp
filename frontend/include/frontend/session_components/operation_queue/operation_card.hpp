@@ -279,11 +279,11 @@ class OperationCard : public OperationCardInterface
                         .listItems = transformedItems,
                     });
                 },
-                style = observe(state_, unfinished_, error_).generate([this](){
+                style = observe(state_, unfinished_, error_, failedEntries_).generate([this](){
                     return showsError() ? "" : "display: none;";
                 })
             }(
-                observe(state_, unfinished_, error_).generate([this]() -> std::string {
+                observe(state_, unfinished_, error_, failedEntries_).generate([this]() -> std::string {
                     if (showsError())
                         return language->get("operationQueue", "errorButton");
                     return "?";
@@ -352,6 +352,14 @@ class OperationCard : public OperationCardInterface
     SharedData::UnfinishedState unfinished() const override
     {
         return unfinished_.value();
+    }
+
+    /**
+     * @brief How many entries of a cancelled operation arrived, for its note.
+     */
+    void arrived(SharedData::EntryCount const& count)
+    {
+        arrived_ = count;
     }
 
     void waitsFor(std::optional<Awaited> awaited) override
@@ -446,7 +454,8 @@ class OperationCard : public OperationCardInterface
     bool showsError() const
     {
         return state_.value() == SharedData::OperationState::Failed ||
-            state_.value() == SharedData::OperationState::PartialSuccess || isRefused();
+            state_.value() == SharedData::OperationState::PartialSuccess || isRefused() ||
+            (state_.value() == SharedData::OperationState::Canceled && !failedEntries_.value().empty());
     }
 
     Nui::ElementRenderer continueButton() const
@@ -683,6 +692,21 @@ class OperationCard : public OperationCardInterface
         return language->get("operationQueue", "cancelledAt");
     }
 
+    std::string cancelNote(double percent) const
+    {
+        const auto count = arrived_.value();
+        if (count && count->total > 1u && unfinished_.value() == SharedData::UnfinishedState::None)
+        {
+            return fmt::format(
+                fmt::runtime(language->get("operationQueue", "cancelledAtArrived")),
+                percent,
+                count->arrived,
+                count->total
+            );
+        }
+        return fmt::format(fmt::runtime(cancelNoteFormat()), percent);
+    }
+
     std::string waitingText() const
     {
         auto const& [source, state] = *waitsFor_.value();
@@ -739,7 +763,7 @@ class OperationCard : public OperationCardInterface
         return div{
             class_ = "opq-note"
         }(
-            observe(state_, unfinished_, waitsFor_).generate([this, &bar]() -> std::string {
+            observe(state_, unfinished_, waitsFor_, arrived_).generate([this, &bar]() -> std::string {
                 if (waitsForFile())
                     return waitingText();
                 if (state_.value() != SharedData::OperationState::Canceled)
@@ -747,7 +771,7 @@ class OperationCard : public OperationCardInterface
                 const auto percent = bar.maximum() > 0
                     ? 100.0 * static_cast<double>(bar.progress()) / static_cast<double>(bar.maximum())
                     : 0.0;
-                return fmt::format(fmt::runtime(cancelNoteFormat()), percent);
+                return cancelNote(percent);
             })
         );
         // clang-format on
@@ -770,6 +794,8 @@ class OperationCard : public OperationCardInterface
     Nui::Observed<bool> canKeepPartialFiles_{false};
     Nui::Observed<SharedData::UnfinishedState> unfinished_{SharedData::UnfinishedState::None};
     Nui::Observed<bool> needsConfirmation_{false};
+    /** @brief See arrived(). */
+    Nui::Observed<std::optional<SharedData::EntryCount>> arrived_{std::nullopt};
     /** @brief See waitsFor(). */
     Nui::Observed<std::optional<Awaited>> waitsFor_{std::nullopt};
 };

@@ -56,6 +56,14 @@ struct DisplayedBulkOperation
 
     void setProgress(SharedData::BulkProgress const& progress)
     {
+        if (progress.isWhatArrived)
+        {
+            // The bar stays where the cancel stopped it, only the entries tell what is there.
+            setEntryCount({.arrived = progress.fileCurrentIndex, .total = progress.fileCount});
+            arrived({.arrived = progress.fileCurrentIndex, .total = progress.fileCount});
+            Nui::globalEventContext.executeActiveEventsImmediately();
+            return;
+        }
         scanPhase_.end();
         std::vector<std::uint64_t> entryIndices{};
         entryIndices.reserve(progress.inFlight.size());

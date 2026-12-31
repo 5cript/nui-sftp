@@ -173,6 +173,7 @@ operationQueue:
   transferLimitDownloadUnit: "다운로드 제한 단위"
   transferLimitUploadUnit: "업로드 제한 단위"
   cancelledAt: "{:.0f} %에서 취소됨"
+  cancelledAtArrived: "{:.0f} %에서 취소됨, {}/{}개 항목 완료"
   cancelledAtDeleted: "{:.0f} %에서 취소됨, 부분 파일 삭제됨"
   cancelledAtDeletedLater: "{:.0f} %에서 취소됨, 서버의 부분 파일은 다음 연결 시 삭제됨"
   waitsForConnection: "연결을 기다리는 중"

@@ -173,6 +173,7 @@ operationQueue:
   transferLimitDownloadUnit: "Единица измерения лимита скачивания"
   transferLimitUploadUnit: "Единица измерения лимита загрузки"
   cancelledAt: "Отменено на {:.0f} %"
+  cancelledAtArrived: "Отменено на {:.0f} %, перенесено элементов: {} из {}"
   cancelledAtDeleted: "Отменено на {:.0f} %, частичные файлы удалены"
   cancelledAtDeletedLater: "Отменено на {:.0f} %, частичные файлы на сервере будут удалены при следующем подключении"
   waitsForConnection: "Ожидает подключения"
