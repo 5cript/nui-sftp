@@ -261,7 +261,7 @@ class OperationCard : public OperationCardInterface
             ),
             // Fail info
             button {
-                class_ = "opq-btn opq-cancel-btn",
+                class_ = "opq-error-btn",
                 onClick = [this](){
                     auto transformedItems = decltype(ConfirmDialog::OpenOptions::listItems){};
                     if (!failedEntries_.value().empty())

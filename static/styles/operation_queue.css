@@ -396,6 +396,23 @@ header.opq-controls {
     }
 }
 
+.opq-error-btn {
+    flex-shrink: 0;
+    height: 26px;
+    margin-left: 10px;
+    padding: 0 10px;
+    border: 1px solid color-mix(in srgb, var(--opq-red) 45%, transparent);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--opq-red);
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover {
+        background: color-mix(in srgb, var(--opq-red) 16%, transparent);
+    }
+}
+
 .opq-discard-btn {
     display: inline-flex;
     align-items: center;
