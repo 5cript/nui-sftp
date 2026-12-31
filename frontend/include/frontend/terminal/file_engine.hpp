@@ -75,6 +75,7 @@ class FileEngine
         std::string reason{};
         /** @brief The server has no such directory. */
         bool isGone{false};
+        bool isConnectionLost{false};
     };
     using Listing = std::expected<std::vector<SharedData::DirectoryEntry>, ListingFailure>;
 

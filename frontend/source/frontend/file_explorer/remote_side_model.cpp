@@ -1037,7 +1037,34 @@ void RemoteSideModel::listDirectory(std::filesystem::path const& path, WhenGone 
                     return onDirectoryListing(directory, *std::move(entries));
                 if (entries.error().isGone && showParentOfGone(directory, whenGone))
                     return;
+                if (entries.error().isConnectionLost)
+                    return onListingCutOff(directory, entries.error().reason);
                 onDirectoryListing(directory, std::nullopt, entries.error().reason);
+            }
+        )
+    );
+}
+
+void RemoteSideModel::onListingCutOff(std::filesystem::path const& directory, std::string const& reason)
+{
+    Log::error("The connection was lost while '{}' was listed: {}", directory.generic_string(), reason);
+    if (directory == currentPath_.value())
+        revertNavigation();
+    // The session tells of the loss a moment later and ends this side, a dialog would cover its Reconnect button.
+    constexpr int noticeDelayMilliseconds = 5000;
+    Nui::setTimeout(
+        noticeDelayMilliseconds,
+        lifetime_.guarded(
+            [this, directory, reason]()
+            {
+                if (!isDisconnected_)
+                    showListingFailed(directory, reason);
+            }
+        ),
+        lifetime_.guarded(
+            [this](Nui::TimerHandle&& timer)
+            {
+                listingCutOffTimer_ = std::move(timer);
             }
         )
     );

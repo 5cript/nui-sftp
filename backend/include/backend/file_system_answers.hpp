@@ -18,7 +18,8 @@
 namespace FileSystemAnswers
 {
     /**
-     * @brief The entries of the directory @p path. A failure says whether there is no such directory.
+     * @brief The entries of the directory @p path. A failure says whether there is no such directory and whether the
+     *        connection was lost.
      */
     inline auto listing(std::string path)
     {
@@ -27,7 +28,14 @@ namespace FileSystemAnswers
             if (!result.has_value())
             {
                 const bool isGone = result.error().kind == RemoteIo::RemoteErrorKind::NoSuchFile;
-                return reply({{"success", false}, {"error", result.error().message}, {"isGone", isGone}});
+                const bool isConnectionLost = result.error().kind == RemoteIo::RemoteErrorKind::ConnectionLost ||
+                    result.error().kind == RemoteIo::RemoteErrorKind::NoConnection;
+                return reply({
+                    {"success", false},
+                    {"error", result.error().message},
+                    {"isGone", isGone},
+                    {"isConnectionLost", isConnectionLost},
+                });
             }
 
             Log::info("Listed directory '{}', got {} entries", path, result->size());
