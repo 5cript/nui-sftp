@@ -1699,6 +1699,8 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::cancel(bool
     {
         scanPhase_.reset();
         state_ = OperationState::Canceled;
+        // What arrived since the last progress counts too.
+        reportProgress(true);
     }
     return {};
 }
@@ -1711,6 +1713,8 @@ void RemoteCopyOperation::cancelCopies()
         const bool isComplete = item.context->outcome() == Outcome::Completed;
         if (isComplete && !item.movedHere)
         {
+            ++entriesDone_;
+            bytesDone_ += item.size;
             tellArrived(fileSystem_, item.turn, item.destination);
             continue;
         }
