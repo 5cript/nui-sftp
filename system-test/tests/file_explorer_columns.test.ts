@@ -14,6 +14,10 @@ const moveToOtherSide = "Move to Other Side";
 const listFiles = "RpcFilesystem::listFiles";
 /** What the backend answers when the directory to list does not exist. */
 const goneAnswer = {success: false, error: "No such file or directory", isGone: true};
+const suggestionSelector = ".nui-file-explorer-suggestions-item";
+const sortButtonSelector = "button[id^='nfe-sort-']";
+const cancelButtonSelector = ".opq-card .opq-cancel-main";
+const canceledCardSelector = ".opq-card.opq-canceled";
 const menuEntrySelector = ".script-nui-popup-menu__item";
 const pathInputSelector = ".nui-file-grid-path-bar input";
 const otherColumnButtonSelector = ".nui-file-grid-head-end button";
@@ -155,7 +159,15 @@ new Suite("One or two columns in the file explorer").define((suite) => {
         await fileGrid.openLocalMenu(lockedDirectory);
         await fileGrid.chooseMenuEntry(copyToOtherSide);
         await application.page.element(".opq-card.opq-partial-success").waitForCount(1);
+        fs.writeFileSync(fixture.inHome("secret.txt"), "text\n", {mode: 0o000});
+        await fileGrid.localItem(fileName).click();
+        await application.page.press("F5");
+        await fileGrid.openLocalMenu("secret.txt");
+        await fileGrid.chooseMenuEntry(copyToOtherSide);
+        await application.page.element(".opq-card.opq-failed").waitForCount(1);
+        await application.page.nextFrames();
         assert.equal(await application.page.evaluate(isInNotice), false);
+        assert.equal(await application.page.element(".snc-toast-message").count(), 0);
 
         await application.page.element(".lm-TabBar-tab", "Operation Queue").element(".lm-TabBar-tabCloseIcon").click();
         await application.page.element(".opq-card").waitForCount(0);
@@ -163,6 +175,42 @@ new Suite("One or two columns in the file explorer").define((suite) => {
         await fileGrid.chooseMenuEntry(copyToOtherSide);
         await confirmDialog(application).press("yes");
         await application.page.waitFor(isInNotice, "the notice that names the file");
+    });
+
+    suite.test(TwoDirectories, "a cancelled copy says how much arrived and what failed before", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const source = "source";
+        for (const directory of ["a", "b"])
+            fs.mkdirSync(fixture.inHome(source, directory), {recursive: true});
+        fs.writeFileSync(fixture.inHome(source, "a", "secret.txt"), "text\n", {mode: 0o000});
+        fs.writeFileSync(fixture.inHome(source, "b", "big"), "");
+        fs.truncateSync(fixture.inHome(source, "b", "big"), 16 * 1024 ** 3);
+        await fileGrid.localItem(source).waitForCount(0);
+        await fileGrid.localItem(directoryName).click();
+        await application.page.press("F5");
+        await fileGrid.localItem(source).doubleClick();
+        await fileGrid.localItem("a").click();
+        const {x, y} = await fileGrid.localItem("b").actionPoint("click", {});
+        await application.page.clickAt(x, y, "left", ["Shift"]);
+
+        await application.page.press("Control+c");
+        await fileGrid.secondLocalItem(pictureName).click();
+        await application.page.press("Control+v");
+        await fileGrid.secondLocalItem("b").waitForCount(0);
+        await application.page.waitFor(
+            `[...document.querySelectorAll(".opq-bulk-file-row")].some((row) => row.textContent.includes("big"))`,
+            "the big file to be copied",
+        );
+        await application.page.element(cancelButtonSelector).click();
+        await confirmDialog(application).press("yes");
+
+        const canceled = application.page.element(canceledCardSelector);
+        await canceled.waitForCount(1);
+        await canceled.element(".opq-error-btn", "Error!").waitForCount(1);
+        const [note] = await canceled.element(".opq-note").texts();
+        // The two directories, of the files none.
+        assert.match(note!, /^Cancelled at \d+ %, \d of \d items arrived$/);
+        assert.ok(!fs.existsSync(fixture.inHome(directoryName, "b", "big")));
     });
 
     suite.test(TwoDirectories, "a file is moved to the other side from the context menu", async (fixture) => {
@@ -219,6 +267,64 @@ new Suite("One or two columns in the file explorer").define((suite) => {
         await application.page.press("Space");
 
         await fileGrid.secondLocalItem(fileName).waitForCount(1);
+    });
+
+    suite.test(OpenLocalShell, "Enter opens the selected item after a click on a button above it", async ({application, fileGrid}) => {
+        await fileGrid.localItem(directoryName).click();
+        await fileGrid.otherColumnButton(first).click();
+        await fileGrid.secondLocalItem(fileName).waitForCount(1);
+        await application.page.press("Enter");
+        await fileGrid.localItem(pictureName).waitForCount(1);
+    });
+
+    suite.test(OpenLocalShell, "Enter belongs to an open menu and to the items once an entry was picked", async ({application, fileGrid}) => {
+        const {page} = application;
+        await fileGrid.localItem(directoryName).click();
+        await fileGrid.element.element(sortButtonSelector).click();
+        const entry = page.element(menuEntrySelector, "Name Descending");
+        await entry.waitForCount(1);
+        await page.press("Enter");
+        await page.nextFrames();
+        assert.equal(await fileGrid.localItem(directoryName).count(), 1);
+
+        await entry.click();
+        await page.press("Enter");
+        await fileGrid.localItem(pictureName).waitForCount(1);
+    });
+
+    suite.test(OpenLocalShell, "the path bar opens a path only on an Enter pressed in it", async (fixture) => {
+        const {application: {page}, fileGrid} = fixture;
+        await fileGrid.element.element(pathInputSelector).click();
+        await page.press("Control+a");
+        await page.type(fixture.inHome(directoryName));
+        await page.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keyup", {key: "Enter", bubbles: true}))`);
+        await page.nextFrames();
+        assert.equal(await fileGrid.localItem(fileName).count(), 1);
+
+        await page.press("Enter");
+        await fileGrid.localItem(pictureName).waitForCount(1);
+    });
+
+    suite.test(OpenLocalShell, "suggestions that come after the path bar was left are not shown", async (fixture) => {
+        const {application: {page}, fileGrid} = fixture;
+        const pathBar = fileGrid.element.element(pathInputSelector);
+        const typed = fixture.inHome(directoryName.slice(0, 3));
+        const listings = await page.holdBackendCalls("RpcFilesystem::listFiles");
+        await pathBar.click();
+        await page.press("Control+a");
+        await page.type(typed);
+        await listings.waitForHeld(1);
+        await fileGrid.localItem(fileName).click();
+        await listings.release();
+        // The answer to a later question comes after theirs.
+        fs.writeFileSync(fixture.inHome("later.txt"), "text\n");
+        await page.press("F5");
+        await fileGrid.localItem("later.txt").waitForCount(1);
+        assert.equal(await page.element(suggestionSelector).count(), 0);
+
+        await pathBar.click();
+        await page.press("End");
+        await page.element(suggestionSelector).at(0).waitForCount(1);
     });
 
     suite.test(OpenLocalShell, "the menu key opens the menu of the selected item and Escape closes it", async ({application, fileGrid}) => {

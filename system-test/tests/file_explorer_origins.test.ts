@@ -314,6 +314,50 @@ new Suite("Local or Remote in each column of the file explorer").define((suite) 
         assert.equal(await fileGrid.originRefusal(1, "remote"), "");
     });
 
+    suite.test(ConnectedToServer, "a listing cut off by a lost connection is told once, and not after a later one came", async (fixture) => {
+        const {application: {page}, fileGrid} = fixture;
+        const dialog = confirmDialog(fixture.application);
+        const cutOffListing = async (): Promise<void> => {
+            const before = await page.evaluate<number>("globalThis.__noticeTimers.length");
+            const listings = await page.holdFutureBackendCalls("::sftp::listDirectory");
+            await fileGrid.item(remote, remoteFile).click();
+            await page.press("F5");
+            await listings.waitForHeld(1);
+            await listings.answerFirst({success: false, error: "cut off", isGone: false, isConnectionLost: true});
+            await page.waitFor(`globalThis.__noticeTimers.length > ${before}`, "the notice to be due later");
+            await listings.release();
+        };
+        const letNoticeCome = () => page.evaluate("globalThis.__noticeTimers.at(-1)()");
+        // The time until the notice is over when the test says so.
+        await page.evaluate(`(() => {
+            const {backend, frontend} = globalThis.nui_rpc;
+            const setTimer = backend["Nui::setTimeout"];
+            globalThis.__noticeTimers = [];
+            backend["Nui::setTimeout"] = (responseId, milliseconds) => {
+                if (milliseconds !== 5000)
+                    return setTimer(responseId, milliseconds);
+                const timer = 1000000 + globalThis.__noticeTimers.length;
+                globalThis.__noticeTimers.push(() => frontend["Nui::timerCall_" + timer]({}));
+                frontend[responseId](timer);
+            };
+        })()`);
+
+        await cutOffListing();
+        assert.equal(await dialog.question(), null);
+        await letNoticeCome();
+        await dialog.waitUntilOpen();
+        assert.ok((await dialog.text()).includes("cut off"));
+        await dialog.press("ok");
+
+        await cutOffListing();
+        await fixture.server.writeFile(fixture.remotePath("later.txt"), "later\n");
+        await page.press("F5");
+        await fileGrid.item(remote, "later.txt").waitForCount(1);
+        await letNoticeCome();
+        await page.nextFrames();
+        assert.equal(await dialog.question(), null);
+    });
+
     suite.test(ConnectedToFtpServer, "a directory of an FTP server that is gone gives way to its parent", async (fixture) => {
         const {application, fileGrid, server} = fixture;
         await fileGrid.item(remote, remoteDirectory).doubleClick();

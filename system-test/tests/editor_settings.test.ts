@@ -30,6 +30,7 @@ const placementSetting = "setting-general-general-editor-documentPlacement";
 /** The backend function that reads a local file for the editor. */
 const openDocumentFunction = "DocumentStore::open";
 const fileExplorerLabel = "File Explorer";
+const operationQueueLabel = "Operation Queue";
 const twoTerminalsLayout = "two terminals";
 /** The backend function that opens a local file in its program; held, so no program starts. */
 const openExternallyFunction = "RpcFilesystem::open";
@@ -130,12 +131,12 @@ class OpenLocalShell extends Fixture {
     }
 
     /**
-     * The tab area of the terminal: the one without the File Explorer and without the tabs labelled so. A local shell's
-     * terminal is named after its shell once it runs.
+     * The tab area of the terminal: the one without the File Explorer, the Operation Queue and the tabs labelled so. A
+     * local shell's terminal is named after its shell once it runs.
      */
     async terminalArea(...without: string[]): Promise<DockTabArea> {
         const areas = (await this.tabAreas()).filter((area) =>
-            ![fileExplorerLabel, ...without].some((label) => area.labels.includes(label)));
+            ![fileExplorerLabel, operationQueueLabel, ...without].some((label) => area.labels.includes(label)));
         assert.equal(areas.length, 1, "one tab area holds the terminal");
         return areas[0]!;
     }
