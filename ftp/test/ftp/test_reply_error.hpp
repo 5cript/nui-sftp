@@ -42,6 +42,18 @@ namespace FileTransferProtocol::Test
         EXPECT_EQ(kindOf(553), RemoteErrorKind::PermissionDenied);
     }
 
+    TEST(ReplyErrorTests, AFailedDataConnectionDoesNotEndTheSession)
+    {
+        const auto isOfTransferOnly = [](int code)
+        {
+            return replyError(Reply{.code = code, .lines = {"No"}}, Verb::List).isOfTransferOnly;
+        };
+        EXPECT_TRUE(isOfTransferOnly(425));
+        EXPECT_TRUE(isOfTransferOnly(426));
+        EXPECT_FALSE(isOfTransferOnly(421));
+        EXPECT_FALSE(isOfTransferOnly(550));
+    }
+
     TEST(ReplyErrorTests, CodesOfTheSecurityExtensions)
     {
         EXPECT_EQ(kindOf(431, "Unable to accept security mechanism", Verb::Authenticate), RemoteErrorKind::Unsupported);

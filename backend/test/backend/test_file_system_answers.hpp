@@ -116,6 +116,34 @@ namespace Test
         EXPECT_EQ(answer.json->at("isGone"), false);
     }
 
+    TEST_F(FileSystemAnswerTests, OnlyAListingThatFailsWithTheSessionTellsOfALostConnection)
+    {
+        for (const bool isOfTransferOnly : {false, true})
+        {
+            const auto directory = remote(isOfTransferOnly ? "/home/transfer" : "/home/session");
+            fileSystem_->failWhen<RemoteIo::ListDirectory>(
+                [directory](RemoteIo::ListDirectory const& listing)
+                {
+                    return listing.path == directory;
+                },
+                RemoteIo::RemoteError{
+                    .kind = RemoteIo::RemoteErrorKind::NoConnection,
+                    .message = "No connection",
+                    .isOfTransferOnly = isOfTransferOnly
+                }
+            );
+            const RecordingReply reply{};
+            fileSystem_->later(
+                RemoteIo::ListDirectory{.path = directory},
+                RpcHelper::answerOnCompletion(reply, FileSystemAnswers::listing("/home/test"))
+            );
+
+            const auto answer = answerOf(reply);
+            ASSERT_TRUE(answer.json.has_value()) << answer.error.value_or("");
+            EXPECT_EQ(answer.json->at("isConnectionLost"), !isOfTransferOnly);
+        }
+    }
+
     TEST_F(FileSystemAnswerTests, AStatOfAFileAnswersWithIt)
     {
         fileSystem_->addFile(remote("/home/test/file.txt"), "content");

@@ -20,6 +20,7 @@
 
 #include <expected>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -284,6 +285,8 @@ class RemoteSideModel
     bool canMove_{false};
     bool canCopy_{false};
     Nui::TimerHandle listingCutOffTimer_{};
+    /** @brief The notice onListingCutOff() still has to give, a newer one or a listing that came makes it stale. */
+    std::uint64_t listingNotice_{0u};
     FileTrackingPanel* fileTracking_{nullptr};
     DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;

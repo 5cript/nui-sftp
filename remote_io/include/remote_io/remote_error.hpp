@@ -165,6 +165,8 @@ namespace RemoteIo
         int protocolCode{0};
         std::string message{};
         WrapperErrors wrapperError{WrapperErrors::None};
+        /** @brief Only the connection of a single transfer failed, the session goes on. */
+        bool isOfTransferOnly{false};
 
         std::string toString() const
         {
