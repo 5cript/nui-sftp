@@ -210,9 +210,10 @@ SessionLayoutInitializer::SessionLayoutInitializer(Params params)
     );
     impl_->operationQueueListener = Nui::smartListen(
         impl_->operationQueueElement,
-        [modifyEntry](std::shared_ptr<Nui::Dom::Element> const& elem)
+        [modifyEntry, operationQueue = impl_->operationQueue](std::shared_ptr<Nui::Dom::Element> const& elem)
         {
             Nui::WebApi::Console::log("operationQueueElement changed.");
+            operationQueue->isOnPage(elem != nullptr);
             modifyEntry(language->get("sessionFrontend", "operationQueue"), elem != nullptr);
         }
     );
@@ -311,9 +312,8 @@ void SessionLayoutInitializer::rebuildTabAddMenuInto(Implementation& impl)
             impl.commandSnippetsElement.value() != nullptr
         ));
 
-        if (isRemote)
-        {
-            items.push_back(PopupMenu::item(
+        items.push_back(
+            PopupMenu::item(
                 language->get("sessionFrontend", "operationQueue"),
                 std::string{},
                 [&impl]()
@@ -324,7 +324,11 @@ void SessionLayoutInitializer::rebuildTabAddMenuInto(Implementation& impl)
                     Nui::val::global("contentPanelManager").call<void>("fullfillLastAddRequest", "operation-queue"s);
                 },
                 impl.operationQueueElement.value() != nullptr
-            ));
+            )
+        );
+
+        if (isRemote)
+        {
             items.push_back(PopupMenu::item(
                 language->get("sessionFrontend", "fileTracking"),
                 std::string{},

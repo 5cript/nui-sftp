@@ -143,9 +143,9 @@ new Suite("Sessions").define((suite) => {
         assert.notEqual(await session.commandSnippets(), null);
     });
 
-    suite.test(ApplicationWithShells, "a local shell has no operation queue and no file tracking", async (fixture) => {
+    suite.test(ApplicationWithShells, "a local shell has an operation queue and no file tracking", async (fixture) => {
         const session = await fixture.application.connect();
-        assert.equal(await session.operationQueue(), null);
+        assert.notEqual(await session.operationQueue(), null);
         assert.equal(await session.fileTracking(), null);
     });
 });

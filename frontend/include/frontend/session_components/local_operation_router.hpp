@@ -20,8 +20,8 @@ class OperationQueue;
  * @brief Shows the operations of the backend's LocalOperationQueue, which belong to no connection, in the operation
  *        queues of the workspaces.
  *
- * An operation belongs to the workspace that started it, whatever session that shows: its events go to the queue attached
- * for the workspace. What ends while that has no queue is reported as a notification.
+ * An operation belongs to the workspace that started it, whatever session that shows: its events go to the queue
+ * attached for the workspace. What ends while that has no queue on the page is reported as a notification.
  */
 class LocalOperationRouter
 {
