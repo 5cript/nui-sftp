@@ -476,6 +476,16 @@ namespace Test
         EXPECT_FALSE(std::filesystem::exists(root_.path() / "other"));
     }
 
+    TEST_F(LocalOperationQueueTests, AListedDirectoryThatIsAFileByNowStays)
+    {
+        std::ofstream{root_.path() / "item"} << "keep";
+        ASSERT_TRUE(deleteFromExplorer({{Paths::nativeToUtf8(root_.path() / "item"), true}}).has_value());
+        const auto completions = waitForCompletions(1);
+        ASSERT_EQ(completions.size(), 1u);
+        EXPECT_EQ(completions.front().reason, SharedData::OperationCompletionReason::Failed);
+        EXPECT_TRUE(std::filesystem::exists(root_.path() / "item"));
+    }
+
     TEST_F(LocalOperationQueueTests, FilesAreDeletedWhilePausedAndDirectoriesWait)
     {
         std::ofstream{root_.path() / "file.txt"} << "file";
