@@ -68,6 +68,15 @@ namespace NuiFileExplorer
         }
 
         /**
+         * @brief The button @p target is or is in, null for none. One that opens a menu does not count, its menu is
+         *        used with the keys after a click.
+         */
+        Nui::val buttonAround(Nui::val const& target)
+        {
+            return target.call<Nui::val>("closest", "button:not([aria-haspopup])"s);
+        }
+
+        /**
          * @brief The arrow that shows the origin opens a menu.
          */
         Nui::ElementRenderer originChevron()
@@ -201,8 +210,12 @@ namespace NuiFileExplorer
             }
         );
 
-        // A focused button is pressed with these.
-        if ((event.key() == "Enter" || event.key() == " ") && isInControl(event.target()))
+        if (event.key() == "Tab")
+            impl_->buttonPressedByMouse = Nui::val::null();
+        // A focused button is pressed with these, unless only a click left the focus there.
+        if ((event.key() == "Enter" || event.key() == " ") && isInControl(event.target()) &&
+            (impl_->buttonPressedByMouse.isNull() ||
+                !buttonAround(event.target()).strictlyEquals(impl_->buttonPressedByMouse)))
         {
             actionWasTaken.disarm();
             return;
@@ -421,6 +434,9 @@ namespace NuiFileExplorer
             }),
             "keydown"_event = [this](Nui::WebApi::KeyboardEvent event) {
                 processKeyboardEvent(event);
+            },
+            "mousedown"_event = [this](Nui::val event) {
+                impl_->buttonPressedByMouse = buttonAround(event["target"]);
             },
             // Comes from the menu key when the side itself has the focus, a click hits what is in it.
             "contextmenu"_event = [this](Nui::val event) {
@@ -1768,8 +1784,13 @@ namespace NuiFileExplorer
                     "value"_prop = observe(model().currentPath()).generate([this](){
                         return model().currentPath().value().generic_string();
                     }),
+                    "blur"_event = [this](Nui::val){
+                        impl_->isEnterDownInPathBox = false;
+                    },
                     "keydown"_event = [this](Nui::WebApi::KeyboardEvent event){
                         event.stopPropagation();
+                        if (event.key() == "Enter")
+                            impl_->isEnterDownInPathBox = true;
                         if (event.key() == "Tab")
                         {
                             // Without a suggestion to take, Tab leaves the path bar.
@@ -1800,6 +1821,9 @@ namespace NuiFileExplorer
                         event.stopPropagation();
                         if (event.key() == "Enter")
                         {
+                            // The release of a key that was pressed elsewhere, as in a dialog that closed on it.
+                            if (!std::exchange(impl_->isEnterDownInPathBox, false))
+                                return;
                             Nui::WebApi::Console::log("Path box Enter hit");
                             impl_->model->onPathChange(std::filesystem::path{event.target()["value"].as<std::string>()});
                             event.preventDefault();
@@ -1845,6 +1869,10 @@ namespace NuiFileExplorer
                             std::filesystem::path{inputValue},
                             0,
                             [this](std::vector<std::filesystem::path> const& suggestions){
+                                const auto pathBox = impl_->pathBoxElement.lock();
+                                if (!pathBox ||
+                                    !Nui::val::global("document")["activeElement"].strictlyEquals(pathBox->val()))
+                                    return;
                                 impl_->pathBoxSuggestions = suggestions;
                                 Nui::globalEventContext.executeActiveEventsImmediately();
                             }
