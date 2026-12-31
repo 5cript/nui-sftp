@@ -134,8 +134,8 @@ class OperationQueue
     /**
      * @brief Queues the delete of local items with their content in the backend's local operation queue, as one
      *        operation whose card shows here and refreshes the local listing when it ends. With a directory among them
-     *        it waits while this queue is paused. @p onAck gets the error when the backend refused it, nothing when it
-     * was queued.
+     *        it waits while this queue is paused.
+     * @param onAck Gets the error when the backend refused it, nothing when it was queued.
      */
     void enqueueLocalDelete(
         SharedData::LocalDeleteRequest const& request,
