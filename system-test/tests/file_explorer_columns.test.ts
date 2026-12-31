@@ -142,6 +142,29 @@ new Suite("One or two columns in the file explorer").define((suite) => {
         await fixture.waitForCopiedFile();
     });
 
+    suite.test(TwoDirectories, "what a copy left out is on its card, or in a notice without the queue", async (fixture) => {
+        const {application, fileGrid} = fixture;
+        const lockedDirectory = "locked";
+        fs.mkdirSync(fixture.inHome(lockedDirectory));
+        fs.writeFileSync(fixture.inHome(lockedDirectory, "readable.txt"), "text\n");
+        fs.writeFileSync(fixture.inHome(lockedDirectory, "secret.txt"), "text\n", {mode: 0o000});
+        await fileGrid.localItem(fileName).click();
+        await application.page.press("F5");
+
+        const isInNotice = `[...document.querySelectorAll(".snc-toast-message")].some((notice) => notice.textContent.includes("secret.txt"))`;
+        await fileGrid.openLocalMenu(lockedDirectory);
+        await fileGrid.chooseMenuEntry(copyToOtherSide);
+        await application.page.element(".opq-card.opq-partial-success").waitForCount(1);
+        assert.equal(await application.page.evaluate(isInNotice), false);
+
+        await application.page.element(".lm-TabBar-tab", "Operation Queue").element(".lm-TabBar-tabCloseIcon").click();
+        await application.page.element(".opq-card").waitForCount(0);
+        await fileGrid.openLocalMenu(lockedDirectory);
+        await fileGrid.chooseMenuEntry(copyToOtherSide);
+        await confirmDialog(application).press("yes");
+        await application.page.waitFor(isInNotice, "the notice that names the file");
+    });
+
     suite.test(TwoDirectories, "a file is moved to the other side from the context menu", async (fixture) => {
         await fixture.fileGrid.openLocalMenu(fileName);
         await fixture.fileGrid.chooseMenuEntry(moveToOtherSide);

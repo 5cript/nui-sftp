@@ -158,6 +158,7 @@ struct OperationQueue::Implementation
     // true, the live page follows overflow growth so the user is not yanked
     // into a stale history page when a new eviction bumps pageCount.
     bool followLive{true};
+    bool isOnPage{false};
     int liveQueuePageSize{200};
 
     Nui::TimerHandle autoCleanTimer;
@@ -1692,6 +1693,16 @@ void OperationQueue::saveQueueOptions(std::function<void(Persistence::QueueOptio
             );
         }
     );
+}
+
+bool OperationQueue::isOnPage() const
+{
+    return impl_->isOnPage;
+}
+
+void OperationQueue::isOnPage(bool value)
+{
+    impl_->isOnPage = value;
 }
 
 bool OperationQueue::shows(Ids::OperationId const& operationId) const

@@ -607,12 +607,10 @@ export class ContentPanel {
         dock.addWidget(explorer, { mode: 'split-right', ref: term });
         dock.addWidget(history, { mode: 'tab-after', ref: explorer });
         dock.addWidget(snippets, { mode: 'tab-after', ref: history });
-        if (this.engineType === 'ssh') {
-            const queue = new OperationQueue('OperationQueue', f.operationQueueFactory, f.operationQueueDelete);
-            const fileTracking = this.makeFileTracking();
-            dock.addWidget(queue, { mode: 'split-bottom', ref: term });
-            dock.addWidget(fileTracking, { mode: 'tab-after', ref: queue });
-        }
+        const queue = new OperationQueue('OperationQueue', f.operationQueueFactory, f.operationQueueDelete);
+        dock.addWidget(queue, { mode: 'split-bottom', ref: term });
+        if (this.engineType === 'ssh')
+            dock.addWidget(this.makeFileTracking(), { mode: 'tab-after', ref: queue });
         this.applyDefaultSplit(dock);
         // The file explorer stays the visible tab of its area.
         dock.selectWidget(explorer);

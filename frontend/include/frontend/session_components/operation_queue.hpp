@@ -123,6 +123,12 @@ class OperationQueue
     void closeMenus();
 
     bool shows(Ids::OperationId const& operationId) const;
+
+    /**
+     * @brief Whether the panel is on the page, without it nobody sees the cards.
+     */
+    bool isOnPage() const;
+    void isOnPage(bool value);
     TransferLimit::Limits transferLimit() const;
 
     /**

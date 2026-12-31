@@ -516,7 +516,7 @@ void LocalOperationQueue::complete(
 )
 {
     if (error)
-        Log::error("Local operation failed: {}", error->toString());
+        Log::error(Log::Toast::Skip, "Local operation failed: {}", error->toString());
     OperationCompleted completed{
         .reason = reason,
         .operationId = queued.operationId,

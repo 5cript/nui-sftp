@@ -11,8 +11,11 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <ranges>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -50,7 +53,33 @@ namespace
     }
 
     /**
-     * @brief Tells the user how a local operation of @p type ended that no queue showed.
+     * @brief The first of the @p failures with their reasons and how many more there are, a line each.
+     */
+    std::string listOfFailures(std::vector<std::pair<std::string, SharedData::OperationError>> const& failures)
+    {
+        constexpr std::size_t maximumNamed = 3u;
+        std::string list{};
+        for (auto const& [path, error] : failures | std::views::take(maximumNamed))
+            list += fmt::format("\n{}: {}", path, error.toString());
+        if (failures.size() > maximumNamed)
+        {
+            list += fmt::format(
+                "\n{}",
+                fmt::format(fmt::runtime(language->get("confirmDialog", "andMore")), failures.size() - maximumNamed)
+            );
+        }
+        return list;
+    }
+
+    std::string reasonOf(SharedData::OperationCompleted const& completed)
+    {
+        if (!completed.failedEntries.empty())
+            return listOfFailures(completed.failedEntries);
+        return completed.error ? completed.error->toString() : language->get("operationQueue", "unknownError");
+    }
+
+    /**
+     * @brief Tells the user how a local operation of @p type ended whose card nobody sees.
      */
     void notifyUnshownCompletion(
         SharedData::OperationCompleted const& completed,
@@ -67,9 +96,10 @@ namespace
                     return Notifications::success(
                         fmt::format(fmt::runtime(language->get("operationQueue", noticeKey(type, "Done").c_str())), directory)
                     );
-                return Notifications::warning(fmt::format(
+                const auto notice = fmt::format(
                     fmt::runtime(language->get("operationQueue", noticeKey(type, "PartlyDone").c_str())), directory
-                ));
+                );
+                return Notifications::warning(fmt::format("{}{}", notice, listOfFailures(completed.failedEntries)));
             }
             case Failed:
             {
@@ -77,7 +107,7 @@ namespace
                     fmt::format(
                         fmt::runtime(language->get("operationQueue", noticeKey(type, "Failed").c_str())),
                         directory,
-                        completed.error ? completed.error->toString() : language->get("operationQueue", "unknownError")
+                        reasonOf(completed)
                     )
                 );
             }
@@ -253,8 +283,11 @@ void LocalOperationRouter::onOperationCompleted(Nui::val val)
         Log::info("Local operation '{}' ended without a card.", completed.operationId.value());
         return;
     }
-    if (auto* const queue = queueOf(routed.mapped().workspace); queue)
-        return queue->onOperationCompleted(std::move(completed));
+    auto* const queue = queueOf(routed.mapped().workspace);
+    if (queue)
+        queue->onOperationCompleted(completed);
+    if (queue && queue->isOnPage())
+        return;
 
     auto const& added = routed.mapped().added;
     notifyUnshownCompletion(
