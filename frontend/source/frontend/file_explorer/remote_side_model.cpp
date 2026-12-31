@@ -801,6 +801,8 @@ void RemoteSideModel::onDirectoryListing(
 )
 {
     const auto isAnswered = directoryEntries.has_value();
+    if (isAnswered)
+        ++listingNotice_;
     MovingSideModel::onDirectoryListing(directory, std::move(directoryEntries), reason);
     if (const auto askAgain = isAnswered ? std::exchange(askAgain_, {}) : nullptr; askAgain)
         askAgain();
@@ -1057,9 +1059,9 @@ void RemoteSideModel::onListingCutOff(std::filesystem::path const& directory, st
     Nui::setTimeout(
         noticeDelayMilliseconds,
         lifetime_.guarded(
-            [this, directory, reason]()
+            [this, directory, reason, notice = ++listingNotice_]()
             {
-                if (!isDisconnected_)
+                if (!isDisconnected_ && notice == listingNotice_)
                     showListingFailed(directory, reason);
             }
         ),

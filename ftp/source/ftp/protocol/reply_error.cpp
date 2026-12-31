@@ -201,6 +201,7 @@ namespace FileTransferProtocol
             .protocol = RemoteIo::Protocol::Ftp,
             .protocolCode = reply.code,
             .message = text,
+            .isOfTransferOnly = reply.code == 425 || reply.code == 426,
         };
     }
 

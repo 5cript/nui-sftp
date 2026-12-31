@@ -28,8 +28,9 @@ namespace FileSystemAnswers
             if (!result.has_value())
             {
                 const bool isGone = result.error().kind == RemoteIo::RemoteErrorKind::NoSuchFile;
-                const bool isConnectionLost = result.error().kind == RemoteIo::RemoteErrorKind::ConnectionLost ||
-                    result.error().kind == RemoteIo::RemoteErrorKind::NoConnection;
+                const bool isConnectionLost = !result.error().isOfTransferOnly &&
+                    (result.error().kind == RemoteIo::RemoteErrorKind::ConnectionLost ||
+                        result.error().kind == RemoteIo::RemoteErrorKind::NoConnection);
                 return reply({
                     {"success", false},
                     {"error", result.error().message},
