@@ -1249,14 +1249,11 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
 }
 
 void OperationQueue::enqueueLocalDelete(
-    std::vector<Paths::LocalPath> const& targets,
+    SharedData::LocalDeleteRequest const& request,
     std::function<void(std::optional<std::string> const& error)> onAck
 )
 {
-    std::vector<std::string> paths;
-    paths.reserve(targets.size());
-    std::ranges::transform(targets, std::back_inserter(paths), &Paths::LocalPath::toUtf8);
-    Log::info("Frontend Operation Queue local delete: {} items", paths.size());
+    Log::info("Frontend Operation Queue local delete: {} items", request.items.size());
 
     const auto operationId = Ids::generateOperationId();
     LocalOperationRouter::instance().expect(operationId, impl_->workspaceId);
@@ -1273,7 +1270,7 @@ void OperationQueue::enqueueLocalDelete(
         },
         impl_->workspaceId,
         operationId,
-        paths
+        request
     );
 }
 

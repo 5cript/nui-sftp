@@ -9,6 +9,7 @@
 #include <paths/local_path.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
 #include <shared_data/file_operations/local_copy_request.hpp>
+#include <shared_data/file_operations/local_delete_request.hpp>
 #include <shared_data/file_operations/operation_completed.hpp>
 #include <shared_data/file_operations/operation_mode.hpp>
 
@@ -52,6 +53,9 @@ class LocalOperationQueue
         bool insertRefresh{false};
         /** @brief A priority delete runs before the others and is never held. */
         SharedData::OperationMode mode{SharedData::OperationMode::Queued};
+        /** @brief Runs like a priority delete, but its card shows among the others, where it is seen to wait or fail.
+         */
+        bool runsAtOnce{false};
         /** @brief See LocalDeleteOperation::LocalDeleteOperationOptions::comparedStates. */
         std::vector<SharedData::ComparedState> comparedStates{};
     };
@@ -89,14 +93,15 @@ class LocalOperationQueue
     std::expected<void, Operation::Error> addDelete(DeleteRequest request);
 
     /**
-     * @brief Queues the delete of the explorer items @p pathsUtf8 with their content, as @ref addDelete with a card
-     *        that refreshes the local listing. Refused when deletion is prevented in the settings or a path is not
-     *        an item that may be deleted. Assumed in strand.
+     * @brief Queues the delete of explorer items, as @ref addDelete with a card that refreshes the local listing.
+     *        Without a directory among them it is not held and runs before the others. What changes until the delete
+     *        gets to it stays. Refused when deletion is prevented in the settings or a path is not an item that may
+     *        be deleted. Assumed in strand.
      *
      * @return A message for Utility::localizedMessage or the language file saying why nothing was queued.
      */
     std::expected<void, std::string>
-    addExplorerDelete(Ids::OperationId operationId, std::vector<std::string> const& pathsUtf8);
+    addExplorerDelete(Ids::OperationId operationId, SharedData::LocalDeleteRequest const& request);
 
     /**
      * @brief Queues a copy or move of explorer items with one card that refreshes the local listing. A move is

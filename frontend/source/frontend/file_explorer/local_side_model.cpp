@@ -405,14 +405,20 @@ void LocalSideModel::onDelete(std::vector<NuiFileExplorer::Item> const& items)
                     return;
                 }
 
-                std::vector<Paths::LocalPath> targets;
+                SharedData::LocalDeleteRequest request;
+                request.items.reserve(items.size());
+                std::vector<std::string> targets;
                 targets.reserve(items.size());
                 for (const auto& item : items)
                 {
-                    auto path = localPathOf(item);
+                    const auto path = localPathOf(item);
                     if (!path)
                         return showPathRefused(language->get("localSideModel", "deleteFilesFailedTitle"), path.error());
-                    targets.push_back(*std::move(path));
+                    targets.push_back(path->toUtf8());
+                    request.items.push_back({
+                        .path = targets.back(),
+                        .isDirectory = item.type == NuiFileExplorer::Item::Type::Directory,
+                    });
                 }
 
                 // The queue lets a delete wait for the transfers that still use the items.
@@ -422,24 +428,12 @@ void LocalSideModel::onDelete(std::vector<NuiFileExplorer::Item> const& items)
                     return showDeleteFailed(language->get("operationQueue", "unknownError"));
                 }
                 operationQueue_->enqueueLocalDelete(
-                    targets,
+                    request,
                     lifetime_.guarded(
                         [this, targets](std::optional<std::string> const& error)
                         {
                             if (!error)
-                            {
-                                std::vector<std::string> texts;
-                                texts.reserve(targets.size());
-                                std::ranges::transform(
-                                    targets,
-                                    std::back_inserter(texts),
-                                    [](Paths::LocalPath const& target)
-                                    {
-                                        return target.toUtf8();
-                                    }
-                                );
-                                return markPendingDelete(texts);
-                            }
+                                return markPendingDelete(targets);
                             const auto reason = language->translate(*error);
                             Log::error("Failed to queue the delete of local items: {}", reason);
                             showDeleteFailed(reason);

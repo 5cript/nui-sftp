@@ -3,11 +3,28 @@
 #include <paths/common_parent.hpp>
 #include <paths/native.hpp>
 #include <utility/error_message.hpp>
+#include <utility/extended_length_path.hpp>
 #include <utility/link_safe_remove.hpp>
 
 #include <algorithm>
 #include <filesystem>
 #include <system_error>
+
+namespace
+{
+    /**
+     * @brief Past MAX_PATH only the extended-length form reaches the items on Windows.
+     */
+    std::filesystem::path reachable(Paths::LocalPath const& target)
+    {
+        return Utility::extendedLengthPath(target.native());
+    }
+
+    std::string shownPath(std::filesystem::path const& path)
+    {
+        return Paths::nativeToUtf8(Utility::withoutExtendedLengthPrefix(path));
+    }
+}
 
 std::optional<Paths::LocalPath> LocalDeleteOperation::commonParentOf(std::span<Paths::LocalPath const> targets)
 {
@@ -68,6 +85,15 @@ std::expected<LocalDeleteOperation::WorkStatus, LocalDeleteOperation::Error> Loc
     return enterErrorState<WorkStatus>({.type = ErrorType::UnknownWorkState});
 }
 
+std::expected<void, LocalDeleteOperation::Error> LocalDeleteOperation::requireUnchanged(std::size_t index) const
+{
+    if (index >= options_.comparedStates.size())
+        return {};
+    return ComparedStateCheck::requireUnchangedLocal(
+        reachable(options_.targets[index]), options_.comparedStates[index]
+    );
+}
+
 bool LocalDeleteOperation::workFlat(std::chrono::steady_clock::time_point deadline)
 {
     auto const& targets = options_.targets;
@@ -77,20 +103,17 @@ bool LocalDeleteOperation::workFlat(std::chrono::steady_clock::time_point deadli
             return true;
         const auto index = targets.size() - targetIndex_ - 1;
         auto const& target = targets[index];
-        const auto compared = index < options_.comparedStates.size()
-            ? std::optional{options_.comparedStates[index]}
-            : std::nullopt;
-        if (auto unchanged = ComparedStateCheck::requireUnchangedLocal(target.native(), compared); !unchanged)
+        if (auto unchanged = requireUnchanged(index); !unchanged)
         {
             recordFailure(target.toUtf8(), std::move(unchanged).error());
         }
         else
         {
             std::error_code error{};
-            if (Utility::removeNoFollow(target.native(), error))
+            if (Utility::removeNoFollow(reachable(target), error))
                 ++removedEntries_;
             if (error)
-                recordFailure(target.native(), error);
+                recordFailure(reachable(target), error);
             else
                 ++completedTargets_;
         }
@@ -116,8 +139,20 @@ bool LocalDeleteOperation::workRecursive(std::chrono::steady_clock::time_point d
                 options_.scanProgress(countedBytes_, countedEntries_);
                 continue;
             }
+            const auto index = targets.size() - targetIndex_ - 1;
+            if (auto unchanged = requireUnchanged(index); !unchanged)
+            {
+                ++targetIndex_;
+                if (counting_)
+                    ++countedEntries_;
+                else
+                    recordFailure(targets[index].toUtf8(), std::move(unchanged).error());
+                if (std::chrono::steady_clock::now() >= deadline)
+                    return false;
+                continue;
+            }
             walk_.emplace(
-                targets[targets.size() - targetIndex_ - 1].native(),
+                reachable(targets[index]),
                 counting_ ? Utility::NoFollowTreeWalk::Mode::Count : Utility::NoFollowTreeWalk::Mode::Remove
             );
         }
@@ -140,7 +175,7 @@ void LocalDeleteOperation::finishWalk()
     else
     {
         removedEntries_ += walk_->entries();
-        lastItem_ = Paths::nativeToUtf8(walk_->lastPath());
+        lastItem_ = shownPath(walk_->lastPath());
         for (auto const& failure : walk_->failures())
             recordFailure(failure.path, failure.error);
         if (walk_->failures().empty())
@@ -152,7 +187,7 @@ void LocalDeleteOperation::finishWalk()
 
 void LocalDeleteOperation::recordFailure(std::filesystem::path const& path, std::error_code const& error)
 {
-    recordFailure(Paths::nativeToUtf8(path), Error{.type = ErrorType::DeleteFailed, .extraInfo = Utility::errorMessage(error)});
+    recordFailure(shownPath(path), Error{.type = ErrorType::DeleteFailed, .extraInfo = Utility::errorMessage(error)});
 }
 
 void LocalDeleteOperation::recordFailure(std::string const& path, Error error)
@@ -190,7 +225,7 @@ void LocalDeleteOperation::reportProgress(bool final)
     const auto current = handledEntries();
     const auto total = options_.recursive ? std::max<std::uint64_t>(countedEntries_, current) : options_.targets.size();
     if (walk_)
-        lastItem_ = Paths::nativeToUtf8(walk_->lastPath());
+        lastItem_ = shownPath(walk_->lastPath());
     options_.itemsRemovedProgress(lastItem_, current, total);
 }
 

@@ -1,12 +1,14 @@
 #include <backend/local_operation_queue.hpp>
 #include <backend/local_delete_guard.hpp>
 #include <backend/rpc_helper.hpp>
+#include <backend/sftp/compared_state_check.hpp>
 #include <shared_data/error_or_success.hpp>
 #include <shared_data/file_operations/bulk_delete_progress.hpp>
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/operation_added.hpp>
 #include <shared_data/file_operations/operation_waits.hpp>
 #include <shared_data/file_operations/scan_progress.hpp>
+#include <utility/extended_length_path.hpp>
 #include <utility/localized_message.hpp>
 #include <paths/common_parent.hpp>
 #include <log/log.hpp>
@@ -52,6 +54,23 @@ namespace
             });
         }
         return bulk;
+    }
+
+    /**
+     * @brief What has to be at @p target when its delete gets to it: what is there now, or nothing of the kind when
+     *        that is not what the explorer listed. A listed file must not turn into a directory with its content.
+     */
+    SharedData::ComparedState stateToDelete(Paths::LocalPath const& target, bool wasDirectory)
+    {
+        using SharedData::FileType;
+
+        auto state = ComparedStateCheck::knownLocalState(Utility::extendedLengthPath(target.native()))
+                         .value_or(SharedData::ComparedState{});
+        if (wasDirectory && state.type == FileType::Regular)
+            state.type = FileType::Directory;
+        else if (!wasDirectory && state.type == FileType::Directory)
+            state.type = FileType::Regular;
+        return state;
     }
 }
 
@@ -121,7 +140,7 @@ std::expected<void, Operation::Error> LocalOperationQueue::addDelete(DeleteReque
     }
 
     auto parent = LocalDeleteOperation::commonParentOf(request.targets);
-    const auto priority = request.mode == SharedData::OperationMode::PriorityQueued;
+    const auto priority = request.runsAtOnce || request.mode == SharedData::OperationMode::PriorityQueued;
     auto operation = std::make_unique<LocalDeleteOperation>(LocalDeleteOperation::LocalDeleteOperationOptions{
         .itemsRemovedProgress =
             [weak = weak_from_this(), operationId = request.operationId](
@@ -320,10 +339,8 @@ void LocalOperationQueue::enqueue(QueuedOperation queued)
     schedule();
 }
 
-std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
-    Ids::OperationId operationId,
-    std::vector<std::string> const& pathsUtf8
-)
+std::expected<void, std::string>
+LocalOperationQueue::addExplorerDelete(Ids::OperationId operationId, SharedData::LocalDeleteRequest const& request)
 {
     if (!localDeletionPrevented_ || localDeletionPrevented_->load())
     {
@@ -332,24 +349,30 @@ std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
     }
 
     std::vector<Paths::LocalPath> targets;
-    targets.reserve(pathsUtf8.size());
+    targets.reserve(request.items.size());
+    std::vector<SharedData::ComparedState> states;
+    states.reserve(request.items.size());
     const auto homes = localHomeDirectories();
-    for (auto const& path : pathsUtf8)
+    for (auto const& item : request.items)
     {
-        auto target = localDeleteTarget(path, homes);
+        auto target = localDeleteTarget(item.path, homes);
         if (!target)
         {
             Log::error("Refusing to delete locally: {}", target.error());
-            return std::unexpected(Utility::localizedMessage("backend.rpcFilesystem.removeRefused", path));
+            return std::unexpected(Utility::localizedMessage("backend.rpcFilesystem.removeRefused", item.path));
         }
+        states.push_back(stateToDelete(*target, item.isDirectory));
         targets.push_back(*std::move(target));
     }
+    const bool anyDirectory = std::ranges::any_of(request.items, &SharedData::LocalDeleteItem::isDirectory);
 
     return addDelete({
                .operationId = std::move(operationId),
                .targets = std::move(targets),
-               .recursive = true,
+               .recursive = anyDirectory,
                .insertRefresh = true,
+               .runsAtOnce = !anyDirectory,
+               .comparedStates = std::move(states),
            }) >>=
         gimo::or_map_error(
             [](Operation::Error const& error)

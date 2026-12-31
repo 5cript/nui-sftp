@@ -82,7 +82,7 @@ class Workspaces
      *        "Workspace::cancelUnfinished" (operation ids, SharedData::PartialFilesOnCancel), see
      *        UnfinishedOperations::cancel(). Replies with SharedData::UnfinishedOperationStates,
      *        "Workspace::forgetUnfinished" (operation ids), forgets operations, whose partial files stay,
-     *        "LocalOperationQueue::addDelete" (operation id, local paths), the delete of explorer items,
+     *        "LocalOperationQueue::addDelete" (operation id, LocalDeleteRequest), the delete of explorer items,
      *        "LocalOperationQueue::addCopy" (operation id, SharedData::LocalCopyRequest), their copy or move,
      *        "LocalOperationQueue::cancel" (operation id), "LocalOperationQueue::cancelAll" and
      * "LocalOperationQueue::pause" (whether to pause).

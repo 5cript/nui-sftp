@@ -16,10 +16,10 @@ namespace ComparedStateCheck
     {
         Operation::Error changedError(std::string const& path)
         {
-            Log::warn("'{}' changed since it was compared, it is neither replaced nor deleted.", path);
+            Log::warn("'{}' changed since it was looked at, it is neither replaced nor deleted.", path);
             return Operation::Error{
                 .type = Operation::ErrorType::ChangedSinceCompare,
-                .extraInfo = fmt::format("'{}' changed after the compare", path),
+                .extraInfo = fmt::format("'{}' changed meanwhile", path),
             };
         }
 
