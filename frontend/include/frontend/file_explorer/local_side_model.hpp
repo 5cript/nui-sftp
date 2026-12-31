@@ -232,11 +232,6 @@ class LocalSideModel
     void createItem(char const* function, char const* pathArgument, Paths::LocalPath const& path, std::string failedTitle);
 
     /**
-     * @brief Deletes @p targets through the backend at once, each item by itself, and refreshes the listing.
-     */
-    void deleteFilesDirectly(std::vector<Paths::LocalPath> const& targets);
-
-    /**
      * @brief Shows why deleting local items failed.
      */
     void showDeleteFailed(std::string const& reason);

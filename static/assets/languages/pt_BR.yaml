@@ -1969,7 +1969,6 @@ backend:
     renamePrevented: "A renomeação de arquivos é impedida pela configuração."
     createFilePrevented: "A criação de arquivos é impedida pela configuração."
     createDirectoryPrevented: "A criação de diretórios é impedida pela configuração."
-    removeSomeFailed: "Não foi possível excluir todos os itens (falhas: {}). Todo o resto foi excluído.\n\nNão excluídos:\n{}"
     removeRefused: "Nada foi excluído. '{}' é um diretório raiz, contém seu diretório pessoal ou não é um caminho absoluto válido."
   localCopy:
     nothingToCopy: "Nada foi informado para copiar ou mover."

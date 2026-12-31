@@ -197,6 +197,20 @@ new Suite("Transfers to the same file").define((suite) => {
         assert.ok(!fs.existsSync(path.dirname(source)));
     });
 
+    suite.test(ConnectedWithTwoFilesOfOneName, "a single local file is deleted once its upload is done", async (fixture) => {
+        const source = fixture.localPathOf(firstDirectory);
+        await fixture.uploadFirst();
+        await fixture.fileGrid.openLocalMenu(targetName);
+        await fixture.fileGrid.chooseMenuEntry("Delete");
+        await confirmDialog(fixture.application).press("yes");
+        await fixture.waitForCards(waitingCardSelector, 1);
+        assert.ok(fs.existsSync(source));
+
+        await fixture.waitForCards(completedCardSelector, 2);
+        assert.ok((await fixture.uploaded()).equals(fixture.contentOf(firstDirectory)));
+        assert.ok(!fs.existsSync(source));
+    });
+
     suite.test(ConnectedWithTwoFilesOfOneName, "a local folder is not deleted after a failed upload from it unless asked for anew", async (fixture) => {
         const source = fixture.localPathOf(firstDirectory);
         await fixture.uploadFirst();

@@ -1969,7 +1969,6 @@ backend:
     renamePrevented: "Zmiana nazw plików jest zablokowana w konfiguracji."
     createFilePrevented: "Tworzenie plików jest zablokowane w konfiguracji."
     createDirectoryPrevented: "Tworzenie katalogów jest zablokowane w konfiguracji."
-    removeSomeFailed: "Nie udało się usunąć wszystkich elementów (niepowodzenia: {}). Pozostałe usunięto.\n\nNie usunięto:\n{}"
     removeRefused: "Niczego nie usunięto. „{}” to katalog główny, zawiera katalog domowy albo nie jest poprawną ścieżką bezwzględną."
   localCopy:
     nothingToCopy: "Nie wskazano niczego do skopiowania ani przeniesienia."

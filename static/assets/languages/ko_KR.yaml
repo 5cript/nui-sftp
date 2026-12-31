@@ -1969,7 +1969,6 @@ backend:
     renamePrevented: "구성에 의해 파일 이름 변경이 차단되어 있습니다."
     createFilePrevented: "구성에 의해 파일 만들기가 차단되어 있습니다."
     createDirectoryPrevented: "구성에 의해 디렉터리 만들기가 차단되어 있습니다."
-    removeSomeFailed: "일부 항목을 삭제하지 못했습니다 (실패: {}개). 나머지는 모두 삭제했습니다.\n\n삭제하지 못한 항목:\n{}"
     removeRefused: "아무것도 삭제하지 않았습니다. '{}' 경로는 루트 디렉터리이거나, 홈 디렉터리를 포함하거나, 올바른 절대 경로가 아닙니다."
   localCopy:
     nothingToCopy: "복사하거나 이동할 항목이 지정되지 않았습니다."

@@ -7,7 +7,6 @@
 #include <utility/rename.hpp>
 #include <utility/rename_target.hpp>
 #include <backend/local_delete_guard.hpp>
-#include <backend/local_removal.hpp>
 #include <backend/existence_check.hpp>
 #include <backend/rpc_path_parameters.hpp>
 
@@ -175,7 +174,6 @@ RpcFilesystem::RpcFilesystem(
     , opener_{&opener}
     , riskyFilePolicy_{std::move(riskyFilePolicy)}
 {
-    registerRemoveMultiple();
     registerRename();
     registerListFiles();
     registerCreateFile();
@@ -188,51 +186,6 @@ RpcFilesystem::RpcFilesystem(
     registerOpen();
     registerOpenInFileManager();
     registerOpenerCapabilities();
-}
-
-void RpcFilesystem::registerRemoveMultiple()
-{
-    on("RpcFilesystem::removeSome")
-        .perform(
-            [this](RpcHelper::RpcOnce&& reply, nlohmann::json const& parameters)
-            {
-                if (options_.preventDeletion)
-                {
-                    Log::warn("RpcFilesystem::removeSome called but deletion is prevented by configuration.");
-                    return reply.error("backend.rpcFilesystem.deletionPrevented");
-                }
-
-                if (!RpcHelper::ParameterVerifyView{reply, "RpcFilesystem::removeSome", parameters}.hasValueDeep(
-                        "paths"
-                    ))
-                {
-                    Log::error("RpcFilesystem::removeSome missing required parameter 'paths'.");
-                    return reply.error("Missing required parameter 'paths'.");
-                }
-
-                const auto pathsUtf8 = parameters["paths"].get<std::vector<std::string>>();
-                const auto removal = removeLocalItems(pathsUtf8, localHomeDirectories());
-                if (!removal)
-                {
-                    Log::error("RpcFilesystem::removeSome refused: {}", removal.error().reason);
-                    return reply.error(
-                        Utility::localizedMessage("backend.rpcFilesystem.removeRefused", removal.error().path)
-                    );
-                }
-                if (!removal->failures.empty())
-                {
-                    return reply.error(
-                        Utility::localizedMessage(
-                            "backend.rpcFilesystem.removeSomeFailed",
-                            removal->failures.size(),
-                            fmt::format("{}", fmt::join(removal->failures, "\n"))
-                        )
-                    );
-                }
-                Log::info("RpcFilesystem::removeSome removed {} entries.", removal->removed);
-                return reply({{"success", true}, {"removedCount", removal->removed}});
-            }
-        );
 }
 
 void RpcFilesystem::registerRename()

@@ -1969,7 +1969,6 @@ backend:
     renamePrevented: "配置禁止重命名文件。"
     createFilePrevented: "配置禁止创建文件。"
     createDirectoryPrevented: "配置禁止创建目录。"
-    removeSomeFailed: "部分项目无法删除（失败 {} 个）。其他内容均已删除。\n\n未删除：\n{}"
     removeRefused: "未删除任何内容。“{}”是根目录、包含您的主目录，或不是有效的绝对路径。"
   localCopy:
     nothingToCopy: "未提供任何要复制或移动的内容。"
