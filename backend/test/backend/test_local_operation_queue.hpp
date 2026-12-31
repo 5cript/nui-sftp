@@ -85,6 +85,16 @@ namespace Test
             );
         }
 
+        std::expected<void, std::string> deleteFromExplorer(std::vector<SharedData::LocalDeleteItem> items)
+        {
+            return runOnStrand(
+                [this, request = SharedData::LocalDeleteRequest{.items = std::move(items)}]()
+                {
+                    return queue_->addExplorerDelete(Ids::generateOperationId(), request);
+                }
+            );
+        }
+
         void pause(bool doPause)
         {
             runOnStrand(
@@ -418,33 +428,89 @@ namespace Test
     TEST_F(LocalOperationQueueTests, AnExplorerDeleteGoesWithTheContentUnlessRefused)
     {
         const auto tree = makeTree("explorer");
-        const auto explorerDelete = [this](std::vector<std::string> const& paths)
+        const auto explorerDelete = [this](std::vector<SharedData::LocalDeleteItem> const& items)
         {
-            return runOnStrand(
-                [this, &paths]()
-                {
-                    return queue_->addExplorerDelete(Ids::generateOperationId(), paths);
-                }
-            );
+            return deleteFromExplorer(items);
         };
 
         deletionPrevented_->store(true);
-        const auto prevented = explorerDelete({Paths::nativeToUtf8(tree)});
+        const auto prevented = explorerDelete({{Paths::nativeToUtf8(tree), true}});
         ASSERT_FALSE(prevented.has_value());
         EXPECT_EQ(prevented.error(), "backend.rpcFilesystem.deletionPrevented");
         deletionPrevented_->store(false);
 
-        const auto relative = explorerDelete({Paths::nativeToUtf8(tree), "relative/path"});
+        const auto relative = explorerDelete({{Paths::nativeToUtf8(tree), true}, {"relative/path", false}});
         ASSERT_FALSE(relative.has_value());
         EXPECT_EQ(Utility::parseLocalizedMessage(relative.error()).key, "backend.rpcFilesystem.removeRefused");
         EXPECT_TRUE(completionsAfterSettling().empty());
         EXPECT_TRUE(std::filesystem::exists(tree / "inner" / "a.txt"));
 
-        ASSERT_TRUE(explorerDelete({Paths::nativeToUtf8(tree)}).has_value());
+        ASSERT_TRUE(explorerDelete({{Paths::nativeToUtf8(tree), true}}).has_value());
         const auto finished = waitForCompletions(1);
         ASSERT_EQ(finished.size(), 1u);
         EXPECT_EQ(finished.front().reason, SharedData::OperationCompletionReason::Completed);
         EXPECT_FALSE(std::filesystem::exists(tree));
+    }
+
+    TEST_F(LocalOperationQueueTests, AListedFileThatIsADirectoryByNowStays)
+    {
+        const auto tree = root_.path() / "tree";
+        std::filesystem::create_directories(tree);
+        std::ofstream{tree / "keep.txt"} << "keep";
+        std::filesystem::create_directories(root_.path() / "other");
+
+        ASSERT_TRUE(deleteFromExplorer({{Paths::nativeToUtf8(tree), false}}).has_value());
+        const auto alone = waitForCompletions(1);
+        ASSERT_EQ(alone.size(), 1u);
+        EXPECT_EQ(alone.front().reason, SharedData::OperationCompletionReason::Failed);
+        EXPECT_TRUE(std::filesystem::exists(tree / "keep.txt"));
+
+        // Together with a directory it goes the way of directories.
+        ASSERT_TRUE(deleteFromExplorer(
+            {{Paths::nativeToUtf8(tree), false}, {Paths::nativeToUtf8(root_.path() / "other"), true}}
+        ).has_value());
+        const auto together = waitForCompletions(2);
+        ASSERT_EQ(together.size(), 2u);
+        EXPECT_EQ(together.back().failedEntries.size(), 1u);
+        EXPECT_TRUE(std::filesystem::exists(tree / "keep.txt"));
+        EXPECT_FALSE(std::filesystem::exists(root_.path() / "other"));
+    }
+
+    TEST_F(LocalOperationQueueTests, FilesAreDeletedWhilePausedAndDirectoriesWait)
+    {
+        std::ofstream{root_.path() / "file.txt"} << "file";
+        std::filesystem::create_directories(root_.path() / "directory");
+        pause(true);
+        ASSERT_TRUE(deleteFromExplorer({{Paths::nativeToUtf8(root_.path() / "directory"), true}}).has_value());
+        ASSERT_TRUE(deleteFromExplorer({{Paths::nativeToUtf8(root_.path() / "file.txt"), false}}).has_value());
+
+        EXPECT_EQ(waitForCompletions(1).size(), 1u);
+        EXPECT_FALSE(std::filesystem::exists(root_.path() / "file.txt"));
+        EXPECT_TRUE(std::filesystem::exists(root_.path() / "directory"));
+
+        pause(false);
+        EXPECT_EQ(waitForCompletions(2).size(), 2u);
+        EXPECT_FALSE(std::filesystem::exists(root_.path() / "directory"));
+    }
+
+    TEST_F(LocalOperationQueueTests, WhatIsWrittenWhileItsDeleteWaitsStays)
+    {
+        const auto file = root_.path() / "file.txt";
+        const auto directory = root_.path() / "directory";
+        std::ofstream{file} << "old";
+        std::filesystem::create_directories(directory);
+        pause(true);
+        ASSERT_TRUE(
+            deleteFromExplorer({{Paths::nativeToUtf8(directory), true}, {Paths::nativeToUtf8(file), false}}).has_value()
+        );
+        std::ofstream{file} << "newer content";
+        pause(false);
+
+        const auto finished = waitForCompletions(1);
+        ASSERT_EQ(finished.size(), 1u);
+        EXPECT_EQ(finished.front().failedEntries.size(), 1u);
+        EXPECT_TRUE(std::filesystem::exists(file));
+        EXPECT_FALSE(std::filesystem::exists(directory));
     }
 
     TEST_F(LocalOperationQueueTests, ACopyAndAMoveRunAfterThePauseEnds)

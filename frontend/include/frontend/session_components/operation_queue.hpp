@@ -25,6 +25,7 @@
 #include <shared_data/file_operations/operations_reordered.hpp>
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/local_copy_request.hpp>
+#include <shared_data/file_operations/local_delete_request.hpp>
 #include <shared_data/file_operations/archive_download_root.hpp>
 #include <shared_data/is_paused.hpp>
 #include <shared_data/unsafe_fast_mode_state.hpp>
@@ -126,11 +127,12 @@ class OperationQueue
 
     /**
      * @brief Queues the delete of local items with their content in the backend's local operation queue, as one
-     *        operation whose card shows here and refreshes the local listing when it ends. It waits while this queue is
-     *        paused. @p onAck gets the error when the backend refused it, nothing when it was queued.
+     *        operation whose card shows here and refreshes the local listing when it ends. With a directory among them
+     *        it waits while this queue is paused. @p onAck gets the error when the backend refused it, nothing when it
+     * was queued.
      */
     void enqueueLocalDelete(
-        std::vector<Paths::LocalPath> const& targets,
+        SharedData::LocalDeleteRequest const& request,
         std::function<void(std::optional<std::string> const& error)> onAck
     );
 

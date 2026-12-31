@@ -133,14 +133,14 @@ void Workspaces::registerRpc()
         }
     );
 
-    onWorkspace<Ids::OperationId, std::vector<std::string>>(
+    onWorkspace<Ids::OperationId, SharedData::LocalDeleteRequest>(
         "LocalOperationQueue::addDelete",
         [](RpcHelper::RpcOnce&& reply,
             Workspace& workspace,
             Ids::OperationId operationId,
-            std::vector<std::string> const& paths)
+            SharedData::LocalDeleteRequest const& request)
         {
-            answer(reply, workspace.localOperations().addExplorerDelete(std::move(operationId), paths));
+            answer(reply, workspace.localOperations().addExplorerDelete(std::move(operationId), request));
         }
     );
     onWorkspace<Ids::OperationId, SharedData::LocalCopyRequest>(
