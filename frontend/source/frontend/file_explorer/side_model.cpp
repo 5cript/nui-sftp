@@ -572,6 +572,21 @@ void SideModel::revertNavigation()
         refreshCallback_(true, true);
 }
 
+void SideModel::showListingFailed(std::filesystem::path const& directory, std::string const& reason)
+{
+    const auto path = directory.generic_string();
+    auto text = reason.empty()
+        ? fmt::format(fmt::runtime(language->get("sideModel", "failedToListDirectoryText")), path)
+        : fmt::format(fmt::runtime(language->get("sideModel", "failedToListDirectoryReasonText")), path, reason);
+    confirmDialog_->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+        .headerText = language->get("sideModel", "failedToListDirectory"),
+        .text = std::move(text),
+        .buttons = ConfirmDialog::Button::Ok,
+        .askedBy = this,
+    });
+}
+
 void SideModel::onDirectoryListing(
     std::filesystem::path const& directory,
     std::optional<std::vector<SharedData::DirectoryEntry>> directoryEntries,
@@ -587,16 +602,7 @@ void SideModel::onDirectoryListing(
     if (!directoryEntries)
     {
         Log::error("Failed to list directory: {}", reason);
-        const auto path = currentPath_->generic_string();
-        auto text = reason.empty()
-            ? fmt::format(fmt::runtime(language->get("sideModel", "failedToListDirectoryText")), path)
-            : fmt::format(fmt::runtime(language->get("sideModel", "failedToListDirectoryReasonText")), path, reason);
-        confirmDialog_->open({
-            .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-            .headerText = language->get("sideModel", "failedToListDirectory"),
-            .text = std::move(text),
-            .buttons = ConfirmDialog::Button::Ok,
-        });
+        showListingFailed(directory, reason);
         return revertNavigation();
     }
 

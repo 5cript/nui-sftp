@@ -15,6 +15,7 @@
 #include <nui-file-explorer/path_suggestion_cache.hpp>
 
 #include <nui/event_system/observed_value.hpp>
+#include <nui/frontend/api/timer.hpp>
 #include <paths/paths.hpp>
 
 #include <expected>
@@ -175,6 +176,12 @@ class RemoteSideModel
     void listDirectory(std::filesystem::path const& path, WhenGone whenGone) override;
 
     /**
+     * @brief The connection was lost before the listing of @p directory came. Only tells the user when the session does
+     *        not notice the loss itself.
+     */
+    void onListingCutOff(std::filesystem::path const& directory, std::string const& reason);
+
+    /**
      * @brief Where @p item is on the server, below the directory it was listed from. A listed name that is no
      *        single path segment, like "..", names no item.
      */
@@ -276,6 +283,7 @@ class RemoteSideModel
     std::size_t unconfirmedCopies_{0u};
     bool canMove_{false};
     bool canCopy_{false};
+    Nui::TimerHandle listingCutOffTimer_{};
     FileTrackingPanel* fileTracking_{nullptr};
     DocumentTabs* documentTabs_{nullptr};
     NuiFileExplorer::PathSuggestionCache pathSuggestionCache_;

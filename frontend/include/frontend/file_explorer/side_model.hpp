@@ -772,6 +772,11 @@ class SideModel
     void enter(std::filesystem::path directory);
 
     /**
+     * @brief Tells the user that @p directory could not be listed, for @p reason unless that is empty.
+     */
+    void showListingFailed(std::filesystem::path const& directory, std::string const& reason);
+
+    /**
      * @brief Shows the directory of the shown items again after a navigation failed, without listing it again.
      */
     void revertNavigation();

@@ -210,6 +210,8 @@ void FileEngine::listDirectory(std::filesystem::path const& path, std::function<
                             .reason = val.hasOwnProperty("error") ? val["error"].as<std::string>()
                                                                   : std::string{"No entries"},
                             .isGone = val.hasOwnProperty("isGone") && val["isGone"].as<bool>(),
+                            .isConnectionLost =
+                                val.hasOwnProperty("isConnectionLost") && val["isConnectionLost"].as<bool>(),
                         };
                         Log::error("(Frontend) Failed to list directory: {}", failure.reason);
                         return onComplete(std::unexpected(std::move(failure)));

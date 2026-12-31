@@ -1185,6 +1185,18 @@ new Suite("The file explorer of a session that loses its server").define((suite)
         await reconnected.item(remote, localFile).waitForCount(1);
     });
 
+    suite.test(ConnectedThroughRelay, "a directory that was being listed when the connection was lost shows no error", async (fixture) => {
+        const lost = await fixture.connectThroughRelay();
+        fixture.relay.hold();
+        await lost.item(remote, remoteDirectory).doubleClick();
+        await fixture.relay.waitForHeldBack(1);
+
+        await fixture.loseConnection(lost.session);
+
+        assert.equal(await confirmDialog(fixture.application).question(), null);
+        await lost.item(remote, remoteDirectory).waitForCount(1);
+    });
+
     suite.test(ConnectedThroughRelay, "no column can start to show a server that is lost", async (fixture) => {
         const lost = await fixture.connectThroughRelay();
         await lost.showOrigin(1, "local");
