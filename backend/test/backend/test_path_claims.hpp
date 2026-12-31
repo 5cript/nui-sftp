@@ -1300,8 +1300,11 @@ namespace Test
             }
             expectCompleted(downloaded);
             for (int index = 0; index < fileCount; ++index)
-                EXPECT_EQ(readLocal(directory.filename() / std::to_string(index)), contentOf(std::to_string(index)))
-                    << "lost after " << lostAfter;
+                EXPECT_EQ(
+                    readLocal((directory.filename() / std::to_string(index)).generic_string()),
+                    contentOf(std::to_string(index))
+                ) << "lost after "
+                  << lostAfter;
             work(other);
             expectCompleted(removed);
             EXPECT_FALSE(fake_->exists(remote(source)));
