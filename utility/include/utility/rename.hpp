@@ -25,6 +25,13 @@ namespace Utility
     std::expected<void, std::error_code>
     moveIntoPlace(std::filesystem::path const& from, std::filesystem::path const& to, bool replace);
 
+    /**
+     * @brief Whether @p path and @p other lie on different volumes, so that a rename between them would copy. Only told
+     *        on Windows, whose rename copies a file without a way to stop it and calls a directory "access denied".
+     *        Elsewhere the rename itself tells.
+     */
+    bool lieOnDifferentVolumes(std::filesystem::path const& path, std::filesystem::path const& other);
+
     namespace Detail
     {
         /**

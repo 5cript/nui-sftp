@@ -141,19 +141,19 @@ namespace Utility
         return {};
     }
 
-    std::expected<void, ReplaceByLinkError> replaceByLink(
+    std::expected<void, ReplaceError> replaceByLink(
         std::filesystem::path const& source,
         std::filesystem::path const& temporary,
         std::filesystem::path const& destination
     )
     {
         if (const auto copied = copyLink(source, temporary); !copied)
-            return std::unexpected(ReplaceByLinkError{.error = copied.error()});
+            return std::unexpected(ReplaceError{.error = copied.error()});
         std::error_code error{};
         std::filesystem::rename(temporary, destination, error);
         if (!error)
             return {};
-        std::expected<void, ReplaceByLinkError> replaced = std::unexpected(ReplaceByLinkError{.error = error});
+        std::expected<void, ReplaceError> replaced = std::unexpected(ReplaceError{.error = error});
 #ifdef _WIN32
         auto aside = temporary;
         aside += ".old";
@@ -164,32 +164,78 @@ namespace Utility
         return replaced;
     }
 
-    namespace Detail
+    std::expected<void, ReplaceError> replaceLink(
+        std::filesystem::path const& item,
+        std::filesystem::path const& destination,
+        [[maybe_unused]] std::filesystem::path const& aside
+    )
     {
-        std::expected<void, ReplaceByLinkError> exchangeForLink(
-            std::filesystem::path const& link,
+        std::error_code error{};
+        std::filesystem::rename(item, destination, error);
+        if (!error)
+            return {};
+#ifdef _WIN32
+        return Detail::exchangeLinkFor(item, destination, aside);
+#else
+        return std::unexpected(ReplaceError{.error = error});
+#endif
+    }
+
+    namespace
+    {
+        /**
+         * @brief Gives @p item, which is of @p kind, the name of @p destination. What was there is deleted once it is.
+         */
+        std::expected<void, ReplaceError> exchange(
+            std::filesystem::path const& item,
+            NoFollowKind kind,
             std::filesystem::path const& destination,
             std::filesystem::path const& aside
         )
         {
             if (const auto moved = renameNoReplace(destination, aside); !moved)
-                return std::unexpected(ReplaceByLinkError{.error = moved.error()});
-            if (const auto placed = renameNoReplace(link, destination); !placed)
+                return std::unexpected(ReplaceError{.error = moved.error()});
+            if (const auto placed = renameNoReplace(item, destination); !placed)
             {
                 // Refused when something is there after all.
                 if (renameNoReplace(aside, destination))
-                    return std::unexpected(ReplaceByLinkError{.error = placed.error()});
-                return std::unexpected(ReplaceByLinkError{.error = placed.error(), .keptAs = aside});
+                    return std::unexpected(ReplaceError{.error = placed.error()});
+                return std::unexpected(ReplaceError{.error = placed.error(), .keptAs = aside});
             }
             std::error_code error{};
-            const auto kind = noFollowKindOf(destination, error);
-            if (!error && kind != NoFollowKind::Link)
+            const auto placedKind = noFollowKindOf(destination, error);
+            if (!error && placedKind != kind)
                 error = std::make_error_code(std::errc::no_such_file_or_directory);
             if (!error)
                 removeNoFollow(aside, error);
             if (error)
-                return std::unexpected(ReplaceByLinkError{.error = error, .keptAs = aside});
+                return std::unexpected(ReplaceError{.error = error, .keptAs = aside});
             return {};
+        }
+    }
+
+    namespace Detail
+    {
+        std::expected<void, ReplaceError> exchangeForLink(
+            std::filesystem::path const& link,
+            std::filesystem::path const& destination,
+            std::filesystem::path const& aside
+        )
+        {
+            return exchange(link, NoFollowKind::Link, destination, aside);
+        }
+
+        std::expected<void, ReplaceError> exchangeLinkFor(
+            std::filesystem::path const& item,
+            std::filesystem::path const& destination,
+            std::filesystem::path const& aside
+        )
+        {
+            std::error_code error{};
+            const auto kind = noFollowKindOf(item, error);
+            if (error)
+                return std::unexpected(ReplaceError{.error = error});
+            return exchange(item, kind, destination, aside);
         }
     }
 }

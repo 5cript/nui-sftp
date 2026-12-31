@@ -3,6 +3,9 @@
 
 #ifdef _WIN32
 #    include <windows.h>
+
+#    include <string>
+#    include <string_view>
 #else
 #    include <cerrno>
 #    include <cstdio>
@@ -97,6 +100,37 @@ namespace Utility
         return Detail::renameUnlessExists(from, to);
 #endif
     }
+
+#ifdef _WIN32
+    bool lieOnDifferentVolumes(std::filesystem::path const& path, std::filesystem::path const& other)
+    {
+        // Empty when Windows cannot tell, neither path has to exist for that.
+        const auto volumeOf = [](std::filesystem::path const& somewhere)
+        {
+            std::wstring root(somewhere.native().size() + MAX_PATH, L'\0');
+            if (::GetVolumePathNameW(somewhere.c_str(), root.data(), static_cast<DWORD>(root.size())) == 0)
+                return std::wstring{};
+            root.resize(root.find(L'\0'));
+            // The extended-length form names the same volume.
+            constexpr std::wstring_view extendedShare{LR"(\\?\UNC\)"};
+            constexpr std::wstring_view extended{LR"(\\?\)"};
+            if (root.starts_with(extendedShare))
+                root.replace(0, extendedShare.size(), LR"(\\)");
+            else if (root.starts_with(extended))
+                root.erase(0, extended.size());
+            ::CharLowerBuffW(root.data(), static_cast<DWORD>(root.size()));
+            return root;
+        };
+        const auto volume = volumeOf(path);
+        const auto otherVolume = volumeOf(other);
+        return !volume.empty() && !otherVolume.empty() && volume != otherVolume;
+    }
+#else
+    bool lieOnDifferentVolumes(std::filesystem::path const&, std::filesystem::path const&)
+    {
+        return false;
+    }
+#endif
 
     std::expected<void, std::error_code>
     moveIntoPlace(std::filesystem::path const& from, std::filesystem::path const& to, bool replace)

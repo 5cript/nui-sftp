@@ -118,6 +118,45 @@ namespace Utility::Test
         }
     }
 
+    TEST_F(LinkCopyTests, AFileTakesThePlaceOfALinkToADirectory)
+    {
+        for (const bool exchanges : {false, true})
+        {
+            const auto destination = root_.path() / "link";
+            const auto item = root_.path() / "item";
+            std::error_code error{};
+            std::filesystem::remove(destination);
+            std::filesystem::create_directory_symlink(target_, destination, error);
+            if (error)
+                GTEST_SKIP() << "symlinks cannot be created here: " << error.message();
+            std::ofstream{item} << "mine";
+            const auto replaced = exchanges ? Detail::exchangeLinkFor(item, destination, root_.path() / "aside")
+                                            : replaceLink(item, destination, root_.path() / "aside");
+            ASSERT_TRUE(replaced.has_value()) << replaced.error().error.message();
+            EXPECT_EQ(noFollowKindOf(destination, error), NoFollowKind::Other);
+            EXPECT_EQ(read(destination), "mine");
+            EXPECT_EQ(read(target_ / "keep.txt"), "keep");
+            for (auto const* const name : {"item", "aside"})
+                EXPECT_FALSE(std::filesystem::exists(std::filesystem::symlink_status(root_.path() / name))) << name;
+        }
+    }
+
+    TEST_F(LinkCopyTests, ALinkStaysWhenNothingCanTakeItsPlace)
+    {
+        const auto destination = root_.path() / "link";
+        std::error_code error{};
+        std::filesystem::create_directory_symlink(target_, destination, error);
+        if (error)
+            GTEST_SKIP() << "symlinks cannot be created here: " << error.message();
+        EXPECT_FALSE(replaceLink(root_.path() / "missing", destination, root_.path() / "aside").has_value());
+        EXPECT_FALSE(
+            Detail::exchangeLinkFor(root_.path() / "missing", destination, root_.path() / "aside").has_value()
+        );
+        EXPECT_EQ(noFollowKindOf(destination, error), NoFollowKind::Link);
+        EXPECT_EQ(std::filesystem::read_symlink(destination), target_);
+        EXPECT_EQ(read(target_ / "keep.txt"), "keep");
+    }
+
     TEST_F(LinkCopyTests, AFileStaysWhenTheLinkCannotTakeItsPlace)
     {
         const auto destination = root_.path() / "copy";

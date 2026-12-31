@@ -1,5 +1,6 @@
 #include <backend/sftp/local_copy_operation.hpp>
 #include <backend/sftp/lookalike_key.hpp>
+#include <backend/sftp/temporary_token.hpp>
 #include <paths/native.hpp>
 #include <shared_data/file_operations/temporary_copy_name.hpp>
 #include <utility/error_message.hpp>
@@ -7,6 +8,7 @@
 #include <utility/flush_to_disk.hpp>
 #include <utility/hard_link.hpp>
 #include <utility/link_copy.hpp>
+#include <utility/rename.hpp>
 
 #include <fmt/format.h>
 
@@ -36,12 +38,10 @@ namespace
      */
     std::filesystem::path temporaryNextTo(std::filesystem::path const& destination)
     {
-        // A number of its own: a copy of another tab may write to the same destination.
+        // Not made of the name of the destination, which may be as long as the file system allows.
+        static const auto token = temporaryToken();
         static std::atomic_uint64_t copies{0u};
-        auto name = std::filesystem::path{"."};
-        name += destination.filename();
-        name += fmt::format("{}{}", SharedData::temporaryCopyMark, ++copies);
-        return destination.parent_path() / name;
+        return destination.parent_path() / fmt::format("{}{}-{}", SharedData::temporaryCopyMark, token, ++copies);
     }
 
     std::filesystem::path withoutTrailingSeparator(std::filesystem::path const& path)
@@ -88,13 +88,19 @@ namespace
      */
     bool liesBelow(std::filesystem::path const& path, std::filesystem::path const& directory)
     {
-        for (auto above = path.parent_path(); above.has_relative_path(); above = above.parent_path())
+        const auto isAbove = [&directory](std::filesystem::path above)
         {
-            std::error_code error{};
-            if (std::filesystem::equivalent(above, directory, error) && !error)
-                return true;
-        }
-        return false;
+            for (; above.has_relative_path(); above = above.parent_path())
+            {
+                std::error_code error{};
+                if (std::filesystem::equivalent(above, directory, error) && !error)
+                    return true;
+            }
+            return false;
+        };
+        std::error_code error{};
+        const auto real = std::filesystem::canonical(path.parent_path(), error);
+        return isAbove(path.parent_path()) || (!error && isAbove(real));
     }
 
     /**
@@ -282,7 +288,7 @@ std::expected<LocalCopyOperation::WorkStatus, LocalCopyOperation::Error> LocalCo
             reportProgress(phase_ == Phase::Done);
             if (phase_ != Phase::Done)
                 return WorkStatus::MoreWork;
-            if (failureCount_ > 0 && arrivedEntries_ == 0)
+            if (failureCount_ > 0 && entriesDone_ == 0u)
             {
                 auto const& [path, error] = failedEntries_.front();
                 return enterErrorState<WorkStatus>(Error{
@@ -340,7 +346,6 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
     };
     const auto arrive = [this, &settle]()
     {
-        ++arrivedEntries_;
         ++entriesDone_;
         ++countedEntries_;
         settle();
@@ -423,20 +428,22 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
     }
 
     // A directory is merged into an existing one by copying, everything else can simply be renamed.
-    if (options_.move &&
+    prepared.onOtherVolume = options_.move &&
+        Utility::lieOnDifferentVolumes(prepared.source.parent_path(), prepared.destination.parent_path());
+    if (options_.move && !prepared.onOtherVolume &&
         (destinationKind == Utility::NoFollowKind::Missing || prepared.kind != Utility::NoFollowKind::Directory))
     {
-        std::filesystem::rename(prepared.source, prepared.destination, error);
-        if (!error)
+        const auto renamed = renameOver(prepared.source, prepared.destination, destinationKind);
+        if (renamed)
         {
             if (destinationKind != Utility::NoFollowKind::Missing && leftItsName(prepared.source, prepared.destination))
                 return settle();
             places_.emplace(placeKey(prepared.destination), prepared.destination);
             return arrive();
         }
-        if (error != std::errc::cross_device_link)
+        if (renamed.error().error != std::errc::cross_device_link)
         {
-            recordFailure(prepared.source, ErrorType::RenameFailure, error);
+            recordNotReplaced(prepared.source, prepared.destination, ErrorType::RenameFailure, renamed.error());
             return settle();
         }
     }
@@ -670,6 +677,21 @@ bool LocalCopyOperation::refusesLink(
     return true;
 }
 
+std::expected<void, Utility::ReplaceError> LocalCopyOperation::renameOver(
+    std::filesystem::path const& source,
+    std::filesystem::path const& destination,
+    Utility::NoFollowKind destinationKind
+)
+{
+    if (destinationKind == Utility::NoFollowKind::Link)
+        return Utility::replaceLink(source, destination, temporaryNextTo(destination));
+    std::error_code error{};
+    std::filesystem::rename(source, destination, error);
+    if (error)
+        return std::unexpected(Utility::ReplaceError{.error = error});
+    return {};
+}
+
 bool LocalCopyOperation::renameItem(
     std::filesystem::path const& source,
     std::filesystem::path const& destination,
@@ -678,6 +700,8 @@ bool LocalCopyOperation::renameItem(
 {
     using Utility::NoFollowKind;
 
+    if (prepared_[entryIndex_].onOtherVolume)
+        return false;
     std::error_code error{};
     const auto destinationKind = Utility::noFollowKindOf(destination, error);
     if (error ||
@@ -688,9 +712,13 @@ bool LocalCopyOperation::renameItem(
         return true;
     const auto size = kind == NoFollowKind::Other ? std::filesystem::file_size(source, error) : 0u;
     const auto bytes = error ? 0u : size;
-    std::filesystem::rename(source, destination, error);
-    if (error)
-        return false;
+    if (const auto renamed = renameOver(source, destination, destinationKind); !renamed)
+    {
+        if (!renamed.error().keptAs)
+            return false;
+        recordNotReplaced(source, destination, ErrorType::RenameFailure, renamed.error());
+        return true;
+    }
     if (destinationKind != NoFollowKind::Missing && leftItsName(source, destination))
         return true;
     lastItem_ = shownPath(source);
@@ -816,7 +844,6 @@ void LocalCopyOperation::finishEntryCopy()
         ++entryIndex_;
         return;
     }
-    ++arrivedEntries_;
     if (!options_.move)
     {
         ++entryIndex_;
@@ -876,7 +903,7 @@ void LocalCopyOperation::copyItem(
             {
                 if (const auto replaced = Utility::replaceByLink(source, temporaryNextTo(destination), destination);
                     !replaced)
-                    return recordNotReplaced(source, destination, replaced.error());
+                    return recordNotReplaced(source, destination, ErrorType::CannotCreateSymlink, replaced.error());
             }
             else if (const auto copied = Utility::copyLink(source, destination); !copied)
                 return recordFailure(source, ErrorType::CannotCreateSymlink, copied.error());
@@ -1042,10 +1069,10 @@ void LocalCopyOperation::finishFile()
             Utility::errorMessage(error)
         );
 
-    std::filesystem::rename(file_->partial, file_->destination, error);
-    if (error)
+    const auto destinationKind = Utility::noFollowKindOf(file_->destination, error);
+    if (const auto renamed = renameOver(file_->partial, file_->destination, destinationKind); !renamed)
     {
-        recordFailure(file_->destination, ErrorType::RenameFailure, error);
+        recordNotReplaced(file_->destination, file_->destination, ErrorType::RenameFailure, renamed.error());
         return discardFile();
     }
     noteCopied();
@@ -1097,13 +1124,14 @@ void LocalCopyOperation::recordFailure(std::filesystem::path const& path, ErrorT
 void LocalCopyOperation::recordNotReplaced(
     std::filesystem::path const& source,
     std::filesystem::path const& destination,
-    Utility::ReplaceByLinkError const& error
+    ErrorType type,
+    Utility::ReplaceError const& error
 )
 {
     auto reason = Utility::errorMessage(error.error);
     if (error.keptAs)
         reason += fmt::format(". The previous '{}' is kept as '{}'", shownPath(destination), shownPath(*error.keptAs));
-    recordFailure(source, Error{.type = ErrorType::CannotCreateSymlink, .extraInfo = std::move(reason)});
+    recordFailure(source, Error{.type = type, .extraInfo = std::move(reason)});
 }
 
 void LocalCopyOperation::recordFailure(std::filesystem::path const& path, Error error)
@@ -1113,10 +1141,11 @@ void LocalCopyOperation::recordFailure(std::filesystem::path const& path, Error 
     if (failedEntries_.size() >= maximumListedFailures)
         return;
     const auto pathText = shownPath(path);
-    Log::error("LocalCopyOperation: '{}' failed: {}", pathText, error.toString());
+    // The card lists it.
+    Log::error(Log::Toast::Skip, "LocalCopyOperation: '{}' failed: {}", pathText, error.toString());
     failedEntries_.emplace_back(pathText, std::move(error));
     if (failedEntries_.size() == maximumListedFailures)
-        Log::error("LocalCopyOperation: Further failures are counted, not listed.");
+        Log::error(Log::Toast::Skip, "LocalCopyOperation: Further failures are counted, not listed.");
 }
 
 void LocalCopyOperation::reportProgress(bool final)
@@ -1148,8 +1177,12 @@ std::expected<void, LocalCopyOperation::Error> LocalCopyOperation::cancel(bool a
     discardFile();
     directories_.clear();
     walk_.reset();
-    if (adoptCancelState)
-        state_ = OperationState::Canceled;
+    if (!adoptCancelState)
+        return {};
+    state_ = OperationState::Canceled;
+    // What arrived since the last progress counts too.
+    if (phase_ == Phase::Copy || phase_ == Phase::RemoveSource)
+        reportProgress(true);
     return {};
 }
 

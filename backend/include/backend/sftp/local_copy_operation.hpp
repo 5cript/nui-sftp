@@ -112,7 +112,7 @@ class LocalCopyOperation : public Operation
 
     /**
      * @brief Works until the step budget is used. Completes when some items could not be copied, those are listed in
-     *        @ref getFailed, and fails only when not a single entry arrived.
+     *        @ref getFailed, and fails only when nothing arrived.
      */
     std::expected<WorkStatus, Error> work() override;
     std::expected<void, Error> cancel(bool adoptCancelState) override;
@@ -140,6 +140,8 @@ class LocalCopyOperation : public Operation
         std::filesystem::path destination{};
         Utility::NoFollowKind kind{Utility::NoFollowKind::Missing};
         bool mayOverwrite{false};
+        /** @brief Known not to be moved by a rename. */
+        bool onOtherVolume{false};
         /** @brief Renamed, failed or nothing to do: neither scanned nor copied. */
         bool settled{false};
         std::uint64_t entries{0};
@@ -214,6 +216,14 @@ class LocalCopyOperation : public Operation
         std::filesystem::path const& destination,
         Utility::NoFollowKind kind,
         bool replace
+    );
+    /**
+     * @brief Renames @p source to @p destination, where something of @p destinationKind is that may be replaced.
+     */
+    static std::expected<void, Utility::ReplaceError> renameOver(
+        std::filesystem::path const& source,
+        std::filesystem::path const& destination,
+        Utility::NoFollowKind destinationKind
     );
     /**
      * @brief Moves the item @p source of @p kind within a merged directory by renaming it, unless a directory waits
@@ -292,12 +302,13 @@ class LocalCopyOperation : public Operation
 
     void recordFailure(std::filesystem::path const& path, Error error);
     /**
-     * @brief Lists the link @p source as failed, which could not take the place of @p destination.
+     * @brief Lists @p source as failed with @p type, it could not take the place of @p destination.
      */
     void recordNotReplaced(
         std::filesystem::path const& source,
         std::filesystem::path const& destination,
-        Utility::ReplaceByLinkError const& error
+        ErrorType type,
+        Utility::ReplaceError const& error
     );
     void recordFailure(std::filesystem::path const& path, ErrorType type, std::error_code const& error);
     /**
@@ -329,7 +340,6 @@ class LocalCopyOperation : public Operation
     bool walkingEntry_{false};
     std::vector<std::pair<std::string, Error>> failedEntries_{};
     std::size_t failureCount_{0};
-    std::size_t arrivedEntries_{0};
     std::uint64_t countedEntries_{0};
     std::uint64_t countedBytes_{0};
     std::uint64_t entriesDone_{0};

@@ -164,6 +164,12 @@ namespace Utility::Test
         EXPECT_EQ(read(directory_.path() / "b"), "a");
     }
 
+    TEST_F(RenameNoReplaceTests, WhatIsInOneDirectoryLiesOnOneVolume)
+    {
+        EXPECT_FALSE(lieOnDifferentVolumes(directory_.path() / "a", directory_.path()));
+        EXPECT_FALSE(lieOnDifferentVolumes(directory_.path() / "a", directory_.path() / "missing" / "b"));
+    }
+
     TEST(RenameTargetTests, OnlyANewNameInTheSameDirectoryIsARenameInPlace)
     {
         const std::filesystem::path old{"/data/old.txt"};
