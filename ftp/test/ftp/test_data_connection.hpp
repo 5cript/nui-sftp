@@ -300,6 +300,8 @@ namespace FileTransferProtocol::Test
         connect(connection);
         auto options = quickDataOptions();
         options.extendedPassive = ExtendedPassive::Never;
+        // Windows tries a refused port again for about two seconds.
+        options.connectTimeout = 10s;
         const auto data = openData(connection, options);
         ASSERT_FALSE(data);
         EXPECT_EQ(data.error().kind, RemoteIo::RemoteErrorKind::NoConnection) << data.error().toString();

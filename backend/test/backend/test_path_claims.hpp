@@ -1420,7 +1420,12 @@ namespace Test
                 workCycle(queue);
             loseAndResume(queue, uploaded);
             work(queue);
+#ifdef _WIN32
+            // Links are never uploaded from Windows, the end lists them.
+            EXPECT_EQ(failedPaths(uploaded), std::vector<std::string>{Paths::nativeToUtf8(directory / "link")});
+#else
             expectCompleted(uploaded);
+#endif
             expectWaitsLocally(directory);
             runOnStrand(
                 [&]()
