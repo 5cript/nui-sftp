@@ -54,7 +54,7 @@ namespace
     std::string nameOf(std::string const& key)
     {
         if (key == " ")
-            return "Space";
+            return language->get("confirmDialog", "spaceKey");
         if (key == "Escape")
             return "Esc";
         return key;

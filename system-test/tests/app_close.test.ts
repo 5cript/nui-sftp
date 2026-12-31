@@ -131,6 +131,36 @@ new Suite("App close").define((suite) => {
         assert.equal(fixture.application.running, true);
     });
 
+    suite.test(TwoLocalShells, "each question over an editor wants its key held, also the second one", async (fixture) => {
+        await fixture.typedInto(fixture.first, "deploy.sh", "# discarded");
+        const notes = await fixture.typedInto(fixture.second, "notes.txt", "# not saved");
+
+        await fixture.requestCloseAndWaitForQuestion("deploy.sh");
+        await fixture.dialog.focus(discardAnswer);
+        await fixture.dialog.holdToAnswer("Enter");
+        await fixture.waitForQuestion("notes.txt");
+        await fixture.dialog.waitForFocus(saveAnswer);
+        assert.ok(await fixture.dialog.staysAfterShort("Enter"));
+
+        await fixture.dialog.holdToClose("Escape");
+        assert.equal(fixture.application.running, true);
+        assert.equal(await notes.isDirty(), true);
+        assert.equal(fixture.read("notes.txt"), script);
+    });
+
+    suite.test(TwoLocalShells, "a question over a terminal wants its key held", async (fixture) => {
+        await fixture.typedInto(fixture.first, "notes.txt", "# not saved");
+        await fixture.second.select();
+        const [terminal] = await fixture.second.terminals();
+        await terminal!.element.click();
+
+        await fixture.requestCloseAndWaitForQuestion("notes.txt");
+        assert.ok(await fixture.dialog.staysAfterShort("Enter"));
+        await fixture.dialog.holdToClose("Escape");
+        assert.equal(fixture.application.running, true);
+        assert.equal(fixture.read("notes.txt"), script);
+    });
+
     suite.test(TwoLocalShells, "a second close while the question is open asks nothing more", async (fixture) => {
         const document = await fixture.typedInto(fixture.first, "deploy.sh", "# kept");
 
