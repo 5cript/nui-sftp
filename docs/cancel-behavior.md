@@ -59,6 +59,10 @@ Discarding or removing a card right after Continue cancels the transfer that goe
 An ES card of a download says that the partial files were deleted, they are local. That of an upload only says that it
 was cancelled: the server may be out of reach already, and then the file stays there.
 
+That of a copy or move of several items says how many of them arrived, also the ones the server finished after the
+cancel. The percentage is where the cancel stopped it. Items that failed before the cancel are behind "Error!" on the
+card, which is in the Failed tab then too.
+
 ## While the connection is lost
 
 A running or queued operation waits for the next connection, its card says so. Copies and moves within the server,
