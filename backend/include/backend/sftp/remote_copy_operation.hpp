@@ -448,11 +448,18 @@ class RemoteCopyOperation : public Operation
      */
     void recordFailure(std::string const& path, Error error);
     void reportProgress(bool final);
+    SharedData::BulkProgress currentProgress() const;
     void reportScanProgress(std::uint64_t bytes, std::uint64_t entries);
     bool isProgressDue(bool final);
 
+    /**
+     * @brief Counts the copies the server finished although they were canceled. It outlives the operation.
+     */
+    class LateArrivals;
+
     std::weak_ptr<RemoteIo::IRemoteFileSystem> fileSystem_;
     RemoteCopyOperationOptions options_;
+    std::shared_ptr<LateArrivals> lateArrivals_;
     /** @brief Tells the temporary names of this operation apart from those of others, also of other programs. */
     std::string token_;
     std::uint64_t temporaryNames_{0u};

@@ -14,6 +14,7 @@
 #include <atomic>
 #include <deque>
 #include <future>
+#include <mutex>
 #include <ranges>
 #include <string_view>
 #include <tuple>
@@ -275,12 +276,55 @@ std::string RemoteCopyOperation::duplicateName(std::string_view name, bool isDir
                        : fmt::format("{} (copy {}){}", stem, number, extension);
 }
 
+class RemoteCopyOperation::LateArrivals
+{
+  public:
+    explicit LateArrivals(std::function<void(SharedData::BulkProgress const&)> report)
+        : report_{std::move(report)}
+    {}
+
+    void add(std::uint64_t size)
+    {
+        const std::scoped_lock lock{mutex_};
+        ++entries_;
+        bytes_ += size;
+        if (canceledAt_)
+            report();
+    }
+
+    /**
+     * @brief Reports @p progress with what arrived by now, and again for each that still does.
+     */
+    void countOnFrom(SharedData::BulkProgress progress)
+    {
+        const std::scoped_lock lock{mutex_};
+        canceledAt_ = std::move(progress);
+        report();
+    }
+
+  private:
+    void report() const
+    {
+        auto progress = *canceledAt_;
+        progress.fileCurrentIndex += entries_;
+        progress.bytesCurrent += bytes_;
+        report_(progress);
+    }
+
+    std::mutex mutex_{};
+    std::function<void(SharedData::BulkProgress const&)> report_;
+    std::optional<SharedData::BulkProgress> canceledAt_{};
+    std::uint64_t entries_{0u};
+    std::uint64_t bytes_{0u};
+};
+
 RemoteCopyOperation::RemoteCopyOperation(
     std::weak_ptr<RemoteIo::IRemoteFileSystem> fileSystem,
     RemoteCopyOperationOptions options
 )
     : fileSystem_{std::move(fileSystem)}
     , options_{std::move(options)}
+    , lateArrivals_{std::make_shared<LateArrivals>(options_.progress)}
     , token_{temporaryToken()}
 {
     trees_.reserve(options_.entries.size());
@@ -1142,6 +1186,8 @@ void RemoteCopyOperation::startFile(RemoteIo::IRemoteFileSystem& fileSystem, Ite
             weakContext = std::weak_ptr{item.context},
             destination = item.destination,
             temporary = item.temporary,
+            size = item.size,
+            lateArrivals = lateArrivals_,
             isHandled = std::make_shared<std::atomic_bool>(false)]()
         {
             const auto context = weakContext.lock();
@@ -1150,7 +1196,10 @@ void RemoteCopyOperation::startFile(RemoteIo::IRemoteFileSystem& fileSystem, Ite
                 if (context->leftBehind())
                     removeLater(fileSystem, turn, temporary);
                 if (context->arrived() && context->outcome() == Outcome::Canceled)
+                {
+                    lateArrivals->add(size);
                     tellArrived(fileSystem, turn, destination);
+                }
             }
             if (wake)
                 wake();
@@ -1618,6 +1667,13 @@ void RemoteCopyOperation::reportProgress(bool final)
 {
     if (phase_ == Phase::Prepare || !isProgressDue(final))
         return;
+    auto progress = currentProgress();
+    progress.bytesPerSecond = rate_.sample(progress.bytesCurrent, std::chrono::steady_clock::now());
+    options_.progress(std::move(progress));
+}
+
+SharedData::BulkProgress RemoteCopyOperation::currentProgress() const
+{
     SharedData::BulkProgress progress{
         .operationId = {},
         .fileCurrentIndex = entriesDone_,
@@ -1643,8 +1699,7 @@ void RemoteCopyOperation::reportProgress(bool final)
     }
     // A file may have grown since the scan.
     progress.bytesTotal = std::max(progress.bytesTotal, progress.bytesCurrent);
-    progress.bytesPerSecond = rate_.sample(progress.bytesCurrent, std::chrono::steady_clock::now());
-    options_.progress(std::move(progress));
+    return progress;
 }
 
 bool RemoteCopyOperation::waitsForFile() const
@@ -1699,8 +1754,9 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::cancel(bool
     {
         scanPhase_.reset();
         state_ = OperationState::Canceled;
-        // What arrived since the last progress counts too.
-        reportProgress(true);
+        // What arrived since the last progress counts too, and what the server still finishes.
+        if (phase_ != Phase::Prepare)
+            lateArrivals_->countOnFrom(currentProgress());
     }
     return {};
 }
