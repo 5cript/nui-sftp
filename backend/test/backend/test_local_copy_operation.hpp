@@ -327,6 +327,50 @@ namespace Test
         }
     }
 
+    TEST_F(LocalCopyOperationTests, ADirectoryIsNotCopiedIntoItselfThroughALink)
+    {
+        const auto folder = root_.path() / "folder";
+        write(folder / "inside" / "file", "content");
+        if (!makeDirectoryLink(root_.path() / "way", folder / "inside"))
+            GTEST_SKIP() << "No permission to create symlinks";
+        for (const bool move : {false, true})
+        {
+            LocalCopyOperation operation{options({entry(folder, root_.path() / "way" / "folder")}, move)};
+            EXPECT_FALSE(workToEnd(operation).has_value()) << move;
+            ASSERT_EQ(operation.getFailed().size(), 1u) << move;
+            EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::CopyIntoItself) << move;
+            EXPECT_EQ(countEntries(folder / "inside"), 1u) << move;
+        }
+    }
+
+    TEST_F(LocalCopyOperationTests, ANameAsLongAsTheFileSystemAllowsIsCopied)
+    {
+        const auto name = std::string(251, 'n') + ".txt";
+        write(root_.path() / "from" / name, "new");
+        write(root_.path() / "to" / name, "old");
+        LocalCopyOperation operation{
+            options({entry(root_.path() / "from" / name, root_.path() / "to" / name, true)}, false)
+        };
+        const auto result = workToEnd(operation);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_EQ(read(root_.path() / "to" / name), "new");
+        EXPECT_EQ(countEntries(root_.path() / "to"), 1u);
+    }
+
+    TEST_F(LocalCopyOperationTests, ADirectoryOfWhichAFileFailsArrivesInPart)
+    {
+        const auto source = root_.path() / "folder";
+        write(source / "good", "good");
+        write(source / "bad", "bad");
+        // Nothing replaces a directory by a file.
+        std::filesystem::create_directories(root_.path() / "target" / "bad" / "inside");
+        LocalCopyOperation operation{options({entry(source, root_.path() / "target", true)}, false)};
+        const auto result = workToEnd(operation);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(read(root_.path() / "target" / "good"), "good");
+    }
+
     TEST_F(LocalCopyOperationTests, ADirectoryIsNotMergedWithTheOneItLiesIn)
     {
         const auto outer = root_.path() / "foo";
@@ -799,7 +843,7 @@ namespace Test
             std::filesystem::permissions(source.parent_path(), std::filesystem::perms::owner_all);
             // The same as a disk that cannot read further, where the standard library calls that the end.
             std::filesystem::resize_file(source, 8 * 1024);
-            EXPECT_FALSE(workToEnd(operation).has_value());
+            EXPECT_TRUE(workToEnd(operation).has_value()) << "the directory is there";
             ASSERT_EQ(operation.getFailed().size(), 1u);
             EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::SourceFileNotGood);
             EXPECT_EQ(std::filesystem::file_size(source), 8u * 1024u);
@@ -902,7 +946,7 @@ namespace Test
         EXPECT_EQ(read(root_.path() / "target" / "folder" / "big"), content);
     }
 
-    TEST_F(LocalCopyOperationTests, NamesOfTheSameFileAreListedAndNeverRemoved)
+    TEST_F(LocalCopyOperationTests, AMoveOntoAnotherNameOfTheSameFileLosesNoContent)
     {
         const auto source = root_.path() / "folder";
         const auto target = root_.path() / "target" / "folder";
@@ -921,6 +965,15 @@ namespace Test
             true
         )};
         std::ignore = workToEnd(operation);
+        EXPECT_EQ(read(target / "file"), "content");
+        EXPECT_EQ(read(target / "other"), "new");
+        EXPECT_EQ(read(root_.path() / "target" / "selected"), "selected");
+#ifdef _WIN32
+        // Windows gives up the old name, elsewhere such a rename does nothing.
+        EXPECT_TRUE(operation.getFailed().empty());
+        EXPECT_FALSE(std::filesystem::exists(source / "file"));
+        EXPECT_FALSE(std::filesystem::exists(root_.path() / "selected"));
+#else
         ASSERT_EQ(operation.getFailed().size(), 2u);
         for (auto const& [path, error] : operation.getFailed())
         {
@@ -928,10 +981,8 @@ namespace Test
             EXPECT_THAT(error.extraInfo.value_or(""), ::testing::HasSubstr("names of the same file"));
         }
         EXPECT_EQ(read(source / "file"), "content");
-        EXPECT_EQ(read(target / "file"), "content");
-        EXPECT_EQ(read(target / "other"), "new");
         EXPECT_EQ(read(root_.path() / "selected"), "selected");
-        EXPECT_EQ(read(root_.path() / "target" / "selected"), "selected");
+#endif
     }
 
     TEST_F(LocalCopyOperationTests, TheSourceStaysWhenItsCopyIsNotComplete)
@@ -1263,6 +1314,28 @@ namespace Test
         ASSERT_TRUE(operation.cancel(true).has_value());
         EXPECT_EQ(countEntries(root_.path() / "target"), 0u);
         EXPECT_EQ(operation.work().error().type, Operation::ErrorType::CannotWorkCanceledOperation);
+    }
+
+    TEST_F(LocalCopyOperationTests, ACancelReportsWhatArrivedSinceTheLastProgress)
+    {
+        const auto source = root_.path() / "folder";
+        for (int index = 0; index < 20; ++index)
+            write(source / std::to_string(index), "content");
+        const auto target = root_.path() / "target";
+        auto settings = options({entry(source, target)}, false);
+        settings.stepBudget = std::chrono::milliseconds{0};
+        settings.progressInterval = std::chrono::hours{1};
+        LocalCopyOperation operation{std::move(settings)};
+        const auto arrived = [&target]()
+        {
+            return std::filesystem::exists(target) ? progressedEntries(target) : std::size_t{0};
+        };
+        for (int step = 0; step < 1000 && arrived() < 7u; ++step)
+            ASSERT_EQ(operation.work(), Operation::WorkStatus::MoreWork);
+        ASSERT_TRUE(operation.cancel(true).has_value());
+        ASSERT_FALSE(progress_.empty());
+        EXPECT_EQ(progress_.back().entriesDone, arrived()) << "the directory itself is not done yet";
+        EXPECT_EQ(progress_.back().bytesDone, 7u * arrived());
     }
 
 #ifdef _WIN32

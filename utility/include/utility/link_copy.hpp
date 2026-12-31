@@ -16,9 +16,9 @@ namespace Utility
     std::expected<void, std::error_code> copyLink(std::filesystem::path const& source, std::filesystem::path const& destination);
 
     /**
-     * @brief Why a file was not replaced by a link.
+     * @brief Why a file or link was not replaced.
      */
-    struct ReplaceByLinkError
+    struct ReplaceError
     {
         std::error_code error{};
         /** @brief The file has this name now, it could not be moved back. */
@@ -31,10 +31,21 @@ namespace Utility
      * @param temporary A free name next to @p destination, which the link has first. For Windows, where a link to a
      *        directory cannot replace a file, @p destination has it with ".old" meanwhile.
      */
-    std::expected<void, ReplaceByLinkError> replaceByLink(
+    std::expected<void, ReplaceError> replaceByLink(
         std::filesystem::path const& source,
         std::filesystem::path const& temporary,
         std::filesystem::path const& destination
+    );
+
+    /**
+     * @brief Gives the file or link @p item the name of the link @p destination, which stays when that fails.
+     * @param aside A free name next to @p destination. For Windows, where nothing replaces a link to a directory, the
+     *        link has it meanwhile.
+     */
+    std::expected<void, ReplaceError> replaceLink(
+        std::filesystem::path const& item,
+        std::filesystem::path const& destination,
+        std::filesystem::path const& aside
     );
 
     namespace Detail
@@ -43,8 +54,17 @@ namespace Utility
          * @brief Gives the link @p link the name of @p destination, which is moved to @p aside first and deleted once
          *        the link is there.
          */
-        std::expected<void, ReplaceByLinkError> exchangeForLink(
+        std::expected<void, ReplaceError> exchangeForLink(
             std::filesystem::path const& link,
+            std::filesystem::path const& destination,
+            std::filesystem::path const& aside
+        );
+
+        /**
+         * @brief As @ref exchangeForLink for a file or link @p item.
+         */
+        std::expected<void, ReplaceError> exchangeLinkFor(
+            std::filesystem::path const& item,
             std::filesystem::path const& destination,
             std::filesystem::path const& aside
         );

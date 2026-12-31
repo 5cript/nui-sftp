@@ -160,10 +160,11 @@ void LocalDeleteOperation::recordFailure(std::string const& path, Error error)
     ++failureCount_;
     if (failedEntries_.size() >= maximumListedFailures)
         return;
-    Log::error("LocalDeleteOperation: Failed to delete '{}': {}", path, error.toString());
+    // The card lists it.
+    Log::error(Log::Toast::Skip, "LocalDeleteOperation: Failed to delete '{}': {}", path, error.toString());
     failedEntries_.emplace_back(path, std::move(error));
     if (failedEntries_.size() == maximumListedFailures)
-        Log::error("LocalDeleteOperation: Further failures are counted, not listed.");
+        Log::error(Log::Toast::Skip, "LocalDeleteOperation: Further failures are counted, not listed.");
 }
 
 std::uint64_t LocalDeleteOperation::handledEntries() const
