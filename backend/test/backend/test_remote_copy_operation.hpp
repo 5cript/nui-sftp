@@ -99,6 +99,7 @@ namespace Test
                     },
                     .entries = std::move(entries),
                     .move = move,
+                    .futureTimeout = futureTimeout_,
                     .stepBudget = stepBudget_,
                 }
             );
@@ -211,6 +212,7 @@ namespace Test
         std::pair<std::uint64_t, std::uint64_t> scanned_{};
         std::shared_ptr<std::atomic_int> wakes_{std::make_shared<std::atomic_int>(0)};
         std::chrono::milliseconds stepBudget_{20};
+        std::chrono::milliseconds futureTimeout_{5000};
     };
 
     TEST_F(RemoteCopyOperationTests, ATreeIsCopiedWithItsContentPermissionsTimesAndLinks)
@@ -1046,6 +1048,68 @@ namespace Test
         EXPECT_TRUE(progress_.back().isWhatArrived);
         EXPECT_EQ(progress_.back().fileCurrentIndex, 4u);
         EXPECT_EQ(progress_.back().fileCount, directories);
+    }
+
+    TEST_F(RemoteCopyOperationTests, ACancelCountsWhatIsInARenamedDirectory)
+    {
+        for (auto const* const directory : {"a", "b", "c"})
+        {
+            for (int index = 0; index < 3; ++index)
+                fake_->addFile(remote(fmt::format("/from/tree/{}/{}", directory, index)), "content");
+        }
+        fake_->addDirectory(remote("/to/tree"));
+        stepBudget_ = std::chrono::milliseconds{0};
+        const auto operation = makeOperation({entry("/from/tree", "/to/tree", true)}, true);
+        ASSERT_TRUE(workUntil(
+            *operation,
+            [this]()
+            {
+                return fake_->exists(remote("/to/tree/a"));
+            }
+        ));
+        ASSERT_TRUE(operation->cancel(true).has_value());
+        ASSERT_FALSE(progress_.empty());
+        EXPECT_TRUE(progress_.back().isWhatArrived);
+        // What the server has there by now, and the merged directory itself.
+        EXPECT_EQ(progress_.back().fileCurrentIndex, pathsBelow("/to/tree").size() + 1u);
+    }
+
+    TEST_F(RemoteCopyOperationTests, ACancelThatIsNotCarriedOutInTimeIsLeftToTheProcessingThread)
+    {
+        const auto reports = [this]()
+        {
+            return std::ranges::count(progress_, true, &SharedData::BulkProgress::isWhatArrived);
+        };
+        futureTimeout_ = std::chrono::milliseconds{20};
+        for (int index = 0; index < 5; ++index)
+            fake_->addFile(remote(fmt::format("/from/tree/{}", index)), "content");
+        fake_->holdCopies(true);
+        auto operation = makeOperation({entry("/from/tree", "/to/tree")});
+        ASSERT_TRUE(workUntil(
+            *operation,
+            [this]()
+            {
+                return fake_->started<RemoteIo::CopyRemoteFile>() == 5u;
+            }
+        ));
+        std::promise<void> gate;
+        auto isBlocked = strand_->pushPromiseTask(
+            [opened = gate.get_future().share()]()
+            {
+                opened.wait();
+            }
+        );
+        ASSERT_TRUE(operation->cancel(true).has_value());
+        EXPECT_EQ(operation->state(), SharedData::OperationState::Canceled);
+        EXPECT_EQ(reports(), 0) << "the processing thread may still work on the copies";
+        gate.set_value();
+        operation.reset();
+        isBlocked.wait();
+        fake_->holdCopies(false);
+        letTheThreadCatchUp();
+        EXPECT_GE(reports(), 1);
+        EXPECT_LE(progress_.back().fileCurrentIndex, progress_.back().fileCount);
+        expectNoTemporaryFile();
     }
 
     TEST_F(RemoteCopyOperationTests, ACancelDuringTheScanCopiesNothing)

@@ -333,6 +333,8 @@ RemoteCopyOperation::RemoteCopyOperation(
 
 RemoteCopyOperation::~RemoteCopyOperation()
 {
+    // A cancel that was not waited for may still be on its way.
+    waitForStrandTasks(RemoteCopyOperation::strand());
     std::ignore = RemoteCopyOperation::cancel(false);
     waitForStrandTasks(RemoteCopyOperation::strand());
 }
@@ -764,7 +766,7 @@ void RemoteCopyOperation::scanTrees()
                         reportScanProgress(bytesTotal_ + bytes, entriesTotal_ + scanned);
                     },
                     .remotePath = trees_[treeIndex].source,
-                    .futureTimeout = options_.futureTimeout,
+                    .futureTimeout = std::chrono::ceil<std::chrono::seconds>(options_.futureTimeout),
                     .resolveLinks = false,
                     .skipUnreadable = true,
                 }
@@ -1740,9 +1742,9 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::cancel(bool
 
     const auto fileSystem = openSession(fileSystem_);
     // Only the processing thread touches the copies while it may still work on them.
-    const auto cancelAndReport = [this, adoptCancelState]()
+    const auto cancelAndReport = [this, adoptCancelState, hasFailed = state_ == OperationState::Failed]()
     {
-        cancelCopies();
+        cancelCopies(hasFailed);
         if (adoptCancelState)
             reportWhatArrived();
     };
@@ -1796,7 +1798,7 @@ void RemoteCopyOperation::reportWhatArrived()
     lateArrivals_->countOnFrom(currentProgress());
 }
 
-void RemoteCopyOperation::cancelCopies()
+void RemoteCopyOperation::cancelCopies(bool hasFailed)
 {
     for (auto& item : std::exchange(copying_, {}))
     {
@@ -1813,7 +1815,7 @@ void RemoteCopyOperation::cancelCopies()
         if (isComplete)
             removeLater(fileSystem_, item.turn, item.temporary);
         // The connection may be what failed, then neither removes anything.
-        if (state_ == OperationState::Failed)
+        if (hasFailed)
             cutOff_.push_back(std::move(item.temporary));
     }
     waiting_.clear();
