@@ -1147,8 +1147,9 @@ void OperationQueue::onBulkProgress(SharedData::BulkProgress const& progress)
 {
     auto* const operation = impl_->findProgressing(progress.operationId);
     auto* const card = operation ? operation->getCardSpecifically<DisplayedBulkOperation>() : nullptr;
+    // The server may finish a canceled copy after its card was removed.
     if (!card)
-        return Log::error("Received progress of an unknown bulk operation: {}", progress.operationId.value());
+        return Log::debug("Received progress of an unknown bulk operation: {}", progress.operationId.value());
     card->setProgress(progress);
     if (const auto callback = impl_->bulkProgressCallbacks.find(progress.operationId.value());
         callback != impl_->bulkProgressCallbacks.end())

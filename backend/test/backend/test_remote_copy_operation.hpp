@@ -2544,9 +2544,16 @@ namespace Test
         ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "RENAME"}}));
 
         const auto files = std::make_shared<WrittenFiles>();
+        // Shared, the operation may be gone when the server is done.
+        const auto lastCount = std::make_shared<std::atomic_uint64_t>(0u);
         RemoteCopyOperation operation{
             sftp,
             RemoteCopyOperation::RemoteCopyOperationOptions{
+                .progress =
+                    [lastCount](SharedData::BulkProgress const& progress)
+                {
+                    lastCount->store(progress.fileCurrentIndex);
+                },
                 .entries = {{.source = remote("/home/test/source"), .destination = remote("/home/test/copy")}},
             }
         };
@@ -2576,6 +2583,7 @@ namespace Test
         ASSERT_TRUE(serverStartResult->command("releaseRequests", nlohmann::json::object()));
 
         ASSERT_EQ(hasCome.get_future().wait_for(10s), std::future_status::ready);
+        EXPECT_EQ(lastCount->load(), 1u) << "the canceled operation counts it";
         ASSERT_TRUE(next->arrivedState().has_value());
         EXPECT_EQ(next->arrivedState()->size, 6u);
         EXPECT_EQ(contentOf(*sftp, "/home/test/copy"), "copied");
