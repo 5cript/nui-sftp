@@ -195,7 +195,7 @@ std::expected<DownloadOperation::WorkStatus, DownloadOperation::Error> DownloadO
                 // No More to read?
                 else
                 {
-                    options_.progressCallback(0ull, 0ull, 0ull, 0ull);
+                    options_.progressCallback(0ull, options_.entry->size, bytesInFile_, 0ull);
                     state_ = Finalizing;
                     [[fallthrough]];
                 }
