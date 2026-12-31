@@ -346,14 +346,14 @@ namespace Test
     TEST_F(LocalCopyOperationTests, ANameAsLongAsTheFileSystemAllowsIsCopied)
     {
         const auto name = std::string(251, 'n') + ".txt";
-        write(root_.path() / "from" / name, "new");
-        write(root_.path() / "to" / name, "old");
+        write(Utility::extendedLengthPath(root_.path() / "from" / name), "new");
+        write(Utility::extendedLengthPath(root_.path() / "to" / name), "old");
         LocalCopyOperation operation{
             options({entry(root_.path() / "from" / name, root_.path() / "to" / name, true)}, false)
         };
         const auto result = workToEnd(operation);
         ASSERT_TRUE(result.has_value()) << result.error().toString();
-        EXPECT_EQ(read(root_.path() / "to" / name), "new");
+        EXPECT_EQ(read(Utility::extendedLengthPath(root_.path() / "to" / name)), "new");
         EXPECT_EQ(countEntries(root_.path() / "to"), 1u);
     }
 
