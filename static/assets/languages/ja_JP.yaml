@@ -1969,7 +1969,6 @@ backend:
     renamePrevented: "ファイルの名前の変更は設定で禁止されています。"
     createFilePrevented: "ファイルの作成は設定で禁止されています。"
     createDirectoryPrevented: "ディレクトリの作成は設定で禁止されています。"
-    removeSomeFailed: "一部の項目を削除できませんでした（失敗：{}件）。それ以外はすべて削除されました。\n\n削除できなかった項目：\n{}"
     removeRefused: "何も削除されませんでした。「{}」はルートディレクトリであるか、ホームディレクトリを含んでいるか、有効な絶対パスではありません。"
   localCopy:
     nothingToCopy: "コピーまたは移動する対象が指定されていません。"

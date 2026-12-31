@@ -19,7 +19,6 @@ add_library(
         session_file_tracking.cpp
         rpc_filesystem.cpp
         local_delete_guard.cpp
-        local_removal.cpp
         local_operation_queue.cpp
         workspace.cpp
         existence_check.cpp

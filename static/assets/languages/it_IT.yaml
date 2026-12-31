@@ -1969,7 +1969,6 @@ backend:
     renamePrevented: "La ridenominazione dei file è impedita dalla configurazione."
     createFilePrevented: "La creazione di file è impedita dalla configurazione."
     createDirectoryPrevented: "La creazione di cartelle è impedita dalla configurazione."
-    removeSomeFailed: "Non è stato possibile eliminare tutti gli elementi (non eliminati: {}). Tutto il resto è stato eliminato.\n\nNon eliminati:\n{}"
     removeRefused: "Non è stato eliminato nulla. «{}» è una cartella radice, contiene la tua cartella home oppure non è un percorso assoluto valido."
   localCopy:
     nothingToCopy: "Non è stato indicato nulla da copiare o spostare."

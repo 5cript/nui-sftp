@@ -1967,7 +1967,6 @@ backend:
     renamePrevented: "Das Umbenennen von Dateien ist durch die Konfiguration verhindert."
     createFilePrevented: "Das Erstellen von Dateien ist durch die Konfiguration verhindert."
     createDirectoryPrevented: "Das Erstellen von Verzeichnissen ist durch die Konfiguration verhindert."
-    removeSomeFailed: "Nicht alle Elemente konnten gelöscht werden ({} fehlgeschlagen). Alle anderen wurden gelöscht.\n\nNicht gelöscht:\n{}"
     removeRefused: "Es wurde nichts gelöscht. '{}' ist ein Wurzelverzeichnis, enthält Ihr Heimatverzeichnis oder ist kein gültiger absoluter Pfad."
   localCopy:
     nothingToCopy: "Es wurde nichts zum Kopieren oder Verschieben angegeben."

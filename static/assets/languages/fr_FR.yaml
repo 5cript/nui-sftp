@@ -1969,7 +1969,6 @@ backend:
     renamePrevented: "Le renommage de fichiers est empêché par la configuration."
     createFilePrevented: "La création de fichiers est empêchée par la configuration."
     createDirectoryPrevented: "La création de répertoires est empêchée par la configuration."
-    removeSomeFailed: "Certains éléments n'ont pas pu être supprimés (échecs : {}). Tout le reste a été supprimé.\n\nNon supprimés :\n{}"
     removeRefused: "Rien n'a été supprimé. « {} » est un répertoire racine, contient votre répertoire personnel, ou n'est pas un chemin absolu valide."
   localCopy:
     nothingToCopy: "Rien n'a été fourni à copier ou à déplacer."

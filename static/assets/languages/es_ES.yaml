@@ -1969,7 +1969,6 @@ backend:
     renamePrevented: "La configuración impide cambiar el nombre de archivos."
     createFilePrevented: "La configuración impide crear archivos."
     createDirectoryPrevented: "La configuración impide crear directorios."
-    removeSomeFailed: "No se pudieron eliminar todos los elementos (con error: {}). Todo lo demás se eliminó.\n\nNo eliminados:\n{}"
     removeRefused: "No se eliminó nada. '{}' es un directorio raíz, contiene su directorio personal o no es una ruta absoluta válida."
   localCopy:
     nothingToCopy: "No se indicó nada que copiar o mover."
