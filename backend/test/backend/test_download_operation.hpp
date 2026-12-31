@@ -101,10 +101,18 @@ namespace Test
         auto [_, sftp] = createSftpSession(serverStartResult->port);
 
         const auto localPath = downloadDir_.path() / "file1.txt";
+        std::uint64_t lastMaximum = 0;
+        std::uint64_t lastCurrent = 0;
 
         DownloadOperation operation{
             sftp,
             {
+                .progressCallback =
+                    [&lastMaximum, &lastCurrent](auto, auto maximum, auto current, auto)
+                {
+                    lastMaximum = maximum;
+                    lastCurrent = current;
+                },
                 .remotePath = remote("/home/test/file1.txt"),
                 .localPath = toLocal(localPath),
             }
@@ -122,7 +130,10 @@ namespace Test
         ASSERT_EQ(workStatus, DownloadOperation::WorkStatus::Complete);
 
         ASSERT_TRUE(std::filesystem::exists(localPath));
-        EXPECT_EQ(readLocalFile(localPath), "Fake file content");
+        const auto content = readLocalFile(localPath);
+        EXPECT_EQ(content, "Fake file content");
+        EXPECT_EQ(lastMaximum, content.size());
+        EXPECT_EQ(lastCurrent, content.size());
     }
 
     TEST_F(DownloadOperationTests, PreservesProvidedEntryMtimeOnDownload)
