@@ -58,18 +58,17 @@ namespace SharedData
 
         std::string toString() const
         {
-            const auto enumString = boost::describe::enum_to_string(type, "INVALID_ENUM_VALUE");
-            if (remoteError.has_value())
+            const auto sentence = [](std::string text)
             {
-                if (extraInfo)
-                    return fmt::format("{}: {}. {}.", enumString, remoteError->toString(), *extraInfo);
-                else
-                    return fmt::format("{}: {}.", enumString, remoteError->toString());
-            }
+                return text.ends_with('.') ? text : text + '.';
+            };
+            const std::string enumString = boost::describe::enum_to_string(type, "INVALID_ENUM_VALUE");
+            if (remoteError && extraInfo)
+                return fmt::format("{}: {} {}", enumString, sentence(remoteError->toString()), sentence(*extraInfo));
+            if (remoteError)
+                return fmt::format("{}: {}", enumString, sentence(remoteError->toString()));
             if (extraInfo)
-            {
-                return fmt::format("{}: {}.", enumString, *extraInfo);
-            }
+                return fmt::format("{}: {}", enumString, sentence(*extraInfo));
             return enumString;
         }
     };

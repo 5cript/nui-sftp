@@ -206,6 +206,7 @@ operationQueue:
   errorButton: "Błąd!"
   livePage: "Na żywo"
   noError: "Brak błędu"
+  cannotMoveWithoutCopy: "Serwer nie mógł tego przenieść. Miejsce docelowe może znajdować się w innym systemie plików, a ten serwer nie może samodzielnie kopiować plików."
   renameCard: "Zmiana nazwy: „{}” -> „{}”"
   scanCard: "Skanowanie „{}”"
   scanningItems: "Skanowanie... elementy: {} ({})"

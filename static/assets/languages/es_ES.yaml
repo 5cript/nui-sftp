@@ -206,6 +206,7 @@ operationQueue:
   errorButton: "¡Error!"
   livePage: "En vivo"
   noError: "Sin errores"
+  cannotMoveWithoutCopy: "El servidor no pudo mover esto. Es posible que el destino esté en otro sistema de archivos, y este servidor no puede copiar archivos por sí mismo."
   renameCard: "Cambiar nombre: '{}' -> '{}'"
   scanCard: "Examinar '{}'"
   scanningItems: "Examinando... Elementos: {} ({})"

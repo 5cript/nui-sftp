@@ -268,7 +268,7 @@ class OperationCard : public OperationCardInterface
                     {
                         transformedItems.reserve(failedEntries_.value().size());
                         for (const auto& [path, entryError] : failedEntries_.value())
-                            transformedItems.push_back({.text = fmt::format("{}: {}", path, entryError.toString())});
+                            transformedItems.push_back({.text = fmt::format("{}: {}", path, errorText(entryError))});
                     }
 
                     confirmDialog_->open(ConfirmDialog::OpenOptions{
@@ -400,7 +400,7 @@ class OperationCard : public OperationCardInterface
                 error = fmt::format(fmt::runtime(language->get("operationQueue", "entriesFailed")), failedEntries_.value().size());
         }
         else
-            error = error_.value()->toString();
+            error = errorText(*error_.value());
         return error;
 
         // std::vector<std::string> formattedIndividualEntries;
@@ -434,6 +434,13 @@ class OperationCard : public OperationCardInterface
     std::string removeMenuAnchorId() const
     {
         return fmt::format("opq-remove-more-{}", operationId_.value());
+    }
+
+    static std::string errorText(SharedData::OperationError const& error)
+    {
+        if (error.type == SharedData::OperationErrorType::CannotMoveWithoutCopy)
+            return language->get("operationQueue", "cannotMoveWithoutCopy");
+        return error.toString();
     }
 
     bool showsError() const

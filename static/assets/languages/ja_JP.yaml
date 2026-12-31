@@ -206,6 +206,7 @@ operationQueue:
   errorButton: "エラー！"
   livePage: "ライブ"
   noError: "エラーなし"
+  cannotMoveWithoutCopy: "サーバーはこの項目を移動できませんでした。移動先が別のファイルシステムにある可能性があり、このサーバーは自身でファイルをコピーできません。"
   renameCard: "名前の変更：「{}」->「{}」"
   scanCard: "「{}」のスキャン"
   scanningItems: "スキャン中... 項目数：{}（{}）"

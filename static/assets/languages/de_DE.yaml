@@ -295,6 +295,7 @@ operationQueue:
   errorButton: "Fehler!"
   livePage: "Live"
   noError: "Kein Fehler"
+  cannotMoveWithoutCopy: "Der Server konnte das nicht verschieben. Das Ziel liegt vielleicht auf einem anderen Dateisystem, und dieser Server kann Dateien nicht selbst kopieren."
   renameCard: "Umbenennen: '{}' -> '{}'"
   scanCard: "Durchsuche '{}'"
   scanningItems: "Durchsuche... {} Elemente ({})"

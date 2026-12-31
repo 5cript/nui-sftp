@@ -1,6 +1,7 @@
 #include <backend/sftp/compared_state_check.hpp>
 #include <backend/sftp/remote_copy_operation.hpp>
 #include <backend/sftp/remote_delete_guard.hpp>
+#include <backend/sftp/temporary_token.hpp>
 #include <persistence/state/sftp_options.hpp>
 #include <remote_io/remote_file_system_helpers.hpp>
 #include <shared_data/file_operations/temporary_copy_name.hpp>
@@ -13,7 +14,6 @@
 #include <atomic>
 #include <deque>
 #include <future>
-#include <random>
 #include <ranges>
 #include <string_view>
 #include <tuple>
@@ -42,12 +42,6 @@ namespace
         auto item = std::optional{std::move(*found)};
         items.erase(found);
         return item;
-    }
-
-    std::string makeToken()
-    {
-        std::random_device device{};
-        return fmt::format("{:08x}{:08x}", device(), device());
     }
 
     Error remoteErrorOf(ErrorType type, RemoteIo::RemoteError error)
@@ -80,10 +74,12 @@ namespace
         const bool mayBeElsewhere = error.kind == RemoteIo::RemoteErrorKind::Failure;
         if (mayBeElsewhere && fileSystem.capabilities().serverSideCopy)
             return false;
-        auto failure = remoteErrorOf(ErrorType::RenameFailure, std::move(error));
+        auto failure = remoteErrorOf(
+            mayBeElsewhere ? ErrorType::CannotMoveWithoutCopy : ErrorType::RenameFailure, std::move(error)
+        );
         if (mayBeElsewhere)
             failure.extraInfo =
-                "the destination may be on another file system, and this server cannot copy files itself";
+                "The destination may be on another file system, and this server cannot copy files itself";
         return std::unexpected(std::move(failure));
     }
 
@@ -285,7 +281,7 @@ RemoteCopyOperation::RemoteCopyOperation(
 )
     : fileSystem_{std::move(fileSystem)}
     , options_{std::move(options)}
-    , token_{makeToken()}
+    , token_{temporaryToken()}
 {
     trees_.reserve(options_.entries.size());
 }
@@ -1574,9 +1570,11 @@ std::expected<RemoteCopyOperation::WorkStatus, RemoteCopyOperation::Error> Remot
             &SharedData::RemoteCopyEntry::source
         );
         auto const& [path, error] = ofItem == failedEntries_.end() ? failedEntries_.front() : *ofItem;
+        const auto reason =
+            error.type == ErrorType::CannotMoveWithoutCopy && error.extraInfo ? *error.extraInfo : error.toString();
         return enterErrorState<WorkStatus>(Error{
             .type = ErrorType::CopyFailed,
-            .extraInfo = fmt::format("{}: {}", path, error.toString()),
+            .extraInfo = fmt::format("{}: {}", path, reason),
         });
     }
     state_ = OperationState::Completed;
