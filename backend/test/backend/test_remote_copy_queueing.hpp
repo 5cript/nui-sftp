@@ -132,8 +132,8 @@ namespace Test
         uploads.tempFileSuffix = ".unfinished";
         auto& queue = addQueue({.uploadOptions = std::move(uploads)});
         std::vector<std::string> unfinished;
-        fake_->failWhen<RemoteIo::CopyFile>(
-            [&unfinished](RemoteIo::CopyFile const& copy)
+        fake_->failWhen<RemoteIo::CopyRemoteFile>(
+            [&unfinished](RemoteIo::CopyRemoteFile const& copy)
             {
                 unfinished.push_back(copy.destination.value());
                 return false;
@@ -153,7 +153,7 @@ namespace Test
         fake_->holdCopies(true);
         auto& queue = addQueue();
         const auto id = transfer(queue, false);
-        for (int cycle = 0; cycle < 100 && fake_->started<RemoteIo::CopyFile>() < 2u; ++cycle)
+        for (int cycle = 0; cycle < 100 && fake_->started<RemoteIo::CopyRemoteFile>() < 2u; ++cycle)
             workCycle(queue);
         loseConnection(queue);
         const auto left = unfinishedOperations_->find(id);

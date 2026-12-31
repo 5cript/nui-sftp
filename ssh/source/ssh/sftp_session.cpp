@@ -1142,7 +1142,7 @@ namespace SecureShell
         return {};
     }
 
-    RemoteIo::OperationResult<RemoteIo::CopyFile> SftpSession::run(RemoteIo::CopyFile const& operation)
+    RemoteIo::OperationResult<RemoteIo::CopyRemoteFile> SftpSession::run(RemoteIo::CopyRemoteFile const& operation)
     {
         if (!capabilities_.serverSideCopy)
             return std::unexpected(toRemoteError(

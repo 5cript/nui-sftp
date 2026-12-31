@@ -64,9 +64,9 @@ namespace SecureShell
         CopyChannel& operator=(CopyChannel&&) = delete;
 
         /**
-         * @brief Copies a file, see RemoteIo::CopyFile, and reports on it through @p context.
+         * @brief Copies a file, see RemoteIo::CopyRemoteFile, and reports on it through @p context.
          */
-        void copy(RemoteIo::CopyFile operation, std::shared_ptr<RemoteIo::CopyContext> context);
+        void copy(RemoteIo::CopyRemoteFile operation, std::shared_ptr<RemoteIo::CopyContext> context);
 
         /**
          * @brief Closes the channel and fails the copies that have not ended with @p reason.
@@ -95,7 +95,7 @@ namespace SecureShell
 
         struct Copy
         {
-            RemoteIo::CopyFile operation;
+            RemoteIo::CopyRemoteFile operation;
             std::shared_ptr<RemoteIo::CopyContext> context;
             std::optional<std::string> source{};
             std::optional<std::string> destination{};

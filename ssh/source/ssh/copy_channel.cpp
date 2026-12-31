@@ -121,7 +121,7 @@ namespace SecureShell
         /**
          * @brief The time as SFTP carries it, whole seconds from 1970 to 2106.
          */
-        std::optional<std::uint32_t> sftpTimeOf(RemoteIo::CopyFile const& operation)
+        std::optional<std::uint32_t> sftpTimeOf(RemoteIo::CopyRemoteFile const& operation)
         {
             if (!operation.modificationTime)
                 return std::nullopt;
@@ -184,7 +184,7 @@ namespace SecureShell
         return channel;
     }
 
-    void CopyChannel::copy(RemoteIo::CopyFile operation, std::shared_ptr<RemoteIo::CopyContext> context)
+    void CopyChannel::copy(RemoteIo::CopyRemoteFile operation, std::shared_ptr<RemoteIo::CopyContext> context)
     {
         assert(strand_.withinProcessingThread() && !ended());
         if (!awaitsServer())

@@ -29,8 +29,8 @@ namespace RemoteIo
         }
 
         /**
-         * @brief Whether the copy is at its CopyFile::finalPlace. Then it stays there, also when it was canceled while
-         *        the server moved it. Known once the copy settled.
+         * @brief Whether the copy is at its CopyRemoteFile::finalPlace. Then it stays there, also when it was canceled
+         *        while the server moved it. Known once the copy settled.
          */
         bool arrived() const
         {
@@ -57,8 +57,8 @@ namespace RemoteIo
         }
 
         /**
-         * @brief Whether something incomplete may be left at CopyFile::destination, because what copied it ended before
-         *        it could remove it. Known once the copy settled.
+         * @brief Whether something incomplete may be left at CopyRemoteFile::destination, because what copied it ended
+         *        before it could remove it. Known once the copy settled.
          */
         bool leftBehind() const
         {

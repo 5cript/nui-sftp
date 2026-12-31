@@ -67,15 +67,15 @@ namespace SecureShell::Test
             }
         };
 
-        static RemoteIo::CopyFile copyOf(std::string_view source, std::string_view destination)
+        static RemoteIo::CopyRemoteFile copyOf(std::string_view source, std::string_view destination)
         {
-            return RemoteIo::CopyFile{.source = remote(source), .destination = remote(destination)};
+            return RemoteIo::CopyRemoteFile{.source = remote(source), .destination = remote(destination)};
         }
 
         /**
          * @brief A copy under a temporary name that is moved to @p finalPlace.
          */
-        static RemoteIo::CopyFile copyVia(
+        static RemoteIo::CopyRemoteFile copyVia(
             std::string_view source,
             std::string_view temporary,
             std::string_view finalPlace,
@@ -93,7 +93,7 @@ namespace SecureShell::Test
          */
         static std::vector<RunningCopy> startCopies(
             SftpSession& sftp,
-            std::vector<RemoteIo::CopyFile> operations,
+            std::vector<RemoteIo::CopyRemoteFile> operations,
             std::function<void(std::size_t index, AsyncTransferContext&)> prepare = {},
             std::function<void(RemoteIo::CopyContext&)> told = {}
         )
@@ -132,7 +132,7 @@ namespace SecureShell::Test
             ASSERT_TRUE(server.command("releaseRequests", nlohmann::json::object()));
         }
 
-        static RunningCopy startCopy(SftpSession& sftp, RemoteIo::CopyFile operation)
+        static RunningCopy startCopy(SftpSession& sftp, RemoteIo::CopyRemoteFile operation)
         {
             return std::move(startCopies(sftp, {std::move(operation)}).front());
         }
@@ -255,7 +255,7 @@ namespace SecureShell::Test
     {
         CREATE_COPYING_SERVER_AND_SESSION();
         constexpr std::size_t count = 3u * CopyChannel::maximumCopiesAtOnce;
-        std::vector<RemoteIo::CopyFile> operations;
+        std::vector<RemoteIo::CopyRemoteFile> operations;
         for (std::size_t index = 0u; index < count; ++index)
             operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/copy{}", index)));
 
@@ -308,7 +308,7 @@ namespace SecureShell::Test
     TEST_F(CopyChannelTests, PausedCopiesKeepNoOtherFromItsTurn)
     {
         CREATE_COPYING_SERVER_AND_SESSION();
-        std::vector<RemoteIo::CopyFile> operations;
+        std::vector<RemoteIo::CopyRemoteFile> operations;
         for (std::size_t index = 0u; index < CopyChannel::maximumCopiesAtOnce; ++index)
             operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/paused{}", index)));
         // Paused before they started, and between their first requests and the copying.
@@ -518,7 +518,7 @@ namespace SecureShell::Test
     {
         CREATE_COPYING_SERVER_AND_SESSION();
         ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "copy-data"}}));
-        std::vector<RemoteIo::CopyFile> operations;
+        std::vector<RemoteIo::CopyRemoteFile> operations;
         for (std::size_t index = 0u; index < CopyChannel::maximumCopiesAtOnce + 1u; ++index)
             operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/copy{}", index)));
         auto copies = startCopies(*sftp, operations);
@@ -636,7 +636,7 @@ namespace SecureShell::Test
         ));
         ASSERT_TRUE(serverStartResult->command("resetRequestCounts", nlohmann::json::object()));
         ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "STAT"}}));
-        std::vector<RemoteIo::CopyFile> operations;
+        std::vector<RemoteIo::CopyRemoteFile> operations;
         for (std::size_t index = 0u; index < count; ++index)
             operations.push_back(copyOf("/home/test/large", fmt::format("/home/test/copy{}", index)));
         operations.push_back(copyOf("/home/test/file1.txt", "/home/test/small"));
@@ -679,7 +679,7 @@ namespace SecureShell::Test
         // Two of the first leave a gap that is too small for a piece of the third, but not for the last.
         const std::vector<std::uint64_t> sizes{3u * mebibyte, 3u * mebibyte, 12u * mebibyte, 2u * mebibyte};
         static_assert(CopyChannel::piecesAtOnce * CopyPieceLength::initial == 8u * mebibyte);
-        std::vector<RemoteIo::CopyFile> operations;
+        std::vector<RemoteIo::CopyRemoteFile> operations;
         for (std::size_t index = 0u; index < sizes.size(); ++index)
         {
             const auto source = fmt::format("/home/test/source{}", index);
@@ -814,7 +814,7 @@ namespace SecureShell::Test
     {
         CREATE_COPYING_SERVER_AND_SESSION();
         ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "copy-data"}}));
-        std::vector<RemoteIo::CopyFile> operations;
+        std::vector<RemoteIo::CopyRemoteFile> operations;
         for (int index = 0; index < 10; ++index)
             operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/copy{}", index)));
         auto copies = startCopies(
@@ -839,7 +839,7 @@ namespace SecureShell::Test
     TEST_F(CopyChannelTests, AnObserverMayStartTheNextCopy)
     {
         CREATE_COPYING_SERVER_AND_SESSION();
-        std::promise<RemoteIo::OperationResult<RemoteIo::CopyFile>> started;
+        std::promise<RemoteIo::OperationResult<RemoteIo::CopyRemoteFile>> started;
         std::atomic_bool startedOnce{false};
         auto copies = startCopies(
             *sftp,
@@ -903,7 +903,7 @@ namespace SecureShell::Test
         constexpr std::size_t count = CopyChannel::maximumCopiesAtOnce;
         ASSERT_TRUE(serverStartResult->command("resetRequestCounts", nlohmann::json::object()));
         ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "RENAME"}}));
-        std::vector<RemoteIo::CopyFile> operations;
+        std::vector<RemoteIo::CopyRemoteFile> operations;
         for (std::size_t index = 0u; index < count; ++index)
             operations.push_back(copyVia(
                 "/home/test/file1.txt",
@@ -1056,7 +1056,7 @@ namespace SecureShell::Test
         CREATE_COPYING_SERVER_AND_SESSION();
         constexpr std::size_t count = CopyChannel::maximumCopiesAtOnce;
         ASSERT_TRUE(serverStartResult->command("endChannelAfterCloses", {{"count", 1}}));
-        std::vector<RemoteIo::CopyFile> operations;
+        std::vector<RemoteIo::CopyRemoteFile> operations;
         for (std::size_t index = 0u; index < 2u * count; ++index)
             operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/copy{}", index)));
         auto copies = startCopies(*sftp, operations);
@@ -1076,7 +1076,7 @@ namespace SecureShell::Test
     {
         CREATE_COPYING_SERVER_AND_SESSION();
         constexpr std::size_t count = 4u * CopyChannel::maximumCopiesAtOnce;
-        std::vector<RemoteIo::CopyFile> operations;
+        std::vector<RemoteIo::CopyRemoteFile> operations;
         for (std::size_t index = 0u; index < count; ++index)
             operations.push_back(copyOf("/home/test/file1.txt", fmt::format("/home/test/copy{}", index)));
 

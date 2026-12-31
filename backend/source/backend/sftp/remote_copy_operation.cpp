@@ -1124,7 +1124,7 @@ void RemoteCopyOperation::startFile(RemoteIo::IRemoteFileSystem& fileSystem, Ite
     ++item.attempts;
     item.movedHere =
         item.mayReplace && fileSystem.capabilities().renameSemantics != RemoteIo::RenameSemantics::Replaces;
-    auto operation = RemoteIo::CopyFile{.source = item.source, .destination = item.temporary};
+    auto operation = RemoteIo::CopyRemoteFile{.source = item.source, .destination = item.temporary};
     // Without the bits that let a program run as its owner, who is another one for the copy.
     if (const auto known = knownPermissions(item.permissions))
         operation.permissions = *known & perms::all;

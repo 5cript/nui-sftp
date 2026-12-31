@@ -175,8 +175,8 @@ namespace Test
          */
         void noteCopiesIn(std::shared_ptr<std::set<Paths::RemotePath>> begun)
         {
-            fake_->failWhen<RemoteIo::CopyFile>(
-                [begun = std::move(begun)](RemoteIo::CopyFile const& copy)
+            fake_->failWhen<RemoteIo::CopyRemoteFile>(
+                [begun = std::move(begun)](RemoteIo::CopyRemoteFile const& copy)
                 {
                     begun->insert(copy.destination);
                     return false;
@@ -525,7 +525,7 @@ namespace Test
         {
             return [this, count]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == count;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == count;
             };
         };
         const auto first = makeOperation({entry("/from/a.txt", "/from/a.txt")});
@@ -555,7 +555,7 @@ namespace Test
             *file,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == 1u;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == 1u;
             }
         ));
         fake_->addFile(remote("/from/a (copy).txt"), "of another program");
@@ -596,7 +596,7 @@ namespace Test
         EXPECT_FALSE(runToEnd(*operation).has_value());
         EXPECT_EQ(operation->getFailed().size(), 1u);
         EXPECT_EQ(
-            fake_->started<RemoteIo::CopyFile>(), static_cast<std::size_t>(2 * RemoteCopyOperation::maximumAttempts)
+            fake_->started<RemoteIo::CopyRemoteFile>(), static_cast<std::size_t>(2 * RemoteCopyOperation::maximumAttempts)
         );
     }
 
@@ -607,14 +607,14 @@ namespace Test
             fake_->addFile(remote("/from/a"), "a");
             fake_->holdCopies(true);
             fake_->endNextCopies(1u, true);
-            const auto given = fake_->started<RemoteIo::CopyFile>();
+            const auto given = fake_->started<RemoteIo::CopyRemoteFile>();
             const auto operation = makeOperation({entry("/from/a", "/to/a")});
             operation->fileLine({.files = files_, .server = "server"});
             ASSERT_TRUE(workUntil(
                 *operation,
                 [this, given]()
                 {
-                    return fake_->started<RemoteIo::CopyFile>() > given;
+                    return fake_->started<RemoteIo::CopyRemoteFile>() > given;
                 }
             ));
             fake_->holdCopies(false);
@@ -655,7 +655,7 @@ namespace Test
             *operation,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == count;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == count;
             }
         ));
         fake_->holdCopies(false);
@@ -731,7 +731,7 @@ namespace Test
             },
             RemoteError{.kind = RemoteErrorKind::PermissionDenied}
         );
-        fake_->failWhen<RemoteIo::CopyFile>(
+        fake_->failWhen<RemoteIo::CopyRemoteFile>(
             [](auto const& operation)
             {
                 return operation.source == remote("/from/tree/refused");
@@ -773,7 +773,7 @@ namespace Test
             *operation,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == 2u;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == 2u;
             }
         ));
         ASSERT_TRUE(fake_->later(RemoteIo::RemoveFile{.path = remote("/from/tree/vanishing")}).get().has_value());
@@ -868,7 +868,7 @@ namespace Test
             *operation,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == 1u;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == 1u;
             }
         ));
         for (auto const* const path : {"/to/tree", "/to/tree/sub"})
@@ -894,12 +894,12 @@ namespace Test
             *operation,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() >= RemoteCopyOperation::maximumCopiesGiven;
+                return fake_->started<RemoteIo::CopyRemoteFile>() >= RemoteCopyOperation::maximumCopiesGiven;
             }
         ));
         for (int cycle = 0; cycle < 5; ++cycle)
             EXPECT_EQ(operation->work(), Operation::WorkStatus::Waiting);
-        EXPECT_EQ(fake_->started<RemoteIo::CopyFile>(), RemoteCopyOperation::maximumCopiesGiven);
+        EXPECT_EQ(fake_->started<RemoteIo::CopyRemoteFile>(), RemoteCopyOperation::maximumCopiesGiven);
         EXPECT_LE(fake_->started<RemoteIo::Lstat>(), remoteListingThreshold);
 
         fake_->holdCopies(false);
@@ -919,7 +919,7 @@ namespace Test
             *operation,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == 1u;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == 1u;
             }
         ));
         operation->pause(true);
@@ -942,7 +942,7 @@ namespace Test
             *operation,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == 1u;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == 1u;
             }
         ));
         letTheThreadCatchUp();
@@ -969,7 +969,7 @@ namespace Test
                     *operation,
                     [this]()
                     {
-                        return fake_->started<RemoteIo::CopyFile>() == 1u;
+                        return fake_->started<RemoteIo::CopyRemoteFile>() == 1u;
                     }
                 ));
                 // Nobody else may write there while the server still works for the copy.
@@ -1035,7 +1035,7 @@ namespace Test
             *operation,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == 20u;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == 20u;
             }
         ));
         const auto underWay = unfinishedFilesOf(*operation);
@@ -1102,7 +1102,7 @@ namespace Test
             *operation,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == 3u;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == 3u;
             }
         ));
         fake_->holdCopies(false);
@@ -1167,7 +1167,7 @@ namespace Test
             *operation,
             [this]()
             {
-                return fake_->started<RemoteIo::CopyFile>() == 1u;
+                return fake_->started<RemoteIo::CopyRemoteFile>() == 1u;
             }
         ));
         const auto other = files_->queue({
@@ -1213,7 +1213,7 @@ namespace Test
             EXPECT_EQ(fake_->linkTargetOf(remote("/to/link")), "file");
             EXPECT_TRUE(fake_->exists(remote("/to/pipe")));
             EXPECT_EQ(fake_->started<RemoteIo::ListDirectory>(), 0u);
-            EXPECT_EQ(fake_->started<RemoteIo::CopyFile>(), 0u);
+            EXPECT_EQ(fake_->started<RemoteIo::CopyRemoteFile>(), 0u);
             EXPECT_EQ(progress_.back().fileCurrentIndex, 4u);
             EXPECT_EQ(progress_.back().fileCount, 4u);
         }
@@ -1770,8 +1770,8 @@ namespace Test
             fake_->mount(remote("/other"));
             fake_->addFile(remote("/from/a:b"), "a");
             fake_->addFile(remote("/from/c"), "c");
-            fake_->failWhen<RemoteIo::CopyFile>(
-                [](RemoteIo::CopyFile const& copy)
+            fake_->failWhen<RemoteIo::CopyRemoteFile>(
+                [](RemoteIo::CopyRemoteFile const& copy)
                 {
                     return copy.source.value() == "/from/a:b";
                 },
@@ -1983,8 +1983,8 @@ namespace Test
         fake_->addFile(remote("/other/blocked/deep"), "theirs");
         // The server would wait for someone to write into the pipe.
         const auto opensPipe = std::make_shared<std::atomic_bool>(false);
-        fake_->failWhen<RemoteIo::CopyFile>(
-            [opensPipe](RemoteIo::CopyFile const& copy)
+        fake_->failWhen<RemoteIo::CopyRemoteFile>(
+            [opensPipe](RemoteIo::CopyRemoteFile const& copy)
             {
                 if (copy.source.value() == "/from/pipe/deep/pipe")
                     *opensPipe = true;
@@ -2046,7 +2046,7 @@ namespace Test
         EXPECT_EQ(pathsBelow("/from"), std::vector<std::string>{});
         // One is enough to know that the others cannot be renamed either: a, disk, z, one file in z.
         EXPECT_LE(fake_->started<RemoteIo::Rename>(), 4u);
-        EXPECT_EQ(fake_->started<RemoteIo::CopyFile>(), 52u);
+        EXPECT_EQ(fake_->started<RemoteIo::CopyRemoteFile>(), 52u);
         // Nor is every file checked for being its own destination.
         EXPECT_LE(fake_->started<RemoteIo::CreateNewDirectory>(), 5u);
     }
