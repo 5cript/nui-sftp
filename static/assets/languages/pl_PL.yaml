@@ -173,6 +173,7 @@ operationQueue:
   transferLimitDownloadUnit: "Jednostka limitu pobierania"
   transferLimitUploadUnit: "Jednostka limitu wysyłania"
   cancelledAt: "Anulowano przy {:.0f} %"
+  cancelledAtArrived: "Anulowano przy {:.0f} %, dotarło elementów: {} z {}"
   cancelledAtDeleted: "Anulowano przy {:.0f} %, pliki częściowe usunięto"
   cancelledAtDeletedLater: "Anulowano przy {:.0f} %, pliki częściowe na serwerze zostaną usunięte przy następnym połączeniu"
   waitsForConnection: "Oczekuje na połączenie"

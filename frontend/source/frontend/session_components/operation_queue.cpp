@@ -1211,6 +1211,8 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
         case (SharedData::OperationCompletionReason::Canceled):
         {
             operation->state(SharedData::OperationState::Canceled);
+            if (partial)
+                impl_->recordFailed(completed.operationId);
             break;
         }
         case (SharedData::OperationCompletionReason::Failed):

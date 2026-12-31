@@ -173,6 +173,7 @@ operationQueue:
   transferLimitDownloadUnit: "Unit of the download limit"
   transferLimitUploadUnit: "Unit of the upload limit"
   cancelledAt: "Cancelled at {:.0f} %"
+  cancelledAtArrived: "Cancelled at {:.0f} %, {} of {} items arrived"
   cancelledAtDeleted: "Cancelled at {:.0f} %, partial files deleted"
   cancelledAtDeletedLater: "Cancelled at {:.0f} %, partial files on the server are deleted on the next connection"
   waitsForConnection: "Waits for the connection"

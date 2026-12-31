@@ -173,6 +173,7 @@ operationQueue:
   transferLimitDownloadUnit: "下载限速的单位"
   transferLimitUploadUnit: "上传限速的单位"
   cancelledAt: "在 {:.0f} % 处取消"
+  cancelledAtArrived: "在 {:.0f} % 处取消，已完成 {}/{} 个项目"
   cancelledAtDeleted: "在 {:.0f} % 处取消，部分文件已删除"
   cancelledAtDeletedLater: "在 {:.0f} % 处取消，服务器上的部分文件将在下次连接时删除"
   waitsForConnection: "等待连接"
