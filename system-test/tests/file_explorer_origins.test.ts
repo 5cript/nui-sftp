@@ -48,6 +48,8 @@ const noDirectoryYet = "The other side has not opened a directory yet.";
 
 const openDialogButtonSelector = "dialog[open] button";
 const contextMenuEntrySelector = ".script-nui-popup-menu__item";
+const sideSelector = ".nui-file-grid-side";
+const pathInputSelector = ".nui-file-grid-path-bar input";
 const nameDescending = "Name Descending";
 
 /** An application with a session on an SSH server. Each side lists a file with a name of its own. */
@@ -1088,7 +1090,7 @@ new Suite("The file explorer of a session that loses its server").define((suite)
         fixture.relay.hold();
         await listings.release();
         await fixture.loseConnection(lostAgain.session);
-        await confirmDialog(application).press("ok");
+        assert.equal(await confirmDialog(application).question(), null);
 
         const reconnected = await fixture.reconnect(lostAgain.session);
 
@@ -1189,7 +1191,10 @@ new Suite("The file explorer of a session that loses its server").define((suite)
         const lost = await fixture.connectThroughRelay();
         fixture.relay.hold();
         await lost.item(remote, remoteDirectory).doubleClick();
-        await fixture.relay.waitForHeldBack(1);
+        // The suggestions for what is typed list a directory as well.
+        await lost.element.element(sideSelector).at(remote).element(pathInputSelector).click();
+        await fixture.application.page.type("/");
+        await fixture.relay.waitForHeldBack(2);
 
         await fixture.loseConnection(lost.session);
 
