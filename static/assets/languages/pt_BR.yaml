@@ -62,6 +62,7 @@ fileExplorer:
     paste: "Colar"
     copyToOtherSide: "Copiar para o outro lado"
     moveToOtherSide: "Mover para o outro lado"
+    sameDirectoryOnBothSides: "Os dois lados mostram o mesmo diretório."
   archiveDefaultName: "arquivo"
   toolbar:
     newMenu: "Novo"
@@ -205,8 +206,8 @@ operationQueue:
   entriesFailed: "Itens com falha: {}\n"
   errorButton: "Erro!"
   livePage: "Ao vivo"
-  noError: "Sem erros"
   cannotMoveWithoutCopy: "O servidor não conseguiu mover este item. O destino pode estar em outro sistema de arquivos, e este servidor não consegue copiar arquivos por conta própria."
+  noError: "Sem erros"
   renameCard: "Renomear: '{}' -> '{}'"
   scanCard: "Analisar '{}'"
   scanningItems: "Analisando... Itens: {} ({})"

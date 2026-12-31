@@ -41,6 +41,7 @@ const namedKeys: Record<string, {code: string; keyCode: number; key?: string}> =
     F2: {code: "F2", keyCode: 113},
     F3: {code: "F3", keyCode: 114},
     F5: {code: "F5", keyCode: 116},
+    ContextMenu: {code: "ContextMenu", keyCode: 93},
 };
 
 /** The bits of the modifiers held, by their names: ["Control", "Shift"]. */
@@ -375,7 +376,7 @@ export class Page {
     /**
      * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
      * key is a letter or one of Backspace, Tab, Enter, Escape, Space, End, Home, PageUp, PageDown, Delete, the
-     * arrows, F1, F2, F3 and F5. Enter sends no character, so it does not press a focused button: Space does.
+     * arrows, F1, F2, F3, F5 and ContextMenu. Enter sends no character, so it does not press a focused button: Space does.
      */
     async press(chord: string): Promise<void> {
         const parts = chord.split("+");

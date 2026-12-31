@@ -104,6 +104,7 @@ namespace NuiFileExplorer
             std::string paste{"Paste"};
             std::string copyToOtherSide{"Copy to Other Side"};
             std::string moveToOtherSide{"Move to Other Side"};
+            std::string sameDirectoryOnBothSides{"Both sides show the same directory."};
         };
 
         struct Origin

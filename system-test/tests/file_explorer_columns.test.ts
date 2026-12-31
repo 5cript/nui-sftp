@@ -14,6 +14,9 @@ const moveToOtherSide = "Move to Other Side";
 const listFiles = "RpcFilesystem::listFiles";
 /** What the backend answers when the directory to list does not exist. */
 const goneAnswer = {success: false, error: "No such file or directory", isGone: true};
+const menuEntrySelector = ".script-nui-popup-menu__item";
+const pathInputSelector = ".nui-file-grid-path-bar input";
+const otherColumnButtonSelector = ".nui-file-grid-head-end button";
 const first = 0;
 const second = 1;
 
@@ -183,8 +186,39 @@ new Suite("One or two columns in the file explorer").define((suite) => {
         await fileGrid.openLocalMenu(fileName);
 
         assert.ok((await fileGrid.menuLabels()).includes(copyToOtherSide));
-        // Both sides show the same directory, a move would do nothing.
-        await fileGrid.disabledMenuEntry(moveToOtherSide).waitForCount(1);
+        // A move would do nothing.
+        assert.equal(await fileGrid.disabledMenuEntryHint(moveToOtherSide), "Both sides show the same directory.");
+    });
+
+    suite.test(OpenLocalShell, "the button of the other column works with the keyboard", async ({application, fileGrid}) => {
+        await fileGrid.localItem(fileName).click();
+        await application.page.evaluate(`document.querySelector(${JSON.stringify(otherColumnButtonSelector)}).focus()`);
+        await application.page.press("Space");
+
+        await fileGrid.secondLocalItem(fileName).waitForCount(1);
+    });
+
+    suite.test(OpenLocalShell, "the menu key opens the menu of the selected item and Escape closes it", async ({application, fileGrid}) => {
+        await fileGrid.localItem(fileName).click();
+        await application.page.press("ContextMenu");
+        await application.page.element(menuEntrySelector, "Rename").waitForCount(1);
+
+        await application.page.press("Escape");
+
+        await application.page.element(menuEntrySelector).waitForCount(0);
+        assert.equal(await fileGrid.localItem(fileName).count(), 1);
+    });
+
+    suite.test(OpenLocalShell, "Tab leaves the path bar in both directions", async ({application, fileGrid}) => {
+        const {page} = application;
+        const pathBar = fileGrid.element.element(pathInputSelector);
+        const hasFocus = `document.activeElement?.matches(${JSON.stringify(pathInputSelector)}) ?? false`;
+        for (const key of ["Tab", "Shift+Tab"]) {
+            await pathBar.click();
+            await page.waitFor(hasFocus, "the path bar to have the focus");
+            await page.press(key);
+            await page.waitFor(`!(${hasFocus})`, `${key} to leave the path bar`);
+        }
     });
 
     suite.test(OpenLocalShell, "a deleted file disappears from both columns", async ({application, fileGrid}) => {

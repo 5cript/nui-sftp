@@ -62,6 +62,7 @@ fileExplorer:
     paste: "Einfügen"
     copyToOtherSide: "Auf die andere Seite kopieren"
     moveToOtherSide: "Auf die andere Seite verschieben"
+    sameDirectoryOnBothSides: "Beide Seiten zeigen dasselbe Verzeichnis."
   archiveDefaultName: "archiv"
   toolbar:
     newMenu: "Neu"
@@ -294,8 +295,8 @@ operationQueue:
   entriesFailed: "{} Einträge fehlgeschlagen:\n"
   errorButton: "Fehler!"
   livePage: "Live"
-  noError: "Kein Fehler"
   cannotMoveWithoutCopy: "Der Server konnte das nicht verschieben. Das Ziel liegt vielleicht auf einem anderen Dateisystem, und dieser Server kann Dateien nicht selbst kopieren."
+  noError: "Kein Fehler"
   renameCard: "Umbenennen: '{}' -> '{}'"
   scanCard: "Durchsuche '{}'"
   scanningItems: "Durchsuche... {} Elemente ({})"

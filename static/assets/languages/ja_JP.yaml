@@ -62,6 +62,7 @@ fileExplorer:
     paste: "貼り付け"
     copyToOtherSide: "反対側にコピー"
     moveToOtherSide: "反対側に移動"
+    sameDirectoryOnBothSides: "両側に同じディレクトリが表示されています。"
   archiveDefaultName: "archive"
   toolbar:
     newMenu: "新規作成"
@@ -205,8 +206,8 @@ operationQueue:
   entriesFailed: "失敗した項目数：{}\n"
   errorButton: "エラー！"
   livePage: "ライブ"
-  noError: "エラーなし"
   cannotMoveWithoutCopy: "サーバーはこの項目を移動できませんでした。移動先が別のファイルシステムにある可能性があり、このサーバーは自身でファイルをコピーできません。"
+  noError: "エラーなし"
   renameCard: "名前の変更：「{}」->「{}」"
   scanCard: "「{}」のスキャン"
   scanningItems: "スキャン中... 項目数：{}（{}）"

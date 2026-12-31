@@ -62,6 +62,7 @@ fileExplorer:
     paste: "붙여넣기"
     copyToOtherSide: "다른 쪽으로 복사"
     moveToOtherSide: "다른 쪽으로 이동"
+    sameDirectoryOnBothSides: "양쪽에 같은 디렉터리가 표시되어 있습니다."
   archiveDefaultName: "압축파일"
   toolbar:
     newMenu: "새로 만들기"
@@ -205,8 +206,8 @@ operationQueue:
   entriesFailed: "항목 {}개 실패:\n"
   errorButton: "오류!"
   livePage: "실시간"
-  noError: "오류 없음"
   cannotMoveWithoutCopy: "서버가 이 항목을 이동하지 못했습니다. 대상이 다른 파일 시스템에 있을 수 있으며, 이 서버는 파일을 자체적으로 복사할 수 없습니다."
+  noError: "오류 없음"
   renameCard: "이름 바꾸기: '{}' -> '{}'"
   scanCard: "'{}' 스캔"
   scanningItems: "스캔 중... 항목 {}개 ({})"
