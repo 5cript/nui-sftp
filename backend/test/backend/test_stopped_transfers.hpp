@@ -234,6 +234,18 @@ namespace Test
         ASSERT_TRUE(workUntil(*other, [this]() { return remotePart().starts_with('b'); }));
         other->keepPartialFiles();
         std::ignore = other->cancel(true);
+        // It leaves the line behind what is queued on the strand.
+        ASSERT_EQ(
+            fake_
+                ->performPromise(
+                    []()
+                    {
+                        return true;
+                    }
+                )
+                .wait_for(std::chrono::seconds{5}),
+            std::future_status::ready
+        );
         EXPECT_TRUE(operation->partialFilesAfterLoss().empty()) << "it is the one of the other upload now";
     }
 
