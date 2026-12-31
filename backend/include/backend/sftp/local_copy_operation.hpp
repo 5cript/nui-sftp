@@ -46,6 +46,8 @@ class LocalCopyOperation : public Operation
         std::optional<std::string> currentFile{};
         std::uint64_t fileBytesDone{0};
         std::uint64_t fileBytesTotal{0};
+        /** @brief Told once by a cancel, see SharedData::BulkProgress::isWhatArrived. */
+        bool isWhatArrived{false};
     };
 
     struct LocalCopyOperationOptions
@@ -59,6 +61,8 @@ class LocalCopyOperation : public Operation
         /** @brief How long one work step runs before it hands back to the queue. */
         std::chrono::milliseconds stepBudget{20};
         std::chrono::milliseconds progressInterval{100};
+        /** @brief How long a cancel counts what was renamed. */
+        std::chrono::milliseconds cancelBudget{250};
         std::size_t chunkSize{1024u * 1024u};
     };
 
@@ -189,6 +193,8 @@ class LocalCopyOperation : public Operation
         std::filesystem::path source{};
         std::filesystem::path destination{};
         std::filesystem::path partial{};
+        /** @brief Something that is at the destination by the end may be replaced. */
+        bool mayReplace{false};
         std::ifstream input{};
         std::ofstream output{};
         std::uint64_t copied{0};
@@ -278,6 +284,13 @@ class LocalCopyOperation : public Operation
      */
     bool leftItsName(std::filesystem::path const& source, std::filesystem::path const& destination);
     /**
+     * @brief Lists the entry @p source, which is no directory, as failed when it is what it would replace at
+     *        @p destination: its directory has two names, which differ even in their device. After its copy replaced
+     *        it, a move would remove the only one left.
+     * @return Whether it is.
+     */
+    bool replacesItself(std::filesystem::path const& source, std::filesystem::path const& destination);
+    /**
      * @brief Where the current entry puts what is at @p source below it.
      */
     std::filesystem::path destinationOf(std::filesystem::path const& source) const;
@@ -294,7 +307,7 @@ class LocalCopyOperation : public Operation
      * @return Whether it is, or its file system cannot tell.
      */
     bool flushFile();
-    void startFile(std::filesystem::path const& source, std::filesystem::path const& destination);
+    void startFile(std::filesystem::path const& source, std::filesystem::path const& destination, bool mayReplace);
     bool continueFile(std::chrono::steady_clock::time_point deadline);
     void finishFile();
     void discardFile();
@@ -317,6 +330,7 @@ class LocalCopyOperation : public Operation
      */
     bool countRenamed(std::chrono::steady_clock::time_point deadline);
     void reportProgress(bool final);
+    Progress currentProgress() const;
 
   private:
     LocalCopyOperationOptions options_;
@@ -345,6 +359,8 @@ class LocalCopyOperation : public Operation
     std::uint64_t entriesDone_{0};
     /** @brief The entries that arrived and failed later on, most could not be removed from where they were. */
     std::uint64_t entriesFailedLater_{0};
+    /** @brief Those of @ref entriesDone_ that are directories which were there before. */
+    std::uint64_t entriesMerged_{0};
     /** @brief Where they are now. Each is only one of @ref entriesDone_. */
     std::vector<std::filesystem::path> renamedDirectories_{};
     std::uint64_t bytesDone_{0};

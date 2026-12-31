@@ -32,6 +32,17 @@ namespace Utility
             return std::filesystem::path{native.substr(4)};
         return path;
     }
+
+    std::filesystem::path directoryOf(std::filesystem::path const& path)
+    {
+        // \\?\C:
+        constexpr std::size_t driveLength = 6;
+        const auto directory = path.parent_path();
+        auto const& native = directory.native();
+        if (isExtendedLengthPath(directory) && native.size() == driveLength && native.back() == L':')
+            return std::filesystem::path{native + L'\\'};
+        return directory;
+    }
 #else
     std::filesystem::path extendedLengthPath(std::filesystem::path const& path)
     {
@@ -46,6 +57,11 @@ namespace Utility
     std::filesystem::path withoutExtendedLengthPrefix(std::filesystem::path const& path)
     {
         return path;
+    }
+
+    std::filesystem::path directoryOf(std::filesystem::path const& path)
+    {
+        return path.parent_path();
     }
 #endif
 }

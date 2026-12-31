@@ -8,6 +8,7 @@
 #include <utility/flush_to_disk.hpp>
 #include <utility/hard_link.hpp>
 #include <utility/link_copy.hpp>
+#include <utility/permissions.hpp>
 #include <utility/rename.hpp>
 
 #include <fmt/format.h>
@@ -41,7 +42,27 @@ namespace
         // Not made of the name of the destination, which may be as long as the file system allows.
         static const auto token = temporaryToken();
         static std::atomic_uint64_t copies{0u};
-        return destination.parent_path() / fmt::format("{}{}-{}", SharedData::temporaryCopyMark, token, ++copies);
+        return Utility::directoryOf(destination) /
+            fmt::format("{}{}-{}", SharedData::temporaryCopyMark, token, ++copies);
+    }
+
+    /**
+     * @brief Whether what is created in @p directory shows up in @p other, so that both are one directory. Unlike a
+     *        comparison this also tells where they have different devices, as a disk and a pool it belongs to.
+     */
+    bool showsUpIn(std::filesystem::path const& other, std::filesystem::path const& directory)
+    {
+        const auto marker = temporaryNextTo(directory / "marker");
+        std::error_code error{};
+        // Where nothing can be created nothing is replaced either.
+        if (!std::filesystem::create_directory(marker, error))
+            return false;
+        const bool shows =
+            Utility::noFollowKindOf(other / marker.filename(), error) == Utility::NoFollowKind::Directory;
+        std::filesystem::remove(marker, error);
+        if (error)
+            Log::warn("Cannot remove '{}': {}", Paths::nativeToUtf8(marker), Utility::errorMessage(error));
+        return shows;
     }
 
     std::filesystem::path withoutTrailingSeparator(std::filesystem::path const& path)
@@ -80,11 +101,13 @@ namespace
         if (kind == Utility::NoFollowKind::Directory)
             return std::filesystem::equivalent(source, destination, error) && !error;
         return source.filename() == destination.filename() &&
-            std::filesystem::equivalent(source.parent_path(), destination.parent_path(), error) && !error;
+            std::filesystem::equivalent(Utility::directoryOf(source), Utility::directoryOf(destination), error) &&
+            !error;
     }
 
     /**
-     * @brief Whether @p path lies somewhere below @p directory, also when that is reached by a link or a mount.
+     * @brief Whether @p path lies somewhere below @p directory, also when that is reached by a link or is mounted
+     *        elsewhere. Something in it that is mounted elsewhere is not noticed.
      */
     bool liesBelow(std::filesystem::path const& path, std::filesystem::path const& directory)
     {
@@ -288,7 +311,7 @@ std::expected<LocalCopyOperation::WorkStatus, LocalCopyOperation::Error> LocalCo
             reportProgress(phase_ == Phase::Done);
             if (phase_ != Phase::Done)
                 return WorkStatus::MoreWork;
-            if (failureCount_ > 0 && entriesDone_ == 0u)
+            if (failureCount_ > 0 && entriesDone_ == entriesMerged_)
             {
                 auto const& [path, error] = failedEntries_.front();
                 return enterErrorState<WorkStatus>(Error{
@@ -429,7 +452,9 @@ void LocalCopyOperation::prepare(SharedData::LocalCopyEntry const& entry)
 
     // A directory is merged into an existing one by copying, everything else can simply be renamed.
     prepared.onOtherVolume = options_.move &&
-        Utility::lieOnDifferentVolumes(prepared.source.parent_path(), prepared.destination.parent_path());
+        Utility::lieOnDifferentVolumes(
+            Utility::directoryOf(prepared.source), Utility::directoryOf(prepared.destination)
+        );
     if (options_.move && !prepared.onOtherVolume &&
         (destinationKind == Utility::NoFollowKind::Missing || prepared.kind != Utility::NoFollowKind::Directory))
     {
@@ -533,7 +558,7 @@ bool LocalCopyOperation::workCopy(std::chrono::steady_clock::time_point deadline
     frame.places.emplace(placeKey(destination), destination.filename());
     if (options_.move && renameItem(source, destination, kind))
         return false;
-    copyItem(source, destination, kind, true);
+    copyItem(source, destination, kind, prepared_[entryIndex_].mayOverwrite);
     return false;
 }
 
@@ -575,9 +600,10 @@ bool LocalCopyOperation::isSameEntry(
 {
     if (path == other)
         return true;
-    const auto directory = path.parent_path();
+    const auto directory = Utility::directoryOf(path);
+    const auto otherDirectory = Utility::directoryOf(other);
     std::error_code error{};
-    if (directory != other.parent_path() && !std::filesystem::equivalent(directory, other.parent_path(), error))
+    if (directory != otherDirectory && !std::filesystem::equivalent(directory, otherDirectory, error))
         return false;
     if (path.filename() == other.filename())
         return true;
@@ -765,6 +791,18 @@ bool LocalCopyOperation::leftItsName(std::filesystem::path const& source, std::f
     return true;
 }
 
+bool LocalCopyOperation::replacesItself(std::filesystem::path const& source, std::filesystem::path const& destination)
+{
+    const auto directory = Utility::directoryOf(source);
+    if (!options_.move || !directories_.empty() || !showsUpIn(directory, Utility::directoryOf(destination)))
+        return false;
+    Listing listing{};
+    if (!isSameEntry(source, directory / destination.filename(), listing))
+        return false;
+    recordFailure(source, Error{.type = ErrorType::CopyIntoItself, .extraInfo = "the destination is the item itself"});
+    return true;
+}
+
 std::filesystem::path LocalCopyOperation::destinationOf(std::filesystem::path const& source) const
 {
     auto const& entry = prepared_[entryIndex_];
@@ -833,7 +871,7 @@ void LocalCopyOperation::finishEntryCopy()
 {
     walkingEntry_ = false;
     if (entryWasCopied_)
-        flushDirectory(prepared_[entryIndex_].destination.parent_path());
+        flushDirectory(Utility::directoryOf(prepared_[entryIndex_].destination));
     if (entryHadFailure_)
     {
         if (options_.move)
@@ -898,6 +936,8 @@ void LocalCopyOperation::copyItem(
                 return refuseReplacing();
             if (refusesLink(source, kind, destination, destinationKind))
                 return;
+            if (destinationKind != NoFollowKind::Missing && replacesItself(source, destination))
+                return;
             rememberSource(source, kind);
             if (destinationKind != NoFollowKind::Missing)
             {
@@ -919,8 +959,9 @@ void LocalCopyOperation::copyItem(
                 error)
                 return recordFailure(destination, ErrorType::CannotCreateDirectory, error);
             // Mounted at both places. Its files would replace themselves and be removed then.
-            const bool isItself =
-                destinationKind == NoFollowKind::Directory && std::filesystem::equivalent(source, destination, error);
+            const bool isItself = destinationKind == NoFollowKind::Directory &&
+                (std::filesystem::equivalent(source, destination, error) ||
+                    (!error && options_.move && showsUpIn(source, destination)));
             if (error)
                 return recordFailure(source, ErrorType::FileStatFailed, error);
             if (isItself)
@@ -953,13 +994,19 @@ void LocalCopyOperation::copyItem(
                         .extraInfo = "only files, directories and links are copied",
                     }
                 );
+            if (destinationKind != NoFollowKind::Missing && replacesItself(source, destination))
+                return;
             rememberSource(source, kind);
-            return startFile(source, destination);
+            return startFile(source, destination, replace);
         }
     }
 }
 
-void LocalCopyOperation::startFile(std::filesystem::path const& source, std::filesystem::path const& destination)
+void LocalCopyOperation::startFile(
+    std::filesystem::path const& source,
+    std::filesystem::path const& destination,
+    bool mayReplace
+)
 {
     std::error_code error{};
     const auto size = std::filesystem::file_size(source, error);
@@ -968,6 +1015,7 @@ void LocalCopyOperation::startFile(std::filesystem::path const& source, std::fil
             .source = source,
             .destination = destination,
             .partial = temporaryNextTo(destination),
+            .mayReplace = mayReplace,
             .total = error ? 0u : size,
         }
     );
@@ -1069,6 +1117,29 @@ void LocalCopyOperation::finishFile()
             Utility::errorMessage(error)
         );
 
+    if (const auto kept = Utility::copyAttributes(file_->source, file_->partial); !kept)
+        Log::warn(
+            "LocalCopyOperation: The attributes of '{}' were not copied: {}",
+            shownPath(file_->destination),
+            Utility::errorMessage(kept.error())
+        );
+
+    if (!file_->mayReplace)
+    {
+        // Another program may have written a file there meanwhile.
+        if (const auto renamed = Utility::renameNoReplace(file_->partial, file_->destination); !renamed)
+        {
+            const bool exists = renamed.error() == std::errc::file_exists;
+            recordFailure(
+                file_->destination, exists ? ErrorType::FileExists : ErrorType::RenameFailure, renamed.error()
+            );
+            return discardFile();
+        }
+        noteCopied();
+        ++entriesDone_;
+        file_.reset();
+        return;
+    }
     const auto destinationKind = Utility::noFollowKindOf(file_->destination, error);
     if (const auto renamed = renameOver(file_->partial, file_->destination, destinationKind); !renamed)
     {
@@ -1087,7 +1158,7 @@ void LocalCopyOperation::discardFile()
     file_->input.close();
     file_->output.close();
     std::error_code error{};
-    std::filesystem::remove(file_->partial, error);
+    Utility::removeNoFollow(file_->partial, error);
     // The file is not copied, its bytes no longer count as done.
     bytesDone_ -= std::min(bytesDone_, file_->copied);
     file_.reset();
@@ -1098,6 +1169,8 @@ void LocalCopyOperation::leaveDirectory()
     const auto frame = std::move(directories_.back());
     directories_.pop_back();
     ++entriesDone_;
+    if (!frame.created)
+        ++entriesMerged_;
     if (frame.holdsCopies)
         flushDirectory(frame.destination);
     // An existing directory that was merged into keeps its own permissions.
@@ -1160,16 +1233,23 @@ void LocalCopyOperation::reportProgress(bool final)
         const auto bytes = countedBytes_ + (walk_ ? walk_->bytes() : 0);
         return options_.scanProgress(bytes, entries);
     }
-    options_.progress(Progress{
+    options_.progress(currentProgress());
+}
+
+LocalCopyOperation::Progress LocalCopyOperation::currentProgress() const
+{
+    // The scan counts what is left of the others.
+    const auto left = phase_ == Phase::Prepare ? options_.entries.size() - entryIndex_ : 0u;
+    return Progress{
         .currentItem = lastItem_,
         .entriesDone = entriesDone_,
-        .entriesTotal = std::max(countedEntries_, entriesDone_),
+        .entriesTotal = std::max<std::uint64_t>(countedEntries_ + left, entriesDone_),
         .bytesDone = bytesDone_,
         .bytesTotal = std::max(countedBytes_, bytesDone_),
         .currentFile = file_ ? std::optional{shownPath(file_->destination)} : std::nullopt,
         .fileBytesDone = file_ ? file_->copied : 0u,
         .fileBytesTotal = file_ ? file_->total : 0u,
-    });
+    };
 }
 
 std::expected<void, LocalCopyOperation::Error> LocalCopyOperation::cancel(bool adoptCancelState)
@@ -1180,9 +1260,17 @@ std::expected<void, LocalCopyOperation::Error> LocalCopyOperation::cancel(bool a
     if (!adoptCancelState)
         return {};
     state_ = OperationState::Canceled;
-    // What arrived since the last progress counts too.
-    if (phase_ == Phase::Copy || phase_ == Phase::RemoveSource)
-        reportProgress(true);
+    const bool startedCopying = phase_ == Phase::Copy || phase_ == Phase::RemoveSource;
+    if (!startedCopying && entriesDone_ == 0u)
+        return {};
+    // What arrived since the last progress counts too, and what is in the renamed directories.
+    const auto deadline = std::chrono::steady_clock::now() + options_.cancelBudget;
+    while (startedCopying && !countRenamed(deadline) && std::chrono::steady_clock::now() < deadline)
+    {}
+    walk_.reset();
+    auto progress = currentProgress();
+    progress.isWhatArrived = true;
+    options_.progress(progress);
     return {};
 }
 

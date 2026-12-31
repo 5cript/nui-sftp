@@ -44,4 +44,11 @@ namespace Utility
      *        from the read-only attribute and mark every file executable.
      */
     std::filesystem::perms localPermissions(std::filesystem::file_status const& status);
+
+    /**
+     * @brief Gives the file @p to what Windows keeps besides the permissions and the modification time of @p from:
+     *        when it was created and whether it is hidden or a system file. Does nothing elsewhere.
+     */
+    std::expected<void, std::error_code>
+    copyAttributes(std::filesystem::path const& from, std::filesystem::path const& to);
 }

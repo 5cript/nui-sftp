@@ -4,6 +4,7 @@
 #ifdef _WIN32
 #    include <windows.h>
 
+#    include <optional>
 #    include <string>
 #    include <string_view>
 #else
@@ -121,9 +122,20 @@ namespace Utility
             ::CharLowerBuffW(root.data(), static_cast<DWORD>(root.size()));
             return root;
         };
+        // One volume has several roots when it is mounted in a directory or shared in the network as well.
+        const auto serialOf = [](std::wstring const& root) -> std::optional<DWORD>
+        {
+            DWORD serial = 0;
+            if (::GetVolumeInformationW(root.c_str(), nullptr, 0, &serial, nullptr, nullptr, nullptr, 0) == 0)
+                return std::nullopt;
+            return serial;
+        };
         const auto volume = volumeOf(path);
         const auto otherVolume = volumeOf(other);
-        return !volume.empty() && !otherVolume.empty() && volume != otherVolume;
+        if (volume.empty() || otherVolume.empty() || volume == otherVolume)
+            return false;
+        const auto serial = serialOf(volume);
+        return !serial || serial != serialOf(otherVolume);
     }
 #else
     bool lieOnDifferentVolumes(std::filesystem::path const&, std::filesystem::path const&)

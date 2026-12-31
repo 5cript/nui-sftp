@@ -41,6 +41,7 @@ namespace
             .bytesPerSecond = bytesPerSecond,
             .inFlight = {},
             .failedEntryIndices = {},
+            .isWhatArrived = progress.isWhatArrived,
         };
         if (progress.currentFile)
         {

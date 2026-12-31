@@ -21,4 +21,10 @@ namespace Utility
      * @brief @p path as users write it, without the prefix @ref extendedLengthPath added.
      */
     std::filesystem::path withoutExtendedLengthPrefix(std::filesystem::path const& path);
+
+    /**
+     * @brief The directory @p path lies in. As parent_path, but the root of a drive in the extended-length form keeps
+     *        its backslash: without it \\?\C: is the drive as a device and not its root directory.
+     */
+    std::filesystem::path directoryOf(std::filesystem::path const& path);
 }

@@ -60,7 +60,7 @@ namespace SharedData
         {
             const auto sentence = [](std::string text)
             {
-                return text.ends_with('.') ? text : text + '.';
+                return text.ends_with('.') ? text : fmt::format("{}.", text);
             };
             const std::string enumString = boost::describe::enum_to_string(type, "INVALID_ENUM_VALUE");
             if (remoteError && extraInfo)

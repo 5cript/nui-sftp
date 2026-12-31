@@ -299,6 +299,7 @@ class RemoteCopyOperation::LateArrivals
     {
         const std::scoped_lock lock{mutex_};
         canceledAt_ = std::move(progress);
+        canceledAt_->isWhatArrived = true;
         report();
     }
 
@@ -1022,6 +1023,8 @@ void RemoteCopyOperation::copyDirectory(
     if (created)
     {
         ++entriesDone_;
+        if (created->state == EntryState::Merged)
+            ++entriesMerged_;
         tree.outcomes[index] = *created;
         // It was created because it could not be renamed.
         tree.outcomes[index].isElsewhere = created->state == EntryState::Created;
@@ -1605,7 +1608,7 @@ std::expected<bool, RemoteCopyOperation::Error> RemoteCopyOperation::showsUpAt(
 std::expected<RemoteCopyOperation::WorkStatus, RemoteCopyOperation::Error> RemoteCopyOperation::finish()
 {
     reportProgress(true);
-    if (failureCount_ != 0u && entriesDone_ == 0u)
+    if (failureCount_ != 0u && entriesDone_ == entriesMerged_)
     {
         // Why one of the items themselves failed says more than what a scan found in them before.
         const auto ofItem = std::ranges::find_first_of(
@@ -1674,10 +1677,12 @@ void RemoteCopyOperation::reportProgress(bool final)
 
 SharedData::BulkProgress RemoteCopyOperation::currentProgress() const
 {
+    // The scan counts what is left of the others.
+    const auto left = phase_ == Phase::Prepare ? options_.entries.size() - entryIndex_ : 0u;
     SharedData::BulkProgress progress{
         .operationId = {},
         .fileCurrentIndex = entriesDone_,
-        .fileCount = entriesTotal_,
+        .fileCount = std::max<std::uint64_t>(entriesTotal_ + left, entriesDone_),
         .bytesCurrent = bytesDone_,
         .bytesTotal = bytesTotal_,
         .bytesPerSecond = 0,
@@ -1734,31 +1739,61 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::cancel(bool
         scanPhase_->cancel(adoptCancelState);
 
     const auto fileSystem = openSession(fileSystem_);
+    // Only the processing thread touches the copies while it may still work on them.
+    const auto cancelAndReport = [this, adoptCancelState]()
+    {
+        cancelCopies();
+        if (adoptCancelState)
+            reportWhatArrived();
+    };
     if (!copying_.empty() && fileSystem && !fileSystem->strand()->withinProcessingThread())
     {
+        const auto isCanceled = std::make_shared<std::atomic_bool>(false);
         // Only wait, never get(): a strand that is closed hands back an exceptional future.
         auto canceled = fileSystem->performPromise(
-            [this]() -> bool
+            [cancelAndReport, isCanceled]() -> bool
             {
-                cancelCopies();
+                cancelAndReport();
+                isCanceled->store(true);
                 return true;
             }
         );
         if (canceled.wait_for(options_.futureTimeout) != std::future_status::ready)
             Log::error("RemoteCopyOperation: The processing thread did not cancel the copies in time.");
+        else if (!isCanceled->load())
+            cancelAndReport();
     }
     else
-        cancelCopies();
+        cancelAndReport();
 
     if (adoptCancelState)
     {
         scanPhase_.reset();
         state_ = OperationState::Canceled;
-        // What arrived since the last progress counts too, and what the server still finishes.
-        if (phase_ != Phase::Prepare)
-            lateArrivals_->countOnFrom(currentProgress());
     }
     return {};
+}
+
+void RemoteCopyOperation::reportWhatArrived()
+{
+    if (phase_ == Phase::Prepare && entriesDone_ == 0u)
+        return;
+    // What is in a renamed directory arrived with it.
+    if (phase_ == Phase::Copy && treeIndex_ < trees_.size())
+    {
+        auto& tree = trees_[treeIndex_];
+        for (auto index = entryIndex_; index < tree.outcomes.size(); ++index)
+        {
+            auto const& entry = tree.entries[index];
+            if (!entry.parent || tree.outcomes[*entry.parent].state != EntryState::Moved)
+                continue;
+            tree.outcomes[index].state = EntryState::Moved;
+            ++entriesDone_;
+            bytesDone_ += entry.isRegularFile() ? entry.size : 0u;
+        }
+    }
+    // What arrived since the last progress counts too, and what the server still finishes.
+    lateArrivals_->countOnFrom(currentProgress());
 }
 
 void RemoteCopyOperation::cancelCopies()
