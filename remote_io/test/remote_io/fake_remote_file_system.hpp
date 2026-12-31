@@ -1103,7 +1103,7 @@ namespace RemoteIo::Test
         /**
          * @brief Copies in a later task of the strand, so the caller can observe, pause and cancel the copy.
          */
-        OperationResult<CopyFile> run(CopyFile const& operation)
+        OperationResult<CopyRemoteFile> run(CopyRemoteFile const& operation)
         {
             if (!options_.capabilities.serverSideCopy)
                 return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "No copy on the server"));
@@ -1123,7 +1123,7 @@ namespace RemoteIo::Test
 
         struct PendingCopy
         {
-            CopyFile operation;
+            CopyRemoteFile operation;
             std::shared_ptr<CopyContext> context;
         };
 
@@ -1172,7 +1172,7 @@ namespace RemoteIo::Test
         /**
          * @return Why the file cannot be copied.
          */
-        std::optional<RemoteError> copyNow(CopyFile const& asked, CopyContext& context)
+        std::optional<RemoteError> copyNow(CopyRemoteFile const& asked, CopyContext& context)
         {
             std::scoped_lock lock{mutex_};
             const auto operation = spelled(asked);

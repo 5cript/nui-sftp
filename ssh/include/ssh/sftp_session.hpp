@@ -549,7 +549,7 @@ namespace SecureShell
         RemoteIo::OperationResult<RemoteIo::ReadLinkDeep> run(RemoteIo::ReadLinkDeep const& operation);
         RemoteIo::OperationResult<RemoteIo::ReadLink> run(RemoteIo::ReadLink const& operation);
         RemoteIo::OperationResult<RemoteIo::CreateSymLink> run(RemoteIo::CreateSymLink const& operation);
-        RemoteIo::OperationResult<RemoteIo::CopyFile> run(RemoteIo::CopyFile const& operation);
+        RemoteIo::OperationResult<RemoteIo::CopyRemoteFile> run(RemoteIo::CopyRemoteFile const& operation);
 
         /**
          * @brief Opens @p path with the sftp_open @p flags and keeps the stream until it is closed.

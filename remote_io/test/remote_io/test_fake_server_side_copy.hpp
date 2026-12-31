@@ -38,14 +38,16 @@ namespace RemoteIo::Test
             fileSystem_->addFile(source, "content");
         }
 
-        Copy startCopy(std::optional<CopyFile::FinalPlace> finalPlace = std::nullopt)
+        Copy startCopy(std::optional<CopyRemoteFile::FinalPlace> finalPlace = std::nullopt)
         {
             auto context = runInStrand(
                 *fileSystem_,
                 [this, &finalPlace]()
                 {
                     return fileSystem_->inStrand(
-                        CopyFile{.source = source, .destination = destination, .finalPlace = std::move(finalPlace)}
+                        CopyRemoteFile{
+                            .source = source, .destination = destination, .finalPlace = std::move(finalPlace)
+                        }
                     );
                 }
             );
@@ -112,7 +114,7 @@ namespace RemoteIo::Test
     TEST_F(FakeServerSideCopyTests, ACopyEndsAtItsFinalPlaceAndReplacesWhatItMay)
     {
         const auto finalPlace = remotePath("/home/user/final.txt");
-        const auto copyTo = [this](CopyFile::FinalPlace place)
+        const auto copyTo = [this](CopyRemoteFile::FinalPlace place)
         {
             fileSystem_->holdCopies(true);
             auto copy = startCopy(std::move(place));

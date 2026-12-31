@@ -358,7 +358,7 @@ namespace FileTransferProtocol::Test
         ASSERT_FALSE(link) << "created a link";
         EXPECT_EQ(link.error().kind, RemoteIo::RemoteErrorKind::Unsupported);
         const auto copy =
-            later(RemoteIo::CopyFile{.source = remote("/dir/file"), .destination = remote("/dir/copy")});
+            later(RemoteIo::CopyRemoteFile{.source = remote("/dir/file"), .destination = remote("/dir/copy")});
         ASSERT_FALSE(copy) << "copied a file";
         EXPECT_EQ(copy.error().kind, RemoteIo::RemoteErrorKind::Unsupported);
 

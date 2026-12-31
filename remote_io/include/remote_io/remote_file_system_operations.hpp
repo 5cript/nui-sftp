@@ -402,7 +402,7 @@ namespace RemoteIo
      *        one some time after it ended, see CopyContext::settled. Something incomplete may stay when the connection
      *        breaks or the server ends the channel of the copies, see CopyContext::leftBehind.
      */
-    struct CopyFile
+    struct CopyRemoteFile
     {
         using Result = std::shared_ptr<CopyContext>;
 
@@ -431,7 +431,7 @@ namespace RemoteIo
          */
         std::optional<FinalPlace> finalPlace{};
     };
-    BOOST_DESCRIBE_STRUCT(CopyFile, (), (source, destination, permissions, modificationTime, finalPlace))
+    BOOST_DESCRIBE_STRUCT(CopyRemoteFile, (), (source, destination, permissions, modificationTime, finalPlace))
 
     template <typename... OperationTs>
     struct OperationList
@@ -477,7 +477,7 @@ namespace RemoteIo
         ReadLinkDeep,
         ReadLink,
         CreateSymLink,
-        CopyFile>;
+        CopyRemoteFile>;
 
     template <typename OperationT>
     using OperationResult = std::expected<typename OperationT::Result, RemoteError>;
@@ -548,7 +548,7 @@ namespace RemoteIo
                     unset = unset || value.empty();
                 else if constexpr (std::is_same_v<ValueT, std::vector<Paths::RemotePath>>)
                     unset = unset || std::ranges::any_of(value, &Paths::RemotePath::empty);
-                else if constexpr (std::is_same_v<ValueT, std::optional<CopyFile::FinalPlace>>)
+                else if constexpr (std::is_same_v<ValueT, std::optional<CopyRemoteFile::FinalPlace>>)
                     unset = unset || (value && value->path.empty());
             }
         );
