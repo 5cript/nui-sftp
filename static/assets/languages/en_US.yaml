@@ -62,6 +62,7 @@ fileExplorer:
     paste: "Paste"
     copyToOtherSide: "Copy to Other Side"
     moveToOtherSide: "Move to Other Side"
+    sameDirectoryOnBothSides: "Both sides show the same directory."
   archiveDefaultName: "archive"
   toolbar:
     newMenu: "New"
@@ -205,8 +206,8 @@ operationQueue:
   entriesFailed: "{} entries failed:\n"
   errorButton: "Error!"
   livePage: "Live"
-  noError: "No Error"
   cannotMoveWithoutCopy: "The server could not move this. The destination may be on another file system, and this server cannot copy files itself."
+  noError: "No Error"
   renameCard: "Rename: '{}' -> '{}'"
   scanCard: "Scan '{}'"
   scanningItems: "Scanning... {} items ({})"

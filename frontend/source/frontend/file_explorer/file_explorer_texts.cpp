@@ -94,12 +94,12 @@ NuiFileExplorer::Texts fileExplorerTexts()
                 .paste = language->get("fileExplorer", "contextMenu", "paste"),
                 .copyToOtherSide = language->get("fileExplorer", "contextMenu", "copyToOtherSide"),
                 .moveToOtherSide = language->get("fileExplorer", "contextMenu", "moveToOtherSide"),
+                .sameDirectoryOnBothSides = language->get("fileExplorer", "contextMenu", "sameDirectoryOnBothSides"),
             },
-        .origin =
-            {
-                .showOnThisSide = language->get("fileExplorer", "origin", "showOnThisSide"),
-                .swapSides = language->get("fileExplorer", "origin", "swapSides"),
-            },
+        .origin = {
+            .showOnThisSide = language->get("fileExplorer", "origin", "showOnThisSide"),
+            .swapSides = language->get("fileExplorer", "origin", "swapSides"),
+        },
     };
 }
 

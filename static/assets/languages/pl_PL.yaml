@@ -62,6 +62,7 @@ fileExplorer:
     paste: "Wklej"
     copyToOtherSide: "Kopiuj na drugą stronę"
     moveToOtherSide: "Przenieś na drugą stronę"
+    sameDirectoryOnBothSides: "Obie strony pokazują ten sam katalog."
   archiveDefaultName: "archiwum"
   toolbar:
     newMenu: "Nowy"
@@ -205,8 +206,8 @@ operationQueue:
   entriesFailed: "Nieudane elementy ({}):\n"
   errorButton: "Błąd!"
   livePage: "Na żywo"
-  noError: "Brak błędu"
   cannotMoveWithoutCopy: "Serwer nie mógł tego przenieść. Miejsce docelowe może znajdować się w innym systemie plików, a ten serwer nie może samodzielnie kopiować plików."
+  noError: "Brak błędu"
   renameCard: "Zmiana nazwy: „{}” -> „{}”"
   scanCard: "Skanowanie „{}”"
   scanningItems: "Skanowanie... elementy: {} ({})"

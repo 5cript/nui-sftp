@@ -60,6 +60,14 @@ namespace NuiFileExplorer
         }
 
         /**
+         * @brief Whether @p target is a control or in one, which has its own use for Enter and Space.
+         */
+        bool isInControl(Nui::val const& target)
+        {
+            return !target.call<Nui::val>("closest", "button, a[href], input, select, textarea"s).isNull();
+        }
+
+        /**
          * @brief The arrow that shows the origin opens a menu.
          */
         Nui::ElementRenderer originChevron()
@@ -193,6 +201,14 @@ namespace NuiFileExplorer
             }
         );
 
+        // A focused button is pressed with these.
+        if ((event.key() == "Enter" || event.key() == " ") && isInControl(event.target()))
+        {
+            actionWasTaken.disarm();
+            return;
+        }
+        if (event.key() == "Escape" && closeMenus())
+            return;
         if (event.key() == "F5")
         {
             closeMenus();
@@ -405,6 +421,11 @@ namespace NuiFileExplorer
             }),
             "keydown"_event = [this](Nui::WebApi::KeyboardEvent event) {
                 processKeyboardEvent(event);
+            },
+            // Comes from the menu key when the side itself has the focus, a click hits what is in it.
+            "contextmenu"_event = [this](Nui::val event) {
+                if (event["target"].strictlyEquals(event["currentTarget"]))
+                    onContextMenuKey(event);
             },
             tabIndex = 0,
         }(
@@ -849,6 +870,41 @@ namespace NuiFileExplorer
         event.call<void>("stopPropagation");
         event.call<void>("preventDefault");
 
+        const auto mouseEvent = Nui::WebApi::MouseEvent{event};
+        openContextMenu(item, mouseEvent.clientX(), mouseEvent.clientY());
+    }
+
+    void Side::onContextMenuKey(Nui::val event)
+    {
+        event.call<void>("stopPropagation");
+        event.call<void>("preventDefault");
+
+        ItemWithInternals* first = nullptr;
+        std::size_t selectedCount = 0;
+        for (auto& item : impl_->items.value())
+        {
+            if (!item.isSelected())
+                continue;
+            ++selectedCount;
+            if (!first && !item.element.expired())
+                first = &item;
+        }
+
+        const auto element = first ? first->element.lock() : impl_->scrollContainer.lock();
+        if (!element)
+            return;
+        const auto rectangle = element->val().call<Nui::val>("getBoundingClientRect");
+        // The middle of the item, or just inside the empty space.
+        const auto part = first ? 0.5 : 0.05;
+        openContextMenu(
+            selectedCount == 1u ? first : nullptr,
+            rectangle["left"].as<double>() + rectangle["width"].as<double>() * part,
+            rectangle["top"].as<double>() + rectangle["height"].as<double>() * part
+        );
+    }
+
+    void Side::openContextMenu(ItemWithInternals* item, double x, double y)
+    {
         std::vector<Item> clickItems;
 
         if (item != nullptr)
@@ -955,9 +1011,7 @@ namespace NuiFileExplorer
         }
 
         impl_->contextMenuPopup.setItems(std::move(menuItems));
-
-        const auto mouseEvent = Nui::WebApi::MouseEvent{event};
-        impl_->contextMenuPopup.openAt(mouseEvent.clientX(), mouseEvent.clientY());
+        impl_->contextMenuPopup.openAt(x, y);
     }
 
     std::vector<ContextMenuItem> Side::otherSideMenuItems(std::vector<Item> const& items, Side& other)
@@ -977,6 +1031,8 @@ namespace NuiFileExplorer
             };
         };
         auto const& texts = impl_->texts.value().contextMenu;
+        // A move to the directory the items are in would do nothing.
+        const bool isSameDirectory = other.path() == path();
         return {
             Snc::PopupMenu::item(
                 texts.copyToOtherSide,
@@ -986,14 +1042,13 @@ namespace NuiFileExplorer
                 /*shortcut=*/{},
                 actions.copyRefusal
             ),
-            // A move to the directory the items are in would do nothing.
             Snc::PopupMenu::item(
                 texts.moveToOtherSide,
                 Ui5Icons::move(),
                 transfer(DropAction::Move),
-                items.empty() || !actions.move || other.path() == path(),
+                items.empty() || !actions.move || isSameDirectory,
                 /*shortcut=*/{},
-                actions.moveRefusal
+                actions.move && isSameDirectory ? texts.sameDirectoryOnBothSides : actions.moveRefusal
             ),
             Snc::PopupMenu::separator(),
         };
@@ -1717,9 +1772,13 @@ namespace NuiFileExplorer
                         event.stopPropagation();
                         if (event.key() == "Tab")
                         {
-                            event.preventDefault();
-                            if (impl_->pathBoxSuggestions.value().empty())
+                            // Without a suggestion to take, Tab leaves the path bar.
+                            if (event.shiftKey() || impl_->pathBoxSuggestions.value().empty())
+                            {
+                                impl_->pathBoxSuggestions.clear();
                                 return;
+                            }
+                            event.preventDefault();
 
                             if (impl_->pathBoxSuggestions.value().size() == 1)
                             {

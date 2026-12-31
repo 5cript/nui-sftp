@@ -62,6 +62,7 @@ fileExplorer:
     paste: "Вставити"
     copyToOtherSide: "Копіювати на інший бік"
     moveToOtherSide: "Перемістити на інший бік"
+    sameDirectoryOnBothSides: "На обох боках показано той самий каталог."
   archiveDefaultName: "архів"
   toolbar:
     newMenu: "Створити"
@@ -205,8 +206,8 @@ operationQueue:
   entriesFailed: "Елементів із помилками: {}\n"
   errorButton: "Помилка!"
   livePage: "Поточна"
-  noError: "Без помилок"
   cannotMoveWithoutCopy: "Серверу не вдалося перемістити цей об'єкт. Можливо, місце призначення розташоване в іншій файловій системі, а цей сервер не може сам копіювати файли."
+  noError: "Без помилок"
   renameCard: "Перейменування: «{}» -> «{}»"
   scanCard: "Сканування «{}»"
   scanningItems: "Сканування... елементів: {} ({})"

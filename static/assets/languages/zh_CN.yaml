@@ -62,6 +62,7 @@ fileExplorer:
     paste: "粘贴"
     copyToOtherSide: "复制到另一侧"
     moveToOtherSide: "移动到另一侧"
+    sameDirectoryOnBothSides: "两侧显示的是同一个目录。"
   archiveDefaultName: "归档"
   toolbar:
     newMenu: "新建"
@@ -205,8 +206,8 @@ operationQueue:
   entriesFailed: "失败条目数：{}\n"
   errorButton: "错误！"
   livePage: "实时"
-  noError: "无错误"
   cannotMoveWithoutCopy: "服务器无法移动此项目。目标可能位于另一个文件系统，而此服务器无法自行复制文件。"
+  noError: "无错误"
   renameCard: "重命名：“{}” -> “{}”"
   scanCard: "扫描“{}”"
   scanningItems: "正在扫描…… 项目数：{}（{}）"

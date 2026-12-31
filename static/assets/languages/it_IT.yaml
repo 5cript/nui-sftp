@@ -62,6 +62,7 @@ fileExplorer:
     paste: "Incolla"
     copyToOtherSide: "Copia sull'altro lato"
     moveToOtherSide: "Sposta sull'altro lato"
+    sameDirectoryOnBothSides: "Entrambi i lati mostrano la stessa cartella."
   archiveDefaultName: "archivio"
   toolbar:
     newMenu: "Nuovo"
@@ -205,8 +206,8 @@ operationQueue:
   entriesFailed: "Elementi non riusciti: {}\n"
   errorButton: "Errore!"
   livePage: "Attuale"
-  noError: "Nessun errore"
   cannotMoveWithoutCopy: "Il server non è riuscito a spostare questo elemento. La destinazione potrebbe trovarsi su un altro file system e questo server non può copiare i file da solo."
+  noError: "Nessun errore"
   renameCard: "Rinomina: «{}» -> «{}»"
   scanCard: "Scansione di «{}»"
   scanningItems: "Scansione... Elementi: {} ({})"

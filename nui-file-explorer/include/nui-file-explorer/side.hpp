@@ -274,6 +274,16 @@ namespace NuiFileExplorer
         void onContextMenu(ItemWithInternals* item, Nui::val event);
 
         /**
+         * @brief Opens the context menu of the selected items next to the first of them, for the menu key.
+         */
+        void onContextMenuKey(Nui::val event);
+
+        /**
+         * @brief Opens the context menu of @p item, or of the selected items without one, at a point of the window.
+         */
+        void openContextMenu(ItemWithInternals* item, double x, double y);
+
+        /**
          * @brief The context menu entries that copy or move @p items to the directory @p other shows, none when it is
          *        of another kind.
          */
