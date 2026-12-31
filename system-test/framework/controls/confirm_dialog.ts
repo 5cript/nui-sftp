@@ -75,6 +75,11 @@ export class ConfirmDialog {
         );
     }
 
+    /** Holds a key until the dialog is gone: a short press does not close one that came up over a terminal or an editor. */
+    async holdToClose(key: "Enter" | "Space" | "Escape"): Promise<void> {
+        await this.owner.page.hold(key, () => this.waitUntilClosed());
+    }
+
     /** Presses a button once the dialog shows it, without waiting for the dialog: for an answer that ends the application. */
     async pressWithoutWaiting(button: ConfirmButton, options: WaitOptions = {}): Promise<void> {
         await this.button(button).waitForCount(1, options);

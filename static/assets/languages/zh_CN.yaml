@@ -8,6 +8,8 @@ confirmDialog:
   items: "项目"
   neverShowAgain: "不再显示"
   andMore: "…… 还有 {} 个"
+  holdToClose: "按住 {} 以关闭。"
+  holdToChoose: "按住 {} 以选择“{}”。"
 fileExplorer:
   openRiskyHeader: "打开可运行代码的文件？"
   openRiskyText: "“{}”{}。打开它可能会运行它。仅当信任其来源时才打开。\n\n仍要打开吗？"

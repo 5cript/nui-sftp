@@ -8,6 +8,8 @@ confirmDialog:
   items: "項目"
   neverShowAgain: "今後表示しない"
   andMore: "... ほか{}件"
+  holdToClose: "{}を長押しすると閉じます。"
+  holdToChoose: "{}を長押しすると「{}」を選択します。"
 fileExplorer:
   openRiskyHeader: "コードを実行する可能性があるファイルを開きますか？"
   openRiskyText: "「{}」{}。開くと実行される可能性があります。入手元が信頼できる場合にのみ開いてください。\n\nそれでも開きますか？"

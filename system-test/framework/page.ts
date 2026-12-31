@@ -53,6 +53,18 @@ function modifierBitsOf(held: string[]): number {
     }, 0);
 }
 
+/** The event of a key press like "Control+S", without its type. */
+function keyEventOf(chord: string): {key: string; code: string; windowsVirtualKeyCode: number; modifiers: number} {
+    const parts = chord.split("+");
+    const key = parts.pop()!;
+    const modifiers = modifierBitsOf(parts);
+    const named = namedKeys[key];
+    if (named === undefined && !/^[A-Za-z]$/.test(key))
+        throw new Error(`no such key: ${key}`);
+    const {code, keyCode} = named ?? {code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0)};
+    return {key: named?.key ?? key, code, windowsVirtualKeyCode: keyCode, modifiers};
+}
+
 const toolkitSource = fs.readFileSync(path.join(import.meta.dirname, "page_toolkit.js"), "utf8");
 
 /** The page threw while it ran code of a test. */
@@ -379,16 +391,22 @@ export class Page {
      * arrows, F1, F2, F3, F5 and ContextMenu. Enter sends no character, so it does not press a focused button: Space does.
      */
     async press(chord: string): Promise<void> {
-        const parts = chord.split("+");
-        const key = parts.pop()!;
-        const modifiers = modifierBitsOf(parts);
-        const named = namedKeys[key];
-        if (named === undefined && !/^[A-Za-z]$/.test(key))
-            throw new Error(`no such key: ${key}`);
-        const {code, keyCode} = named ?? {code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0)};
-        const event = {key: named?.key ?? key, code, windowsVirtualKeyCode: keyCode, modifiers};
+        const event = keyEventOf(chord);
         await this.connection.send("Input.dispatchKeyEvent", {...event, type: "rawKeyDown"});
         await this.connection.send("Input.dispatchKeyEvent", {...event, type: "keyUp"});
+    }
+
+    /** Holds a key of press() until `until` resolved: it goes down, repeats once then and comes up. Enter sends its character. */
+    async hold(chord: string, until: () => Promise<void>): Promise<void> {
+        const event = keyEventOf(chord);
+        const down = {...event, type: "keyDown", ...(event.key === "Enter" ? {text: "\r"} : {})};
+        await this.connection.send("Input.dispatchKeyEvent", down);
+        try {
+            await until();
+            await this.connection.send("Input.dispatchKeyEvent", {...down, autoRepeat: true});
+        } finally {
+            await this.connection.send("Input.dispatchKeyEvent", {...event, type: "keyUp"});
+        }
     }
 
     /**

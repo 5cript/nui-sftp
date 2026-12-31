@@ -8,6 +8,8 @@ confirmDialog:
   items: "항목"
   neverShowAgain: "다시 표시 안 함"
   andMore: "... 외 {}개"
+  holdToClose: "{} 키를 길게 누르면 닫힙니다."
+  holdToChoose: "{} 키를 길게 누르면 “{}”이(가) 선택됩니다."
 fileExplorer:
   openRiskyHeader: "코드를 실행할 수 있는 파일을 열까요?"
   openRiskyText: "'{}' 파일은 {}. 이 파일을 열면 실행될 수 있습니다. 출처를 신뢰하는 경우에만 여세요.\n\n그래도 열까요?"

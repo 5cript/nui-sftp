@@ -1,4 +1,5 @@
 #include <frontend/dialog/confirm_dialog.hpp>
+#include <frontend/dialog/dialog_keys.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
 #include <frontend/test_injections.hpp>
 #include <log/log.hpp>
@@ -42,6 +43,9 @@ struct ConfirmDialog::Implementation
     /** @brief The onClose of the dialog on screen, empty once it ran. */
     std::function<void(std::optional<Button>)> pendingOnClose;
     void const* askedBy{nullptr};
+    /** @brief The only button of the dialog on screen, closing it without a button presses that. */
+    std::optional<Button> onlyButton{};
+    std::unique_ptr<DialogKeys> keys{};
     /** @brief Alternates between "a" and "b", each change starts the pulse of drawAttention() anew. */
     Nui::Observed<std::string> attentionPulse{};
     /** @brief Counts the questions asked, for tests to tell a question from the next one with the same text. */
@@ -62,11 +66,32 @@ struct ConfirmDialog::Implementation
               std::nullopt
           }
     {}
+
+    /**
+     * @brief Runs the onClose of the dialog that just closed. It may open the next one.
+     */
+    void answer(std::optional<Button> button)
+    {
+        keys->closed();
+        if (const auto onClose = std::exchange(pendingOnClose, {}))
+            onClose(button ? button : onlyButton);
+    }
 };
 
 ConfirmDialog::ConfirmDialog(std::string id, Persistence::StateHolder& stateHolder)
     : impl_{std::make_unique<Implementation>(std::move(id), stateHolder)}
 {
+    impl_->keys = std::make_unique<DialogKeys>(
+        impl_->id,
+        [implementation = impl_.get()](std::optional<Button> button)
+        {
+            // The dialog answers its close without a button, so its onClose is taken first.
+            const auto onClose = std::exchange(implementation->pendingOnClose, {});
+            implementation->dialog->close();
+            if (onClose)
+                onClose(button ? button : implementation->onlyButton);
+        }
+    );
     impl_->dialog = std::make_unique<ScriptNuiComponents::Dialog>(impl_->id, dialogBody());
 }
 
@@ -115,23 +140,22 @@ void ConfirmDialog::open(OpenOptions const& options)
     impl_->pendingOnClose = options.onClose;
     impl_->askedBy = options.askedBy;
     // Enter and Escape press the only button.
-    const auto onlyButton =
+    impl_->onlyButton =
         std::has_single_bit(static_cast<unsigned>(options.buttons)) ? std::optional{options.buttons} : std::nullopt;
+    const bool hasCancel = (options.buttons & Button::Cancel) != Button::Unknown;
+    impl_->keys->opens(impl_->onlyButton || !hasCancel ? impl_->onlyButton : std::optional{Button::Cancel});
     impl_->dialog->open(
         {.styleVariant = options.styleVariant,
             .headerText = options.headerText,
             .buttons = options.buttons,
-            .initialFocus = options.focusButton ? options.focusButton : onlyButton,
+            .initialFocus = options.focusButton ? options.focusButton : impl_->onlyButton,
             .onClose =
-                [implementation = impl_.get(), onlyButton](std::optional<Button> button)
+                [implementation = impl_.get()](std::optional<Button> button)
             {
-                if (auto onClose = std::exchange(implementation->pendingOnClose, {}))
-                    onClose(button ? button : onlyButton);
+                implementation->answer(button);
             },
             .modal = true,
-            .mayCloseWithoutButton = onlyButton ||
-                (options.buttons & ScriptNuiComponents::Dialog::Button::Cancel) !=
-                    ScriptNuiComponents::Dialog::Button::Unknown}
+            .mayCloseWithoutButton = impl_->onlyButton || hasCancel}
     );
 }
 
@@ -222,7 +246,8 @@ Nui::ElementRenderer ConfirmDialog::dialogBody()
                     }(language->getObserved("confirmDialog", "neverShowAgain"))
                 );
             }
-        )
+        ),
+        impl_->keys->hint()
     );
     // clang-format on
 }

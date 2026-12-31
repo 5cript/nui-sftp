@@ -7,3 +7,47 @@
 .confirm-dialog {
     --script-nui-components-table-cell-background: var(--background-color);
 }
+
+.confirm-dialog-hold {
+    margin-top: 10px;
+    font-size: 14px;
+    color: var(--muted);
+}
+
+.confirm-dialog-hold:empty {
+    display: none;
+}
+
+/* Runs clockwise from the top left while a key is held, in the time of holdMilliseconds in dialog_keys.cpp. */
+.script-nui-button[data-hold] {
+    position: relative;
+}
+
+.script-nui-button[data-hold]::after {
+    --fill: linear-gradient(var(--theme-color) 0 0);
+    content: "";
+    position: absolute;
+    inset: -2px;
+    padding: 2px;
+    border-radius: calc(var(--border-radius) + 1px);
+    pointer-events: none;
+    background: var(--fill) 0 0, var(--fill) 100% 0, var(--fill) 100% 100%, var(--fill) 0 100%;
+    background-repeat: no-repeat;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    animation: dialog-hold-run 500ms linear both;
+}
+
+@keyframes dialog-hold-run {
+    0% { background-size: 0 6px, 6px 0, 0 6px, 6px 0; }
+    37% { background-size: 100% 6px, 6px 0, 0 6px, 6px 0; }
+    50% { background-size: 100% 6px, 6px 100%, 0 6px, 6px 0; }
+    87% { background-size: 100% 6px, 6px 100%, 100% 6px, 6px 0; }
+    100% { background-size: 100% 6px, 6px 100%, 100% 6px, 6px 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .script-nui-button[data-hold]::after {
+        background: color-mix(in srgb, var(--theme-color) 55%, var(--background-color));
+        animation: none;
+    }
+}

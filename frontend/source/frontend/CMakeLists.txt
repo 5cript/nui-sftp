@@ -123,6 +123,8 @@ target_sources(
         dialog/host_key_prompter.cpp
         dialog/password_prompter.cpp
         dialog/confirm_dialog.cpp
+        dialog/dialog_key_rules.cpp
+        dialog/dialog_keys.cpp
         dialog/save_progress_dialog.cpp
         dialog/new_session_dialog.cpp
         dialog/file_property_dialog.cpp
