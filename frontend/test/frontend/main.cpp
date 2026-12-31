@@ -1,6 +1,7 @@
 #include "test_attention_state.hpp"
 #include "test_cancel_all.hpp"
 #include "test_close_tab_rules.hpp"
+#include "test_dialog_key_rules.hpp"
 #include "test_document_origin.hpp"
 #include "test_drop_handler.hpp"
 #include "test_drop_text.hpp"

@@ -8,6 +8,8 @@ confirmDialog:
   items: "Éléments"
   neverShowAgain: "Ne plus afficher"
   andMore: "... et {} de plus"
+  holdToClose: "Maintenez {} enfoncée pour fermer."
+  holdToChoose: "Maintenez {} enfoncée pour « {} »."
 fileExplorer:
   openRiskyHeader: "Ouvrir un fichier pouvant exécuter du code ?"
   openRiskyText: "« {} » {}. L'ouvrir peut l'exécuter. Ne l'ouvrez que si vous faites confiance à sa provenance.\n\nL'ouvrir quand même ?"

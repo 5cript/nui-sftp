@@ -358,6 +358,9 @@ class ContentPanelManager {
     /** Brings the File Explorer tab of a panel to the front, for Reveal on Server. */
     activateFileExplorer = (panelId: string): boolean => this.panels.get(panelId)?.activateFileExplorer() ?? false;
 
+    /** Whether a terminal or an editor has the keyboard. */
+    isTypingFocused = (): boolean => document.activeElement?.matches(keyboardInput) ?? false;
+
     /** Takes the tab area that holds node, where the user typed, as the one the user works in. */
     noteTypingIn = (node: EventTarget | null) => {
         if (!(node instanceof Node))
