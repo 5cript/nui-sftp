@@ -17,15 +17,7 @@ namespace SharedData
      *        Stopped is one that can continue too but left no partial files,
      *        ToDelete has partial files on a server that go once a connection can delete them.
      */
-    BOOST_DEFINE_ENUM_CLASS(
-        UnfinishedState,
-        None,
-        Interrupted,
-        Resuming,
-        Kept,
-        Stopped,
-        ToDelete
-    )
+    BOOST_DEFINE_ENUM_CLASS(UnfinishedState, None, Interrupted, Resuming, Kept, Stopped, ToDelete)
 
     struct UnfinishedOperationState
     {

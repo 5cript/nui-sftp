@@ -459,69 +459,73 @@ OperationQueue::OperationQueue(Params const& params)
 
     Nui::setInterval(
         1000,
-        lifetime_.guarded([this]()
-        {
-            if (impl_->autoClean->value() && (!impl_->operations.empty() || !impl_->priorityOperations.empty()))
+        lifetime_.guarded(
+            [this]()
             {
-                auto now = std::chrono::steady_clock::now();
-                bool anyRemoved = false;
-
-                auto cleanFront = [&](auto& queue)
+                if (impl_->autoClean->value() && (!impl_->operations.empty() || !impl_->priorityOperations.empty()))
                 {
-                    // The ended cards at the front whose time is up go. A card that kept its partial files waits for
-                    // the user to continue or discard them, one that waits for a file for another transfer. Neither
-                    // holds up the ones behind it.
-                    std::vector<Ids::OperationId> expired;
-                    for (auto const& entry : queue.observedValues().value())
-                    {
-                        if (entry->card().waitsForFile())
-                            continue;
-                        if (!entry->isCompletedState())
-                            break;
-                        if (entry->isUnfinished())
-                            continue;
-                        if (now - entry->completionTime() < autoRemoveTime)
-                            break;
-                        expired.push_back(entry->key());
-                    }
-                    for (auto const& operationId : expired)
-                        queue.erase(operationId);
-                    anyRemoved = anyRemoved || !expired.empty();
-                };
+                    auto now = std::chrono::steady_clock::now();
+                    bool anyRemoved = false;
 
-                cleanFront(impl_->priorityOperations);
-                cleanFront(impl_->operations);
-
-                // History can contain completed ops (either completed before
-                // being evicted or force-popped while still running and later
-                // finished). Sweep any whose completion window has elapsed.
-                const auto sizeBefore = impl_->history.size();
-                std::erase_if(
-                    impl_->history,
-                    [&](auto const& entry)
+                    auto cleanFront = [&](auto& queue)
                     {
-                        if (!entry->isCompletedState() || entry->isUnfinished())
-                            return false;
-                        if (now - entry->completionTime() < autoRemoveTime)
-                            return false;
-                        impl_->historyIndex.erase(entry->key().value());
-                        return true;
+                        // The ended cards at the front whose time is up go. A card that kept its partial files waits
+                        // for the user to continue or discard them, one that waits for a file for another transfer.
+                        // Neither holds up the ones behind it.
+                        std::vector<Ids::OperationId> expired;
+                        for (auto const& entry : queue.observedValues().value())
+                        {
+                            if (entry->card().waitsForFile())
+                                continue;
+                            if (!entry->isCompletedState())
+                                break;
+                            if (entry->isUnfinished())
+                                continue;
+                            if (now - entry->completionTime() < autoRemoveTime)
+                                break;
+                            expired.push_back(entry->key());
+                        }
+                        for (auto const& operationId : expired)
+                            queue.erase(operationId);
+                        anyRemoved = anyRemoved || !expired.empty();
+                    };
+
+                    cleanFront(impl_->priorityOperations);
+                    cleanFront(impl_->operations);
+
+                    // History can contain completed ops (either completed before
+                    // being evicted or force-popped while still running and later
+                    // finished). Sweep any whose completion window has elapsed.
+                    const auto sizeBefore = impl_->history.size();
+                    std::erase_if(
+                        impl_->history,
+                        [&](auto const& entry)
+                        {
+                            if (!entry->isCompletedState() || entry->isUnfinished())
+                                return false;
+                            if (now - entry->completionTime() < autoRemoveTime)
+                                return false;
+                            impl_->historyIndex.erase(entry->key().value());
+                            return true;
+                        }
+                    );
+                    if (impl_->history.size() != sizeBefore)
+                    {
+                        impl_->recomputePageCount();
+                        anyRemoved = true;
                     }
-                );
-                if (impl_->history.size() != sizeBefore)
-                {
-                    impl_->recomputePageCount();
-                    anyRemoved = true;
+
+                    if (anyRemoved)
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                 }
-
-                if (anyRemoved)
-                    Nui::globalEventContext.executeActiveEventsImmediately();
             }
-        }),
-        lifetime_.guarded([this](Nui::TimerHandle&& handle)
-        {
-            impl_->autoCleanTimer = std::move(handle);
-        })
+        ),
+        lifetime_.guarded(
+            [this](Nui::TimerHandle&& handle)
+            {
+                impl_->autoCleanTimer = std::move(handle);
+            }
+        )
     );
     if (params.startsPaused)
         setPaused(true);
@@ -578,10 +582,11 @@ void OperationQueue::cancelOperation(OperationCard const& operation, bool keepPa
         return;
     }
 
-    auto doCancel = [this,
-                        operationId = operation.operationId(),
-                        isLocal = SharedData::isLocalOperation(operation.type()),
-                        keepPartialFiles]()
+    auto doCancel =
+        [this,
+            operationId = operation.operationId(),
+            isLocal = SharedData::isLocalOperation(operation.type()),
+            keepPartialFiles]()
     {
         auto onCanceled = lifetime_.guarded(
             [this, operationId, keepPartialFiles]()
@@ -1165,9 +1170,7 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
     {
         // The card of a canceled transfer may have been removed before its completion came, nothing to tell the user.
         Log::error(
-            Log::Toast::Skip,
-            "Received operation completed for unknown operation id: {}",
-            completed.operationId.value()
+            Log::Toast::Skip, "Received operation completed for unknown operation id: {}", completed.operationId.value()
         );
         return;
     }

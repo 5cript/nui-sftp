@@ -249,11 +249,8 @@ namespace SecureShell
         append(Message{MessageType::Open, id}.text(path.value()).number(openRead).number(std::uint32_t{0u}).whole());
     }
 
-    void SftpRequests::createToWrite(
-        std::uint32_t id,
-        Paths::RemotePath const& path,
-        std::filesystem::perms permissions
-    )
+    void
+    SftpRequests::createToWrite(std::uint32_t id, Paths::RemotePath const& path, std::filesystem::perms permissions)
     {
         append(
             Message{MessageType::Open, id}

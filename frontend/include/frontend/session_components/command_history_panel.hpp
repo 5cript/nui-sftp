@@ -26,11 +26,7 @@ class CommandHistoryPanel
      * @param events Frontend event hub; not owned.
      * @param confirmDialog Dialog for destructive confirmations; not owned.
      */
-    CommandHistoryPanel(
-        CommandStoreClient* commandStoreClient,
-        FrontendEvents* events,
-        ConfirmDialog* confirmDialog
-    );
+    CommandHistoryPanel(CommandStoreClient* commandStoreClient, FrontendEvents* events, ConfirmDialog* confirmDialog);
     ROAR_PIMPL_SPECIAL_FUNCTIONS(CommandHistoryPanel);
 
     /**

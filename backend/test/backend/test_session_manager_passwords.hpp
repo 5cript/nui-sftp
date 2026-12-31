@@ -97,9 +97,8 @@ namespace Test
             auto future = completed->get_future();
             manager_->addSession(
                 manager_->workspaces().open(Ids::generateWorkspaceId()),
-                [manager = manager_.get(), result, whatFor = std::move(whatFor), prompt](
-                    std::function<void()>
-                ) -> std::expected<SessionConnection, std::string>
+                [manager = manager_.get(), result, whatFor = std::move(whatFor), prompt](std::function<void()>)
+                    -> std::expected<SessionConnection, std::string>
                 {
                     std::pair<SessionManager*, std::string> userData{manager, whatFor};
                     std::array<char, 64> buffer{};

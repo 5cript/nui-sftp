@@ -299,12 +299,8 @@ namespace NuiFileExplorer
         std::function<std::shared_ptr<Side>(SideKind const&)> makeSide
     )
         : impl_(
-              std::make_unique<Implementation>(
-                  std::move(first),
-                  std::move(second),
-                  std::move(kinds),
-                  std::move(makeSide)
-              )
+              std::make_unique<
+                  Implementation>(std::move(first), std::move(second), std::move(kinds), std::move(makeSide))
           )
     {}
     FileGrid::~FileGrid()
@@ -433,9 +429,14 @@ namespace NuiFileExplorer
 
         const auto dividerStyle = [this]()
         {
-            return style = observe(impl_->hasTwoColumns).generate([this]() {
-                return impl_->dividerStyle();
-            });
+            return style =
+                       observe(impl_->hasTwoColumns)
+                           .generate(
+                               [this]()
+                               {
+                                   return impl_->dividerStyle();
+                               }
+                           );
         };
 
         // clang-format off

@@ -37,9 +37,8 @@ namespace SecureShell
             const auto upper = std::min(largest, bytes_ * 4u);
             const auto seconds = std::max(std::chrono::duration<double>(took).count(), 1e-6);
             const auto fitting = static_cast<double>(copied) * std::chrono::duration<double>(target).count() / seconds;
-            bytes_ = static_cast<std::uint64_t>(
-                std::clamp(fitting, static_cast<double>(lower), static_cast<double>(upper))
-            );
+            bytes_ =
+                static_cast<std::uint64_t>(std::clamp(fitting, static_cast<double>(lower), static_cast<double>(upper)));
         }
 
       private:

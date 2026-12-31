@@ -84,7 +84,8 @@ class TerminalPanel
         /** @brief Lumino container id; used by the *:renameTerminalById JS calls. */
         std::string sessionLayoutId;
 
-        /** @brief Written into every terminal of a session without a connection: that it is lost and which keys help. */
+        /** @brief Written into every terminal of a session without a connection: that it is lost and which keys help.
+         */
         std::string lostConnectionText{};
 
         /** @brief What the terminals of a session without a connection show, for the user to save. */

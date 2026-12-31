@@ -199,11 +199,13 @@ std::expected<void, Operation::Error> LocalOperationQueue::addDelete(DeleteReque
             if (!self)
                 return;
             RpcHelper::callRemoteSafely(*self->hub_, self->rpcName("onOperationAdded"), added);
-            self->enqueue(QueuedOperation{
-                .operationId = added.operationId,
-                .operation = std::move(operation),
-                .priority = priority,
-            });
+            self->enqueue(
+                QueuedOperation{
+                    .operationId = added.operationId,
+                    .operation = std::move(operation),
+                    .priority = priority,
+                }
+            );
         }
     );
     return {};

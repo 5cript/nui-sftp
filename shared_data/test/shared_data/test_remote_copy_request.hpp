@@ -15,11 +15,11 @@ namespace SharedData::Test
             .entries =
                 {
                     {.source = Paths::RemotePath::make("/home/test/a\\b").value(),
-                     .destination = Paths::RemotePath::make("/srv/a\\b").value(),
-                     .mayOverwrite = true},
+                        .destination = Paths::RemotePath::make("/srv/a\\b").value(),
+                        .mayOverwrite = true},
                     {.source = Paths::RemotePath::make("/home/test/directory").value(),
-                     .destination = Paths::RemotePath::make("/srv/directory").value(),
-                     .isDirectory = true},
+                        .destination = Paths::RemotePath::make("/srv/directory").value(),
+                        .isDirectory = true},
                 },
             .move = true,
         };

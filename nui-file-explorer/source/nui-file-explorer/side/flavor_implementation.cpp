@@ -142,8 +142,7 @@ namespace NuiFileExplorer
         impl().dropHint = dropHintAt(point);
     }
 
-    std::optional<DropHint>
-    FlavorImplementation::dropHintAt(SideImplementation::DragPoint const& point)
+    std::optional<DropHint> FlavorImplementation::dropHintAt(SideImplementation::DragPoint const& point)
     {
         using Origin = DraggedItems::Origin;
 

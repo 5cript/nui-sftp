@@ -37,7 +37,8 @@ namespace SecureShell
         constexpr auto unhurriedPoll = std::chrono::milliseconds{250};
 
         /** @brief What a file has while it is written, its own permissions follow with the last requests. */
-        constexpr auto permissionsWhileCopying = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+        constexpr auto permissionsWhileCopying =
+            std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
 
         /**
          * @brief Keeps the libssh calls of a scope from waiting for the server.
@@ -164,13 +165,11 @@ namespace SecureShell
             );
         std::shared_ptr<CopyChannel> channel{new CopyChannel{session, strand, callTimeout, std::move(native)}};
         const auto [pushed, id] = strand.pushPermanentTask(
-            std::function<TaskStatus()>{
-                [weak = std::weak_ptr{channel}]()
+            std::function<TaskStatus()>{[weak = std::weak_ptr{channel}]()
                 {
                     const auto self = weak.lock();
                     return self ? self->turn() : TaskStatus::Done;
-                }
-            }
+                }}
         );
         if (!pushed)
         {
@@ -270,8 +269,7 @@ namespace SecureShell
     {
         const bool sessionGoesOn = ssh_is_connected(session_) != 0;
         return RemoteIo::RemoteError{
-            .kind =
-                sessionGoesOn ? RemoteIo::RemoteErrorKind::Failure : RemoteIo::RemoteErrorKind::ConnectionLost,
+            .kind = sessionGoesOn ? RemoteIo::RemoteErrorKind::Failure : RemoteIo::RemoteErrorKind::ConnectionLost,
             .protocol = RemoteIo::Protocol::Sftp,
             .message = std::move(message),
         };
@@ -349,9 +347,7 @@ namespace SecureShell
         {
             // The copies tell the user.
             Log::error(
-                Log::Toast::Skip,
-                "The channel that copies files on the server ends: {}",
-                proceeded.error().toString()
+                Log::Toast::Skip, "The channel that copies files on the server ends: {}", proceeded.error().toString()
             );
             end(proceeded.error());
         }
@@ -796,10 +792,7 @@ namespace SecureShell
         const auto destination = std::exchange(copy.destination, std::nullopt);
         requests_.statHandle(request(copy, Purpose::StatDestination), *destination);
         requests_.setAttributes(
-            request(copy, Purpose::SetAttributes),
-            *destination,
-            copy.operation.permissions,
-            sftpTimeOf(copy.operation)
+            request(copy, Purpose::SetAttributes), *destination, copy.operation.permissions, sftpTimeOf(copy.operation)
         );
         requests_.closeHandle(request(copy, Purpose::CloseDestination), *destination);
         requests_.closeHandle(request(copy, Purpose::CloseSource), *source);

@@ -610,8 +610,7 @@ void LocalSideModel::onDropExternal(
     onDropOnSide(items, subDir, suggested);
 }
 
-std::optional<NuiFileExplorer::DropHint>
-LocalSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
+std::optional<NuiFileExplorer::DropHint> LocalSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
 {
     using Origin = NuiFileExplorer::DraggedItems::Origin;
 
@@ -911,8 +910,9 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
 
     auto* const target = dynamic_cast<RemoteSideModel*>(remote.model);
     if (!target)
-        return remote.kind == sideKindOf(SideOrigin::Remote) ? refusedUploadMenuItems()
-                                                             : std::vector<NuiFileExplorer::ContextMenuItem>{};
+        return remote.kind == sideKindOf(SideOrigin::Remote)
+            ? refusedUploadMenuItems()
+            : std::vector<NuiFileExplorer::ContextMenuItem>{};
     const auto directory = target->enteredRemotePath();
     const bool canUpload = !selectedItems.empty() && directory;
     const auto refusedHint =

@@ -255,11 +255,7 @@ class RemoteOperationQueue : public ServerOperations
         std::function<void()> onCanceled,
         std::function<void()> onLost
     ) override;
-    void cancelAll(
-        CancelAll::Variant variant,
-        std::function<void()> onCanceled,
-        std::function<void()> onLost
-    ) override;
+    void cancelAll(CancelAll::Variant variant, std::function<void()> onCanceled, std::function<void()> onLost) override;
     void pause(bool doPause) override;
     void move(Ids::OperationId const& operationId, std::size_t newIndex) override;
     void limitTransfers(TransferLimit::Limits const& limits) override;

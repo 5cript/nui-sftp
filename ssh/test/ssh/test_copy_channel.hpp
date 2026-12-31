@@ -100,7 +100,8 @@ namespace SecureShell::Test
         {
             using Started = std::expected<std::vector<RunningCopy>, RemoteIo::RemoteError>;
             auto future = sftp.performPromise(
-                [&sftp, operations = std::move(operations), prepare = std::move(prepare), told = std::move(told)]() -> Started
+                [&sftp, operations = std::move(operations), prepare = std::move(prepare), told = std::move(told)]()
+                    -> Started
                 {
                     std::vector<RunningCopy> copies;
                     for (auto const& operation : operations)
@@ -143,12 +144,13 @@ namespace SecureShell::Test
         static void letTheThreadCatchUp(SftpSession& sftp)
         {
             for (int cycle = 0; cycle < 3; ++cycle)
-                std::ignore = sftp.performPromise(
-                                      []()
-                                      {
-                                          return true;
-                                      }
-                ).wait_for(replyTimeout);
+                std::ignore =
+                    sftp.performPromise(
+                            []()
+                            {
+                                return true;
+                            }
+                    ).wait_for(replyTimeout);
         }
 
       private:
@@ -205,7 +207,8 @@ namespace SecureShell::Test
         operation.modificationTime = std::chrono::system_clock::time_point{std::chrono::seconds{1'600'000'000}};
 
         auto copy = startCopy(*sftp, operation);
-        ASSERT_EQ(copy.outcome(), Outcome::Completed) << copy.context->error().value_or(RemoteIo::RemoteError{}).toString();
+        ASSERT_EQ(copy.outcome(), Outcome::Completed)
+            << copy.context->error().value_or(RemoteIo::RemoteError{}).toString();
         EXPECT_EQ(readRemote(*sftp, "/home/test/copy.txt"), "Fake file content");
         EXPECT_EQ(readRemote(*sftp, "/home/test/file1.txt"), "Fake file content");
         const auto attributes = serverStartResult->query("modeAndTimeOf", {{"path", "/home/test/copy.txt"}});
@@ -491,13 +494,15 @@ namespace SecureShell::Test
 
     TEST_F(CopyChannelTests, AWrongAnswerEndsTheChannelButNotTheSession)
     {
-        for (const auto& [answer, kind] : std::vector<std::pair<std::string, ErrorKind>>{
-                 {"unknownId", ErrorKind::ProtocolViolation},
-                 {"wrongType", ErrorKind::ProtocolViolation},
-                 {"truncated", ErrorKind::ProtocolViolation},
-                 {"oversized", ErrorKind::ProtocolViolation},
-                 {"endChannel", ErrorKind::Failure},
-             })
+        for (
+            const auto& [answer, kind] : std::vector<std::pair<std::string, ErrorKind>>{
+                {"unknownId", ErrorKind::ProtocolViolation},
+                {"wrongType", ErrorKind::ProtocolViolation},
+                {"truncated", ErrorKind::ProtocolViolation},
+                {"oversized", ErrorKind::ProtocolViolation},
+                {"endChannel", ErrorKind::Failure},
+            }
+        )
         {
             CREATE_COPYING_SERVER_AND_SESSION();
             ASSERT_TRUE(serverStartResult->command("answerCopies", {{"with", answer}}));
@@ -643,7 +648,10 @@ namespace SecureShell::Test
         auto copies = startCopies(*sftp, operations);
         ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 1}}), 1);
         // All files are open before the first piece.
-        ASSERT_EQ(serverStartResult->query("waitForRequests", {{"name", "OPEN"}, {"count", 2u * (count + 1u)}}), 2u * (count + 1u));
+        ASSERT_EQ(
+            serverStartResult->query("waitForRequests", {{"name", "OPEN"}, {"count", 2u * (count + 1u)}}),
+            2u * (count + 1u)
+        );
         ASSERT_TRUE(serverStartResult->command("holdRequests", {{"name", "copy-data"}}));
         ASSERT_TRUE(serverStartResult->command("releaseRequests", nlohmann::json::object()));
         ASSERT_EQ(serverStartResult->query("waitForHeldRequests", {{"count", 2}}), 2);
@@ -717,7 +725,8 @@ namespace SecureShell::Test
             bool isFirst = true;
             auto copies = startCopies(
                 *sftp,
-                {copyOf("/home/test/file1.txt", "/home/test/copy0"), copyOf("/home/test/file1.txt", "/home/test/copy1")},
+                {copyOf("/home/test/file1.txt", "/home/test/copy0"),
+                    copyOf("/home/test/file1.txt", "/home/test/copy1")},
                 [&contexts](std::size_t, AsyncTransferContext& context)
                 {
                     contexts.push_back(&context);

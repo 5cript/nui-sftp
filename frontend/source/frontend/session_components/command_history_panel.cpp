@@ -169,11 +169,7 @@ struct CommandHistoryPanel::Implementation
     Nui::ListenRemover<Nui::Observed<bool>> favoritesListener{};
     Nui::ListenRemover<Nui::Observed<std::set<std::int64_t>>> selectionListener{};
 
-    Implementation(
-        CommandStoreClient* client,
-        FrontendEvents* events,
-        ConfirmDialog* confirmDialog
-    )
+    Implementation(CommandStoreClient* client, FrontendEvents* events, ConfirmDialog* confirmDialog)
         : client{client}
         , events{events}
         , confirmDialog{confirmDialog}
@@ -616,9 +612,7 @@ CommandHistoryPanel::CommandHistoryPanel(
     FrontendEvents* events,
     ConfirmDialog* confirmDialog
 )
-    : impl_{std::make_unique<Implementation>(
-          commandStoreClient, events, confirmDialog
-      )}
+    : impl_{std::make_unique<Implementation>(commandStoreClient, events, confirmDialog)}
 {
     // A null client means the backend store failed to open; the panel then only shows a notice.
     if (impl_->client)

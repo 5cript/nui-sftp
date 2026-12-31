@@ -104,8 +104,9 @@ struct SessionLayoutInitializer::Implementation
         , documentTabs{params.documentTabs}
         , restoredTerminals{params.restoredTerminals}
         , restored{std::move(params.restoredLayout)}
-        , onLayoutCreationFailed{std::move(params.onLayoutCreationFailed)}
-        TEST_ONLY(, onLayoutAdded{std::move(params.onLayoutAdded)})
+        , onLayoutCreationFailed{
+              std::move(params.onLayoutCreationFailed)
+          } TEST_ONLY(, onLayoutAdded{std::move(params.onLayoutAdded)})
     {}
 
     /**
@@ -172,7 +173,9 @@ namespace
         for (int index = 0; index < count; ++index)
         {
             const Nui::val id = ids[index];
-            channelIds.push_back(id.isString() ? std::optional{Ids::makeChannelId(id.as<std::string>())} : std::nullopt);
+            channelIds.push_back(
+                id.isString() ? std::optional{Ids::makeChannelId(id.as<std::string>())} : std::nullopt
+            );
         }
         return channelIds;
     }
@@ -260,18 +263,21 @@ void SessionLayoutInitializer::rebuildTabAddMenuInto(Implementation& impl)
 
         if (!isFtp)
         {
-            items.push_back(PopupMenu::item(
-                language->get("sessionFrontend", "terminal"),
-                std::string{},
-                [&impl]()
-                {
-                    Nui::val::global("contentPanelManager").call<void>("fullfillLastAddRequest", "terminal"s);
-                    impl.tabAddMenu.close();
-                },
-                impl.isDisconnected,
-                std::string{},
-                impl.isDisconnected ? language->get("fileExplorer", "origin", "notWhileConnectionLost") : std::string{}
-            ));
+            items.push_back(
+                PopupMenu::item(
+                    language->get("sessionFrontend", "terminal"),
+                    std::string{},
+                    [&impl]()
+                    {
+                        Nui::val::global("contentPanelManager").call<void>("fullfillLastAddRequest", "terminal"s);
+                        impl.tabAddMenu.close();
+                    },
+                    impl.isDisconnected,
+                    std::string{},
+                    impl.isDisconnected ? language->get("fileExplorer", "origin", "notWhileConnectionLost")
+                                        : std::string{}
+                )
+            );
         }
 
         items.push_back(PopupMenu::item(
@@ -513,9 +519,7 @@ void SessionLayoutInitializer::initialize()
                     Log::warn("There is already an operation queue, cannot open another one");
                     return Nui::val::undefined();
                 }
-                impl_->operationQueueElement = Nui::Dom::makeStandaloneElement(
-                    (*impl_->operationQueue)()
-                );
+                impl_->operationQueueElement = Nui::Dom::makeStandaloneElement((*impl_->operationQueue)());
                 Nui::globalEventContext.executeActiveEventsImmediately();
                 return impl_->operationQueueElement.value()->val();
             }
@@ -579,9 +583,8 @@ void SessionLayoutInitializer::initialize()
                     Log::warn("There is already a file tracking panel, cannot open another one");
                     return Nui::val::undefined();
                 }
-                impl_->fileTrackingElement = Nui::Dom::makeStandaloneElement(
-                    withBlocker((*impl_->fileTrackingPanel)(), impl_->isDisconnected)
-                );
+                impl_->fileTrackingElement =
+                    Nui::Dom::makeStandaloneElement(withBlocker((*impl_->fileTrackingPanel)(), impl_->isDisconnected));
                 Nui::globalEventContext.executeActiveEventsImmediately();
                 return impl_->fileTrackingElement.value()->val();
             }

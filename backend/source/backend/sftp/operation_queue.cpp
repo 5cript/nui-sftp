@@ -215,7 +215,9 @@ namespace
 
     Operation::Error cannotContinue()
     {
-        return {.type = SharedData::OperationErrorType::ImplementationError, .extraInfo = "Nothing is left to continue"};
+        return {
+            .type = SharedData::OperationErrorType::ImplementationError, .extraInfo = "Nothing is left to continue"
+        };
     }
 
     /**
@@ -814,9 +816,10 @@ OperationQueue::continueKept(std::shared_ptr<RemoteIo::IRemoteFileSystem> const&
         return std::unexpected(fmt::format("nothing of '{}' can continue", id.value()));
     // The options are read while an operation is added.
     const auto configured = sftpOpts_;
-    const Nui::ScopeExit restoreOptions{[this, &configured]() noexcept {
-        sftpOpts_ = configured;
-    }};
+    const Nui::ScopeExit restoreOptions{[this, &configured]() noexcept
+        {
+            sftpOpts_ = configured;
+        }};
     forceTryContinue(sftpOpts_);
     return queueAgain(fileSystem, id, *std::move(kept)) >>= gimo::or_map_error(&Operation::Error::toString);
 }
@@ -1355,8 +1358,7 @@ void OperationQueue::rememberFailureToast(Ids::OperationId const& operationId, L
         failuresWithoutToast_.insert(operationId);
 }
 
-std::optional<UnfinishedOperation>
-OperationQueue::whatIsLeftOf(Ids::OperationId const& id, Operation const& operation)
+std::optional<UnfinishedOperation> OperationQueue::whatIsLeftOf(Ids::OperationId const& id, Operation const& operation)
 {
     UnfinishedOperation left{
         .partialFiles = operation.partialFilesAfterLoss(),

@@ -360,8 +360,7 @@ void Workspace::startAttempt()
                         cancelReconnect();
                     },
                     // A failure that is retried shows in the lost-connection overlay, the last one also as a toast.
-                    .failureToast =
-                        impl_->reconnectCycle->isLastAttempt(limits) ? Log::Toast::Show : Log::Toast::Skip,
+                    .failureToast = impl_->reconnectCycle->isLastAttempt(limits) ? Log::Toast::Show : Log::Toast::Skip,
                 });
                 impl_->candidate->start();
             }
@@ -387,9 +386,7 @@ void Workspace::onReconnected()
     );
 }
 
-void Workspace::replaceSession(
-    std::function<std::unique_ptr<LocalSession>(SessionSnapshot snapshot)> const& makeNext
-)
+void Workspace::replaceSession(std::function<std::unique_ptr<LocalSession>(SessionSnapshot snapshot)> const& makeNext)
 {
     auto* const leaving = session();
     auto snapshot = leaving->handOver(impl_->lifetime.guarded(

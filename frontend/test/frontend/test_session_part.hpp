@@ -43,18 +43,18 @@ namespace SessionPartTests
     TEST(SessionPartTests, ASnapshotCarriesEachSavedPartOnce)
     {
         EXPECT_TRUE(everyPartDecides(List<SavedPart, DroppedPart>{}, List<SavedPart::Snapshot>{}));
-        EXPECT_TRUE(everyPartDecides(
-            List<SavedPart, OtherSavedPart>{}, List<OtherSavedPart::Snapshot, SavedPart::Snapshot>{}
-        ));
+        EXPECT_TRUE(
+            everyPartDecides(List<SavedPart, OtherSavedPart>{}, List<OtherSavedPart::Snapshot, SavedPart::Snapshot>{})
+        );
     }
 
     TEST(SessionPartTests, ASavedPartWithoutAFieldIsFound)
     {
         EXPECT_FALSE(everyPartDecides(List<SavedPart, DroppedPart>{}, List<>{}));
         EXPECT_FALSE(everyPartDecides(List<SavedPart, OtherSavedPart>{}, List<SavedPart::Snapshot>{}));
-        EXPECT_FALSE(everyPartDecides(
-            List<SavedPart, OtherSavedPart>{}, List<SavedPart::Snapshot, SavedPart::Snapshot>{}
-        ));
+        EXPECT_FALSE(
+            everyPartDecides(List<SavedPart, OtherSavedPart>{}, List<SavedPart::Snapshot, SavedPart::Snapshot>{})
+        );
     }
 
     TEST(SessionPartTests, AFieldOfNoPartIsFound)

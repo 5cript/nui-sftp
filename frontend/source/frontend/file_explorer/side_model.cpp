@@ -464,8 +464,7 @@ void SideModel::confirmReplaceOnRename(std::string const& name, std::function<vo
         .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
         .focusButton = ConfirmDialog::Button::No,
         .askedBy = this,
-        .onClose =
-            [onReplace = std::move(onReplace)](std::optional<ConfirmDialog::Button> button)
+        .onClose = [onReplace = std::move(onReplace)](std::optional<ConfirmDialog::Button> button)
         {
             if (button == ConfirmDialog::Button::Yes)
                 onReplace();

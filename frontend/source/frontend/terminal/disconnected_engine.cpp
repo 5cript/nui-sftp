@@ -14,12 +14,8 @@ namespace
             , onUserInput_{std::move(onUserInput)}
         {}
 
-        void open(
-            TerminalOutputHandler,
-            TerminalOutputHandler,
-            std::function<void(Ids::ChannelId const&)>,
-            bool
-        ) override
+        void
+        open(TerminalOutputHandler, TerminalOutputHandler, std::function<void(Ids::ChannelId const&)>, bool) override
         {}
 
         void write(std::string const& data) override

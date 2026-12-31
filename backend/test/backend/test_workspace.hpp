@@ -238,9 +238,8 @@ namespace Test
         auto& env = NuiEnv::instance();
         FtpEngineContext ftpEngine{1u};
         Persistence::StateHolder stateHolder{};
-        const auto manager = std::make_shared<SessionManager>(
-            pool_.get_executor(), stateHolder, *env.window, *env.hub, ftpEngine
-        );
+        const auto manager =
+            std::make_shared<SessionManager>(pool_.get_executor(), stateHolder, *env.window, *env.hub, ftpEngine);
         const auto workspace = openObserved(manager->workspaces());
 
         std::promise<void> connecting;

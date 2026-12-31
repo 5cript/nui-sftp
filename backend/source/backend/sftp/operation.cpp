@@ -33,10 +33,8 @@ Operation::KeptPartialFiles Operation::partialFilesOthersWrote(WrittenFiles::Tur
     return written;
 }
 
-Operation::ReplaceRule Operation::replaceRuleFor(
-    bool mayOverwrite,
-    std::optional<SharedData::ComparedState> const& comparedDestination
-) const
+Operation::ReplaceRule
+Operation::replaceRuleFor(bool mayOverwrite, std::optional<SharedData::ComparedState> const& comparedDestination) const
 {
     ReplaceRule rule{.mayReplace = mayOverwrite, .expected = comparedDestination};
     if (mayOverwrite || !fileLine_.overwritesAwaited || !turn_)

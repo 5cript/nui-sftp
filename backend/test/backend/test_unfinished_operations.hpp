@@ -55,9 +55,7 @@ namespace Test
     {
         const auto partialFile = makePartialFile();
         operations_.store(
-            id_,
-            {.partialFiles = {.local = {partialFile}}, .continuation = KeptSingleTransfer{}},
-            State::Interrupted
+            id_, {.partialFiles = {.local = {partialFile}}, .continuation = KeptSingleTransfer{}}, State::Interrupted
         );
 
         EXPECT_EQ(operations_.cancel(id_, PartialFiles::Deleted), State::None);
@@ -92,9 +90,7 @@ namespace Test
     {
         const auto partialFile = makePartialFile();
         operations_.store(
-            id_,
-            {.partialFiles = {.local = {partialFile}}, .continuation = KeptSingleTransfer{}},
-            State::Interrupted
+            id_, {.partialFiles = {.local = {partialFile}}, .continuation = KeptSingleTransfer{}}, State::Interrupted
         );
 
         EXPECT_EQ(operations_.cancel(id_, PartialFiles::Kept), State::Kept);
@@ -137,9 +133,7 @@ namespace Test
     TEST_F(UnfinishedOperationsTests, ACancelDuringTheResumeHoldsWhenItWasRefused)
     {
         operations_.store(
-            id_,
-            {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}},
-            State::Interrupted
+            id_, {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}}, State::Interrupted
         );
         ASSERT_TRUE(operations_.beginResume(id_, State::Interrupted).has_value());
         EXPECT_EQ(operations_.cancel(id_, PartialFiles::Deleted), State::Resuming);
@@ -169,9 +163,7 @@ namespace Test
         for (auto const& [partialFiles, expected] : cancels)
         {
             operations_.store(
-                id_,
-                {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}},
-                State::Interrupted
+                id_, {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}}, State::Interrupted
             );
             ASSERT_EQ(operations_.cancel(id_, partialFiles), expected);
 
@@ -221,9 +213,7 @@ namespace Test
     TEST_F(UnfinishedOperationsTests, FilesThatAreDueAreNotDeletedWhileTheyAreInUse)
     {
         operations_.store(
-            id_,
-            {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}},
-            State::Kept
+            id_, {.partialFiles = {.remote = onServer_}, .continuation = KeptSingleTransfer{}}, State::Kept
         );
         ASSERT_EQ(operations_.cancel(id_, PartialFiles::Deleted), State::ToDelete);
 
@@ -322,15 +312,17 @@ namespace Test
         const auto directory = remote("/home/test/tree");
         fake_->addDirectory(directory);
         auto queue = makeQueue();
-        interrupt(BulkResumeEntry{
-            .request = SharedData::BulkDownloadRequest{
-                .entries = {{
-                    .source = remote("/home/test/missing"),
-                    .destination = toLocal(localDirectory_.path() / "tree"),
-                    .isDirectory = true,
-                }},
-            },
-        });
+        interrupt(
+            BulkResumeEntry{
+                .request = SharedData::BulkDownloadRequest{
+                    .entries = {{
+                        .source = remote("/home/test/missing"),
+                        .destination = toLocal(localDirectory_.path() / "tree"),
+                        .isDirectory = true,
+                    }},
+                },
+            }
+        );
 
         const auto queued = resume(*queue);
 

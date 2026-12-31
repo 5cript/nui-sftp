@@ -274,8 +274,9 @@ std::string RemoteCopyOperation::duplicateName(std::string_view name, bool isDir
     const bool hasExtension = !isDirectory && dot != std::string_view::npos && dot != 0u;
     const auto stem = name.substr(0u, hasExtension ? dot : name.size());
     const auto extension = name.substr(stem.size());
-    return number == 1 ? fmt::format("{} (copy){}", stem, extension)
-                       : fmt::format("{} (copy {}){}", stem, number, extension);
+    return number == 1
+        ? fmt::format("{} (copy){}", stem, extension)
+        : fmt::format("{} (copy {}){}", stem, number, extension);
 }
 
 class RemoteCopyOperation::LateArrivals
@@ -557,8 +558,9 @@ void RemoteCopyOperation::prepare(RemoteIo::IRemoteFileSystem& fileSystem, Share
 
     if (information->isDirectory())
     {
-        const auto renamed = options_.move ? renameDirectory(fileSystem, source, entry.destination, entry.mayOverwrite)
-                                           : std::expected<bool, Error>{false};
+        const auto renamed = options_.move
+            ? renameDirectory(fileSystem, source, entry.destination, entry.mayOverwrite)
+            : std::expected<bool, Error>{false};
         if (!renamed)
             return recordFailure(source.value(), renamed.error());
         if (*renamed)
@@ -1113,8 +1115,9 @@ void RemoteCopyOperation::lineUp(RemoteIo::IRemoteFileSystem& fileSystem, Item i
         });
         item.turn->lineUp(wake_);
         if (!item.turn->hasCome())
-            return item.duplicateNumber ? copyUnderNextName(fileSystem, std::move(item))
-                                        : waiting_.push_back(std::move(item));
+            return item.duplicateNumber
+                ? copyUnderNextName(fileSystem, std::move(item))
+                : waiting_.push_back(std::move(item));
     }
     start(fileSystem, std::move(item));
 }
@@ -1394,8 +1397,9 @@ void RemoteCopyOperation::removeSource(RemoteIo::IRemoteFileSystem& fileSystem, 
             if (const auto copy = lookup_.find(fileSystem, destination))
                 keepOwner(fileSystem, entry, *copy, source, destination);
         }
-        const auto removed = entry.isDirectory() ? removeDirectory(fileSystem, outcome, source, destination)
-                                                 : removeCopied(fileSystem, tree, index, source, destination);
+        const auto removed = entry.isDirectory()
+            ? removeDirectory(fileSystem, outcome, source, destination)
+            : removeCopied(fileSystem, tree, index, source, destination);
         if (removed)
             return;
         // Why something in it stays is listed already.

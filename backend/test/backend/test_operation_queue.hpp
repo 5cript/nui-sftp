@@ -143,9 +143,12 @@ namespace Test
         void setPaused(bool pause)
         {
             queue_->paused(pause);
-            runOnStrand([this, pause]() {
-                localQueue_->pause(pause);
-            });
+            runOnStrand(
+                [this, pause]()
+                {
+                    localQueue_->pause(pause);
+                }
+            );
         }
 
         /**
@@ -1071,16 +1074,22 @@ namespace Test
         setPaused(false);
         const auto keptId = Ids::generateOperationId();
         ASSERT_NO_FATAL_FAILURE(startBigUpload(sftp, keptId));
-        runOnStrand([&]() {
-            queue->cancel(keptId, OperationQueue::PartialFilesOnCancel::Kept);
-        });
+        runOnStrand(
+            [&]()
+            {
+                queue->cancel(keptId, OperationQueue::PartialFilesOnCancel::Kept);
+            }
+        );
         workUntilCompletions(1);
         const auto runningId = Ids::generateOperationId();
         ASSERT_NO_FATAL_FAILURE(startBigUpload(sftp, runningId));
 
-        runOnStrand([&]() {
-            queue->discardKept(sftp, keptId);
-        });
+        runOnStrand(
+            [&]()
+            {
+                queue->discardKept(sftp, keptId);
+            }
+        );
         workUntilCompletions(2);
 
         ASSERT_EQ(completions().size(), 2u);
@@ -1098,15 +1107,19 @@ namespace Test
         setPaused(false);
         const auto operationId = Ids::generateOperationId();
         ASSERT_NO_FATAL_FAILURE(startBigUpload(sftp, operationId));
-        const auto keepAndContinue = [&]() {
+        const auto keepAndContinue = [&]()
+        {
             queue->cancel(operationId, OperationQueue::PartialFilesOnCancel::Kept);
             ASSERT_TRUE(queue->continueKept(sftp, operationId).has_value());
         };
 
-        runOnStrand([&]() {
-            keepAndContinue();
-            queue->forgetKept(operationId);
-        });
+        runOnStrand(
+            [&]()
+            {
+                keepAndContinue();
+                queue->forgetKept(operationId);
+            }
+        );
         workUntilCompletions(2);
         ASSERT_EQ(completions().size(), 2u);
         EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Canceled);
@@ -1114,10 +1127,13 @@ namespace Test
         EXPECT_TRUE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
 
         ASSERT_NO_FATAL_FAILURE(startBigUpload(sftp, operationId));
-        runOnStrand([&]() {
-            keepAndContinue();
-            queue->discardKept(sftp, operationId);
-        });
+        runOnStrand(
+            [&]()
+            {
+                keepAndContinue();
+                queue->discardKept(sftp, operationId);
+            }
+        );
         workUntilCompletions(4);
         ASSERT_EQ(completions().size(), 4u);
         EXPECT_EQ(completions().back().reason, SharedData::OperationCompletionReason::Canceled);
@@ -1577,9 +1593,12 @@ namespace Test
         EXPECT_EQ(registry.size(), 0u);
         ASSERT_TRUE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
 
-        runOnStrand([&]() {
-            replacement->cancel(operationId, OperationQueue::PartialFilesOnCancel::Deleted);
-        });
+        runOnStrand(
+            [&]()
+            {
+                replacement->cancel(operationId, OperationQueue::PartialFilesOnCancel::Deleted);
+            }
+        );
         EXPECT_FALSE(remoteNames(*sftp, "/home/test").contains("big.bin.filepart"));
     }
 
@@ -1659,9 +1678,12 @@ namespace Test
         auto [_, sftp] = createSftpSession(serverStartResult->port);
         auto queue = makeQueue();
 
-        EXPECT_FALSE(runOnStrand([&]() {
-            return queue->continueKept(sftp, Ids::generateOperationId());
-        }).has_value());
+        EXPECT_FALSE(runOnStrand(
+            [&]()
+            {
+                return queue->continueKept(sftp, Ids::generateOperationId());
+            }
+        ).has_value());
     }
 
     TEST_F(OperationQueueTests, DirectoryDownloadIsOneUnit)

@@ -118,8 +118,7 @@ namespace Test
         /**
          * @brief Queues the download of a file whose content tells its @p name to the local @p target.
          */
-        Ids::OperationId
-        download(OperationQueue& queue, std::string const& name, std::string const& target = "target")
+        Ids::OperationId download(OperationQueue& queue, std::string const& name, std::string const& target = "target")
         {
             const auto source = remote("/home/test/" + name);
             fake_->addFile(source, contentOf(name));
@@ -603,7 +602,13 @@ namespace Test
         auto first = imageUpload('a');
         auto second = imageUpload('b');
         // Behind the start of its own, what both have from here on is the same.
-        ASSERT_TRUE(workUntil(*first, [this]() { return remotePart().size() > 90u * 1024u; }));
+        ASSERT_TRUE(workUntil(
+            *first,
+            [this]()
+            {
+                return remotePart().size() > 90u * 1024u;
+            }
+        ));
         ASSERT_TRUE(second->work().has_value());
         ASSERT_TRUE(second->waitsForFile());
         first->keepPartialFiles();
@@ -618,7 +623,13 @@ namespace Test
     {
         auto first = imageDownload('a');
         auto second = imageDownload('b');
-        ASSERT_TRUE(workUntil(*first, [this]() { return readLocal("target.filepart").size() > 90u * 1024u; }));
+        ASSERT_TRUE(workUntil(
+            *first,
+            [this]()
+            {
+                return readLocal("target.filepart").size() > 90u * 1024u;
+            }
+        ));
         ASSERT_TRUE(second->work().has_value());
         ASSERT_TRUE(second->waitsForFile());
         first->keepPartialFiles();
@@ -632,7 +643,13 @@ namespace Test
     TEST_F(SharedDestinationTests, AStoppedUploadDoesNotContinueThePartThatAnotherOneWroteSince)
     {
         auto stopped = imageUpload('a');
-        ASSERT_TRUE(workUntil(*stopped, [this]() { return remotePart().size() > 90u * 1024u; }));
+        ASSERT_TRUE(workUntil(
+            *stopped,
+            [this]()
+            {
+                return remotePart().size() > 90u * 1024u;
+            }
+        ));
         stopped->keepPartialFiles();
         const auto kept = stopped->keptPartialFiles();
         ASSERT_TRUE(kept.has_value());
@@ -659,7 +676,13 @@ namespace Test
     TEST_F(SharedDestinationTests, AnUploadLeavesThePartOfARenamedFileToTheOneThatWritesIt)
     {
         auto writing = imageUpload('w');
-        ASSERT_TRUE(workUntil(*writing, [this]() { return remotePart().size() > 30u * 1024u; }));
+        ASSERT_TRUE(workUntil(
+            *writing,
+            [this]()
+            {
+                return remotePart().size() > 30u * 1024u;
+            }
+        ));
         auto renamed = imageUpload('r', "moved", remote("/home/test/target"));
         const auto renamedEnd = runToEnd(*renamed);
         ASSERT_TRUE(renamedEnd.has_value()) << renamedEnd.error().toString();
@@ -1037,33 +1060,33 @@ namespace Test
                 [&]()
                 {
                     EXPECT_TRUE(queue
-                                    .addArchiveUploadOperation(
-                                        fake_,
-                                        uploadId,
-                                        {source},
-                                        remote("/home/test/archive.tar"),
-                                        TarArchive::Compression::None,
-                                        {},
-                                        false
-                                    )
-                                    .has_value());
+                            .addArchiveUploadOperation(
+                                fake_,
+                                uploadId,
+                                {source},
+                                remote("/home/test/archive.tar"),
+                                TarArchive::Compression::None,
+                                {},
+                                false
+                            )
+                            .has_value());
                     EXPECT_TRUE(queue
-                                    .addArchiveDownloadOperation(
-                                        fake_,
-                                        downloadId,
-                                        {SharedData::ArchiveDownloadRoot{
-                                            .path = remote("/home/test/remote"),
-                                            .entry =
-                                                {.name = "remote",
-                                                    .type = SharedData::FileType::Regular,
-                                                    .size = contentOf("remote").size()},
-                                        }},
-                                        toLocal(localDirectory_.path() / "archive.tar"),
-                                        TarArchive::Compression::None,
-                                        {},
-                                        false
-                                    )
-                                    .has_value());
+                            .addArchiveDownloadOperation(
+                                fake_,
+                                downloadId,
+                                {SharedData::ArchiveDownloadRoot{
+                                    .path = remote("/home/test/remote"),
+                                    .entry =
+                                        {.name = "remote",
+                                            .type = SharedData::FileType::Regular,
+                                            .size = contentOf("remote").size()},
+                                }},
+                                toLocal(localDirectory_.path() / "archive.tar"),
+                                TarArchive::Compression::None,
+                                {},
+                                false
+                            )
+                            .has_value());
                 }
             );
         }

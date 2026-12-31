@@ -224,14 +224,26 @@ namespace Test
     TEST_F(StoppedTransferTests, AFailedUploadStillTellsWhatItLeft)
     {
         auto operation = imageUpload('a');
-        ASSERT_TRUE(workUntil(*operation, [this]() { return remotePart().size() > 30u * 1024u; }));
+        ASSERT_TRUE(workUntil(
+            *operation,
+            [this]()
+            {
+                return remotePart().size() > 30u * 1024u;
+            }
+        ));
         std::filesystem::resize_file(localDirectory_.path() / "a", 40u * 1024u);
         ASSERT_FALSE(runToEnd(*operation).has_value());
         EXPECT_EQ(operation->partialFilesAfterLoss().remote, std::vector{partOf("target")});
         ASSERT_EQ(operation->turnsForLater().size(), 1u);
 
         auto other = imageUpload('b');
-        ASSERT_TRUE(workUntil(*other, [this]() { return remotePart().starts_with('b'); }));
+        ASSERT_TRUE(workUntil(
+            *other,
+            [this]()
+            {
+                return remotePart().starts_with('b');
+            }
+        ));
         other->keepPartialFiles();
         std::ignore = other->cancel(true);
         // It leaves the line behind what is queued on the strand.
@@ -252,11 +264,23 @@ namespace Test
     TEST_F(StoppedTransferTests, CancelingAFailedUploadLeavesThePartToTheOneThatWritesItNow)
     {
         auto operation = imageUpload('a');
-        ASSERT_TRUE(workUntil(*operation, [this]() { return remotePart().size() > 30u * 1024u; }));
+        ASSERT_TRUE(workUntil(
+            *operation,
+            [this]()
+            {
+                return remotePart().size() > 30u * 1024u;
+            }
+        ));
         std::filesystem::resize_file(localDirectory_.path() / "a", 40u * 1024u);
         ASSERT_FALSE(runToEnd(*operation).has_value());
         auto other = imageUpload('b');
-        ASSERT_TRUE(workUntil(*other, [this]() { return remotePart().starts_with('b'); }));
+        ASSERT_TRUE(workUntil(
+            *other,
+            [this]()
+            {
+                return remotePart().starts_with('b');
+            }
+        ));
 
         operation->deletePartialFiles();
         std::ignore = operation->cancel(true);
@@ -314,7 +338,13 @@ namespace Test
             return operation;
         };
         auto first = downloadFrom(fake_, "production");
-        ASSERT_TRUE(workUntil(*first, [this]() { return readLocal("target.filepart").size() > 90u * 1024u; }));
+        ASSERT_TRUE(workUntil(
+            *first,
+            [this]()
+            {
+                return readLocal("target.filepart").size() > 90u * 1024u;
+            }
+        ));
         const auto turns = first->turnsForLater();
         std::ignore = first->cancel(true);
 
@@ -328,7 +358,13 @@ namespace Test
     {
         auto first = imageUpload('a');
         auto second = imageUpload('a');
-        ASSERT_TRUE(workUntil(*first, [this]() { return remotePart().size() > 90u * 1024u; }));
+        ASSERT_TRUE(workUntil(
+            *first,
+            [this]()
+            {
+                return remotePart().size() > 90u * 1024u;
+            }
+        ));
         ASSERT_TRUE(second->work().has_value());
         ASSERT_TRUE(second->waitsForFile());
         first->keepPartialFiles();

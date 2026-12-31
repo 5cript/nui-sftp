@@ -756,8 +756,7 @@ void RemoteSideModel::onDropExternal(
     });
 }
 
-std::optional<NuiFileExplorer::DropHint>
-RemoteSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
+std::optional<NuiFileExplorer::DropHint> RemoteSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
 {
     using Origin = NuiFileExplorer::DraggedItems::Origin;
 

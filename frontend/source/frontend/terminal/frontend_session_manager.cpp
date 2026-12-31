@@ -102,10 +102,7 @@ struct FrontendSessionManager::Implementation
     {}
 };
 
-FrontendSessionManager::FrontendSessionManager(
-    std::unique_ptr<TerminalEngine> engine,
-    bool eagerAuxEngine
-)
+FrontendSessionManager::FrontendSessionManager(std::unique_ptr<TerminalEngine> engine, bool eagerAuxEngine)
     : impl_{std::make_unique<Implementation>(std::move(engine))}
 {
     if (eagerAuxEngine)
@@ -368,8 +365,7 @@ void FrontendSessionManager::createLocalShellChannel(
                 *channelId = creationResult;
 
                 [[maybe_unused]] auto [channelIter, _] = impl_->channels.emplace(
-                    **channelId,
-                    std::make_unique<TerminalChannel>(aux, **channelId, impl_->captureMode)
+                    **channelId, std::make_unique<TerminalChannel>(aux, **channelId, impl_->captureMode)
                 );
                 if (channelIter == impl_->channels.end())
                 {
@@ -558,10 +554,8 @@ void FrontendSessionManager::adoptLocalShellChannel(
         return;
     }
 
-    [[maybe_unused]] auto [channelIter, _] = impl_->channels.emplace(
-        channelId,
-        std::make_unique<TerminalChannel>(aux, channelId, impl_->captureMode)
-    );
+    [[maybe_unused]] auto [channelIter, _] =
+        impl_->channels.emplace(channelId, std::make_unique<TerminalChannel>(aux, channelId, impl_->captureMode));
     if (channelIter == impl_->channels.end())
     {
         Log::error("Failed to wrap adopted local-shell channel in a TerminalChannel");
@@ -578,7 +572,8 @@ void FrontendSessionManager::adoptLocalShellChannel(
         host,
         adoption.terminalOptions,
         /*takesFocus=*/false,
-        [onChannelCreated, channelId, host, adoption](bool success, std::string const& info) mutable {
+        [onChannelCreated, channelId, host, adoption](bool success, std::string const& info) mutable
+        {
             if (!success)
             {
                 onChannelCreated(std::nullopt, info);

@@ -109,8 +109,9 @@ namespace Utility::Test
             std::ofstream{destination} << "mine";
             if (exchanges)
                 std::filesystem::create_symlink("target/keep.txt", temporary);
-            const auto replaced = exchanges ? Detail::exchangeForLink(temporary, destination, root_.path() / "aside")
-                                            : replaceByLink(root_.path() / "link", temporary, destination);
+            const auto replaced = exchanges
+                ? Detail::exchangeForLink(temporary, destination, root_.path() / "aside")
+                : replaceByLink(root_.path() / "link", temporary, destination);
             ASSERT_TRUE(replaced.has_value()) << replaced.error().error.message();
             EXPECT_EQ(std::filesystem::read_symlink(destination), std::filesystem::path{"target/keep.txt"});
             EXPECT_FALSE(std::filesystem::exists(std::filesystem::symlink_status(temporary)));
@@ -130,8 +131,9 @@ namespace Utility::Test
             if (error)
                 GTEST_SKIP() << "symlinks cannot be created here: " << error.message();
             std::ofstream{item} << "mine";
-            const auto replaced = exchanges ? Detail::exchangeLinkFor(item, destination, root_.path() / "aside")
-                                            : replaceLink(item, destination, root_.path() / "aside");
+            const auto replaced = exchanges
+                ? Detail::exchangeLinkFor(item, destination, root_.path() / "aside")
+                : replaceLink(item, destination, root_.path() / "aside");
             ASSERT_TRUE(replaced.has_value()) << replaced.error().error.message();
             EXPECT_EQ(noFollowKindOf(destination, error), NoFollowKind::Other);
             EXPECT_EQ(read(destination), "mine");

@@ -462,8 +462,7 @@ void DocumentTabs::openRemote(
     };
     if (impl_->shownOrOpening(origin, opening))
         return;
-    auto onOpened =
-        impl_->note({.origin = origin, .opening = opening, .openExternally = std::move(openExternally)});
+    auto onOpened = impl_->note({.origin = origin, .opening = opening, .openExternally = std::move(openExternally)});
     impl_->params.store->openRemote(std::move(origin), impl_->params.owner, sizeLimitOf(opening), std::move(onOpened));
 }
 

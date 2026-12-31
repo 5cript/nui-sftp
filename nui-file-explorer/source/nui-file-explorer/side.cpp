@@ -746,7 +746,8 @@ namespace NuiFileExplorer
 
         impl_->loadingHintTimerHandle = Nui::val::global("setTimeout")(
             Nui::bind(
-                [this, alive = std::weak_ptr<bool>{impl_->alive}]() {
+                [this, alive = std::weak_ptr<bool>{impl_->alive}]()
+                {
                     if (alive.expired())
                         return;
                     impl_->loadingHintTimerHandle = Nui::val::undefined();

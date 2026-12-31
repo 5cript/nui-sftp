@@ -207,8 +207,9 @@ void FileEngine::listDirectory(std::filesystem::path const& path, std::function<
                     if (val.hasOwnProperty("error") || !val.hasOwnProperty("entries"))
                     {
                         ListingFailure failure{
-                            .reason = val.hasOwnProperty("error") ? val["error"].as<std::string>()
-                                                                  : std::string{"No entries"},
+                            .reason = val.hasOwnProperty("error")
+                                ? val["error"].as<std::string>()
+                                : std::string{"No entries"},
                             .isGone = val.hasOwnProperty("isGone") && val["isGone"].as<bool>(),
                             .isConnectionLost =
                                 val.hasOwnProperty("isConnectionLost") && val["isConnectionLost"].as<bool>(),

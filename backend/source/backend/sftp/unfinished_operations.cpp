@@ -26,8 +26,9 @@ namespace
      */
     SharedData::UnfinishedState keptState(UnfinishedOperation const& operation)
     {
-        return operation.partialFiles.empty() ? SharedData::UnfinishedState::Stopped
-                                              : SharedData::UnfinishedState::Kept;
+        return operation.partialFiles.empty()
+            ? SharedData::UnfinishedState::Stopped
+            : SharedData::UnfinishedState::Kept;
     }
 }
 

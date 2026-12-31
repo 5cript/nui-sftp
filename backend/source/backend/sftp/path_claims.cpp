@@ -92,8 +92,8 @@ auto PathClaims::findInTheWay(Usages const& earlier, Usages const& later, Meets 
     const bool walksEarlier = last ? last->searchedEarlier : earlier.size() <= later.size();
     auto const& walked = walksEarlier ? earlier : later;
     auto const& other = walksEarlier ? later : earlier;
-    const auto check = [walksEarlier,
-                           meets](auto const& own, auto const& found, bool ownIsAbove) -> std::optional<Blocker>
+    const auto check =
+        [walksEarlier, meets](auto const& own, auto const& found, bool ownIsAbove) -> std::optional<Blocker>
     {
         auto const& earlierUse = walksEarlier ? own : found;
         auto const& laterUse = walksEarlier ? found : own;

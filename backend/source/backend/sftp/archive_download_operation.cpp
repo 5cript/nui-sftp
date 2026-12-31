@@ -745,9 +745,8 @@ std::expected<void, Operation::Error> ArchiveDownloadOperation::finaliseArchiveI
     }
 
     const auto rule = replaceRule();
-    if (const auto moved = ComparedStateCheck::moveLocalIntoPlace(
-            tempPath_, localArchiveNativePath_, rule.mayReplace, rule.expected
-        );
+    if (const auto moved =
+            ComparedStateCheck::moveLocalIntoPlace(tempPath_, localArchiveNativePath_, rule.mayReplace, rule.expected);
         !moved)
         return std::unexpected(rule.explain(moved.error()));
     tempCreated_ = false;

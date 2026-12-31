@@ -1187,10 +1187,11 @@ std::optional<WrittenFiles::Writer> UploadOperation::writer() const
 {
     // A save does not wait for a transfer to its document: it asks once the document changed.
     return WrittenFiles::Writer{
-        .destination = {
-            .server = fileLine().server,
-            .path = (options_.content ? tempPath_ : remotePath_).value(),
-        },
+        .destination =
+            {
+                .server = fileLine().server,
+                .path = (options_.content ? tempPath_ : remotePath_).value(),
+            },
         .partialFile = tempPath_.value(),
         .source = {.path = options_.localPath.empty() ? std::string{} : options_.localPath.toUtf8()},
     };

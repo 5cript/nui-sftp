@@ -980,9 +980,10 @@ void SessionManager::registerRpcResumeInterrupted()
                 bool isAskedFor
             )
             {
-                auto answer = [reply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply))](
-                                  SharedData::ResumedOperations operations
-                              )
+                auto answer =
+                    [reply = std::make_shared<RpcHelper::RpcOnce>(std::move(reply))](
+                        SharedData::ResumedOperations operations
+                    )
                 {
                     (*reply)(SharedData::ErrorOrSuccess{std::move(operations)});
                 };

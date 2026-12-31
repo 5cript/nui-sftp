@@ -62,11 +62,11 @@ namespace Test
                             .entries =
                                 {
                                     {.source = remote("/home/test/first"),
-                                     .destination = remote("/home/test/folder/first")},
+                                        .destination = remote("/home/test/folder/first")},
                                     {.source = remote("/home/test/missing"),
-                                     .destination = remote("/home/test/folder/missing")},
+                                        .destination = remote("/home/test/folder/missing")},
                                     {.source = remote("/home/test/second"),
-                                     .destination = remote("/home/test/folder/second")},
+                                        .destination = remote("/home/test/folder/second")},
                                 },
                             .move = move,
                         }

@@ -178,8 +178,7 @@ void LocalSession::Implementation::checkDecisions(Parts& parts, SessionSnapshot&
 {
     using namespace SessionParts;
     [[maybe_unused]] auto& [documentTabs, fileExplorer, options, fileTracking, terminals, layout, lossOverlay] = parts;
-    [[maybe_unused]] auto& [documentsSaved, explorerSaved, terminalsSaved, trackingSaved, layoutSaved] =
-        snapshot;
+    [[maybe_unused]] auto& [documentsSaved, explorerSaved, terminalsSaved, trackingSaved, layoutSaved] = snapshot;
     static_assert(
         everyPartDecides(
             List<
@@ -399,11 +398,9 @@ LocalSession::LocalSession(Kind kind, Params params)
         .lostConnectionText = isDisconnected
             ? std::string{language->get("sessionFrontend", "connectionLostTerminalMessage")}
             : std::string{},
-        .savedContents = isDisconnected ? withoutEmpty(
-                                               {impl_->restoredTerminals.texts.begin(),
-                                                   impl_->restoredTerminals.texts.end()}
-                                           )
-                                         : std::vector<std::string>{},
+        .savedContents = isDisconnected
+            ? withoutEmpty({impl_->restoredTerminals.texts.begin(), impl_->restoredTerminals.texts.end()})
+            : std::vector<std::string>{},
         .onReconnectRequested =
             [this]()
         {
@@ -439,7 +436,13 @@ LocalSession::LocalSession(Kind kind, Params params)
         {
             workspace().closeSelf();
         },
-        TEST_ONLY(.onLayoutAdded = [this]() { impl_->openState = "open"; },)
+        TEST_ONLY(
+                .onLayoutAdded =
+                    [this]()
+            {
+                impl_->openState = "open";
+            },
+        )
     });
 }
 
@@ -471,8 +474,7 @@ void LocalSession::startLocalShell()
     useTerminals(
         std::make_unique<FrontendSessionManager>(
             std::make_unique<ExecutingTerminalEngine>(ExecutingTerminalEngine::Settings{
-                .onProcessChange =
-                    [this](Ids::ChannelId const& channelId, std::string const& cmdline)
+                .onProcessChange = [this](Ids::ChannelId const& channelId, std::string const& cmdline)
                 {
                     Log::info("Tab title changed for channel '{}'", channelId.value());
                     workspace().rename(cmdline);

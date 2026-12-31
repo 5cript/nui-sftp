@@ -64,9 +64,8 @@ template <typename... ArgumentsT, typename HandlerT>
 void Workspaces::onWorkspace(std::string const& name, HandlerT handler)
 {
     on(name).perform(
-        [weak = weak_from_this(), handler = std::move(handler)](
-            RpcHelper::RpcOnce&& reply, Ids::WorkspaceId id, ArgumentsT... arguments
-        )
+        [weak = weak_from_this(),
+            handler = std::move(handler)](RpcHelper::RpcOnce&& reply, Ids::WorkspaceId id, ArgumentsT... arguments)
         {
             const auto self = weak.lock();
             const auto workspace = self ? self->find(id) : nullptr;

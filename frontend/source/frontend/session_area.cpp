@@ -152,8 +152,7 @@ void SessionArea::requestClose(int tabId)
 {
     const auto index = findSessionIndexByTabId(tabId);
     // Once the answers are in, the session shuts down with the documents as they were answered.
-    if (impl_->appClose || impl_->asking.contains(tabId) ||
-        (index && impl_->workspaces.value()[*index]->isClosing()))
+    if (impl_->appClose || impl_->asking.contains(tabId) || (index && impl_->workspaces.value()[*index]->isClosing()))
         return;
     askBeforeSessionEnd(tabId, {});
 }

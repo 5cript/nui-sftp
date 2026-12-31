@@ -41,7 +41,7 @@ namespace SecureShell
         static constexpr std::size_t maximumCopiesAtOnce = 64u;
         /**
          * @brief How many pieces of large files the server gets at once, all copies together. It works them off one by
-         *        one, so more would only make a pause, a cancel and the small files wait. Two leave no gap between them.
+         *        one, so more would only make a pause, a cancel and the small files wait. Two leave no gap.
          */
         static constexpr std::uint64_t piecesAtOnce = 2u;
 
@@ -256,8 +256,14 @@ namespace SecureShell
         /**
          * @brief Takes all data of the channel, whichever call on the session read it from the socket.
          */
-        static int
-        onData(ssh_session session, ssh_channel channel, void* data, uint32_t length, int isStderr, void* self) noexcept;
+        static int onData(
+            ssh_session session,
+            ssh_channel channel,
+            void* data,
+            uint32_t length,
+            int isStderr,
+            void* self
+        ) noexcept;
         static void onEnd(ssh_session session, ssh_channel channel, void* self) noexcept;
 
         ssh_session session_;

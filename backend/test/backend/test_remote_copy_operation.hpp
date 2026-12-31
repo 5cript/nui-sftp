@@ -687,11 +687,13 @@ namespace Test
         fake_->setMode(remote("/from/group/new"), perms::owner_all);
         fake_->addDirectory(remote("/to/group"));
         fake_->setMode(remote("/to/group"), shared);
-        EXPECT_TRUE(copy({
-                             entry("/from/tree", "/to/tree"),
-                             entry("/from/merged", "/to/merged", true),
-                             entry("/from/group", "/to/group", true),
-                         })
+        EXPECT_TRUE(copy(
+            {
+                entry("/from/tree", "/to/tree"),
+                entry("/from/merged", "/to/merged", true),
+                entry("/from/group", "/to/group", true),
+            }
+        )
                 .empty());
         EXPECT_EQ(fake_->modeOf(remote("/to/group/new")), perms::owner_all | perms::set_gid);
         EXPECT_EQ(fake_->modeOf(remote("/to/tree")), perms::owner_all | perms::set_gid);
@@ -1500,10 +1502,12 @@ namespace Test
         fake_->addFile(remote("/from/file"), "file");
         fake_->addSymlink(remote("/link"), "/from");
         const auto before = pathsBelow("/from");
-        EXPECT_TRUE(move({
-                             entry("/from/tree", "/from/tree", true),
-                             entry("/from/file", "/link/file", true),
-                         })
+        EXPECT_TRUE(move(
+            {
+                entry("/from/tree", "/from/tree", true),
+                entry("/from/file", "/link/file", true),
+            }
+        )
                 .empty());
         EXPECT_EQ(pathsBelow("/from"), before);
         EXPECT_EQ(contentOf("/from/file"), "file");
