@@ -6,6 +6,9 @@
 
 #include <ui5-sap-icons/icons/move.hpp>
 
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
+
 #include <expected>
 #include <functional>
 #include <optional>
@@ -116,13 +119,12 @@ class MovingSideModel : public SideModel
     void onSendToSide(std::vector<NuiFileExplorer::Item> const& items, NuiFileExplorer::DropAction action) override
     {
         const auto header = language->get("sideModel", "copyFailedTitle");
-        auto candidates = FileExplorer::parsePath<Path>(currentPath_.value().generic_string())
-                              .and_then(
-                                  [this, &items](Path const& directory)
-                                  {
-                                      return candidatesInto(items, directory);
-                                  }
-                              );
+        auto candidates = FileExplorer::parsePath<Path>(currentPath_.value().generic_string()) >>= gimo::and_then(
+            [this, &items](Path const& directory)
+            {
+                return candidatesInto(items, directory);
+            }
+        );
         if (!candidates)
             return showPathRefused(header, candidates.error());
         copyOrMove(*std::move(candidates), action, {}, checkOfEnteredDirectory(*this, header));
@@ -181,8 +183,8 @@ class MovingSideModel : public SideModel
      */
     std::expected<Path, Paths::PathError> targetDirectory(std::optional<std::string> const& subDir) const
     {
-        return FileExplorer::parsePath<Path>(listedPath_.generic_string())
-            .and_then(
+        return FileExplorer::parsePath<Path>(listedPath_.generic_string()) >>=
+            gimo::and_then(
                 [&subDir](Path const& listed)
                 {
                     return FileExplorer::targetDirectoryOf(listed, subDir);
@@ -210,12 +212,13 @@ class MovingSideModel : public SideModel
     std::expected<std::vector<Entry>, Paths::PathError>
     copyCandidates(std::vector<NuiFileExplorer::Item> const& items, std::optional<std::string> const& subDir) const
     {
-        return targetDirectory(subDir).and_then(
-            [this, &items](Path const& directory)
-            {
-                return candidatesInto(items, directory);
-            }
-        );
+        return targetDirectory(subDir) >>=
+            gimo::and_then(
+                [this, &items](Path const& directory)
+                {
+                    return candidatesInto(items, directory);
+                }
+            );
     }
 
     /**

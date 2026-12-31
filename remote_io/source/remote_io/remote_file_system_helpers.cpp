@@ -67,8 +67,8 @@ namespace RemoteIo
         asideNameOf(Paths::RemotePath const& destination, std::string_view asideSuffix)
         {
             std::random_device device{};
-            return destination.withFilenameSuffix(fmt::format(".{:08x}{}", device(), asideSuffix))
-                .transform_error(
+            return destination.withFilenameSuffix(fmt::format(".{:08x}{}", device(), asideSuffix)) >>=
+                gimo::or_map_error(
                     [&](Paths::PathError const&)
                     {
                         return RemoteError{

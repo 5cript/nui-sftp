@@ -21,6 +21,8 @@
 #include <shared_data/unsafe_fast_mode_state.hpp>
 
 #include <boost/asio/post.hpp>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <log/log.hpp>
 #include <utility/overloaded.hpp>
@@ -816,7 +818,7 @@ OperationQueue::continueKept(std::shared_ptr<RemoteIo::IRemoteFileSystem> const&
         sftpOpts_ = configured;
     }};
     forceTryContinue(sftpOpts_);
-    return queueAgain(fileSystem, id, *std::move(kept)).transform_error(&Operation::Error::toString);
+    return queueAgain(fileSystem, id, *std::move(kept)) >>= gimo::or_map_error(&Operation::Error::toString);
 }
 
 std::expected<void, Operation::Error> OperationQueue::queueAgain(

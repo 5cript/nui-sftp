@@ -643,8 +643,8 @@ std::expected<void, UploadOperation::Error>
 UploadOperation::requireExpectedDestinationInStrand(RemoteIo::IRemoteFileSystem& fileSystem) const
 {
     const auto rule = replaceRule();
-    return ComparedStateCheck::requireUnchangedRemoteInStrand(fileSystem, remotePath_, rule.expected)
-        .transform_error(
+    return ComparedStateCheck::requireUnchangedRemoteInStrand(fileSystem, remotePath_, rule.expected) >>=
+        gimo::or_map_error(
             [&rule](Error error)
             {
                 return rule.explain(std::move(error));
@@ -665,8 +665,8 @@ UploadOperation::moveIntoPlaceInStrand(RemoteIo::IRemoteFileSystem& fileSystem, 
                sourceType,
                rule.expected,
                options_.failureToast
-    )
-        .transform_error(
+           ) >>=
+        gimo::or_map_error(
             [&rule](Error error)
             {
                 return rule.explain(std::move(error));

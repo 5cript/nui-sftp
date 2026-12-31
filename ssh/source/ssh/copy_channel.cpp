@@ -5,6 +5,8 @@
 #include <libssh/sftp.h>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -328,21 +330,21 @@ namespace SecureShell
         if (ended())
             return TaskStatus::Done;
 
-        const auto proceeded = openFurther()
-                                   .and_then(
-                                       [this]()
-                                       {
-                                           return readAnswers();
-                                       }
-                                   )
-                                   .and_then(
-                                       [this]()
-                                       {
-                                           advanceCopies();
-                                           // An observer of a copy that ended may have closed the session.
-                                           return ended() ? std::expected<void, Error>{} : send();
-                                       }
-                                   );
+        const auto proceeded = openFurther() >>=
+            gimo::and_then(
+                [this]()
+                {
+                    return readAnswers();
+                }
+            ) |
+            gimo::and_then(
+                [this]()
+                {
+                    advanceCopies();
+                    // An observer of a copy that ended may have closed the session.
+                    return ended() ? std::expected<void, Error>{} : send();
+                }
+            );
         if (!proceeded)
         {
             // The copies tell the user.

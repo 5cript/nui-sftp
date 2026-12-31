@@ -8,6 +8,8 @@
 #include <backend/sftp/lookalike_key.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-expected.hpp>
 
 #include <algorithm>
 #include <iterator>
@@ -683,21 +685,21 @@ RemoteCopyOperation::canonicalPath(RemoteIo::IRemoteFileSystem& fileSystem, Path
     auto known = canonicalDirectories_.find(parent.value());
     if (known == canonicalDirectories_.end())
     {
-        auto resolved = fileSystem.inStrand(RemoteIo::CanonicalPath{.path = parent})
-                            .transform_error(
-                                [](RemoteIo::RemoteError error)
-                                {
-                                    return remoteErrorOf(ErrorType::SftpError, std::move(error));
-                                }
-                            );
+        auto resolved = fileSystem.inStrand(RemoteIo::CanonicalPath{.path = parent}) >>= gimo::or_map_error(
+            [](RemoteIo::RemoteError error)
+            {
+                return remoteErrorOf(ErrorType::SftpError, std::move(error));
+            }
+        );
         known = canonicalDirectories_.emplace(parent.value(), std::move(resolved)).first;
     }
-    return known->second.transform(
-        [&path](Paths::RemotePath const& directory)
-        {
-            return directory / *path.filename();
-        }
-    );
+    return known->second >>=
+        gimo::and_map(
+            [&path](Paths::RemotePath const& directory)
+            {
+                return directory / *path.filename();
+            }
+        );
 }
 
 std::expected<RemoteCopyOperation::Duplicate, RemoteCopyOperation::Error> RemoteCopyOperation::freeDuplicate(
@@ -1081,9 +1083,11 @@ std::expected<Paths::PathSegment, RemoteCopyOperation::Error>
 RemoteCopyOperation::markerName(std::string_view inner, std::uint64_t number) const
 {
     return Paths::PathSegment::make(
-        fmt::format("{}{}-{}{}{}", SharedData::temporaryCopyMark, token_, number, options_.temporarySuffix, inner)
-    )
-        .transform_error(
+               fmt::format(
+                   "{}{}-{}{}{}", SharedData::temporaryCopyMark, token_, number, options_.temporarySuffix, inner
+               )
+           ) >>=
+        gimo::or_map_error(
             [](Paths::PathError const& error)
             {
                 return Error{.type = ErrorType::InvalidName, .extraInfo = error.toString()};
@@ -1223,8 +1227,8 @@ RemoteCopyOperation::copyLink(RemoteIo::IRemoteFileSystem& fileSystem, Item cons
         return std::unexpected(remoteErrorOf(ErrorType::SftpError, target.error()));
     const auto create = [&fileSystem, &target](Paths::RemotePath const& path)
     {
-        return fileSystem.inStrand(RemoteIo::CreateSymLink{.target = *target, .linkPath = path})
-            .transform_error(
+        return fileSystem.inStrand(RemoteIo::CreateSymLink{.target = *target, .linkPath = path}) >>=
+            gimo::or_map_error(
                 [](RemoteIo::RemoteError error)
                 {
                     return remoteErrorOf(ErrorType::CannotCreateSymlink, std::move(error));
@@ -1242,8 +1246,8 @@ RemoteCopyOperation::copyLink(RemoteIo::IRemoteFileSystem& fileSystem, Item cons
         return std::unexpected(Error{.type = ErrorType::FileExists});
     if (auto refusal = refusalToReplace(fileSystem, item, *target, *existing))
         return std::unexpected(*std::move(refusal));
-    return create(item.temporary)
-        .and_then(
+    return create(item.temporary) >>=
+        gimo::and_then(
             [this, &fileSystem, &item]()
             {
                 return moveIntoPlace(fileSystem, item);
@@ -1294,9 +1298,9 @@ std::expected<void, RemoteCopyOperation::Error>
 RemoteCopyOperation::moveIntoPlace(RemoteIo::IRemoteFileSystem& fileSystem, Item const& item)
 {
     return RemoteIo::renameReplaceInStrand(
-        fileSystem, item.temporary, item.destination, Persistence::asideFileSuffix(options_.temporarySuffix)
-    )
-        .transform_error(
+               fileSystem, item.temporary, item.destination, Persistence::asideFileSuffix(options_.temporarySuffix)
+           ) >>=
+        gimo::or_map_error(
             [&fileSystem, &item](RemoteIo::RemoteError error)
             {
                 std::ignore = fileSystem.inStrand(RemoteIo::RemoveFile{.path = item.temporary});
@@ -1414,8 +1418,9 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::removeDirec
 {
     // Of any other what was in it told.
     const bool mayBeItsDestination = outcome.state == EntryState::Merged && outcome.isEmpty;
-    return (mayBeItsDestination ? requireTwoDirectories(fileSystem, source, destination) : std::expected<void, Error>{})
-        .and_then(
+    return (mayBeItsDestination ? requireTwoDirectories(fileSystem, source, destination)
+                                : std::expected<void, Error>{}) >>=
+        gimo::and_then(
             [&fileSystem, &source]()
             {
                 return removedOrGone(fileSystem.inStrand(RemoteIo::RemoveEmptyDirectory{.path = source}));
@@ -1494,8 +1499,8 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::requireTwoD
 )
 {
     const auto name = temporaryName();
-    return showsUpAt(fileSystem, destination / name, source / name)
-        .and_then(
+    return showsUpAt(fileSystem, destination / name, source / name) >>=
+        gimo::and_then(
             [](bool isSame) -> std::expected<void, Error>
             {
                 if (!isSame)
@@ -1515,8 +1520,8 @@ RemoteCopyOperation::requirePlaceOfItsOwn(RemoteIo::IRemoteFileSystem& fileSyste
         return {};
     const auto destinationOf = [&tree](std::size_t of)
     {
-        return SharedData::relativePath(tree.entries, tree.entries[of])
-            .transform(
+        return SharedData::relativePath(tree.entries, tree.entries[of]) >>=
+            gimo::and_map(
                 [&tree](Paths::RelativePath const& relative)
                 {
                     return tree.destination / relative;
@@ -1547,8 +1552,8 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::requireTwoP
     const auto other = markerName(destination.filename()->view(), number);
     if (!marker || !other)
         return std::unexpected(marker ? other.error() : marker.error());
-    return showsUpAt(fileSystem, *earlier.parent() / *marker, *destination.parent() / *other)
-        .or_else(
+    return showsUpAt(fileSystem, *earlier.parent() / *marker, *destination.parent() / *other) >>=
+        gimo::or_else_error(
             [&](Error error) -> std::expected<bool, Error>
             {
                 // Without the right to create something there only what exists already can be merged with.
@@ -1556,8 +1561,8 @@ std::expected<void, RemoteCopyOperation::Error> RemoteCopyOperation::requireTwoP
                     return false;
                 return std::unexpected(std::move(error));
             }
-        )
-        .and_then(
+        ) |
+        gimo::and_then(
             [&earlier](bool isSame) -> std::expected<void, Error>
             {
                 if (!isSame)

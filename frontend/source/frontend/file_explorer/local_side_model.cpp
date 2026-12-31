@@ -469,7 +469,7 @@ void LocalSideModel::onTransfer(
     auto const* const remote = dynamic_cast<RemoteSideModel*>(&target);
     if (!remote)
         return Log::error("Only a remote side takes uploads.");
-    const auto directory = remote->currentRemotePath().and_then(
+    const auto directory = remote->currentRemotePath() >>= gimo::and_then(
         [&subDir](Paths::RemotePath const& listed)
         {
             return FileExplorer::targetDirectoryOf(listed, subDir);
@@ -920,7 +920,7 @@ std::vector<NuiFileExplorer::ContextMenuItem> LocalSideModel::uploadMenuItems(
     // A single directory selected on the remote side receives a watched upload, any other selection is ignored.
     auto const* const selectedDirectory = onlyDirectoryOf(remote.selectedItems);
     const auto watchDirectory = selectedDirectory
-        ? target->currentRemotePath().and_then(
+        ? target->currentRemotePath() >>= gimo::and_then(
               [selectedDirectory](Paths::RemotePath const& listed)
               {
                   return FileExplorer::targetDirectoryOf(listed, selectedDirectory->name);
@@ -1276,7 +1276,7 @@ void LocalSideModel::onTransferAsArchive(
                     return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
-                auto archivePath = Paths::PathSegment::make(filename).transform(
+                auto archivePath = Paths::PathSegment::make(filename) >>= gimo::and_map(
                     [&directory](Paths::PathSegment const& segment)
                     {
                         return directory / segment;

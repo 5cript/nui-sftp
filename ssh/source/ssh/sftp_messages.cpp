@@ -2,6 +2,8 @@
 #include <paths/utf8.hpp>
 
 #include <fmt/format.h>
+#include <gimo.hpp>
+#include <gimo_ext/std-optional.hpp>
 
 #include <cassert>
 #include <concepts>
@@ -146,12 +148,13 @@ namespace SecureShell
 
         std::optional<SftpAnswer> readVersion(Fields fields)
         {
-            return fields.number<std::uint32_t>().transform(
-                [](std::uint32_t version) -> SftpAnswer
-                {
-                    return SftpVersionAnswer{.version = version};
-                }
-            );
+            return fields.number<std::uint32_t>() >>=
+                gimo::and_map(
+                    [](std::uint32_t version) -> SftpAnswer
+                    {
+                        return SftpVersionAnswer{.version = version};
+                    }
+                );
         }
 
         std::optional<SftpAnswer> readStatus(Fields fields)

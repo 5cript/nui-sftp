@@ -961,8 +961,8 @@ std::expected<void, DownloadOperation::Error> DownloadOperation::requireReplacea
 std::expected<void, DownloadOperation::Error> DownloadOperation::moveIntoPlace(std::filesystem::path const& from) const
 {
     const auto rule = replaceRule();
-    return ComparedStateCheck::moveLocalIntoPlace(from, localNativePath_, rule.mayReplace, rule.expected)
-        .transform_error(
+    return ComparedStateCheck::moveLocalIntoPlace(from, localNativePath_, rule.mayReplace, rule.expected) >>=
+        gimo::or_map_error(
             [&rule](Error error)
             {
                 return rule.explain(std::move(error));
@@ -1118,12 +1118,13 @@ std::expected<void, DownloadOperation::Error> DownloadOperation::finalizeInStran
         openedDestination_ = false;
         return {};
     }
-    return moveIntoPlace(tempPath).transform(
-        [this]()
-        {
-            openedTemporaryFile_ = false;
-        }
-    );
+    return moveIntoPlace(tempPath) >>=
+        gimo::and_tap(
+            [this]()
+            {
+                openedTemporaryFile_ = false;
+            }
+        );
 }
 
 std::expected<std::optional<RemoteIo::FileInformation>, DownloadOperation::Error>

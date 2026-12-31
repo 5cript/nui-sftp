@@ -850,7 +850,7 @@ void RemoteSideModel::onTransfer(
     if (!local)
         return Log::error("Only a local side takes downloads.");
 
-    const auto destinationDirectory = local->currentLocalPath().and_then(
+    const auto destinationDirectory = local->currentLocalPath() >>= gimo::and_then(
         [&subDir](Paths::LocalPath const& directory)
         {
             return FileExplorer::targetDirectoryOf(directory, subDir);
@@ -961,7 +961,7 @@ void RemoteSideModel::onTransferAsArchive(
                     return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
-                auto archivePath = Paths::LocalPathSegment::make(filename).transform(
+                auto archivePath = Paths::LocalPathSegment::make(filename) >>= gimo::and_map(
                     [&directory](Paths::LocalPathSegment const& segment)
                     {
                         return directory / segment;
