@@ -37,6 +37,16 @@ makeImage() {
     touch -d "$age" -- "$path"
 }
 
+# An empty page, enough for a file that is only listed.
+writePdf() {
+    writeFile "$1" "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj
+trailer<</Root 1 0 R>>
+%%EOF" "$2"
+}
+
 dayString() {
     date -d "$1 days ago" +%F
 }
@@ -64,7 +74,7 @@ Static site of the Example Studio, built with plain HTML, CSS and a little JavaS
   }
 }'
     local page
-    for page in index about 404; do
+    for page in about 404; do
         writeFile "$root/$page.html" "<!doctype html>
 <html lang=\"en\">
 <head>
@@ -79,6 +89,53 @@ Static site of the Example Studio, built with plain HTML, CSS and a little JavaS
 </body>
 </html>"
     done
+    writeFile "$root/index.html" '<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Example Studio</title>
+    <link rel="stylesheet" href="css/main.css">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+</head>
+<body>
+    <header class="site-header">
+        <img src="images/logo.svg" alt="Example Studio" width="120">
+        <nav>
+            <a href="about.html">About</a>
+            <a href="blog/">Blog</a>
+            <a href="contact.html">Contact</a>
+        </nav>
+    </header>
+
+    <main id="index">
+        <!-- The picture changes with the season. -->
+        <section class="hero">
+            <img src="images/hero.jpg" alt="The studio at the lake">
+            <h1>Websites for small businesses</h1>
+            <p>We design, build and host small websites.</p>
+            <a class="button" href="contact.html">Write to us</a>
+        </section>
+
+        <section class="posts">
+            <h2>From the blog</h2>
+            <article>
+                <h3><a href="blog/2026-09-02-new-design.md">A new design</a></h3>
+                <time datetime="2026-09-02">2 September 2026</time>
+            </article>
+            <article>
+                <h3><a href="blog/2026-08-14-hello-world.md">Hello, world</a></h3>
+                <time datetime="2026-08-14">14 August 2026</time>
+            </article>
+        </section>
+    </main>
+
+    <footer>
+        <p>&copy; 2026 Example Studio</p>
+    </footer>
+    <script src="js/app.js"></script>
+</body>
+</html>'
     writeFile "$root/contact.html" '<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Example Studio - contact</title></head>
@@ -151,6 +208,25 @@ EOF
 |---|---|
 | Q4 | Online shop |
 | Q1 | Newsletter |" "3 hours ago"
+    local file
+    for file in lease.pdf insurance.pdf; do
+        writePdf "$localHome/Documents/$file" "60 days ago"
+    done
+    for file in 2026-09 2026-10 2026-11; do
+        writePdf "$localHome/Documents/invoices/invoice-$file.pdf" "$file-28 10:00"
+    done
+    writeFile "$localHome/Documents/invoices/overview.csv" "month,amount
+2026-09,420.00
+2026-10,385.50
+2026-11,510.00" "2026-11-28 10:05"
+
+    writePdf "$localHome/Downloads/invoice-2026-12.pdf" "3 days ago"
+    writePdf "$localHome/Downloads/train-ticket.pdf" "6 days ago"
+    writePdf "$localHome/Downloads/camera-manual.pdf" "9 days ago"
+    makeImage "$localHome/Downloads/team-photo.jpg" 1200x800 '#a8dadc-#457b9d' "2 days ago"
+    makeImage "$localHome/Downloads/poster-draft.png" 800x1200 '#e9c46a-#e76f51' "5 days ago"
+    writeFile "$localHome/Downloads/contacts.csv" "name,mail
+Example Studio,hello@example.com" "8 days ago"
     makeImage "$localHome/Pictures/wallpaper.jpg" 1920x1080 '#1d3557-#457b9d'
     makeImage "$localHome/Pictures/holiday.jpg" 1200x800 '#f4a261-#e76f51'
 
@@ -319,6 +395,11 @@ writeRemoteTree() {
       - ./website:/usr/share/nginx/html:ro
     ports:
       - \"8080:80\""
+    mkdir -p -- "$remoteTree/imports"
+    printf '%b' 'id;name;city;note\r\n1041;Ren\xe9 Dubois;Orl\xe9ans;prefers e-mail\r\n1042;Jana Schr\xf6der;K\xf6ln;\n' \
+        '1043;Tom Baker;Leeds;invoice by post\n1044;Zo\xeb Peeters;Gent;\r\n1045;Lars M\xf8ller;Aarhus;-5 \xb0C storage\r\n' \
+        '1046;In\xe9s Garc\xeda;Le\xf3n;new address\n1047;Anna Weber;Ulm;\r\n1048;Paul Martin;Besan\xe7on;moved\r\n' \
+        > "$remoteTree/imports/customers.csv"
     writeFile "$remoteTree/notes.md" "# Server notes
 
 - Backups run every night at 02:00
