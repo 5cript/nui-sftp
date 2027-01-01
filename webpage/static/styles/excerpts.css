@@ -1,0 +1,328 @@
+/* The excerpts of the app in the ride. Their parts have the style sheets of the app, see app_parts.css. */
+.app-excerpt {
+    position: relative;
+    overflow: hidden;
+    border-radius: 14px;
+    outline: 1px solid light-dark(rgba(24, 28, 66, 0.22), rgba(255, 255, 255, 0.2));
+    background:
+        radial-gradient(
+            70% 120% at 50% 30%,
+            light-dark(rgba(150, 130, 200, 0.1), rgba(30, 45, 80, 0.25)),
+            transparent
+        ),
+        light-dark(#eef0f4, #05060a);
+    box-shadow: 0 44px 90px -24px light-dark(rgba(44, 44, 110, 0.5), rgba(0, 0, 0, 0.8));
+    /* Without a second tap that enlarges the page, so that two taps open a folder. */
+    touch-action: pan-x pan-y pinch-zoom;
+}
+.app-excerpt__panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+}
+/* Nothing scrolls in there: the wheel and a swipe belong to the page. */
+.app-excerpt :is(.opq-list, .nui-file-grid-icons, .nui-file-grid-places, .nui-file-grid-side, .cmds-sidebar, .cmds-grid, .cmds-editor) {
+    overflow: hidden;
+}
+.app-excerpt :focus-visible {
+    outline: 2px solid var(--accent-b);
+    outline-offset: -2px;
+}
+
+/* Terminal, its colours are settings of the app and the same in both modes. */
+.app-excerpt__terminal {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    padding: 0 0 2px 1px;
+    overflow: hidden;
+    border: 0;
+    background: #202020;
+    text-align: left;
+}
+button.app-excerpt__terminal {
+    cursor: text;
+}
+.app-excerpt .terminal-toolbar {
+    background: color-mix(in srgb, #202020 82%, black 18%);
+}
+.terminal-screen {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    height: 100%;
+    color: #fff;
+    font: 13px/16px var(--app-mono);
+    font-variant-ligatures: none;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+.terminal-screen__line {
+    display: block;
+}
+/* The text begins at the top until it fills the terminal. */
+.terminal-screen__line--current {
+    margin-bottom: auto;
+}
+.terminal-screen__account {
+    color: #8ae234;
+    font-weight: 700;
+}
+.terminal-screen__directory {
+    color: #729fcf;
+    font-weight: 700;
+}
+.terminal-screen__cursor {
+    display: inline-block;
+    width: 1ch;
+    height: 16px;
+    background: #fff;
+    vertical-align: bottom;
+}
+@keyframes terminal-screen-cursor {
+    50% {
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .app-excerpt--running .terminal-screen__cursor {
+        animation: terminal-screen-cursor 1.1s steps(1) infinite;
+    }
+}
+
+/* File explorer */
+.app-excerpt--explorer {
+    container: explorer / size;
+}
+.app-excerpt__sides {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+.app-excerpt__side {
+    flex: 1;
+    width: 0;
+}
+.app-excerpt__side--remote {
+    border-left: 2px solid #bdbdbd;
+}
+.app-excerpt .nui-file-grid-side-middle {
+    min-height: 0;
+}
+.app-excerpt .nui-file-grid-icons {
+    flex: 1;
+    outline-offset: -3px;
+}
+.app-excerpt .nui-file-grid-icons-grid {
+    grid-template-columns: repeat(auto-fit, 112px);
+}
+.app-excerpt .nui-file-grid-item-icons {
+    cursor: pointer;
+}
+.app-excerpt .nui-file-grid-item-icons > svg {
+    width: 64px;
+    height: 64px;
+    color: light-dark(#000, #fff);
+}
+.app-excerpt .nui-file-grid-item-icons > div {
+    line-height: 18px;
+}
+.app-excerpt .nui-file-grid-origin-card {
+    margin-bottom: 12px;
+}
+.app-excerpt .nui-file-grid-places-item {
+    line-height: 16.5px;
+}
+.app-excerpt .nui-file-grid-filter {
+    margin-top: -1px;
+}
+.app-excerpt__placeholder {
+    width: 200px;
+    color: color-mix(in srgb, var(--color) 54%, transparent);
+}
+/* A folder has up to eight entries, all of them have to be in view: two rows of 116px in a side from 470px on, three
+   in a narrower one. The rest gives way: first the places, as when they are switched off, then the tools, then one of
+   the sides. */
+@container explorer (width < 1068px) or (height < 509px) {
+    .app-excerpt .nui-file-grid-places {
+        display: none;
+    }
+}
+@container explorer (534px <= width < 740px) and (height >= 509px) {
+    .app-excerpt .nui-file-grid-places {
+        display: block;
+    }
+}
+@container explorer (width < 470px) or (740px <= width < 944px) {
+    .app-excerpt .nui-file-grid-head-tools > :nth-child(n + 4) {
+        display: none;
+    }
+}
+@container explorer ((width < 470px) or (740px <= width < 944px)) and (height < 470px) {
+    .app-excerpt .nui-file-grid-head {
+        display: none;
+    }
+}
+@container explorer (height < 395px) {
+    .app-excerpt .nui-file-grid-head {
+        display: none;
+    }
+}
+@container explorer (height < 311px) {
+    .app-excerpt .lm-TabBar {
+        display: none;
+    }
+}
+@container explorer (width < 740px) or ((width < 944px) and (height < 427px)) {
+    .app-excerpt__side--remote {
+        display: none;
+    }
+}
+/* Two rows, or two columns. */
+@container explorer ((width < 470px) and (height < 427px)) or (width < 354px) {
+    .app-excerpt .nui-file-grid-item-icons:nth-child(n + 7) {
+        display: none;
+    }
+}
+
+/* Operation queue, in the window of the app it is where the background is darkest. */
+.app-excerpt--queue {
+    container: queue / size;
+    background: light-dark(#eef0f4, #05060a);
+}
+.app-excerpt .operation-queue {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    margin: 0;
+}
+.app-excerpt .opq-controls .script-nui-button {
+    white-space: nowrap;
+}
+.app-excerpt .opq-transfer-limit .script-nui-split-button > .script-nui-button.script-nui-split-button-main {
+    color: var(--color);
+}
+/* The app leaves it at the font of a button. */
+.app-look .opq-cancel-main {
+    font-family: Arial, sans-serif;
+}
+.app-excerpt .opq-footer {
+    overflow: hidden;
+    white-space: nowrap;
+}
+.app-excerpt .script-nui-switch {
+    flex: none;
+}
+/* Shown whole or not at all. */
+@container operation-queue (width < 560px) {
+    .app-excerpt .opq-footer > :nth-child(n + 3) {
+        display: none;
+    }
+}
+@container queue (height < 316px) or (width < 310px) {
+    .app-excerpt .opq-footer {
+        display: none;
+    }
+}
+@container operation-queue (width < 400px) {
+    .app-excerpt .opq-summary {
+        display: none;
+    }
+}
+.app-excerpt:not(.app-excerpt--running) .script-nui-progress-bar-shine {
+    display: none;
+}
+
+/* Command snippets, the terminal below them is the one they run in. */
+.app-excerpt--snippets {
+    container: snippets / size;
+}
+.app-excerpt .command-snippets-panel {
+    flex: 1;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    background: none;
+}
+.app-excerpt--snippets .app-excerpt__terminal {
+    flex: none;
+    height: max(82px, 27%);
+}
+.app-excerpt .cmds-sidebar-host {
+    width: 150px;
+}
+.app-excerpt .cmds-folder {
+    min-height: 28px;
+    border: 0;
+    color: inherit;
+    font-family: inherit;
+    text-align: left;
+}
+.app-excerpt .cmds-folder:not(.cmds-folder-selected, :hover) {
+    background: none;
+}
+/* A text and no field. */
+.app-excerpt .cmds-search {
+    line-height: 30px;
+}
+.app-excerpt .cmds-toolbar > .cmds-button {
+    white-space: nowrap;
+}
+.app-excerpt__tags > .script-nui-pill-list {
+    gap: 4px;
+    padding: 4px 8px;
+}
+.app-excerpt__tags .script-nui-pill {
+    font-family: inherit;
+}
+.app-excerpt .cmds-editor {
+    box-sizing: border-box;
+}
+/* The larger parts give way where there is less room, as in the explorer. */
+@container snippets (width < 620px) {
+    .app-excerpt .cmds-sidebar-host,
+    .app-excerpt .cmds-toolbar {
+        display: none;
+    }
+}
+@container snippets (height < 470px) {
+    .app-excerpt__tags,
+    .app-excerpt .cmds-toolbar,
+    .app-excerpt .cmds-new-folder {
+        display: none;
+    }
+}
+@container snippets (height < 420px) {
+    .app-excerpt--snippets .terminal-toolbar {
+        display: none;
+    }
+}
+
+/* In the ride the place of each one is set by opening/excerpts.cpp. */
+.ride__excerpt {
+    position: absolute;
+    top: 0;
+    left: 0;
+    visibility: hidden;
+    pointer-events: auto;
+    transform-origin: 0 0;
+}
+
+/* Without the ride they are ordinary content below their texts. */
+.hero--still .app-excerpt {
+    width: 100%;
+    box-shadow: none;
+}
+.hero--still :is(.app-excerpt--terminal, .app-excerpt--queue) {
+    height: 340px;
+}
+.hero--still :is(.app-excerpt--explorer, .app-excerpt--snippets) {
+    height: 460px;
+}
+
+/* The app makes them visible while the queue is paused, here the whole excerpt may be hidden. */
+.app-excerpt .operation-queue[data-paused] .opq-reorderable .op-kick-up {
+    visibility: inherit;
+}
