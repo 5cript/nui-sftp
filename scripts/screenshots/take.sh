@@ -4,8 +4,8 @@
 # Usage: scripts/screenshots/take.sh [options]
 #   --build-dir <dir>     CEF build to run, default build/clang_debug of the main checkout (also from a worktree)
 #   --output <dir>        default build/screenshots: framed PNGs on top, raw captures in raw/, profile in work/
-#   --scenes <a,b,...>    default all: session history snippets synchronize download_as_archive live_edit theming
-#                         settings local
+#   --scenes <a,b,...>    default all: session server_copy history snippets synchronize download_as_archive
+#                         live_edit theming settings local
 #   --size <W>x<H>        viewport, default 1900x1000 (the app's window size)
 #   --scale <factor>      device scale factor of the captures, default 1, 2 for HiDPI images
 #   --host <address>      SFTP server, default 192.168.178.70 (the sftp-container)
@@ -162,7 +162,7 @@ startApp() {
         LC_ALL=en_US.UTF-8 \
         NUI_CEF_REMOTE_DEBUGGING_PORT="$debugPort" \
         NUI_CEF_ARGUMENTS="--ozone-platform=headless --ozone-override-screen-size=$screenWidth,$screenHeight" \
-        bash -c 'echo $$ > "$0"; cd "$1" && exec "$2"' "$pidFile" "$appHome" "$binary" \
+        bash -c 'echo $$ > "$0"; cd "$1" && exec "$2" --enable-dev-tools' "$pidFile" "$appHome" "$binary" \
         > "$logFile" 2>&1 < /dev/null &
     for _ in $(seq 1 40); do
         [ -s "$pidFile" ] && break
@@ -211,10 +211,21 @@ sshArguments=(
 )
 log "copying the demo tree to $user@$host:$remoteRoot"
 ssh "${sshArguments[@]}" true || fail "cannot log in to $user@$host:$port with $key"
+install -m 600 -- "$work/known_hosts" "$demoHome/.ssh/known_hosts"
 ssh "${sshArguments[@]}" "test ! -e '$remoteRoot' || test -e '$remoteRoot/.nui-sftp-screenshots-demo'" ||
     fail "$remoteRoot exists on the server but was not made by this script, pass another --remote-root"
 tar -C "$work/server" -cf - . |
     ssh "${sshArguments[@]}" "rm -rf -- '$remoteRoot' && mkdir -p -- '$remoteRoot' && tar -C '$remoteRoot' -xf -"
+
+# The large files of the server_copy scene. They are made on the server and removed from it after the scenes.
+removeMedia() {
+    ssh "${sshArguments[@]}" "rm -rf -- '$remoteRoot/media' '$remoteRoot/backups/media'"
+}
+if [[ -z "$scenes" || ",$scenes," == *,server_copy,* ]]; then
+    log "writing the large files on the server"
+    ssh "${sshArguments[@]}" "mkdir -- '$remoteRoot/media' && cd -- '$remoteRoot/media' &&
+        for day in 1 2 3 4; do head -c 1500M /dev/urandom > \"conference-day-\$day.mp4\" & done; wait; sync"
+fi
 
 log "first start, writes the default profile"
 startApp "$work/app-first-start.log"
@@ -246,6 +257,7 @@ node "$scriptDirectory/drive.mjs" \
     --remote-host "$host" \
     --remote-port "$port" || driveStatus=$?
 [ "$keepRunning" = 1 ] || stopApp
+removeMedia
 
 shopt -s nullglob
 framed=0

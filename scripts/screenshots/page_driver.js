@@ -100,7 +100,7 @@ globalThis.screenshotDriver = (() => {
 
     const tabTitle = (tab) => textOf(tab.querySelector('span'));
 
-    const visibleSession = () => document.querySelector('.session-area-content > .terminal-session.terminal-session-visible');
+    const visibleSession = () => document.querySelector('.session-area-content .terminal-session.terminal-session-visible');
 
     const visibleDock = () => {
         const element = visibleSession()?.querySelector('[id^="dock_"]');
@@ -329,6 +329,23 @@ globalThis.screenshotDriver = (() => {
         },
 
         /**
+         * @brief Lets a column of the file explorer show Local or Remote, through the menu in its path bar.
+         * @param index The side the column shows now.
+         */
+        showOrigin: async (index, label) => {
+            const side = fileSide(index);
+            side.querySelector('.nui-file-grid-path-bar .nui-file-grid-origin-chip').click();
+            await frames();
+            const entry = findByText('.nui-file-grid-origin-menu-item-label', label, side)?.closest('.nui-file-grid-origin-menu-item');
+            if (!entry || entry.disabled)
+                throw new Error(`side ${index} cannot show ${label}`);
+            entry.click();
+            await waitFor(`the column to leave side ${index}`, () => !isShown(side));
+            closePopovers();
+            return true;
+        },
+
+        /**
          * @brief Closes dialogs, menus and overlays a failed scene left open, so the next scene starts clean.
          */
         resetUi: async () => {
@@ -365,6 +382,19 @@ globalThis.screenshotDriver = (() => {
                 },
                 60000
             ),
+
+        /**
+         * @brief Waits until the newest operation of the queue is that far, in percent, and shows its speed.
+         */
+        waitProgress: (percent) =>
+            waitFor(`an operation at ${percent} %`, () => {
+                const card = [...(visibleSession()?.querySelectorAll('.operation-queue .opq-card[data-op-id]') ?? [])].at(-1);
+                const progress = Number(textOf(card).match(/\(([\d.]+)%\)/)?.[1] ?? 0);
+                if (card?.classList.contains('opq-completed'))
+                    throw new Error('the operation completed before the capture');
+                const speed = textOf(card?.querySelector('.opq-status-speed'));
+                return progress >= percent && /^[1-9]/.test(speed) ? `${progress} %, ${speed}` : null;
+            }),
 
         clearTerminal: async (layoutId) => {
             await waitTerminalQuiet(layoutId, 1500);

@@ -111,6 +111,26 @@ const scenes = {
         await capture('session');
     },
 
+    server_copy: async () => {
+        const secondRemote = 2;
+        await ensureSshSession();
+        await downloadReleases();
+        await page('activatePanel', 'file-explorer');
+        await page('activatePanel', 'operation-queue');
+        await page('navigate', 1, `${remoteRoot}/backups`);
+        await page('showOrigin', 0, 'Remote');
+        try {
+            await page('navigate', secondRemote, remoteRoot, 'media');
+            await page('select', secondRemote, 'media');
+            await page('contextAction', secondRemote, 'media', 'Copy to Other Side');
+            log(`copied: ${await page('waitProgress', 20)}`);
+            await capture('server_copy');
+            await page('waitQueueDone');
+        } finally {
+            await page('showOrigin', secondRemote, 'Local');
+        }
+    },
+
     history: async () => {
         await ensureSshSession();
         await page('activatePanel', 'command-history');
