@@ -15,4 +15,7 @@
 struct ChannelCreationOptions
 {
     virtual ~ChannelCreationOptions() = default;
+
+    /** @brief Whether the terminal takes the keyboard focus, one that is only shown again leaves it where it is. */
+    bool takesFocus{true};
 };

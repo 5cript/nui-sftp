@@ -4,18 +4,106 @@
 #include <nui-file-explorer/drop_action.hpp>
 #include <nui-file-explorer/error.hpp>
 #include <nui-file-explorer/flavor.hpp>
+#include <nui-file-explorer/side_kind.hpp>
 #include <nui-file-explorer/places_provider_interface.hpp>
 #include <nui-file-explorer/favorites_provider_interface.hpp>
 #include <nui/event_system/observed_value.hpp>
+#include <nui/frontend/element_renderer.hpp>
 #include <nui-file-explorer/context_menu_item.hpp>
 
 #include <functional>
+#include <optional>
 #include <filesystem>
 #include <string>
 #include <vector>
 
 namespace NuiFileExplorer
 {
+    /**
+     * @brief What a side can do with items that come from itself or from another side of its kind.
+     */
+    struct SideActions
+    {
+        bool move{false};
+        bool copy{false};
+        /**
+         * @brief Why the side does not move at the moment, shown on the disabled entries. Empty when it does, and for a
+         *        side that never will, which has no such entries.
+         */
+        std::string moveRefusal{};
+        /** @brief The same for copies. */
+        std::string copyRefusal{};
+
+        bool any() const
+        {
+            return move || copy;
+        }
+    };
+
+    /**
+     * @brief Items that are dragged over a side.
+     */
+    struct DraggedItems
+    {
+        enum class Origin
+        {
+            SameKind,
+            OtherKind,
+            Desktop,
+            /** @brief Something from elsewhere that is no item, such as a link to a web page. */
+            NoItem,
+        };
+
+        Origin origin{Origin::SameKind};
+        /**
+         * @brief Empty for items from the desktop, which are not known before the drop.
+         */
+        std::vector<Item> items{};
+        /**
+         * @brief Where they would go below the directory of the side, as for ISideModel::onTransfer().
+         */
+        std::optional<std::string> subDir{};
+        /**
+         * @brief What the held modifier keys ask for.
+         */
+        DropAction suggested{DropAction::Move};
+    };
+
+    /**
+     * @brief What a side shows while something is dragged over it.
+     */
+    struct DropHint
+    {
+        Nui::ElementRenderer label{};
+        /** @brief The side does not take the drop, the label says so. */
+        bool refused{false};
+    };
+
+    class ISideModel;
+
+    /**
+     * @brief The side that takes items of the side whose context menu opens: the one in the other column, or a hidden
+     *        one of another kind.
+     */
+    struct OtherSide
+    {
+        SideKind kind{};
+        ISideModel* model{nullptr};
+        /**
+         * @brief Whether the other column shows it. The user does not see where items go otherwise.
+         */
+        bool isShown{true};
+        /**
+         * @brief Empty while the side is hidden, what is selected there must have no effect.
+         */
+        std::vector<Item> selectedItems{};
+        /**
+         * @brief Entries that copy or move the items the menu is for to that side, for the model to put in the menu.
+         *        None when the side is of another kind.
+         */
+        std::vector<ContextMenuItem> transferMenuItems{};
+    };
+
     class ISideModel
     {
       public:
@@ -36,11 +124,9 @@ namespace NuiFileExplorer
         virtual void setItemUpdateFunction(std::function<void(bool, bool)> doUpdate) = 0;
 
         /**
-         * @brief Returns true if this side model represents the left side.
-         *
-         * @return bool
+         * @brief What this side shows.
          */
-        virtual bool isLeft() const = 0;
+        virtual SideKind kind() const = 0;
 
         /**
          * @brief Navigate to the given (full) path.
@@ -48,6 +134,14 @@ namespace NuiFileExplorer
          * @param path
          */
         virtual void navigateTo(std::filesystem::path const& path) = 0;
+
+        /**
+         * @brief Shows the first directory of a new side, the one another side of its kind is at. It may be gone.
+         */
+        virtual void startIn(std::filesystem::path const& directory)
+        {
+            navigateTo(directory);
+        }
 
         /**
          * @brief Called when an item is double clicked or ENTER is pressed while an item is selected.
@@ -85,6 +179,15 @@ namespace NuiFileExplorer
         virtual void onRefresh() = 0;
 
         /**
+         * @brief The side is shown again after it was hidden, or something changed its files. Its listing may be out of
+         *        date and its directory may be gone.
+         */
+        virtual void onOutdated()
+        {
+            onRefresh();
+        }
+
+        /**
          * @brief Triggered when items are requested to be deleted.
          *
          * @param callback
@@ -106,37 +209,61 @@ namespace NuiFileExplorer
         virtual void onProperties(Item const& item) = 0;
 
         /**
-         * @brief Triggered when items are requested to be downloaded / uploaded.
+         * @brief Triggered when items of this side are requested to go to @p target, a side of another kind.
          *
-         * @param subDir Where the items go below the directory the other side shows: a child directory, ".." for
+         * @param subDir Where the items go below the directory @p target shows: a child directory, ".." for
          *        its parent, nothing for the directory itself (see transferTargetOf).
          */
-        virtual void onTransfer(std::vector<Item> const& items, std::optional<std::string> const& subDir) = 0;
+        virtual void
+        onTransfer(ISideModel& target, std::vector<Item> const& items, std::optional<std::string> const& subDir) = 0;
 
         /**
-         * @brief Triggered when items are requested to be downloaded / uploaded via drop.
+         * @brief Why items cannot go between this side and one of another kind at the moment, empty while they can. The
+         *        context menu shows it on the disabled Paste entry.
+         */
+        virtual std::string transferRefusal() const
+        {
+            return {};
+        }
+
+        /**
+         * @brief The user pasted with the keyboard while transferRefusal() gives a reason. Tells it.
+         */
+        virtual void showTransferRefused()
+        {}
+
+        /**
+         * @brief The user cut or pasted with the keyboard while actionsOnSide() says why @p action is not possible.
+         *        Tells it.
+         */
+        virtual void showActionRefused([[maybe_unused]] DropAction action)
+        {}
+
+        /**
+         * @brief Items from the desktop were dropped on this side.
          *
-         * @param subDir Where the items go, as for @ref onTransfer.
-         * @param issueWebkitWarning Whether to show a warning that dropping external items is not fully supported on
-         * WebKit-based engines due to technical limitations and bugs.
+         * @param items Known by their absolute path on this machine only, see Item::dropped.
+         * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
+         * @param suggested What the modifier keys held during the drop ask for.
+         * @param mayBeIncomplete Whether the browser engine may have passed on only some of the dropped items.
          */
         virtual void onDropExternal(
             std::vector<Item> const& items,
             std::optional<std::string> const& subDir,
-            bool issueWebkitWarning
+            DropAction suggested,
+            bool mayBeIncomplete
         ) = 0;
 
         /**
-         * @brief Whether items may be dropped on the side they come from, and items from the desktop on this side
-         *        itself instead of being handed to the other side.
+         * @brief What this side can do with items of its own kind that are dropped or pasted on it, nothing by default.
          */
-        virtual bool acceptsDropOnSide() const
+        virtual SideActions actionsOnSide() const
         {
-            return false;
+            return {};
         }
 
         /**
-         * @brief Items of this side or from the desktop were dropped on this side, see @ref acceptsDropOnSide.
+         * @brief Items this side moves or copies itself were dropped on it, see @ref dropHandlerOf.
          *
          * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
          * @param suggested What the modifier keys held during the drop ask for.
@@ -151,10 +278,19 @@ namespace NuiFileExplorer
         }
 
         /**
-         * @brief Items cut (@p action Move) or copied on this side were pasted on it, see @ref acceptsDropOnSide.
+         * @brief Says what a drop of @p dragged on this side does and where the items go, or that the side does not
+         *        take it. Shown during the drag. Nothing when the drop has no effect.
+         */
+        virtual std::optional<DropHint> dropHint(DraggedItems const& /*dragged*/) const
+        {
+            return std::nullopt;
+        }
+
+        /**
+         * @brief Items of a side of this kind were pasted on this one, see @ref actionsOnSide.
          *
          * @param subDir Where the items go below the directory this side shows, as for @ref onTransfer.
-         * @param onQueued Called once the items are on their way, a cut is then taken off the clipboard.
+         * @param onQueued Called once the items are on their way, a cut is then taken off the clipboard. May be empty.
          */
         virtual void onPasteOnSide(
             std::vector<Item> const& /*items*/,
@@ -162,6 +298,13 @@ namespace NuiFileExplorer
             DropAction /*action*/,
             std::function<void()> /*onQueued*/
         )
+        {}
+
+        /**
+         * @brief Items of another side of this kind were sent to this one with "Copy to Other Side" or "Move to Other
+         *        Side", see @ref actionsOnSide. They go to @ref currentPath, also while that is still loading.
+         */
+        virtual void onSendToSide(std::vector<Item> const& /*items*/, DropAction /*action*/)
         {}
 
         /**
@@ -185,22 +328,6 @@ namespace NuiFileExplorer
         ) = 0;
 
         /**
-         * @brief Store some metadata that is to be attached to file drops from the desktop for
-         * postMessageWithAdditionalObjects in webview2.
-         *
-         * @param data
-         */
-        virtual void dropMetadata(std::string const& data) = 0;
-
-        /**
-         * @brief Retrieve the metadata that is to be attached to file drops from the desktop for
-         * postMessageWithAdditionalObjects in webview2.
-         *
-         * @return std::string
-         */
-        virtual std::string dropMetadata() const = 0;
-
-        /**
          * @brief Goes back to the previous path, if any.
          */
         virtual void goBack() = 0;
@@ -212,11 +339,11 @@ namespace NuiFileExplorer
          * expose exactly the actions that make sense for its context.
          *
          * @param selectedItems The items currently selected (may be empty).
-         * @param otherSideSelectedItems The items selected on the other side (may be empty).
+         * @param otherSide The side that takes the items, nothing when there is none.
          * @return std::vector<ContextMenuItem>
          */
         virtual std::vector<ContextMenuItem>
-        contextMenuItems(std::vector<Item> const& selectedItems, std::vector<Item> const& otherSideSelectedItems) = 0;
+        contextMenuItems(std::vector<Item> const& selectedItems, std::optional<OtherSide> const& otherSide) = 0;
 
         /**
          * @brief Optional interface: provides default system places (XDG / Windows known folders).

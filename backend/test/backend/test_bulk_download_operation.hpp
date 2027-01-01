@@ -409,12 +409,16 @@ namespace Test
         );
 
         BulkDownloadOperation operation{sftp, {.remotePath = remote("/home/test"), .localPath = toLocal(localRoot)}};
+        operation.addRejectedEntries({"/home/test/unreadable name"});
         operation.setScanResult(std::move(entries), 0);
         ASSERT_EQ(runBulkToCompletion(operation), BulkDownloadOperation::WorkStatus::Complete);
 
         const auto failed = operation.getFailed();
-        ASSERT_EQ(failed.size(), 1u);
-        EXPECT_EQ(failed.front().second.type, SharedData::OperationErrorType::InvalidName);
+        ASSERT_EQ(failed.size(), 2u);
+        for (auto const& [path, error] : failed)
+            EXPECT_EQ(error.type, SharedData::OperationErrorType::InvalidName) << path;
+        EXPECT_EQ(operation.entryCount().arrived, 1u);
+        EXPECT_EQ(operation.entryCount().total, 3u);
         EXPECT_EQ(readLocalFile(localRoot / "file1.txt"), "Fake file content");
         EXPECT_EQ(
             std::distance(
@@ -527,9 +531,8 @@ namespace Test
         EXPECT_FALSE(std::filesystem::exists(localRoot / "file1.txt"));
     }
 
-    TEST_F(BulkDownloadOperationTests, UnsupportedEntryTypesAreSkipped)
+    TEST_F(BulkDownloadOperationTests, UnsupportedEntryTypesAreListedAndTheRestIsTransferred)
     {
-        // Special/Unknown entries aren't uploadable and must be skipped without failing.
         CREATE_SERVER_AND_JOINER(sftpServer);
         auto [_, sftp] = createSftpSession(serverStartResult->port);
 
@@ -563,6 +566,8 @@ namespace Test
         ASSERT_EQ(runBulkToCompletion(operation), BulkDownloadOperation::WorkStatus::Complete);
         EXPECT_TRUE(std::filesystem::exists(localRoot / "file1.txt"));
         EXPECT_FALSE(std::filesystem::exists(localRoot / "weird"));
+        ASSERT_EQ(operation.getFailed().size(), 1u);
+        EXPECT_EQ(operation.getFailed().front().second.type, Operation::ErrorType::OperationNotPossibleOnFileType);
     }
 
     TEST_F(BulkDownloadOperationTests, SymlinkEntriesAreRecreatedAsSymlinks)

@@ -1,4 +1,5 @@
 #include <backend/sftp/archive_upload_operation.hpp>
+#include <backend/sftp/compared_state_check.hpp>
 #include <utility/error_message.hpp>
 
 #include <tar_archive/error.hpp>
@@ -215,6 +216,8 @@ std::expected<Operation::WorkStatus, Operation::Error> ArchiveUploadOperation::w
                 return enterErrorState<WorkStatus>(
                     {.type = ErrorType::InvalidPath, .extraInfo = "archive has no source paths"}
                 );
+            if (const auto waiting = awaitTurn(); waiting)
+                return *waiting;
 
             const auto prepareResult = prepareInStrand(*fileSystem);
             if (!prepareResult.has_value() && waitsForConnection(prepareResult.error()))
@@ -270,6 +273,12 @@ std::expected<Operation::WorkStatus, Operation::Error> ArchiveUploadOperation::w
             const auto finaliseResult = finaliseArchiveInStrand(*fileSystem);
             if (!finaliseResult.has_value())
                 return enterErrorState<WorkStatus>(finaliseResult.error());
+            leaveArrived(
+                [this, &fileSystem]()
+                {
+                    return ComparedStateCheck::knownRemoteStateInStrand(*fileSystem, remoteArchivePath_);
+                }
+            );
             state_ = Completed;
             return WorkStatus::Complete;
         }
@@ -349,6 +358,7 @@ std::expected<void, Operation::Error> ArchiveUploadOperation::flattenRoots()
         }
         else
         {
+            leftSomethingOut_ = true;
             Log::warn(
                 "ArchiveUploadOperation: skipping non-regular, non-directory root '{}' (type={})",
                 localRoot.toUtf8(),
@@ -381,6 +391,7 @@ void ArchiveUploadOperation::appendPrescannedFromScan(
         );
         if (!source)
         {
+            leftSomethingOut_ = true;
             Log::warn("ArchiveUploadOperation: skipping pre-scanned child: {}", source.error().toString());
             continue;
         }
@@ -404,6 +415,7 @@ void ArchiveUploadOperation::appendPrescannedFromScan(
         }
         else
         {
+            leftSomethingOut_ = true;
             Log::warn(
                 "ArchiveUploadOperation: skipping non-regular pre-scanned child '{}' (type={})",
                 source->toUtf8(),
@@ -442,8 +454,13 @@ std::expected<void, Operation::Error> ArchiveUploadOperation::prepareInStrand(Re
     }
 
     // Fail early instead of packing everything first, the final rename refuses to replace it anyway.
-    if (!options_.mayOverwrite && fileSystem.inStrand(RemoteIo::Lstat{.path = remoteArchivePath_}).has_value())
+    const auto rule = replaceRule();
+    if (!rule.mayReplace && fileSystem.inStrand(RemoteIo::Lstat{.path = remoteArchivePath_}).has_value())
         return std::unexpected(Error{.type = ErrorType::FileExists});
+    if (const auto unchanged =
+            ComparedStateCheck::requireUnchangedRemoteInStrand(fileSystem, remoteArchivePath_, rule.expected);
+        !unchanged)
+        return std::unexpected(rule.explain(unchanged.error()));
 
     // Written under the temp name, so a failed or cancelled upload never leaves a truncated destination.
     const auto openResult = fileSystem.inStrand(wakingOpen(
@@ -464,6 +481,7 @@ std::expected<void, Operation::Error> ArchiveUploadOperation::prepareInStrand(Re
     }
     remoteStream_ = openResult.value();
     tempCreated_ = true;
+    writesPartialFile();
 
     // Wrap the remote file sink in the requested codec. Auto means derive
     // from the user-facing remote path so the bytes on the wire match the
@@ -698,23 +716,19 @@ ArchiveUploadOperation::finaliseArchiveInStrand(RemoteIo::IRemoteFileSystem& fil
         return finished;
     }
 
-    const auto moved = RemoteIo::moveIntoPlaceInStrand(
+    const auto rule = replaceRule();
+    const auto moved = ComparedStateCheck::moveRemoteIntoPlaceInStrand(
         fileSystem,
         tempPath_,
         remoteArchivePath_,
-        options_.mayOverwrite,
+        rule.mayReplace,
         Persistence::asideFileSuffix(options_.tempFileSuffix),
-        SharedData::FileType::Regular
+        SharedData::FileType::Regular,
+        rule.expected,
+        Log::Toast::Show
     );
     if (!moved.has_value())
-    {
-        Log::error(
-            "ArchiveUploadOperation: cannot move the archive to '{}': {}",
-            options_.remoteArchivePath.value(),
-            moved.error().message
-        );
-        return std::unexpected(remoteMoveError(moved.error()));
-    }
+        return std::unexpected(rule.explain(moved.error()));
     tempCreated_ = false;
     return {};
 }
@@ -753,6 +767,20 @@ void ArchiveUploadOperation::setScanResultForRoot(
     );
 }
 
+Operation::KeptPartialFiles ArchiveUploadOperation::partialFilesInUse() const
+{
+    if (tempPath_.empty())
+        return {};
+    return {.remote = {tempPath_}};
+}
+
+Operation::KeptPartialFiles ArchiveUploadOperation::partialFilesAfterLoss() const
+{
+    if (!tempCreated_)
+        return {};
+    return {.remote = {tempPath_}};
+}
+
 void ArchiveUploadOperation::cleanup()
 {
     // The temp file goes anyway: padding the open entry would compress and send its whole remainder.
@@ -776,6 +804,21 @@ void ArchiveUploadOperation::cleanup()
         else
             std::ignore = fileSystem->later(RemoteIo::RemoveFile{.path = tempPath_}).wait_for(options_.futureTimeout);
     }
+    leaveLineBehindStrand(fileSystem_);
+}
+
+std::optional<WrittenFiles::Writer> ArchiveUploadOperation::writer() const
+{
+    return WrittenFiles::Writer{
+        .destination = {.server = fileLine().server, .path = remoteArchivePath_.value()},
+        .partialFile = tempPath_.value(),
+        .source = {.path = options_.localPaths.size() == 1u ? options_.localPaths.front().toUtf8() : std::string{}},
+    };
+}
+
+Operation::ReplaceRule ArchiveUploadOperation::replaceRule() const
+{
+    return replaceRuleFor(options_.mayOverwrite, std::nullopt);
 }
 
 void ArchiveUploadOperation::addScanRoot(std::unique_ptr<LocalScanOperation> scan)
@@ -801,9 +844,20 @@ void ArchiveUploadOperation::addScanRoot(std::unique_ptr<LocalScanOperation> sca
                         .extraInfo = fmt::format("'{}' is not a valid name", rejected.front()),
                     };
                 }
+                leftSomethingOut_ =
+                    leftSomethingOut_ || !finished.skippedLinks().empty() || !finished.skippedSpecialFiles().empty();
                 setScanResultForRoot(finished.localPath(), finished.ejectEntries(), scannedBytes);
             }
         );
     }
     scanPhase_->addRoot(std::move(scan));
+}
+
+PathClaims::Uses ArchiveUploadOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    PathClaims::Uses uses{use(remoteArchivePath_, Write, false)};
+    for (auto const& path : options_.localPaths)
+        uses.push_back(use(path, Read, true));
+    return uses;
 }

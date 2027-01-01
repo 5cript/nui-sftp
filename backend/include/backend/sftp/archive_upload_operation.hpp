@@ -81,6 +81,11 @@ class ArchiveUploadOperation : public Operation
     ArchiveUploadOperation(ArchiveUploadOperation&&) = delete;
     ArchiveUploadOperation& operator=(ArchiveUploadOperation&&) = delete;
 
+    PathClaims::Uses uses() const override;
+    bool leftSomethingOut() const noexcept override
+    {
+        return leftSomethingOut_;
+    }
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
 
@@ -121,6 +126,8 @@ class ArchiveUploadOperation : public Operation
     }
 
     std::expected<void, Error> cancel(bool adoptCancelState) override;
+    KeptPartialFiles partialFilesInUse() const override;
+    KeptPartialFiles partialFilesAfterLoss() const override;
     /**
      * @brief Restarts the rate sample on resume, a paused queue does not work on the archive.
      */
@@ -155,6 +162,11 @@ class ArchiveUploadOperation : public Operation
         TarArchive::MemberHeader header{};
         Paths::LocalPath source{};
     };
+
+    std::optional<WrittenFiles::Writer> writer() const override;
+
+    /** @brief When an existing archive is replaced, see Options::mayOverwrite. */
+    ReplaceRule replaceRule() const;
 
     std::expected<void, Error> prepareInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
     std::expected<void, Error> flattenRoots();
@@ -193,6 +205,8 @@ class ArchiveUploadOperation : public Operation
     std::weak_ptr<RemoteIo::IRemoteFileSystem> fileSystem_;
     Options options_;
     std::vector<ResolvedEntry> resolvedEntries_{};
+    /** @brief Links and special files have no place in the archive. */
+    bool leftSomethingOut_{false};
     std::optional<TarArchive::Writer> writer_{std::nullopt};
     std::optional<TarArchive::EntryWriter> currentEntry_{std::nullopt};
     std::ifstream currentLocalFile_{};

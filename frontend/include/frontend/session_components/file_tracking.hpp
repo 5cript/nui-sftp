@@ -1,6 +1,7 @@
 #pragma once
 
 #include <frontend/dialog/confirm_dialog.hpp>
+#include <frontend/session_components/file_tracking/tracking_snapshot.hpp>
 #include <ids/ids.hpp>
 #include <paths/paths.hpp>
 #include <shared_data/documents/document_backup.hpp>
@@ -24,6 +25,9 @@
 class FileTrackingPanel
 {
   public:
+    /** @brief For the session that replaces this one, see SessionParts. */
+    using Snapshot = FileTracking::TrackingSnapshot;
+
     /**
      * @brief What the panel does with the local copies of documents, filled by the session.
      */
@@ -56,6 +60,16 @@ class FileTrackingPanel
      * @brief Shows the tracker of the session @p sessionId from now on.
      */
     void activate(Ids::SessionId sessionId);
+
+    /**
+     * @brief What the panel shows, for the one of the session that replaces this one.
+     */
+    FileTracking::TrackingSnapshot snapshot() const;
+
+    /**
+     * @brief Shows @p snapshot until activate().
+     */
+    void showSnapshot(FileTracking::TrackingSnapshot const& snapshot);
 
     /**
      * @brief Shows nothing any more, the session has ended.

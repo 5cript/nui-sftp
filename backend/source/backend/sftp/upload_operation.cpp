@@ -163,6 +163,8 @@ std::expected<UploadOperation::WorkStatus, UploadOperation::Error> UploadOperati
                 options_.progressCallback(1, 1, 1, 0);
                 return WorkStatus::Complete;
             }
+            if (const auto waiting = awaitTurn(); waiting)
+                return *waiting;
             if (const auto opened = openLocalSource(); !opened)
                 return enterErrorState<WorkStatus>(opened.error());
             if (!isSymlink_)
@@ -204,6 +206,8 @@ std::expected<UploadOperation::WorkStatus, UploadOperation::Error> UploadOperati
                     return enterErrorState<WorkStatus>(result.error());
                 }
                 Log::info("UploadOperation: Symlink handled, no file to upload.");
+                if (options_.symlinkHandling != Persistence::SymlinkHandling::SkipSymlink)
+                    leaveArrivedInStrand(*fileSystem);
                 state_ = Completed;
                 // to show 100%
                 options_.progressCallback(1, 1, 1, 0);
@@ -312,6 +316,7 @@ std::expected<UploadOperation::WorkStatus, UploadOperation::Error> UploadOperati
                 );
                 return enterErrorState<WorkStatus>(finalizeResult.error());
             }
+            leaveArrivedInStrand(*fileSystem);
             state_ = Completed;
             Log::debug("UploadOperation: Operation completed successfully.");
             return WorkStatus::Complete;
@@ -388,6 +393,7 @@ UploadOperation::handleSymlinkInStrand(RemoteIo::IRemoteFileSystem& fileSystem)
     if (options_.symlinkHandling == Persistence::SymlinkHandling::SkipSymlink)
     {
         Log::info("UploadOperation: Skipping symlink as per options: {}.", options_.localPath.toUtf8());
+        leftSomethingOut_ = true;
         return {};
     }
 
@@ -435,16 +441,7 @@ UploadOperation::handleSymlinkInStrand(RemoteIo::IRemoteFileSystem& fileSystem)
         return std::unexpected(Error{.type = ErrorType::SftpError, .remoteError = result.error()});
     }
 
-    auto moved = ComparedStateCheck::moveRemoteIntoPlaceInStrand(
-        fileSystem,
-        tempPath_,
-        remotePath_,
-        options_.mayOverwrite,
-        Persistence::asideFileSuffix(options_.tempFileSuffix),
-        SharedData::FileType::Symlink,
-        options_.comparedDestination,
-        options_.failureToast
-    );
+    auto moved = moveIntoPlaceInStrand(fileSystem, SharedData::FileType::Symlink);
     if (!moved.has_value())
     {
         std::ignore = fileSystem.inStrand(RemoteIo::RemoveFile{.path = tempPath_});
@@ -536,10 +533,8 @@ UploadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileSystem& fileSystem
     }
 
     // Checked before anything is sent too, not only before the destination is replaced.
-    if (const auto unchanged =
-            ComparedStateCheck::requireUnchangedRemoteInStrand(fileSystem, remotePath_, options_.comparedDestination);
-        !unchanged)
-        return std::unexpected(unchanged.error());
+    if (const auto unchanged = requireExpectedDestinationInStrand(fileSystem); !unchanged)
+        return unchanged;
     if (options_.adoptPartialOf)
         takeOverPartialFileInStrand(fileSystem);
     const auto tempResult = RemoteIo::probeEntryInStrand(fileSystem, tempPath_, RemoteIo::ProbeFor::File);
@@ -551,7 +546,7 @@ UploadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileSystem& fileSystem
     {
         Log::debug("UploadOperation: Remote temp file is larger than local file, do not adopt file.");
     }
-    else if (tempResult.has_value() && options_.tryContinue)
+    else if (tempResult.has_value() && options_.tryContinue && !otherSourceWrotePartialFile())
     {
         const auto belongs = tempBelongsToSourceInStrand(fileSystem, *tempResult);
         if (!belongs)
@@ -585,6 +580,7 @@ UploadOperation::openOrAdoptFileInStrand(RemoteIo::IRemoteFileSystem& fileSystem
 
     fileStream_ = openResult.value();
     openedTemporaryFile_ = true;
+    writesPartialFile();
 
     return {};
 }
@@ -601,8 +597,14 @@ UploadOperation::openDestinationInStrand(RemoteIo::IRemoteFileSystem& fileSystem
     // Without an exclusive create the destination is checked first, another writer may still create it in between. A
     // file system that cannot check takes uploads only in this mode and gets the destination overwritten.
     const auto capabilities = fileSystem.capabilities();
-    const auto exclusive = !options_.mayOverwrite && capabilities.exclusiveCreate;
-    if (!options_.mayOverwrite && !exclusive && capabilities.probeEntries)
+    const auto rule = replaceRule();
+    if (rule.onlyAwaited)
+    {
+        if (const auto unchanged = requireExpectedDestinationInStrand(fileSystem); !unchanged)
+            return unchanged;
+    }
+    const auto exclusive = !rule.mayReplace && capabilities.exclusiveCreate;
+    if (!rule.mayReplace && !exclusive && capabilities.probeEntries)
     {
         if (const auto missing = requireMissingDestinationInStrand(fileSystem); !missing)
             return missing;
@@ -632,9 +634,54 @@ UploadOperation::openDestinationInStrand(RemoteIo::IRemoteFileSystem& fileSystem
 
 bool UploadOperation::checksDestinationFirst() const
 {
-    if (options_.mayOverwrite)
+    if (replaceRule().mayReplace)
         return false;
     return !options_.uncheckedUpToBytes || totalSize_ > *options_.uncheckedUpToBytes;
+}
+
+std::expected<void, UploadOperation::Error>
+UploadOperation::requireExpectedDestinationInStrand(RemoteIo::IRemoteFileSystem& fileSystem) const
+{
+    const auto rule = replaceRule();
+    return ComparedStateCheck::requireUnchangedRemoteInStrand(fileSystem, remotePath_, rule.expected) >>=
+        gimo::or_map_error(
+            [&rule](Error error)
+            {
+                return rule.explain(std::move(error));
+            }
+        );
+}
+
+std::expected<void, UploadOperation::Error>
+UploadOperation::moveIntoPlaceInStrand(RemoteIo::IRemoteFileSystem& fileSystem, SharedData::FileType sourceType) const
+{
+    const auto rule = replaceRule();
+    return ComparedStateCheck::moveRemoteIntoPlaceInStrand(
+               fileSystem,
+               tempPath_,
+               remotePath_,
+               rule.mayReplace,
+               Persistence::asideFileSuffix(options_.tempFileSuffix),
+               sourceType,
+               rule.expected,
+               options_.failureToast
+           ) >>=
+        gimo::or_map_error(
+            [&rule](Error error)
+            {
+                return rule.explain(std::move(error));
+            }
+        );
+}
+
+void UploadOperation::leaveArrivedInStrand(RemoteIo::IRemoteFileSystem& fileSystem)
+{
+    leaveArrived(
+        [this, &fileSystem]()
+        {
+            return ComparedStateCheck::knownRemoteStateInStrand(fileSystem, remotePath_);
+        }
+    );
 }
 
 std::expected<void, UploadOperation::Error>
@@ -692,6 +739,10 @@ void UploadOperation::takeOverPartialFileInStrand(RemoteIo::IRemoteFileSystem& f
     if (!partial || *partial == tempPath_ ||
         RemoteIo::probeEntryInStrand(fileSystem, tempPath_, RemoteIo::ProbeFor::File).has_value())
         return;
+    // Another upload may write it by now. Nobody starts to while it is moved.
+    const auto turn = turnFor(*options_.adoptPartialOf, *partial);
+    if (turn && !turn->hasCome())
+        return;
     if (options_.createMissingDirectories)
     {
         if (const auto created = ensureRemoteDirectoryExistsInStrand(fileSystem, *tempPath_.parent()); !created)
@@ -720,6 +771,7 @@ std::expected<void, UploadOperation::Error> UploadOperation::continueTemporaryFi
     }
     fileStream_ = openResult.value();
     openedTemporaryFile_ = true;
+    writesPartialFile();
 
     auto stream = fileStream_.lock();
     if (!stream)
@@ -1101,15 +1153,53 @@ void UploadOperation::cancelInStrand(bool adoptCancelState)
     if (adoptCancelState)
         state_ = OperationState::Canceled;
     cleanup();
-    const bool openedTemporaryFile = std::exchange(openedTemporaryFile_, false);
+    const bool failed = state_ == OperationState::Failed;
     // Nothing continues the partial file of content, a failed one leaves none either.
-    const bool removesPart = adoptCancelState || (options_.content && state_ == OperationState::Failed);
+    const bool removesPart = adoptCancelState || (options_.content && failed);
     const bool discardsPart = removesPart && partialFileOnCancel_ == PartialFile::Discarded;
-    if (openedTemporaryFile && (discardsPart || partHasGaps_))
+    // One that failed still tells what it left, see partialFilesAfterLoss().
+    const bool leavesPart = openedTemporaryFile_ && failed && !removesPart && !partHasGaps_;
+    const bool openedTemporaryFile = std::exchange(openedTemporaryFile_, leavesPart);
+    // Another upload may write the part that this one inherited and did not come to.
+    if (openedTemporaryFile && (discardsPart || partHasGaps_) && ownsPartialFile())
         removeRemoteFile(tempPath_);
     // Nothing continues a partial destination, so a stopped or failed upload leaves none.
-    if (std::exchange(openedDestination_, false) && (adoptCancelState || state_ == OperationState::Failed))
+    if (std::exchange(openedDestination_, false) && (adoptCancelState || failed))
         removeRemoteFile(remotePath_);
+    leaveLineBehindStrand(fileSystem_);
+}
+
+std::shared_ptr<WrittenFiles::Turn>
+UploadOperation::turnFor(Paths::RemotePath const& destination, Paths::RemotePath const& partial) const
+{
+    if (!fileLine().files)
+        return nullptr;
+    auto turn = fileLine().files->queue({
+        .destination = {.server = fileLine().server, .path = destination.value()},
+        .partialFile = partial.value(),
+        .source = {.path = options_.localPath.toUtf8()},
+    });
+    turn->lineUp({});
+    return turn;
+}
+
+std::optional<WrittenFiles::Writer> UploadOperation::writer() const
+{
+    // A save does not wait for a transfer to its document: it asks once the document changed.
+    return WrittenFiles::Writer{
+        .destination =
+            {
+                .server = fileLine().server,
+                .path = (options_.content ? tempPath_ : remotePath_).value(),
+            },
+        .partialFile = tempPath_.value(),
+        .source = {.path = options_.localPath.empty() ? std::string{} : options_.localPath.toUtf8()},
+    };
+}
+
+Operation::ReplaceRule UploadOperation::replaceRule() const
+{
+    return replaceRuleFor(options_.mayOverwrite, options_.comparedDestination);
 }
 
 void UploadOperation::partialFileOnCancel(PartialFile partial)
@@ -1128,14 +1218,32 @@ void UploadOperation::deletePartialFiles()
     partialFileOnCancel_ = PartialFile::Discarded;
 }
 
+Operation::KeptPartialFiles UploadOperation::partialFilesInUse() const
+{
+    // The unsafe fast mode writes to the destination, which a cancel removes.
+    if (unsafeFast_ || tempPath_.empty())
+        return {};
+    return {.remote = {tempPath_}};
+}
+
 std::optional<Operation::KeptPartialFiles> UploadOperation::keptPartialFiles() const
 {
     if (partialFileOnCancel_ == PartialFile::Discarded)
         return std::nullopt;
-    // The unsafe fast mode wrote to the destination, which a cancel removes.
-    if (unsafeFast_ || tempPath_.empty())
-        return KeptPartialFiles{};
-    return KeptPartialFiles{.remote = {tempPath_}};
+    return partialFilesAfterLoss();
+}
+
+Operation::KeptPartialFiles UploadOperation::partialFilesAfterLoss() const
+{
+    if (!openedTemporaryFile_ || othersWrotePartialFile())
+        return {};
+    return {.remote = {tempPath_}};
+}
+
+void UploadOperation::inheritPartialFiles(KeptPartialFiles partialFiles)
+{
+    // The suffix of temporary files may have changed since.
+    openedTemporaryFile_ = std::ranges::contains(partialFiles.remote, tempPath_);
 }
 
 void UploadOperation::removeRemoteFile(Paths::RemotePath const& path)
@@ -1233,6 +1341,8 @@ std::expected<void, UploadOperation::Error> UploadOperation::finalizeInStrand(Re
             return;
         if (const auto removed = fileSystem.inStrand(RemoteIo::RemoveFile{.path = tempPath_}); !removed.has_value())
             Log::warn("UploadOperation: Cannot remove '{}': {}", tempPath_.value(), removed.error().message);
+        else
+            openedTemporaryFile_ = false;
     };
 
     if (const auto finished = finishTransferInStrand(fileStream_); !finished)
@@ -1261,16 +1371,7 @@ std::expected<void, UploadOperation::Error> UploadOperation::finalizeInStrand(Re
         return {};
     }
 
-    auto moved = ComparedStateCheck::moveRemoteIntoPlaceInStrand(
-        fileSystem,
-        tempPath_,
-        remotePath_,
-        options_.mayOverwrite,
-        Persistence::asideFileSuffix(options_.tempFileSuffix),
-        SharedData::FileType::Regular,
-        options_.comparedDestination,
-        options_.failureToast
-    );
+    auto moved = moveIntoPlaceInStrand(fileSystem, SharedData::FileType::Regular);
     if (!moved.has_value())
     {
         removeTempFile();
@@ -1468,4 +1569,16 @@ std::filesystem::perms UploadOperation::determinePerms(std::filesystem::perms lo
 
     // The upload writes the file as its owner.
     return raw | std::filesystem::perms::owner_write;
+}
+
+PathClaims::Uses UploadOperation::uses() const
+{
+    using enum PathClaims::Purpose;
+    // A save waits for nobody, see writer().
+    if (options_.content || options_.localPath.empty())
+        return {};
+    return {
+        use(options_.localPath, Read, false),
+        use(remotePath_, Write, false),
+    };
 }

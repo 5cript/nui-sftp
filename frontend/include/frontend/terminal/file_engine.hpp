@@ -5,6 +5,7 @@
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/archive_download_root.hpp>
 #include <shared_data/file_operations/bulk_delete_request.hpp>
+#include <shared_data/file_operations/remote_copy_request.hpp>
 #include <shared_data/sync/diff.hpp>
 #include <shared_data/sync/diff_snapshot.hpp>
 #include <shared_data/sync/diff_summary.hpp>
@@ -16,9 +17,12 @@
 #include <roar/detail/pimpl_special_functions.hpp>
 #include <nui/utility/move_detector.hpp>
 
+#include <expected>
 #include <filesystem>
-#include <vector>
+#include <functional>
 #include <optional>
+#include <string>
+#include <vector>
 
 class RemoteSessionEngine;
 
@@ -41,6 +45,8 @@ class FileEngine
          *        unsafe fast mode sends them straight to their destination.
          */
         bool probeEntries{false};
+        /** @brief Whether the server copies files itself, without their content passing through this computer. */
+        bool serverSideCopy{false};
     };
 
     std::optional<Ids::ChannelId> release();
@@ -50,6 +56,12 @@ class FileEngine
      *        that fails, this one or a later one, and with true once it is open.
      */
     void whenOpen(std::function<void(bool opened)> onOpen);
+    bool isOpen() const;
+
+    /**
+     * @brief Tries to open the file system channel unless it is open, whenOpen() hears whether it worked.
+     */
+    void open();
 
     /**
      * @brief Asks the backend what the server of the session can do.
@@ -58,16 +70,19 @@ class FileEngine
      */
     void capabilities(std::function<void(std::optional<Capabilities> const&, std::string const& info)> onComplete);
 
+    struct ListingFailure
+    {
+        std::string reason{};
+        /** @brief The server has no such directory. */
+        bool isGone{false};
+        bool isConnectionLost{false};
+    };
+    using Listing = std::expected<std::vector<SharedData::DirectoryEntry>, ListingFailure>;
+
     /**
      * @brief Lists the remote directory @p path.
-     *
-     * @param onComplete Receives the entries, or std::nullopt and the reason on failure.
      */
-    void listDirectory(
-        std::filesystem::path const& path,
-        std::function<void(std::optional<std::vector<SharedData::DirectoryEntry>> entries, std::string const& info)>
-            onComplete
-    );
+    void listDirectory(std::filesystem::path const& path, std::function<void(Listing)> onComplete);
 
     /**
      * @brief Asks the backend for the remote home directory.
@@ -279,6 +294,15 @@ class FileEngine
         bool insertRefresh,
         SharedData::OperationMode mode,
         std::function<void(bool success, std::string const& info)> onBulkCreated
+    );
+
+    /**
+     * @brief Queues the copy or move of items within the server as the operation @p operationId.
+     */
+    void addCopy(
+        SharedData::RemoteCopyRequest request,
+        Ids::OperationId const& operationId,
+        std::function<void(bool success, std::string const& info)> onQueued
     );
 
     /**

@@ -225,20 +225,16 @@ class SshBehindSocks5 extends BehindOneProxy {
         await trustHostKeys(this.home, this.server, {host: this.server.hostName, port: this.server.port});
     }
 
-    /** Drops every connection to the proxy, reconnects and resolves the session that replaces the lost one. */
-    async reconnected(lost: Session): Promise<Session> {
+    /** Drops every connection to the proxy and reconnects the session, which stays the same one. */
+    async reconnect(session: Session): Promise<void> {
         const {relay} = this.proxy;
         // Held until the reconnect is seen, it could be over before.
         relay.hold();
         relay.drop();
-        await lost.waitForConnectionLoss();
-        await lost.reconnect();
+        await session.waitForConnectionLoss();
+        await session.reconnect();
         relay.release();
-        await lost.waitUntilGone();
-        const [session] = await this.application.sessions.list();
-        assert.ok(session !== undefined, "a session replaces the lost one");
-        await session.waitUntilOpen();
-        return session;
+        await session.waitUntilReconnected();
     }
 }
 
@@ -341,7 +337,7 @@ new Suite("Connecting through a proxy").define((suite) => {
         const connections = relay.connectionCount;
         assert.ok(connections > 0, "nothing went through the proxy");
 
-        await fixture.reconnected(session);
+        await fixture.reconnect(session);
 
         assert.ok(relay.connectionCount > connections, "the reconnect did not go through the proxy");
         assert.equal(fixture.proxyPromptCount, 1);

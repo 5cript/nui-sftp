@@ -267,7 +267,9 @@ globalThis.screenshotDriver = (() => {
             const side = fileSide(index);
             const input = pathInput(side);
             input.value = path;
-            input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+            // The path bar opens the path on the release of an Enter it saw going down.
+            for (const type of ['keydown', 'keyup'])
+                input.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', bubbles: true }));
             await sleep(300);
             await waitFor(
                 `${path} to be listed`,

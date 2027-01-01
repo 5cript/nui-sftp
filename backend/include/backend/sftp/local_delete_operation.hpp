@@ -43,8 +43,9 @@ class LocalDeleteOperation : public Operation
          */
         bool recursive{false};
         /**
-         * @brief Empty, or what a sync compare saw at each target, index aligned with @ref targets. A target that no
-         *        longer holds it is not deleted and fails with ChangedSinceCompare.
+         * @brief Empty, or what a sync compare or the explorer saw at each target, index aligned with @ref targets. A
+         *        target that no longer holds it is not deleted and fails with ChangedSinceCompare. Of a directory
+         *        only its type counts, not its content.
          */
         std::vector<SharedData::ComparedState> comparedStates{};
         /** @brief How long one work step deletes before it hands back to the queue. */
@@ -93,6 +94,8 @@ class LocalDeleteOperation : public Operation
         return 1;
     }
 
+    PathClaims::Uses uses() const override;
+
     /**
      * @brief Deletes until the step budget is used. Completes as a partial success when some items could not be
      *        deleted, and fails only when not a single target could be deleted. An item that is already gone counts
@@ -111,6 +114,10 @@ class LocalDeleteOperation : public Operation
 
   private:
     bool workFlat(std::chrono::steady_clock::time_point deadline);
+    /**
+     * @brief Whether the target @p index still is what was seen there, always without a compared state.
+     */
+    std::expected<void, Error> requireUnchanged(std::size_t index) const;
     bool workRecursive(std::chrono::steady_clock::time_point deadline);
     void finishWalk();
     void recordFailure(std::filesystem::path const& path, std::error_code const& error);

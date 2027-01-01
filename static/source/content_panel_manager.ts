@@ -1,4 +1,6 @@
-import { ContentPanel, DocumentPlacement, LayoutPurpose, PanelFactories } from './content_panel';
+import {
+    ContentPanel, DocumentPlacement, isServerTerminal, LayoutPurpose, PanelFactories, PanelView, TerminalIds
+} from './content_panel';
 import { DocumentTitle } from './content_panels/document_tab';
 import {
     DockPanel,
@@ -17,9 +19,9 @@ interface addPanelArguments {
     engineType: string;
     layoutString: string;
     terminalFactory: () => HTMLElement;
-    terminalDelete: (channelId: ChannelId | undefined) => any;
+    terminalDelete: (terminalId: string | undefined) => any;
     localShellFactory: (shellName: string) => HTMLElement;
-    localShellDelete: (channelId: ChannelId | undefined) => any;
+    localShellDelete: (terminalId: string | undefined) => any;
     fileExplorerFactory: () => HTMLElement;
     fileExplorerDelete: () => any;
     operationQueueFactory: () => HTMLElement;
@@ -53,6 +55,34 @@ interface CurrentTab {
     closable: boolean;
 }
 
+/** What takes the keyboard in the view of a tab: the input of its terminal or editor. */
+const keyboardInput = '.xterm-helper-textarea, .monaco-editor textarea, .monaco-editor .native-edit-context';
+
+/** How many frames focusWhenShown waits, terminals and editors are made some frames after their tab. */
+const focusFrames = 60;
+
+/**
+ * Focuses the terminal or editor in node once it is there, unless something else has the focus by then.
+ *
+ * @param evenFromDialog Takes the focus from the reconnect dialog too, which has it when it opens.
+ */
+function focusWhenShown(node: HTMLElement, evenFromDialog: boolean) {
+    const before = document.activeElement;
+    let framesLeft = focusFrames;
+    const mayFocus = (active: Element | null) =>
+        active === before || active === document.body || (evenFromDialog && active?.closest('dialog') != null);
+    const tryToFocus = () => {
+        if (!mayFocus(document.activeElement))
+            return;
+        const input = node.querySelector<HTMLElement>(keyboardInput);
+        if (input !== null && input.offsetParent !== null)
+            return input.focus();
+        if (--framesLeft > 0)
+            requestAnimationFrame(tryToFocus);
+    };
+    requestAnimationFrame(tryToFocus);
+}
+
 /**
  * Registry of ContentPanel instances, one per Session. The manager holds no
  * per-session state of its own — everything (factories, dock, open-add
@@ -71,11 +101,13 @@ class ContentPanelManager {
     private pendingFileTrackingAttention: Map<string, FileTrackingAttention> = new Map();
     /** The tab area the user last worked in, see currentTab. */
     private lastTabArea: TabArea | undefined;
+    private typingHadFocusLast = false;
 
     constructor() {
         const note = (event: Event) => this.noteTabAreaOf(event.target);
         document.addEventListener('pointerdown', note, true);
         document.addEventListener('focusin', note, true);
+        document.addEventListener('focusin', this.noteTypingFocus, true);
     }
 
     addPanel(args: addPanelArguments): boolean {
@@ -210,6 +242,28 @@ class ContentPanelManager {
         return this.panels.get(id)?.saveLayout(purpose);
     }
 
+    /** What restorePanelView shows again in the panel that replaces this one. */
+    panelView = (id: string): PanelView | undefined => this.panels.get(id)?.view(this.currentTitle(id)?.owner);
+
+    /**
+     * Shows view in the panel made from the layout of the panel it was taken from. The tab that had the
+     * keyboard focus takes it again once it is on the screen. A terminal of the server leaves it to the reconnect
+     * dialog: Enter closes the session in a terminal without a server, and the user may be typing a command.
+     */
+    restorePanelView = (id: string, view: PanelView) => {
+        const widgets = this.panels.get(id)?.restoreView(view);
+        if (widgets === undefined)
+            return;
+        const lastUsed = view.lastUsed === undefined ? undefined : widgets[view.lastUsed];
+        if (lastUsed !== undefined)
+            this.noteTypingIn(lastUsed.node);
+        const focused = view.focused === undefined ? undefined : widgets[view.focused];
+        if (focused !== undefined)
+            focusWhenShown(focused.node, !isServerTerminal(focused));
+    }
+
+    terminalIds = (id: string): TerminalIds | undefined => this.panels.get(id)?.terminalIds();
+
     addDocumentTab = (panelId: string, documentId: string, placement: DocumentPlacement): boolean => {
         const panel = this.panels.get(panelId);
         if (!panel?.addDocumentTab(documentId, placement))
@@ -305,6 +359,24 @@ class ContentPanelManager {
 
     /** Brings the File Explorer tab of a panel to the front, for Reveal on Server. */
     activateFileExplorer = (panelId: string): boolean => this.panels.get(panelId)?.activateFileExplorer() ?? false;
+
+    /** Remembers whether a terminal or an editor had the focus last, a dialog that takes it for a while aside. */
+    private noteTypingFocus = (event: Event) => {
+        if (event.target instanceof Element && event.target.closest('dialog') === null)
+            this.typingHadFocusLast = event.target.matches(keyboardInput);
+    };
+
+    /**
+     * Whether a terminal or an editor has the keyboard. One that was hidden meanwhile still counts while nothing but a
+     * dialog took the focus: the next of several questions brings its document to the front first. The button that
+     * answered the last one still has the focus then.
+     */
+    isTypingFocused = (): boolean => {
+        const focused = document.activeElement;
+        if (focused === null || focused === document.body || focused.closest('dialog') !== null)
+            return this.typingHadFocusLast;
+        return focused.matches(keyboardInput);
+    };
 
     /** Takes the tab area that holds node, where the user typed, as the one the user works in. */
     noteTypingIn = (node: EventTarget | null) => {

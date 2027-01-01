@@ -249,8 +249,8 @@ BulkDownloadOperation::resumeRequest(SharedData::BulkDownloadRequest request) co
     for (const auto index : unfinished)
     {
         auto const& entry = entries()[index];
-        const auto paths = entryPaths(index);
-        if (!paths || (!entry.isRegularFile() && !entry.isDirectory()))
+        const auto paths = transferablePaths(index);
+        if (!paths)
             continue;
         request.entries.push_back({
             .source = paths->remote,
@@ -274,6 +274,11 @@ std::optional<Operation::KeptPartialFiles> BulkDownloadOperation::keptPartialFil
 {
     if (!keepsPartialFiles())
         return std::nullopt;
+    return partialFilesAfterLoss();
+}
+
+Operation::KeptPartialFiles BulkDownloadOperation::partialFilesInUse() const
+{
     const auto suffix = Persistence::effectiveTempFileSuffix(individualOptions_.tempFileSuffix);
     KeptPartialFiles kept{};
     for (const auto index : unfinishedEntryIndices())

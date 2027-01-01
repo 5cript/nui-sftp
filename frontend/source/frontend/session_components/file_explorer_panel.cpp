@@ -9,11 +9,16 @@
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/remote_side_model.hpp>
+#include <frontend/file_explorer/unreachable_side_model.hpp>
+#include <frontend/session_snapshot.hpp>
 #include <persistence/state_holder.hpp>
 #include <log/log.hpp>
 #include <utility/language.hpp>
 
 #include <nui-file-explorer/file_grid.hpp>
+
+#include <ui5-sap-icons/icons/it-host.hpp>
+#include <ui5-sap-icons/icons/laptop.hpp>
 
 #include <fmt/format.h>
 
@@ -28,6 +33,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -38,26 +44,38 @@ using namespace Nui::Attributes;
 namespace
 {
     /**
-     * @brief The file grids of the open sessions that have two sides. They all show the sides in the same columns.
+     * @brief The order of the Local and the Remote side, which all file grids with both share.
      */
-    std::vector<NuiFileExplorer::FileGrid*> gridsWithTwoSides{};
+    struct ColumnOrder
+    {
+        std::vector<NuiFileExplorer::FileGrid*> grids{};
+        bool remoteOnLeft{false};
+
+        void apply(bool value)
+        {
+            remoteOnLeft = value;
+            for (auto* const grid : grids)
+                grid->swapSides(value);
+        }
+    };
+    ColumnOrder columnOrder{};
 
     /**
-     * @brief Keeps a file grid with two sides in gridsWithTwoSides for as long as the registration lives.
+     * @brief Lets a file grid with two sides follow the column order for as long as the registration lives.
      */
     class TwoSidedGridRegistration
     {
       public:
         explicit TwoSidedGridRegistration(NuiFileExplorer::FileGrid& grid)
-            : grid_{grid.rightSide() ? &grid : nullptr}
+            : grid_{grid.sides().size() > 1 ? &grid : nullptr}
         {
             if (grid_)
-                gridsWithTwoSides.push_back(grid_);
+                columnOrder.grids.push_back(grid_);
         }
         ~TwoSidedGridRegistration()
         {
             if (grid_)
-                std::erase(gridsWithTwoSides, grid_);
+                std::erase(columnOrder.grids, grid_);
         }
         TwoSidedGridRegistration(TwoSidedGridRegistration const&) = delete;
         TwoSidedGridRegistration(TwoSidedGridRegistration&&) = delete;
@@ -76,26 +94,20 @@ namespace
     }
 
     /**
-     * @brief Names the user and hostname of this machine as the origin of the local side.
-     *
-     * @param side The local side.
-     * @param alive Expires with the panel, so late replies are dropped.
+     * @brief Hands the user and hostname of this machine to @p onReply, as "user@host".
      */
-    void requestLocalOrigin(NuiFileExplorer::Side* side, std::weak_ptr<bool> alive)
+    void requestLocalOrigin(std::function<void(std::string)> onReply)
     {
         Nui::RpcClient::callWithBackChannel(
             "RpcSystem::getUsername",
-            [side, alive](Nui::val usernameResponse)
+            [onReply = std::move(onReply)](Nui::val usernameResponse)
             {
                 Nui::RpcClient::callWithBackChannel(
                     "RpcSystem::getHostname",
-                    [side, alive, username = stringProperty(usernameResponse, "username")](Nui::val hostnameResponse)
+                    [onReply, username = stringProperty(usernameResponse, "username")](Nui::val hostnameResponse)
                     {
-                        if (alive.expired())
-                            return;
                         const auto hostname = stringProperty(hostnameResponse, "hostname");
-                        side->originHost(username.empty() ? hostname : fmt::format("{}@{}", username, hostname));
-                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        onReply(username.empty() ? hostname : fmt::format("{}@{}", username, hostname));
                     }
                 );
             }
@@ -138,145 +150,143 @@ namespace
     }
 
     /**
-     * @brief The two sides of the file grid, whose view modes are kept apart.
+     * @brief The sides whose view mode and hidden files are remembered apart from each other.
      */
-    enum class GridSide
+    enum class SideSlot
     {
-        Left,
-        Right
+        FirstLocal,
+        SecondLocal,
+        FirstRemote,
+        SecondRemote
     };
 
-    /**
-     * @brief The view mode of @p side, shared by every file grid.
-     */
-    Nui::Observed<SharedData::FileGridViewMode>& globalViewMode(FrontendEvents& events, GridSide side)
+    SideOrigin originOf(SideSlot slot)
     {
-        if (side == GridSide::Left)
-            return events.fileGridLeftSideViewMode;
-        return events.fileGridRightSideViewMode;
+        return slot == SideSlot::FirstLocal || slot == SideSlot::SecondLocal ? SideOrigin::Local : SideOrigin::Remote;
+    }
+
+    bool isSecond(SideSlot slot)
+    {
+        return slot == SideSlot::SecondLocal || slot == SideSlot::SecondRemote;
     }
 
     /**
-     * @brief The saved view mode of @p side.
+     * @brief The view mode every file grid shows @p slot in. Nothing for a second side the user picked none for since
+     *        the start.
      */
-    std::optional<SharedData::FileGridViewMode>& savedViewMode(Persistence::UiOptions& options, GridSide side)
+    std::optional<SharedData::FileGridViewMode> globalViewMode(FrontendEvents const& events, SideSlot slot)
     {
-        if (side == GridSide::Left)
-            return options.fileGridLeftSideViewMode;
-        return options.fileGridRightSideViewMode;
-    }
-
-    /**
-     * @brief The view modes the sides start with and where the user's picks in the View menu go.
-     */
-    struct SideViewModes
-    {
-        NuiFileExplorer::Flavor left;
-        NuiFileExplorer::Flavor right;
-        std::function<void(NuiFileExplorer::Flavor)> onLeftChanged;
-        std::function<void(NuiFileExplorer::Flavor)> onRightChanged;
-    };
-
-    NuiFileExplorer::FileGrid buildFileGrid(
-        FileExplorerPanel::Params& params,
-        Persistence::SessionOptions const& engineOptions,
-        SideViewModes const& viewModes
-    )
-    {
-        auto* filePropertyDialog = params.filePropertyDialog;
-        auto* confirmDialog = params.confirmDialog;
-        auto* inputDialog = params.inputDialog;
-        auto* archiveTransferDialog = params.archiveTransferDialog;
-        auto const& uiOptions = params.uiOptions;
-        auto* stateHolder = params.stateHolder;
-        const auto tileSize = params.events->fileGridTileSize.value();
-
-        if (auto const* remoteFavorites = remoteFavoritesOf(engineOptions))
+        switch (slot)
         {
-            return {
-                {
-                    .pathBarOnTop = uiOptions.fileGridPathBarOnTop,
-                    .showHiddenFiles = uiOptions.showHiddenFilesLocally,
-                    .onShowHiddenFilesChanged =
-                        [stateHolder](bool value)
-                    {
-                        stateHolder->loadModifySave(
-                            [value](Persistence::State& state)
-                            {
-                                state.uiOptions.showHiddenFilesLocally = value;
-                            }
-                        );
-                    },
-                    .flavor = viewModes.left,
-                    .onFlavorChanged = viewModes.onLeftChanged,
-                    .tileSize = tileSize,
-                    .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
-                    .pageSize = uiOptions.fileGridPageSize,
-                    .texts = fileExplorerTexts(),
-                    .origin = NuiFileExplorer::SideOrigin::Local,
-                },
-                {
-                    .pathBarOnTop = uiOptions.fileGridPathBarOnTop,
-                    .showHiddenFiles = uiOptions.showHiddenFilesRemotely,
-                    .onShowHiddenFilesChanged =
-                        [stateHolder](bool value)
-                    {
-                        stateHolder->loadModifySave(
-                            [value](Persistence::State& state)
-                            {
-                                state.uiOptions.showHiddenFilesRemotely = value;
-                            }
-                        );
-                    },
-                    .flavor = viewModes.right,
-                    .onFlavorChanged = viewModes.onRightChanged,
-                    .tileSize = tileSize,
-                    .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
-                    .pageSize = uiOptions.fileGridPageSize,
-                    .texts = fileExplorerTexts(),
-                    .origin = NuiFileExplorer::SideOrigin::Remote,
-                },
-                std::make_unique<LocalSideModel>(
-                    uiOptions, confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
-                ),
-                std::make_unique<RemoteSideModel>(
-                    uiOptions,
-                    *remoteFavorites,
-                    confirmDialog,
-                    inputDialog,
-                    filePropertyDialog,
-                    archiveTransferDialog
-                ),
-            };
+            case SideSlot::FirstLocal:
+                return events.fileGridLeftSideViewMode.value();
+            case SideSlot::SecondLocal:
+                return events.fileGridSecondLocalSideViewMode.value();
+            case SideSlot::FirstRemote:
+                return events.fileGridRightSideViewMode.value();
+            case SideSlot::SecondRemote:
+                return events.fileGridSecondRemoteSideViewMode.value();
         }
+        return std::nullopt;
+    }
 
-        // Local-only (executing-engine) sessions: left side only, no remote.
-        return {
+    void setGlobalViewMode(FrontendEvents& events, SideSlot slot, SharedData::FileGridViewMode mode)
+    {
+        switch (slot)
+        {
+            case SideSlot::FirstLocal:
+                events.fileGridLeftSideViewMode = mode;
+                break;
+            case SideSlot::SecondLocal:
+                events.fileGridSecondLocalSideViewMode = mode;
+                break;
+            case SideSlot::FirstRemote:
+                events.fileGridRightSideViewMode = mode;
+                break;
+            case SideSlot::SecondRemote:
+                events.fileGridSecondRemoteSideViewMode = mode;
+                break;
+        }
+    }
+
+    void setSavedViewMode(Persistence::UiOptions& options, SideSlot slot, SharedData::FileGridViewMode mode)
+    {
+        switch (slot)
+        {
+            case SideSlot::FirstLocal:
+                options.fileGridLeftSideViewMode = mode;
+                break;
+            case SideSlot::SecondLocal:
+                options.fileGridSecondLocalSideViewMode = mode;
+                break;
+            case SideSlot::FirstRemote:
+                options.fileGridRightSideViewMode = mode;
+                break;
+            case SideSlot::SecondRemote:
+                options.fileGridSecondRemoteSideViewMode = mode;
+                break;
+        }
+    }
+
+    void setShowsHiddenFiles(Persistence::UiOptions& options, SideSlot slot, bool value)
+    {
+        switch (slot)
+        {
+            case SideSlot::FirstLocal:
+                options.showHiddenFilesLocally = value;
+                break;
+            case SideSlot::SecondLocal:
+                options.showHiddenFilesOnSecondLocalSide = value;
+                break;
+            case SideSlot::FirstRemote:
+                options.showHiddenFilesRemotely = value;
+                break;
+            case SideSlot::SecondRemote:
+                options.showHiddenFilesOnSecondRemoteSide = value;
+                break;
+        }
+    }
+
+    /**
+     * @brief Whether both columns can show the server of the session. Not for FTP, which moves and copies nothing
+     *        between them.
+     */
+    bool canShowServerTwice(Persistence::SessionOptions const& options)
+    {
+        return std::holds_alternative<Persistence::SshSessionOptions>(options.engine);
+    }
+
+    /**
+     * @brief What a column can show in a session with @p options, in the order of the origin menu.
+     *
+     * @param isConnectionLost No column can start to show the server then, the user could do nothing there and not go
+     *        back either.
+     */
+    std::vector<NuiFileExplorer::SideKindSettings>
+    sideKinds(Persistence::SessionOptions const& options, bool isConnectionLost)
+    {
+        std::vector<NuiFileExplorer::SideKindSettings> kinds{
             {
-                .pathBarOnTop = uiOptions.fileGridPathBarOnTop,
-                .showHiddenFiles = uiOptions.showHiddenFilesLocally,
-                .onShowHiddenFilesChanged =
-                    [stateHolder](bool value)
-                {
-                    stateHolder->loadModifySave(
-                        [value](Persistence::State& state)
-                        {
-                            state.uiOptions.showHiddenFilesLocally = value;
-                        }
-                    );
-                },
-                .flavor = viewModes.left,
-                .onFlavorChanged = viewModes.onLeftChanged,
-                .tileSize = tileSize,
-                .onTileSizeChanged = tileSizeSaver(params.events, stateHolder),
-                .pageSize = uiOptions.fileGridPageSize,
-                .texts = fileExplorerTexts(),
-                .origin = NuiFileExplorer::SideOrigin::Local,
+                .kind = sideKindOf(SideOrigin::Local),
+                .label = sideOriginLabel(SideOrigin::Local),
+                .icon = Ui5Icons::laptop,
             },
-            std::make_unique<LocalSideModel>(
-                uiOptions, confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
-            ),
         };
+        if (remoteFavoritesOf(options) != nullptr)
+        {
+            kinds.push_back({
+                .kind = sideKindOf(SideOrigin::Remote),
+                .label = sideOriginLabel(SideOrigin::Remote),
+                .icon = Ui5Icons::it_host,
+                .onlyOnceReason = canShowServerTwice(options)
+                    ? std::string{}
+                    : language->get("fileExplorer", "origin", "remoteOnlyOnce"),
+                .unavailableReason = isConnectionLost
+                    ? language->get("fileExplorer", "origin", "notWhileConnectionLost")
+                    : std::string{},
+            });
+        }
+        return kinds;
     }
 }
 
@@ -291,18 +301,39 @@ struct FileExplorerPanel::Implementation
     std::optional<std::string> persistenceSessionName;
     Persistence::UiOptions uiOptions;
     Persistence::SessionOptions engineOptions;
-    Nui::Observed<bool>* isInLostConnectionState;
+    bool isDisconnected;
+
+    /**
+     * @brief The user and host of this machine, empty until the backend told them.
+     */
+    std::string localOrigin{};
+    /**
+     * @brief The user, host and port of the server, empty until the session told them.
+     */
+    std::string remoteOrigin{};
+    /**
+     * @brief Run for each side of the file grid, also when one is made later.
+     */
+    std::vector<std::function<void(NuiFileExplorer::Side&)>> sideConfigurations{};
+    FileExplorerPanel::Server server{};
+    std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize{};
 
     NuiFileExplorer::FileGrid fileGrid;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridTileSize>> tileSizeListener;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> leftViewModeListener;
     Nui::ListenRemover<Nui::Observed<SharedData::FileGridViewMode>> rightViewModeListener;
+    Nui::ListenRemover<decltype(FrontendEvents::fileGridSecondLocalSideViewMode)> secondLocalViewModeListener;
+    Nui::ListenRemover<decltype(FrontendEvents::fileGridSecondRemoteSideViewMode)> secondRemoteViewModeListener;
     TwoSidedGridRegistration gridRegistration{fileGrid};
     Nui::Observed<std::shared_ptr<Nui::Dom::Element>> fileExplorerElement{};
     LanguageChangeListener languageListener{};
     Nui::ListenRemover<decltype(FrontendEvents::onSettingsChanged)> settingsListener{};
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     bool uploadsNeedUnsafeFastMode{false};
+    /**
+     * @brief What a restored side shows is no choice of the user and is not saved.
+     */
+    bool isRestoring{false};
     TEST_ONLY(Nui::Observed<bool> noRemoteListing{false};)
 
     explicit Implementation(Params&& params)
@@ -315,15 +346,14 @@ struct FileExplorerPanel::Implementation
         , persistenceSessionName{std::move(params.persistenceSessionName)}
         , uiOptions{params.uiOptions}
         , engineOptions{std::move(params.engineOptions)}
-        , isInLostConnectionState{params.isInLostConnectionState}
-        , fileGrid{buildFileGrid(params, engineOptions, sideViewModes())}
+        , isDisconnected{params.isDisconnected}
+        , fileGrid{makeFileGrid()}
         , tileSizeListener{Nui::smartListen(
               events->fileGridTileSize,
               [this](SharedData::FileGridTileSize size)
               {
-                  fileGrid.leftSide().tileSize(size);
-                  if (auto* remote = fileGrid.rightSide())
-                      remote->tileSize(size);
+                  for (auto* const side : fileGrid.sides())
+                      side->tileSize(size);
                   Nui::globalEventContext.executeActiveEventsImmediately();
               }
           )}
@@ -331,66 +361,260 @@ struct FileExplorerPanel::Implementation
               events->fileGridLeftSideViewMode,
               [this](SharedData::FileGridViewMode)
               {
-                  showViewMode(GridSide::Left);
+                  showViewMode(SideSlot::FirstLocal);
               }
           )}
         , rightViewModeListener{Nui::smartListen(
               events->fileGridRightSideViewMode,
               [this](SharedData::FileGridViewMode)
               {
-                  showViewMode(GridSide::Right);
+                  showViewMode(SideSlot::FirstRemote);
+              }
+          )}
+        , secondLocalViewModeListener{Nui::smartListen(
+              events->fileGridSecondLocalSideViewMode,
+              [this](std::optional<SharedData::FileGridViewMode> const&)
+              {
+                  showViewMode(SideSlot::SecondLocal);
+              }
+          )}
+        , secondRemoteViewModeListener{Nui::smartListen(
+              events->fileGridSecondRemoteSideViewMode,
+              [this](std::optional<SharedData::FileGridViewMode> const&)
+              {
+                  showViewMode(SideSlot::SecondRemote);
               }
           )}
     {}
 
-    SideViewModes sideViewModes()
+    /**
+     * @brief Both sides for a remote session, a single one for a local session. Either can show a second local side,
+     *        a session with SFTP a second remote one too.
+     */
+    NuiFileExplorer::FileGrid makeFileGrid()
     {
+        const auto hasRemote = remoteFavoritesOf(engineOptions) != nullptr;
         return {
-            .left = globalViewMode(*events, GridSide::Left).value(),
-            .right = globalViewMode(*events, GridSide::Right).value(),
-            .onLeftChanged =
-                [this](NuiFileExplorer::Flavor mode)
+            makeSide(SideSlot::FirstLocal, uiOptions.showHiddenFilesLocally),
+            hasRemote ? makeSide(SideSlot::FirstRemote, uiOptions.showHiddenFilesRemotely) : nullptr,
+            sideKinds(engineOptions, isDisconnected),
+            [this](NuiFileExplorer::SideKind const& kind) -> std::shared_ptr<NuiFileExplorer::Side>
             {
-                saveViewMode(GridSide::Left, mode);
-            },
-            .onRightChanged =
-                [this](NuiFileExplorer::Flavor mode)
-            {
-                saveViewMode(GridSide::Right, mode);
+                const bool isRemote = kind == sideKindOf(SideOrigin::Remote);
+                if (isRemote && !canShowServerTwice(engineOptions))
+                    return nullptr;
+                auto side = makeSecondSide(isRemote ? SideSlot::SecondRemote : SideSlot::SecondLocal);
+                for (auto const& configure : sideConfigurations)
+                    configure(*side);
+                lendServerTo(*side);
+                return side;
             },
         };
     }
 
-    NuiFileExplorer::Side* fileGridSide(GridSide side)
+    /**
+     * @brief The side has the settings the user picked for a second side of its kind, those of the first one before.
+     */
+    std::shared_ptr<NuiFileExplorer::Side> makeSecondSide(SideSlot slot)
     {
-        if (side == GridSide::Left)
-            return &fileGrid.leftSide();
-        return fileGrid.rightSide();
+        auto const& first = *firstSideOf(originOf(slot));
+        auto const& saved = stateHolder->stateCache().uiOptions;
+        const bool isLocal = originOf(slot) == SideOrigin::Local;
+        auto const& hiddenFiles =
+            isLocal ? saved.showHiddenFilesOnSecondLocalSide : saved.showHiddenFilesOnSecondRemoteSide;
+        auto const& viewMode = isLocal ? saved.fileGridSecondLocalSideViewMode : saved.fileGridSecondRemoteSideViewMode;
+        return makeSide(slot, hiddenFiles.value_or(first.showHiddenFiles()), viewMode.value_or(first.flavor()));
     }
 
     /**
-     * @brief Shows @p side in its view mode, unless it already is.
+     * @param viewMode Used when no file grid shows @p slot in another one.
      */
-    void showViewMode(GridSide side)
+    std::shared_ptr<NuiFileExplorer::Side> makeSide(
+        SideSlot slot,
+        bool showHiddenFiles,
+        SharedData::FileGridViewMode viewMode = SharedData::defaultFileGridViewMode
+    )
     {
-        auto* const gridSide = fileGridSide(side);
-        if (!gridSide)
-            return;
-        const auto mode = globalViewMode(*events, side).value();
-        if (gridSide->flavor() != mode)
-            gridSide->flavor(mode);
+        return std::make_shared<NuiFileExplorer::Side>(
+            NuiFileExplorer::SideSettings{
+                .pathBarOnTop = uiOptions.fileGridPathBarOnTop,
+                .showHiddenFiles = showHiddenFiles,
+                .onShowHiddenFilesChanged =
+                    [this, slot](bool value)
+                {
+                    saveHiddenFiles(slot, value);
+                },
+                .flavor = globalViewMode(*events, slot).value_or(viewMode),
+                .onFlavorChanged =
+                    [this, slot](NuiFileExplorer::Flavor mode)
+                {
+                    saveViewMode(slot, mode);
+                },
+                .tileSize = events->fileGridTileSize.value(),
+                .onTileSizeChanged = tileSizeSaver(events, stateHolder),
+                .pageSize = uiOptions.fileGridPageSize,
+                .texts = fileExplorerTexts(),
+            },
+            makeModel(slot)
+        );
+    }
+
+    std::unique_ptr<SideModel> makeModel(SideSlot slot)
+    {
+        auto model = originOf(slot) == SideOrigin::Remote ? makeRemoteModel() : makeLocalModel();
+        if (isSecond(slot))
+            model->shareFavoritesOf(modelOf(*firstSideOf(originOf(slot))));
+        return model;
+    }
+
+    std::unique_ptr<SideModel> makeLocalModel()
+    {
+        return std::make_unique<LocalSideModel>(
+            uiOptions, confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
+        );
+    }
+
+    std::unique_ptr<SideModel> makeRemoteModel()
+    {
+        if (isDisconnected)
+            return std::make_unique<UnreachableSideModel>(
+                uiOptions, confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
+            );
+        return std::make_unique<RemoteSideModel>(
+            uiOptions,
+            *remoteFavoritesOf(engineOptions),
+            confirmDialog,
+            inputDialog,
+            filePropertyDialog,
+            archiveTransferDialog
+        );
+    }
+
+    static SideModel& modelOf(NuiFileExplorer::Side& side)
+    {
+        return static_cast<SideModel&>(side.model());
     }
 
     /**
-     * @brief Shares the view mode the user picked on @p side with every file grid and saves it.
+     * @brief The model of the first local side, every file explorer has one.
      */
-    void saveViewMode(GridSide side, SharedData::FileGridViewMode mode)
+    LocalSideModel& firstLocalModel()
     {
-        globalViewMode(*events, side) = mode;
-        stateHolder->loadModifySave(
-            [side, mode](Persistence::State& state)
+        return static_cast<LocalSideModel&>(modelOf(*firstSideOf(SideOrigin::Local)));
+    }
+
+    /**
+     * @brief The sides of @p origin among @p sides.
+     */
+    static std::vector<NuiFileExplorer::Side*> filterSides(std::vector<NuiFileExplorer::Side*> sides, SideOrigin origin)
+    {
+        std::erase_if(
+            sides,
+            [kind = sideKindOf(origin)](NuiFileExplorer::Side const* side)
             {
-                savedViewMode(state.uiOptions, side) = mode;
+                return side->identity().kind != kind;
+            }
+        );
+        return sides;
+    }
+
+    std::vector<NuiFileExplorer::Side*> sidesOf(SideOrigin origin) const
+    {
+        return filterSides(fileGrid.sides(), origin);
+    }
+
+    std::vector<NuiFileExplorer::Side*> shownSidesOf(SideOrigin origin) const
+    {
+        return filterSides(fileGrid.shownSides(), origin);
+    }
+
+    NuiFileExplorer::Side* firstSideOf(SideOrigin origin) const
+    {
+        const auto sides = sidesOf(origin);
+        return sides.empty() ? nullptr : sides.front();
+    }
+
+    /**
+     * @brief Runs @p configure for each side now and for one that is made later.
+     */
+    void configureSides(std::function<void(NuiFileExplorer::Side&)> configure)
+    {
+        for (auto* const side : fileGrid.sides())
+            configure(*side);
+        sideConfigurations.push_back(std::move(configure));
+    }
+
+    void lendServerTo(NuiFileExplorer::Side& side)
+    {
+        modelOf(side).setOnSynchronize(onSynchronize);
+        if (auto* const local = dynamic_cast<LocalSideModel*>(&side.model()))
+        {
+            local->uploadQueue(server.operations);
+            local->setFileTracking(server.fileTracking);
+        }
+        else if (auto* const remote = dynamic_cast<RemoteSideModel*>(&side.model()))
+        {
+            remote->remoteOperations(server.operations);
+            remote->setFileTracking(server.fileTracking);
+            remote->setDocumentTabs(server.documentTabs);
+        }
+    }
+
+    template <typename ModelT>
+    void configureModels(std::function<void(ModelT&)> configure)
+    {
+        configureSides(
+            [configure = std::move(configure)](NuiFileExplorer::Side& side)
+            {
+                if (auto* const model = dynamic_cast<ModelT*>(&side.model()))
+                    configure(*model);
+            }
+        );
+    }
+
+    void saveHiddenFiles(SideSlot slot, bool value)
+    {
+        if (isRestoring)
+            return;
+        stateHolder->loadModifySave(
+            [slot, value](Persistence::State& state)
+            {
+                setShowsHiddenFiles(state.uiOptions, slot, value);
+            }
+        );
+    }
+
+    /**
+     * @brief The side of @p slot, nullptr when there is none (yet).
+     */
+    NuiFileExplorer::Side* sideAt(SideSlot slot) const
+    {
+        const auto sides = sidesOf(originOf(slot));
+        const auto index = isSecond(slot) ? 1u : 0u;
+        return index < sides.size() ? sides[index] : nullptr;
+    }
+
+    /**
+     * @brief Shows the side of @p slot in its view mode, unless it already is.
+     */
+    void showViewMode(SideSlot slot)
+    {
+        auto* const side = sideAt(slot);
+        const auto mode = globalViewMode(*events, slot);
+        if (side && mode && side->flavor() != *mode)
+            side->flavor(*mode);
+    }
+
+    /**
+     * @brief Shares the view mode the user picked for @p slot with every file grid and saves it.
+     */
+    void saveViewMode(SideSlot slot, SharedData::FileGridViewMode mode)
+    {
+        setGlobalViewMode(*events, slot, mode);
+        stateHolder->loadModifySave(
+            [slot, mode](Persistence::State& state)
+            {
+                setSavedViewMode(state.uiOptions, slot, mode);
             },
             [](std::optional<std::string> const& error)
             {
@@ -400,14 +624,47 @@ struct FileExplorerPanel::Implementation
         );
     }
 
+    static FileExplorerSideSnapshot snapshotOf(NuiFileExplorer::Side& side)
+    {
+        return {
+            .model = modelOf(side).snapshot(),
+            .view = side.view(),
+            .flavor = side.flavor(),
+            .showHiddenFiles = side.showHiddenFiles(),
+            .sort = side.sort(),
+            .placesOpen = side.placesOpen(),
+        };
+    }
+
+    /**
+     * @brief The settings go first, so the listing shows with them.
+     */
+    static void restoreSide(NuiFileExplorer::Side& side, FileExplorerSideSnapshot const& snapshot)
+    {
+        side.flavor(snapshot.flavor);
+        side.showHiddenFiles(snapshot.showHiddenFiles);
+        side.sort(snapshot.sort);
+        side.placesOpen(snapshot.placesOpen);
+
+        auto& model = modelOf(side);
+        model.showSnapshot(snapshot.model);
+        if (side.places())
+            side.places()->reloadDefaultPlaces();
+        // The side takes the change of its path for the start of a navigation, the items end that.
+        Nui::globalEventContext.executeActiveEventsImmediately();
+        if (!snapshot.model.listedDirectory.empty())
+            side.restoreView(snapshot.view);
+        model.openRestored();
+    }
+
 #ifdef NUI_SFTP_TEST_INJECTIONS
     /**
      * @brief Whether the remote side shows a listing, never true without a remote side.
      */
     Nui::Observed<bool>& remoteHasListing()
     {
-        auto* const remote = static_cast<RemoteSideModel*>(fileGrid.rightModel());
-        return remote ? remote->hasListing() : noRemoteListing;
+        auto* const remote = firstSideOf(SideOrigin::Remote);
+        return remote ? modelOf(*remote).hasListing() : noRemoteListing;
     }
 #endif
 
@@ -416,7 +673,7 @@ struct FileExplorerPanel::Implementation
      */
     void applyRemoteOriginWarning()
     {
-        auto* const remote = fileGrid.rightSide();
+        auto* const remote = firstSideOf(SideOrigin::Remote);
         if (!remote)
             return;
         if (!uploadsNeedUnsafeFastMode)
@@ -439,17 +696,15 @@ FileExplorerPanel& FileExplorerPanel::operator=(FileExplorerPanel&&) = default;
 
 void FileExplorerPanel::setup()
 {
-    if (impl_->fileGrid.rightSide())
+    if (remoteFileGridSide())
     {
-        impl_->fileGrid.swapSides(impl_->uiOptions.fileGridRemoteOnLeft);
+        // Not from the options of the session: another one may have swapped the sides while this one connected.
+        columnOrder.remoteOnLeft = impl_->stateHolder->stateCache().uiOptions.fileGridRemoteOnLeft;
+        impl_->fileGrid.swapSides(columnOrder.remoteOnLeft);
         impl_->fileGrid.onSidesSwapped(
-            [stateHolder = impl_->stateHolder, swappedGrid = &impl_->fileGrid](bool swapped)
+            [stateHolder = impl_->stateHolder](bool swapped)
             {
-                for (auto* grid : gridsWithTwoSides)
-                {
-                    if (grid != swappedGrid)
-                        grid->swapSides(swapped);
-                }
+                columnOrder.apply(swapped);
                 stateHolder->loadModifySave(
                     [swapped](Persistence::State& state)
                     {
@@ -458,7 +713,7 @@ void FileExplorerPanel::setup()
                 );
             }
         );
-        // The settings page changes the column order too.
+        // The settings page changes the column order too. Other settings leave the columns as the user picked them.
         impl_->settingsListener = Nui::smartListen(
             impl_->events->onSettingsChanged,
             [impl = impl_.get(), aliveWeak = std::weak_ptr<bool>{impl_->alive}](auto const&)
@@ -469,8 +724,8 @@ void FileExplorerPanel::setup()
                         if (!aliveWeak.lock())
                             return;
                         const bool remoteOnLeft = impl->stateHolder->stateCache().uiOptions.fileGridRemoteOnLeft;
-                        if (remoteOnLeft != impl->fileGrid.sidesSwapped())
-                            impl->fileGrid.swapSides(remoteOnLeft);
+                        if (remoteOnLeft != columnOrder.remoteOnLeft)
+                            columnOrder.apply(remoteOnLeft);
                     }
                 );
             }
@@ -481,35 +736,42 @@ void FileExplorerPanel::setup()
     // live in uiOptions; remote-side favorites live inside the remote session's
     // engine config, so the remote callback has to look up the session by
     // name at persist time.
-    static_cast<LocalSideModel*>(&impl_->fileGrid.leftModel())
-        ->setOnFavoritesChanged(
-            [stateHolder = impl_->stateHolder](std::vector<std::string> favs)
-            {
-                stateHolder->loadModifySave(
-                    [favs = std::move(favs)](Persistence::State& state)
-                    {
-                        state.uiOptions.localFavorites = favs;
-                    }
-                );
-            }
-        );
-    if (auto* remote = static_cast<RemoteSideModel*>(impl_->fileGrid.rightModel());
-        remote && impl_->persistenceSessionName)
+    configureLocalSides(
+        [stateHolder = impl_->stateHolder](LocalSideModel& side)
+        {
+            side.setOnFavoritesChanged(
+                [stateHolder](std::vector<std::string> favs)
+                {
+                    stateHolder->loadModifySave(
+                        [favs = std::move(favs)](Persistence::State& state)
+                        {
+                            state.uiOptions.localFavorites = favs;
+                        }
+                    );
+                }
+            );
+        }
+    );
+    if (impl_->persistenceSessionName)
     {
-        remote->setOnFavoritesChanged(
-            [stateHolder = impl_->stateHolder,
-                sessionName = *impl_->persistenceSessionName](std::vector<std::string> favs)
+        configureRemoteSides(
+            [stateHolder = impl_->stateHolder, sessionName = *impl_->persistenceSessionName](RemoteSideModel& side)
             {
-                stateHolder->loadModifySave(
-                    [favs = std::move(favs), sessionName](Persistence::State& state)
+                side.setOnFavoritesChanged(
+                    [stateHolder, sessionName](std::vector<std::string> favs)
                     {
-                        const auto iter = state.sessions.find(sessionName);
-                        if (iter == state.sessions.end())
-                            return;
-                        if (auto* ssh = std::get_if<Persistence::SshSessionOptions>(&iter->second.engine))
-                            ssh->remoteFavorites = favs;
-                        else if (auto* ftp = std::get_if<Persistence::FtpSessionOptions>(&iter->second.engine))
-                            ftp->remoteFavorites = favs;
+                        stateHolder->loadModifySave(
+                            [favs = std::move(favs), sessionName](Persistence::State& state)
+                            {
+                                const auto iter = state.sessions.find(sessionName);
+                                if (iter == state.sessions.end())
+                                    return;
+                                if (auto* ssh = std::get_if<Persistence::SshSessionOptions>(&iter->second.engine))
+                                    ssh->remoteFavorites = favs;
+                                else if (auto* ftp = std::get_if<Persistence::FtpSessionOptions>(&iter->second.engine))
+                                    ftp->remoteFavorites = favs;
+                            }
+                        );
                     }
                 );
             }
@@ -520,10 +782,11 @@ void FileExplorerPanel::setup()
         [this](std::string const&)
         {
             impl_->fileGrid.texts(fileExplorerTexts());
-            // The default place names come from the side models, which translate them when they are requested.
-            for (auto* side : {&impl_->fileGrid.leftSide(), impl_->fileGrid.rightSide()})
+            impl_->fileGrid.kinds(sideKinds(impl_->engineOptions, impl_->isDisconnected));
+            for (auto* const side : impl_->fileGrid.sides())
             {
-                if (side && side->places())
+                // The default place names come from the side models, which translate them when they are requested.
+                if (side->places())
                     side->places()->reloadDefaultPlaces();
             }
             impl_->applyRemoteOriginWarning();
@@ -531,55 +794,66 @@ void FileExplorerPanel::setup()
         }
     );
 
-    if (auto* remote = remoteSideModel(); remote)
-    {
-        remote->setItemUpdateFunction(
-            [this](bool sorted, bool reapplySelection)
-            {
-                if (auto* side = remoteFileGridSide(); side)
-                    side->updateItems(sorted, reapplySelection);
-            }
-        );
-    }
-    localSideModel().setItemUpdateFunction(
-        [this](bool sorted, bool reapplySelection)
+    impl_->configureSides(
+        [impl = impl_.get()](NuiFileExplorer::Side& side)
         {
-            localFileGridSide().updateItems(sorted, reapplySelection);
+            auto& model = Implementation::modelOf(side);
+            if (impl->isDisconnected)
+            {
+                model.setDisconnected();
+                side.blocked(model.origin() == SideOrigin::Remote);
+            }
+            model.setItemUpdateFunction(
+                [&side](bool sorted, bool reapplySelection)
+                {
+                    side.updateItems(sorted, reapplySelection);
+                }
+            );
+            model.setPendingDeleteFunction(
+                [impl, origin = model.origin()](std::vector<std::filesystem::path> const& fullPaths)
+                {
+                    for (auto* const sameOrigin : impl->sidesOf(origin))
+                        sameOrigin->markPendingDelete(fullPaths);
+                }
+            );
+            model.setOnFilesChanged(
+                [impl, &side, origin = model.origin()]()
+                {
+                    for (auto* const sameOrigin : impl->shownSidesOf(origin))
+                    {
+                        if (sameOrigin != &side)
+                            sameOrigin->model().onOutdated();
+                    }
+                }
+            );
+            side.originHost(model.origin() == SideOrigin::Local ? impl->localOrigin : impl->remoteOrigin);
         }
     );
-    if (auto* remote = remoteSideModel(); remote)
-    {
-        remote->setPendingDeleteFunction(
-            [this](std::vector<std::filesystem::path> const& fullPaths)
-            {
-                if (auto* side = remoteFileGridSide(); side)
-                    side->markPendingDelete(fullPaths);
-            }
-        );
-    }
-    localSideModel().setPendingDeleteFunction(
-        [this](std::vector<std::filesystem::path> const& fullPaths)
+    configureRemoteSides(
+        [this](RemoteSideModel& side)
         {
-            localFileGridSide().markPendingDelete(fullPaths);
+            side.setLocalModel(&localSideModel());
         }
     );
-    if (auto* remote = remoteSideModel(); remote)
-    {
-        remote->setLocalModel(&localSideModel());
-        localSideModel().setRemoteModel(remote);
-    }
-    else
-    {
-        localSideModel().setRemoteModel(nullptr);
-    }
 
-    requestLocalOrigin(&localFileGridSide(), impl_->alive);
+    requestLocalOrigin(
+        [impl = impl_.get(), alive = std::weak_ptr<bool>{impl_->alive}](std::string userAndHost)
+        {
+            if (alive.expired())
+                return;
+            impl->localOrigin = std::move(userAndHost);
+            for (auto* const side : impl->sidesOf(SideOrigin::Local))
+                side->originHost(impl->localOrigin);
+            Nui::globalEventContext.executeActiveEventsImmediately();
+        }
+    );
 }
 
 void FileExplorerPanel::setRemoteOrigin(std::string userAndHost)
 {
-    if (auto* remote = remoteFileGridSide(); remote)
-        remote->originHost(std::move(userAndHost));
+    impl_->remoteOrigin = std::move(userAndHost);
+    for (auto* const side : impl_->sidesOf(SideOrigin::Remote))
+        side->originHost(impl_->remoteOrigin);
 }
 
 void FileExplorerPanel::setUploadsNeedUnsafeFastMode(bool value)
@@ -590,9 +864,18 @@ void FileExplorerPanel::setUploadsNeedUnsafeFastMode(bool value)
 
 void FileExplorerPanel::setOnSynchronize(std::function<void(std::filesystem::path, std::filesystem::path)> onSync)
 {
-    localFileGridSide().setOnSynchronize(onSync);
-    if (auto* remote = remoteFileGridSide(); remote)
-        remote->setOnSynchronize(std::move(onSync));
+    if (!remoteFileGridSide())
+        return;
+    impl_->onSynchronize = std::move(onSync);
+    for (auto* const side : impl_->fileGrid.sides())
+        impl_->lendServerTo(*side);
+}
+
+void FileExplorerPanel::useServer(Server const& server)
+{
+    impl_->server = server;
+    for (auto* const side : impl_->fileGrid.sides())
+        impl_->lendServerTo(*side);
 }
 
 Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
@@ -601,33 +884,27 @@ Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
     using Nui::Elements::div;
 
     // clang-format off
-    // Per-panel view blocker SFTP-bound widgets dim themselves during a
-    // reconnect cycle so the user can't act on stale remote state.
-    // Terminal panels are deliberately not blocked (local shells keep
-    // working; primary SSH terminals are locked at the engine level).
     return div{
         TEST_ID("file-explorer")
         TEST_ATTRIBUTE("remote-listed", impl_->remoteHasListing())
         style = "width: 100%; height: 100%; position: relative; display: block",
     }(
-        impl_->fileGrid(),
-        div{
-            style = observe(*impl_->isInLostConnectionState).generate([this](){
-                return fmt::format("display: {};", impl_->isInLostConnectionState->value() ? "block" : "none");
-            }),
-            class_ = "session-panel-blocker",
-        }()
+        impl_->fileGrid()
     );
     // clang-format on
 }
 
 void FileExplorerPanel::onDrop(
-    bool isLocalSide,
+    NuiFileExplorer::SideId const& targetSide,
     std::vector<SharedData::DroppedItem> entries,
     std::optional<std::string> const& subdir,
     NuiFileExplorer::DropAction suggested
 )
 {
+    auto* const side = impl_->fileGrid.findSide(targetSide);
+    if (!side)
+        return Log::error("Files were dropped on an unknown side '{}'.", targetSide.value());
+
     std::vector<NuiFileExplorer::Item> items;
     items.reserve(entries.size());
     std::transform(
@@ -640,16 +917,82 @@ void FileExplorerPanel::onDrop(
         }
     );
 
-    if (isLocalSide)
-        return localSideModel().onDropOnSide(items, subdir, suggested);
-    localSideModel().onTransfer(items, subdir);
+    side->model().onDropExternal(items, subdir, suggested, false);
 }
 
-void FileExplorerPanel::dropLayoutMetadata(std::string const& sessionLayoutId)
+void FileExplorerPanel::configureLocalSides(std::function<void(LocalSideModel&)> configure)
 {
-    impl_->fileGrid.leftModel().dropMetadata(sessionLayoutId);
-    if (impl_->fileGrid.rightModel())
-        impl_->fileGrid.rightModel()->dropMetadata(sessionLayoutId);
+    impl_->configureModels(std::move(configure));
+}
+
+void FileExplorerPanel::configureRemoteSides(std::function<void(RemoteSideModel&)> configure)
+{
+    impl_->configureModels(std::move(configure));
+}
+
+NuiFileExplorer::Side* FileExplorerPanel::revealSide(SideOrigin origin)
+{
+    return impl_->fileGrid.reveal(sideKindOf(origin));
+}
+
+void FileExplorerPanel::refreshShownSides(SideOrigin origin)
+{
+    for (auto* const side : impl_->shownSidesOf(origin))
+        side->model().onOutdated();
+}
+
+void FileExplorerPanel::refreshSidesShowing(SideOrigin origin, std::filesystem::path const& directory)
+{
+    for (auto* const side : impl_->shownSidesOf(origin))
+        Implementation::modelOf(*side).refreshIfShowing(directory);
+}
+
+void FileExplorerPanel::showFirstDirectory(SideOrigin origin, std::filesystem::path const& directory)
+{
+    for (auto* const side : impl_->sidesOf(origin))
+    {
+        if (side->path().empty())
+            side->path(directory);
+    }
+}
+
+void FileExplorerPanel::closeQuestions()
+{
+    for (auto* const side : impl_->fileGrid.sides())
+        Implementation::modelOf(*side).closeQuestions();
+}
+
+void FileExplorerPanel::closeMenus()
+{
+    impl_->fileGrid.closeMenus();
+}
+
+FileExplorerSnapshot FileExplorerPanel::captureSnapshot()
+{
+    std::vector<FileExplorerSideSnapshot> sides{};
+    for (auto* const side : impl_->fileGrid.sides())
+        sides.push_back(Implementation::snapshotOf(*side));
+    return {
+        .layout = impl_->fileGrid.layout(),
+        .sides = std::move(sides),
+        .copiedItems = impl_->fileGrid.copiedItems(),
+        .uploadsNeedUnsafeFastMode = impl_->uploadsNeedUnsafeFastMode,
+    };
+}
+
+void FileExplorerPanel::restore(FileExplorerSnapshot const& snapshot)
+{
+    if (!impl_->fileGrid.restore(snapshot.layout))
+        return Log::warn("The file explorer has other sides than before, it starts anew.");
+
+    setUploadsNeedUnsafeFastMode(snapshot.uploadsNeedUnsafeFastMode);
+    impl_->isRestoring = true;
+    const auto sides = impl_->fileGrid.sides();
+    for (std::size_t index = 0; index < std::min(sides.size(), snapshot.sides.size()); ++index)
+        Implementation::restoreSide(*sides[index], snapshot.sides[index]);
+    impl_->isRestoring = false;
+    if (snapshot.copiedItems)
+        impl_->fileGrid.copiedItems(*snapshot.copiedItems);
 }
 
 NuiFileExplorer::FileGrid& FileExplorerPanel::fileGrid()
@@ -659,24 +1002,32 @@ NuiFileExplorer::FileGrid& FileExplorerPanel::fileGrid()
 
 NuiFileExplorer::Side& FileExplorerPanel::localFileGridSide()
 {
-    return impl_->fileGrid.leftSide();
+    return *impl_->firstSideOf(SideOrigin::Local);
 }
 
 NuiFileExplorer::Side* FileExplorerPanel::remoteFileGridSide()
 {
-    return impl_->fileGrid.rightSide();
+    return impl_->firstSideOf(SideOrigin::Remote);
 }
 
 LocalSideModel& FileExplorerPanel::localSideModel()
 {
-    return static_cast<LocalSideModel&>(localFileGridSide().model());
+    return impl_->firstLocalModel();
 }
 
-RemoteSideModel* FileExplorerPanel::remoteSideModel()
+void FileExplorerPanel::setRemoteHome(std::filesystem::path const& home, bool readUserDirectories)
 {
-    if (!remoteFileGridSide())
-        return nullptr;
-    return static_cast<RemoteSideModel*>(&remoteFileGridSide()->model());
+    configureRemoteSides(
+        [home, readUserDirectories](RemoteSideModel& side)
+        {
+            side.setRemoteHome(home, readUserDirectories);
+        }
+    );
+    for (auto* const side : impl_->sidesOf(SideOrigin::Remote))
+    {
+        if (side->places())
+            side->places()->reloadDefaultPlaces();
+    }
 }
 
 Nui::Observed<std::shared_ptr<Nui::Dom::Element>>& FileExplorerPanel::elementObservable()

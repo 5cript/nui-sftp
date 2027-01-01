@@ -2,11 +2,13 @@
 
 #include <remote_io/async/buffer_provider.hpp>
 #include <remote_io/remote_file_system.hpp>
+#include <utility/algorithm/case_convert.hpp>
 
 #include <fmt/format.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -56,10 +58,30 @@ namespace RemoteIo::Test
             return unsupported.get_future();
         }
         std::expected<void, RemoteError> writeInStrand(std::string_view data) override;
-        std::expected<std::shared_ptr<AsyncTransferContext>, RemoteError>
-        readAsyncInStrand(SignedSizeType, char*, SignedSizeType, std::function<bool(SignedSizeType)>) override
+        /**
+         * @brief Has read everything when it returns.
+         */
+        std::expected<std::shared_ptr<AsyncTransferContext>, RemoteError> readAsyncInStrand(
+            SignedSizeType totalFileSize,
+            char* buffer,
+            SignedSizeType bufferSize,
+            std::function<bool(SignedSizeType)> onRead
+        ) override
         {
-            return std::unexpected(RemoteError{.kind = RemoteErrorKind::Unsupported});
+            auto context = std::make_shared<AsyncTransferContext>();
+            for (auto left = totalFileSize; left > 0;)
+            {
+                const auto read = readSomeInStrand(buffer, static_cast<std::size_t>(std::min(left, bufferSize)));
+                if (!read)
+                    return std::unexpected(read.error());
+                const auto length = static_cast<SignedSizeType>(*read);
+                if (length == 0 || !onRead(length))
+                    return std::unexpected(RemoteError{.kind = RemoteErrorKind::Failure});
+                context->addBytesTransferred(length);
+                left -= length;
+            }
+            context->complete();
+            return context;
         }
         /**
          * @brief Writes everything before it returns, or fails as Options::truncatedAsyncWrite says.
@@ -123,6 +145,8 @@ namespace RemoteIo::Test
             std::optional<std::filesystem::perms> createdMode{};
             /** @brief ProbeEntry tells where a link ends, not the link, as MLST and SIZE over FTP. */
             bool probeFollowsLinks{false};
+            /** @brief The canonical home directory, without it the server does not tell. */
+            std::optional<Paths::RemotePath> home{};
         };
 
         FakeRemoteFileSystem(ProcessingStrand* strand, Options options)
@@ -170,6 +194,41 @@ namespace RemoteIo::Test
                     .linkTarget = std::move(target),
                 }
             );
+        }
+
+        /**
+         * @brief Makes the directory @p path another file system, nothing is renamed into or out of it.
+         */
+        void mount(Paths::RemotePath const& path)
+        {
+            addDirectory(path);
+            std::scoped_lock lock{mutex_};
+            mounts_.push_back(path);
+        }
+
+        /**
+         * @brief Below the directory @p path names count as the same when @p folded makes them the same.
+         */
+        void foldCaseBelow(
+            Paths::RemotePath const& path,
+            std::function<std::string(std::string const&)> folded = Utility::Algorithm::toLowerCase
+        )
+        {
+            std::scoped_lock lock{mutex_};
+            folded_ = std::move(folded);
+            foldedDirectories_.push_back(path);
+        }
+
+        /**
+         * @brief Mounts @p first at @p second as well: both show the same, but nothing is renamed between them.
+         */
+        void mountTwice(Paths::RemotePath const& first, Paths::RemotePath const& second)
+        {
+            mount(first);
+            mount(second);
+            std::scoped_lock lock{mutex_};
+            twins_ = {first, second};
+            showTwins();
         }
 
         /**
@@ -227,6 +286,43 @@ namespace RemoteIo::Test
             if (node == nodes_.end())
                 return std::nullopt;
             return node->second.permissions;
+        }
+
+        /**
+         * @brief Where the symbolic link at @p path points, nothing when there is none.
+         */
+        std::optional<std::string> linkTargetOf(Paths::RemotePath const& path) const
+        {
+            std::scoped_lock lock{mutex_};
+            const auto node = nodes_.find(path.value());
+            if (node == nodes_.end() || node->second.type != SharedData::FileType::Symlink)
+                return std::nullopt;
+            return node->second.linkTarget;
+        }
+
+        /**
+         * @brief The paths of all entries below @p directory, sorted.
+         */
+        std::vector<std::string> pathsBelow(Paths::RemotePath const& directory) const
+        {
+            std::scoped_lock lock{mutex_};
+            std::vector<std::string> paths;
+            for (auto const& [path, node] : nodes_)
+            {
+                if (path != directory.value() && Paths::RemotePath::make(path).value().isWithin(directory))
+                    paths.push_back(path);
+            }
+            return paths;
+        }
+
+        /**
+         * @brief The modification time of the entry at @p path, 0 when there is none.
+         */
+        std::uint64_t modificationTimeOf(Paths::RemotePath const& path) const
+        {
+            std::scoped_lock lock{mutex_};
+            const auto node = nodes_.find(path.value());
+            return node == nodes_.end() ? 0u : node->second.mtime;
         }
 
         /**
@@ -290,13 +386,19 @@ namespace RemoteIo::Test
         {
             std::scoped_lock lock{mutex_};
             failures_[RemoteFileSystemOperations::indexOf<OperationT>()].push_back(
-                [matches = std::move(matches),
-                    error = std::move(error)](void const* operation) -> std::optional<RemoteError>
-                {
-                    if (matches(*static_cast<OperationT const*>(operation)))
-                        return error;
-                    return std::nullopt;
-                }
+                ruleOf(std::move(matches), std::move(error))
+            );
+        }
+
+        /**
+         * @brief Every later @p OperationT that @p matches does its work and fails with @p error nonetheless.
+         */
+        template <typename OperationT>
+        void failAfter(std::function<bool(OperationT const&)> matches, RemoteError error)
+        {
+            std::scoped_lock lock{mutex_};
+            lateFailures_[RemoteFileSystemOperations::indexOf<OperationT>()].push_back(
+                ruleOf(std::move(matches), std::move(error))
             );
         }
 
@@ -400,9 +502,52 @@ namespace RemoteIo::Test
         }
         bool close() override
         {
+            std::vector<PendingCopy> lost{};
+            bool closes = false;
+            {
+                std::scoped_lock lock{mutex_};
+                streams_.clear();
+                lost = std::exchange(copies_, {});
+                closes = !std::exchange(closed_, true);
+            }
+            for (auto const& copy : lost)
+            {
+                copy.context->fail(errorOf(RemoteErrorKind::ConnectionLost, "The session is closed"));
+                copy.context->settle();
+            }
+            return closes;
+        }
+
+        /**
+         * @brief The connection is lost after @p count more operations: every later one fails with ConnectionLost.
+         */
+        void loseConnectionAfter(std::size_t count)
+        {
             std::scoped_lock lock{mutex_};
-            streams_.clear();
-            return !std::exchange(closed_, true);
+            operationsLeft_ = count;
+        }
+
+        /**
+         * @brief Copies on the server that have not ended wait from now on, with false they go on.
+         */
+        void holdCopies(bool hold)
+        {
+            {
+                std::scoped_lock lock{mutex_};
+                holdsCopies_ = hold;
+            }
+            finishCopiesLater();
+        }
+
+        /**
+         * @brief The next @p count copies end like those of a channel the server ends, before anything was asked for
+         *        them or, with @p leavesBehind, with an incomplete file at their destination.
+         */
+        void endNextCopies(std::size_t count, bool leavesBehind)
+        {
+            std::scoped_lock lock{mutex_};
+            copiesToEnd_ = count;
+            endedCopiesLeaveBehind_ = leavesBehind;
         }
 
       protected:
@@ -419,6 +564,18 @@ namespace RemoteIo::Test
          */
         using FailureRule = std::function<std::optional<RemoteError>(void const* operation)>;
 
+        template <typename OperationT>
+        static FailureRule ruleOf(std::function<bool(OperationT const&)> matches, RemoteError error)
+        {
+            return [matches = std::move(matches),
+                       error = std::move(error)](void const* operation) -> std::optional<RemoteError>
+            {
+                if (matches(*static_cast<OperationT const*>(operation)))
+                    return error;
+                return std::nullopt;
+            };
+        }
+
         struct Node
         {
             SharedData::FileType type{SharedData::FileType::Regular};
@@ -432,6 +589,8 @@ namespace RemoteIo::Test
             std::string linkTarget{};
             std::uint32_t owner{1000u};
             std::uint32_t group{1000u};
+
+            bool operator==(Node const&) const = default;
         };
 
         static RemoteError errorOf(RemoteErrorKind kind, std::string message)
@@ -455,13 +614,24 @@ namespace RemoteIo::Test
             std::scoped_lock lock{mutex_};
             constexpr auto index = RemoteFileSystemOperations::indexOf<OperationT>();
             ++started_[index];
+            if (isLost())
+                return std::unexpected(errorOf(RemoteErrorKind::ConnectionLost, "The connection is lost"));
             for (auto const& failure : failures_[index])
             {
                 if (auto error = failure(&operation))
                     return std::unexpected(std::move(*error));
             }
             if constexpr (requires { run(operation); })
-                return run(operation);
+            {
+                auto result = run(spelled(operation));
+                showTwins();
+                for (auto const& failure : lateFailures_[index])
+                {
+                    if (auto error = failure(&operation))
+                        return std::unexpected(std::move(*error));
+                }
+                return result;
+            }
             else
                 return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "Not in the fake"));
         }
@@ -477,6 +647,123 @@ namespace RemoteIo::Test
             const auto parent = path.parent();
             auto const* node = parent ? find(*parent) : nullptr;
             return node != nullptr && node->type == SharedData::FileType::Directory;
+        }
+
+        /**
+         * @brief The longest of the mounted directories @p path lies in, itself included, empty for the first file
+         *        system.
+         */
+        std::string mountOf(Paths::RemotePath const& path) const
+        {
+            std::string mount{};
+            for (auto const& candidate : mounts_)
+            {
+                if (path.isWithin(candidate) && candidate.value().size() > mount.size())
+                    mount = candidate.value();
+            }
+            return mount;
+        }
+
+        /**
+         * @brief @p path as what is there is spelled, see @ref foldCaseBelow.
+         */
+        Paths::RemotePath spelled(Paths::RemotePath const& path) const
+        {
+            const auto isFolded = [&path](Paths::RemotePath const& directory)
+            {
+                return path != directory && path.isWithin(directory);
+            };
+            const auto parent = path.parent();
+            if (!parent || std::ranges::none_of(foldedDirectories_, isFolded))
+                return path;
+            const auto wanted = spelled(*parent) / *path.filename();
+            if (nodes_.contains(wanted.value()))
+                return wanted;
+            const auto folded = folded_(wanted.value());
+            const auto same = std::ranges::find_if(
+                nodes_,
+                [this, &folded](auto const& entry)
+                {
+                    return folded_(entry.first) == folded;
+                }
+            );
+            return same == nodes_.end() ? wanted : Paths::RemotePath::make(same->first).value();
+        }
+
+        template <typename OperationT>
+        OperationT spelled(OperationT operation) const
+        {
+            if constexpr (requires { operation.path = spelled(operation.path); })
+                operation.path = spelled(operation.path);
+            if constexpr (requires { operation.linkPath = spelled(operation.linkPath); })
+                operation.linkPath = spelled(operation.linkPath);
+            if constexpr (requires { operation.source = spelled(operation.source); })
+            {
+                operation.source = spelled(operation.source);
+                operation.destination = spelled(operation.destination);
+            }
+            if constexpr (requires { operation.finalPlace->path; })
+            {
+                if (operation.finalPlace)
+                    operation.finalPlace->path = spelled(operation.finalPlace->path);
+            }
+            return operation;
+        }
+
+        /**
+         * @brief Counts an operation, see @ref loseConnectionAfter.
+         */
+        bool isLost()
+        {
+            if (!operationsLeft_)
+                return false;
+            if (*operationsLeft_ == 0u)
+                return true;
+            --*operationsLeft_;
+            return false;
+        }
+
+        /**
+         * @brief Everything below @p directory by its path from there.
+         */
+        std::map<std::string, Node> contentBelow(Paths::RemotePath const& directory) const
+        {
+            std::map<std::string, Node> content{};
+            const auto prefix = directory.value() + "/";
+            for (auto const& [path, node] : nodes_)
+            {
+                if (path.starts_with(prefix))
+                    content.emplace(path.substr(prefix.size()), node);
+            }
+            return content;
+        }
+
+        /**
+         * @brief Brings what changed at one of the twins to the other.
+         */
+        void showTwins()
+        {
+            if (twins_.empty())
+                return;
+            const auto first = contentBelow(twins_.front());
+            const auto second = contentBelow(twins_.back());
+            if (first == second)
+                return;
+            auto const& changed = first == twinContent_ ? second : first;
+            for (auto const& twin : twins_)
+            {
+                const auto prefix = twin.value() + "/";
+                std::erase_if(
+                    nodes_,
+                    [&prefix](auto const& entry)
+                    {
+                        return entry.first.starts_with(prefix);
+                    }
+                );
+                for (auto const& [path, node] : changed)
+                    nodes_.emplace(prefix + path, node);
+            }
+            twinContent_ = changed;
         }
 
         /**
@@ -584,7 +871,12 @@ namespace RemoteIo::Test
                     FileInformation{
                         .name = name ? std::string{name->view()} : std::string{},
                         .type = node.type,
-                        .size = node.content.size(),
+                        .size =
+                            node.type == SharedData::FileType::Symlink ? node.linkTarget.size() : node.content.size(),
+                        .uid = node.owner,
+                        .gid = node.group,
+                        .permissions = node.permissions,
+                        .mtime = node.mtime,
                     }
                 );
             }
@@ -600,6 +892,26 @@ namespace RemoteIo::Test
             nodes_.erase(operation.path.value());
             return {};
         }
+        OperationResult<RemoveEmptyDirectory> run(RemoveEmptyDirectory const& operation)
+        {
+            auto const* node = find(operation.path);
+            if (node == nullptr)
+                return std::unexpected(noSuchFile(operation.path));
+            const auto isBelow = [&operation](auto const& entry)
+            {
+                return entry.first.starts_with(operation.path.value() + "/");
+            };
+            if (node->type != SharedData::FileType::Directory || std::ranges::any_of(nodes_, isBelow))
+                return std::unexpected(errorOf(RemoteErrorKind::Failure, "Not an empty directory"));
+            nodes_.erase(operation.path.value());
+            return {};
+        }
+        OperationResult<RemoveBeforeDescent> run(RemoveBeforeDescent const& operation)
+        {
+            if (find(operation.path) == nullptr)
+                return std::unexpected(noSuchFile(operation.path));
+            return BeforeDescent::MayDescend;
+        }
         OperationResult<Rename> run(Rename const& operation)
         {
             if (find(operation.source) == nullptr)
@@ -608,6 +920,9 @@ namespace RemoteIo::Test
                 return std::unexpected(noSuchFile(operation.destination));
             if (operation.source == operation.destination)
                 return {};
+            // Like OpenSSH, which tells no more.
+            if (mountOf(operation.source) != mountOf(operation.destination))
+                return std::unexpected(errorOf(RemoteErrorKind::Failure, "Failure"));
             if (auto const* destination = find(operation.destination); destination != nullptr)
             {
                 const auto semantics = options_.capabilities.renameSemantics;
@@ -637,6 +952,45 @@ namespace RemoteIo::Test
             if (!parentIsDirectory(operation.destination))
                 return std::unexpected(noSuchFile(operation.destination));
             move(operation.source, operation.destination);
+            return {};
+        }
+        OperationResult<CreateNewDirectory> run(CreateNewDirectory const& operation)
+        {
+            if (find(operation.path) != nullptr)
+                return std::unexpected(errorOf(RemoteErrorKind::Failure, "The path exists"));
+            if (!parentIsDirectory(operation.path))
+                return std::unexpected(noSuchFile(operation.path));
+            // As on Linux, a directory hands its group on.
+            const auto inherited = find(*operation.path.parent())->permissions & std::filesystem::perms::set_gid;
+            nodes_.emplace(
+                operation.path.value(),
+                Node{.type = SharedData::FileType::Directory, .permissions = operation.permissions | inherited}
+            );
+            return {};
+        }
+        OperationResult<ReadLink> run(ReadLink const& operation)
+        {
+            auto const* node = find(operation.path);
+            if (node == nullptr)
+                return std::unexpected(noSuchFile(operation.path));
+            if (node->type != SharedData::FileType::Symlink)
+                return std::unexpected(errorOf(RemoteErrorKind::Failure, "Not a link"));
+            return node->linkTarget;
+        }
+        OperationResult<CreateSymLink> run(CreateSymLink const& operation)
+        {
+            if (find(operation.linkPath) != nullptr)
+                return std::unexpected(errorOf(RemoteErrorKind::Failure, "The path exists"));
+            if (!parentIsDirectory(operation.linkPath))
+                return std::unexpected(noSuchFile(operation.linkPath));
+            nodes_.emplace(
+                operation.linkPath.value(),
+                Node{
+                    .type = SharedData::FileType::Symlink,
+                    .permissions = std::filesystem::perms::all,
+                    .linkTarget = operation.target,
+                }
+            );
             return {};
         }
         OperationResult<CreateDirectoryIfItDoesntExist> run(CreateDirectoryIfItDoesntExist const& operation)
@@ -695,6 +1049,12 @@ namespace RemoteIo::Test
             streams_.push_back(stream);
             return stream;
         }
+        OperationResult<CanonicalHomeDirectory> run(CanonicalHomeDirectory const&)
+        {
+            if (!options_.home)
+                return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "No home directory"));
+            return *options_.home;
+        }
         /**
          * @brief Follows absolute links up to a chain of 8, as a server resolves a path. A relative one fails.
          */
@@ -740,6 +1100,128 @@ namespace RemoteIo::Test
             }
             return std::unexpected(errorOf(RemoteErrorKind::Failure, "Too many links"));
         }
+        /**
+         * @brief Copies in a later task of the strand, so the caller can observe, pause and cancel the copy.
+         */
+        OperationResult<CopyRemoteFile> run(CopyRemoteFile const& operation)
+        {
+            if (!options_.capabilities.serverSideCopy)
+                return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "No copy on the server"));
+            if (operation.finalPlace && operation.finalPlace->mayReplace &&
+                options_.capabilities.renameSemantics != RenameSemantics::Replaces)
+                return std::unexpected(errorOf(RemoteErrorKind::Unsupported, "No replacing in one step"));
+            const auto goOn = [weak = weak_from_this()]()
+            {
+                if (const auto self = weak.lock())
+                    self->finishCopiesLater();
+            };
+            const auto context = std::make_shared<CopyContext>(goOn);
+            copies_.push_back(PendingCopy{.operation = operation, .context = context});
+            goOn();
+            return context;
+        }
+
+        struct PendingCopy
+        {
+            CopyRemoteFile operation;
+            std::shared_ptr<CopyContext> context;
+        };
+
+        void finishCopiesLater()
+        {
+            strand_->pushTask(
+                [weak = weak_from_this()]()
+                {
+                    if (const auto self = weak.lock())
+                        self->finishCopies();
+                }
+            );
+        }
+
+        void finishCopies()
+        {
+            std::vector<PendingCopy> due{};
+            {
+                std::scoped_lock lock{mutex_};
+                if (holdsCopies_)
+                    return;
+                const auto ready = std::ranges::stable_partition(
+                    copies_,
+                    [](PendingCopy const& copy)
+                    {
+                        return copy.context->paused() && !copy.context->hasEnded();
+                    }
+                );
+                due.assign(ready.begin(), ready.end());
+                copies_.erase(ready.begin(), ready.end());
+            }
+            // Without the lock, the observers use the file system.
+            for (auto const& [operation, context] : due)
+            {
+                if (!context->hasEnded())
+                {
+                    if (auto failure = copyNow(operation, *context))
+                        context->fail(*std::move(failure));
+                    else
+                        context->complete();
+                }
+                context->settle();
+            }
+        }
+
+        /**
+         * @return Why the file cannot be copied.
+         */
+        std::optional<RemoteError> copyNow(CopyRemoteFile const& asked, CopyContext& context)
+        {
+            std::scoped_lock lock{mutex_};
+            const auto operation = spelled(asked);
+            if (isLost())
+                return errorOf(RemoteErrorKind::ConnectionLost, "The connection is lost");
+            if (copiesToEnd_ != 0u)
+            {
+                --copiesToEnd_;
+                if (endedCopiesLeaveBehind_)
+                {
+                    context.begin();
+                    nodes_.insert_or_assign(operation.destination.value(), Node{});
+                    context.leaveBehind();
+                }
+                return errorOf(RemoteErrorKind::Failure, "The server ended the channel");
+            }
+            context.begin();
+            auto const* const source = find(operation.source);
+            if (source == nullptr || !parentIsDirectory(operation.destination))
+                return noSuchFile(source == nullptr ? operation.source : operation.destination);
+            if (source->type != SharedData::FileType::Regular)
+                return errorOf(RemoteErrorKind::Failure, "Not a regular file");
+            if (find(operation.destination) != nullptr)
+                return errorOf(RemoteErrorKind::AlreadyExists, "The destination exists");
+            auto const& finalPlace = operation.finalPlace;
+            if (auto const* const taken = finalPlace ? find(finalPlace->path) : nullptr)
+            {
+                if (!finalPlace->mayReplace)
+                    return errorOf(RemoteErrorKind::AlreadyExists, "The final place is taken");
+                if (taken->type == SharedData::FileType::Directory)
+                    return errorOf(RemoteErrorKind::Failure, "The final place is a directory");
+            }
+            if (options_.writableBytes && source->content.size() > *options_.writableBytes)
+                return errorOf(RemoteErrorKind::Failure, "No space left on device");
+            auto copy = Node{.content = source->content, .permissions = operation.permissions};
+            if (operation.modificationTime)
+                copy.mtime = static_cast<std::uint64_t>(
+                    std::chrono::floor<std::chrono::seconds>(operation.modificationTime->time_since_epoch()).count()
+                );
+            context.addBytesTransferred(static_cast<AsyncTransferContext::SignedSizeType>(copy.content.size()));
+            nodes_.insert_or_assign(
+                finalPlace ? finalPlace->path.value() : operation.destination.value(), std::move(copy)
+            );
+            showTwins();
+            if (finalPlace)
+                context.arrive();
+            return std::nullopt;
+        }
+
         OperationResult<ReadTransferLimits> run(ReadTransferLimits const&)
         {
             return TransferLimits{};
@@ -762,11 +1244,25 @@ namespace RemoteIo::Test
         std::shared_ptr<IBufferProvider> bufferProvider_{DefaultBufferProvider::create()};
         mutable std::mutex mutex_{};
         std::map<std::string, Node> nodes_{};
+        std::vector<Paths::RemotePath> mounts_{};
+        std::vector<Paths::RemotePath> foldedDirectories_{};
+        std::function<std::string(std::string const&)> folded_{};
+        std::vector<Paths::RemotePath> twins_{};
+        std::map<std::string, Node> twinContent_{};
+        std::optional<std::size_t> operationsLeft_{};
         std::vector<std::shared_ptr<FakeRemoteFileStream>> streams_{};
         std::array<std::size_t, RemoteFileSystemOperations::size> started_{};
         std::array<std::vector<FailureRule>, RemoteFileSystemOperations::size> failures_{};
+        /** @brief See failAfter(). */
+        std::array<std::vector<FailureRule>, RemoteFileSystemOperations::size> lateFailures_{};
         /** @brief See changeOnRead(). */
         std::map<std::string, std::string> contentOnRead_{};
+        std::vector<PendingCopy> copies_{};
+        /** @brief See holdCopies(). */
+        bool holdsCopies_{false};
+        /** @brief See endNextCopies(). */
+        std::size_t copiesToEnd_{0u};
+        bool endedCopiesLeaveBehind_{false};
         std::function<bool(OpenFile const&)> takenFor_{};
         std::size_t streamReads_{0};
         std::size_t busyOpens_{0};

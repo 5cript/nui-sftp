@@ -1,3 +1,16 @@
+find_package(Python3 3.9 COMPONENTS Interpreter REQUIRED)
+
+set(NUI_SFTP_LOOKALIKE_TABLE "${CMAKE_BINARY_DIR}/generated/backend/lookalike_table.cpp")
+
+add_custom_command(
+    OUTPUT "${NUI_SFTP_LOOKALIKE_TABLE}"
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/scripts/generate_lookalike_table.py"
+        --out "${NUI_SFTP_LOOKALIKE_TABLE}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/scripts/generate_lookalike_table.py"
+    COMMENT "Generating the table of letters that file systems take for the same"
+    VERBATIM
+)
+
 add_library(
     backend
     STATIC
@@ -6,8 +19,8 @@ add_library(
         session_file_tracking.cpp
         rpc_filesystem.cpp
         local_delete_guard.cpp
-        local_removal.cpp
         local_operation_queue.cpp
+        workspace.cpp
         existence_check.cpp
         rpc_path_parameters.cpp
         rpc_system.cpp
@@ -68,17 +81,23 @@ add_library(
         sftp/scan_operation.cpp
         sftp/local_scan_operation.cpp
         sftp/bulk_transfer_operation.cpp
+        sftp/operation.cpp
+        sftp/written_files.cpp
         sftp/transfer_rate.cpp
         sftp/bulk_download_operation.cpp
         sftp/bulk_upload_operation.cpp
-        sftp/bulk_resume_registry.cpp
-        sftp/kept_transfer_registry.cpp
+        sftp/unfinished_operations.cpp
         sftp/compared_state_check.cpp
         sftp/delete_operation.cpp
         sftp/local_file_problem.cpp
         sftp/local_delete_operation.cpp
         sftp/local_copy_operation.cpp
+        sftp/lookalike_key.cpp
+        "${NUI_SFTP_LOOKALIKE_TABLE}"
+        sftp/path_claims.cpp
+        sftp/remote_copy_operation.cpp
         sftp/remote_delete_guard.cpp
+        sftp/remote_entry_lookup.cpp
         sftp/rename_operation.cpp
         sftp/archive_download_operation.cpp
         sftp/archive_upload_operation.cpp
@@ -189,7 +208,13 @@ target_sources(
 
 find_package(Boost CONFIG 1.86.0 REQUIRED COMPONENTS filesystem process program_options)
 
-target_include_directories(backend PUBLIC "${CMAKE_SOURCE_DIR}/backend/include")
+target_include_directories(
+    backend
+    PUBLIC
+        "${CMAKE_SOURCE_DIR}/backend/include"
+    PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/sftp"
+)
 
 target_compile_definitions(
     backend

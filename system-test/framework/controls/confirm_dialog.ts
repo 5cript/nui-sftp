@@ -10,7 +10,7 @@ const questionExpression = `(document.querySelector(${JSON.stringify(`${openDial
     ?.getAttribute("${questionAttribute}") ?? null)`;
 
 /** The buttons a confirm can show. Some confirms relabel them: the unsaved confirm's Save and Discard are Yes and No. */
-export type ConfirmButton = "ok" | "yes" | "no" | "cancel";
+export type ConfirmButton = "ok" | "yes" | "no" | "all" | "none" | "cancel";
 
 export class ConfirmDialog {
     readonly owner: PageOwner;
@@ -51,6 +51,15 @@ export class ConfirmDialog {
         return this.owner.page.element(buttonSelectorOf(button));
     }
 
+    /** Waits until the button has the focus: the dialog gives it to the answer it suggests. */
+    async waitForFocus(button: ConfirmButton, options: WaitOptions = {}): Promise<void> {
+        await this.owner.page.waitFor(
+            `document.querySelector(${JSON.stringify(buttonSelectorOf(button))})?.contains(document.activeElement)`,
+            `the focus on ${button}`,
+            options,
+        );
+    }
+
     /**
      * Presses a button once the dialog shows it and waits until the dialog is gone, or asks the next question: a way
      * out that asks about several documents asks the next one at once, about the same document again too.
@@ -64,6 +73,34 @@ export class ConfirmDialog {
             `the dialog to close or ask something else after ${button}`,
             options,
         );
+    }
+
+    /** Holds a key until the dialog is gone: a short press does not close one that came up over a terminal or an editor. */
+    async holdToClose(key: "Enter" | "Space" | "Escape"): Promise<void> {
+        await this.owner.page.hold(key, () => this.waitUntilClosed());
+    }
+
+    /** Holds a key until the dialog is gone or asks the next question, see press(). */
+    async holdToAnswer(key: "Enter" | "Space" | "Escape"): Promise<void> {
+        const before = await this.question();
+        await this.owner.page.hold(key, () => this.owner.page.waitFor(
+            `${questionExpression} !== ${JSON.stringify(before)}`,
+            `the dialog to close or ask something else while ${key} is held`,
+        ).then(() => undefined));
+    }
+
+    /** Presses a key like a user who types: it goes down, repeats once and comes up. The dialog has to stay. */
+    async staysAfterShort(key: "Enter" | "Space" | "Escape"): Promise<boolean> {
+        const before = await this.question();
+        await this.owner.page.hold(key, async () => {});
+        await this.owner.page.nextFrames();
+        return before !== null && await this.question() === before;
+    }
+
+    /** Gives a button the focus. */
+    async focus(button: ConfirmButton): Promise<void> {
+        await this.owner.page.evaluate(`document.querySelector(${JSON.stringify(buttonSelectorOf(button))}).focus()`);
+        await this.waitForFocus(button);
     }
 
     /** Presses a button once the dialog shows it, without waiting for the dialog: for an answer that ends the application. */

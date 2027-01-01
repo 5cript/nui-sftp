@@ -287,6 +287,27 @@ namespace FileTransferProtocol::Test
         ) << data.error().toString();
     }
 
+    TEST_F(DataConnectionTests, ARefusedDataConnectionDoesNotEndTheSession)
+    {
+        server_->addConnection(
+            Script{}
+                .reply("220 Ready")
+                .expect("PASV")
+                .passive(DataPlan{}.announce("127.0.0.1", closedPort()))
+                .expectDisconnect()
+        );
+        const auto connection = makeConnection();
+        connect(connection);
+        auto options = quickDataOptions();
+        options.extendedPassive = ExtendedPassive::Never;
+        // Windows tries a refused port again for about two seconds.
+        options.connectTimeout = 10s;
+        const auto data = openData(connection, options);
+        ASSERT_FALSE(data);
+        EXPECT_EQ(data.error().kind, RemoteIo::RemoteErrorKind::NoConnection) << data.error().toString();
+        EXPECT_TRUE(data.error().isOfTransferOnly);
+    }
+
     TEST_F(DataConnectionTests, NeverSendsPassiveAlone)
     {
         server_->addConnection(

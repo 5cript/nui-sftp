@@ -3,11 +3,13 @@
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/place_names.hpp>
+#include <frontend/session_components/remote_operation_queue.hpp>
 #include <frontend/session_components/document_tabs.hpp>
 #include <frontend/session_components/file_tracking.hpp>
 
 #include <ui5-sap-icons/icons/document-text.hpp>
 #include <ui5-sap-icons/icons/download.hpp>
+#include <ui5-sap-icons/icons/upload.hpp>
 #include <ui5-sap-icons/icons/open-folder.hpp>
 #include <ui5-sap-icons/icons/open-command-field.hpp>
 #include <ui5-sap-icons/icons/synchronize.hpp>
@@ -28,9 +30,32 @@
 
 #include <algorithm>
 #include <iterator>
+#include <source_location>
 #include <utility>
 
 using namespace std::string_literals;
+
+// This should be an assertion, but assert failures are hard to debug in the frontend,
+// log messages and noop is much easier to deal with.
+#define CHECK_COMPLETE_RET(RETX) \
+    do \
+    { \
+        if (!isComplete()) \
+        { \
+            auto loc = std::source_location::current(); \
+            Log::error( \
+                "SideModel is used before the setup is complete. ({}:{} {})", \
+                loc.file_name(), \
+                loc.line(), \
+                loc.function_name() \
+            ); \
+            return RETX; \
+        } \
+    } while (false)
+
+// This should be an assertion, but assert failures are hard to debug in the frontend,
+// log messages and noop is much easier to deal with.
+#define CHECK_COMPLETE() CHECK_COMPLETE_RET()
 
 RemoteSideModel::RemoteSideModel(
     Persistence::UiOptions uiOptions,
@@ -40,9 +65,7 @@ RemoteSideModel::RemoteSideModel(
     FilePropertyDialog* filePropertyDialog,
     ArchiveTransferDialog* archiveTransferDialog
 )
-    : SideModel{
-          std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog
-      }
+    : MovingSideModel{std::move(uiOptions), confirmDialog, inputDialog, filePropertyDialog, archiveTransferDialog}
     , pathSuggestionCache_{
           [this](
               std::filesystem::path const& dirPath,
@@ -54,19 +77,19 @@ RemoteSideModel::RemoteSideModel(
               fileEngine_->listDirectory(
                   dirPath,
                   lifetime_.guarded(
-                      [this, onResultsAvailable = std::move(onResultsAvailable)](
-                          std::optional<std::vector<SharedData::DirectoryEntry>> entries, std::string const& info
-                      )
+                      [this, onResultsAvailable = std::move(onResultsAvailable)](FileEngine::Listing entries)
                       {
                           if (!entries)
                           {
-                              Log::error("Failed to list files from remote side: {}", info);
-                              confirmDialog_->open({
-                                  .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                                  .headerText = "",
-                                  .text = info,
-                                  .buttons = ConfirmDialog::Button::Ok,
-                              });
+                              Log::error("Failed to list files from remote side: {}", entries.error().reason);
+                              // The session tells of a lost connection itself.
+                              if (!entries.error().isConnectionLost)
+                                  confirmDialog_->open({
+                                      .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
+                                      .headerText = "",
+                                      .text = entries.error().reason,
+                                      .buttons = ConfirmDialog::Button::Ok,
+                                  });
                               onResultsAvailable({});
                               return;
                           }
@@ -90,17 +113,75 @@ RemoteSideModel::RemoteSideModel(
     setFavorites(initialFavorites);
 }
 
-std::vector<NuiFileExplorer::ContextMenuItem>
-RemoteSideModel::contextMenuItems(
+std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::downloadMenuItems(
     std::vector<NuiFileExplorer::Item> const& selectedItems,
-    std::vector<NuiFileExplorer::Item> const& /*otherSideSelectedItems*/
+    NuiFileExplorer::OtherSide const& local
 )
 {
     namespace Snc = ScriptNuiComponents;
-    const bool hasItems = !selectedItems.empty();
+
+    auto* const target = dynamic_cast<LocalSideModel*>(local.model);
+    if (!target)
+        return {};
+    const auto directory = target->enteredLocalPath();
+    const bool canDownload = !selectedItems.empty() && directory;
+    const auto noDirectoryHint =
+        directory ? std::string{} : language->get("fileExplorer", "contextMenu", "noTransferTargetHint");
+
+    std::vector<NuiFileExplorer::ContextMenuItem> items;
+    if (!local.isShown && directory)
+        items.push_back(transferTargetMenuItem("downloadTarget", directory->toUtf8()));
+    items.push_back(
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "download"),
+            Ui5Icons::download(),
+            [this,
+                selectedItems,
+                directory,
+                mayTransfer = checkOfEnteredDirectory(*target, language->get("remoteSideModel", "downloadFailed"))]()
+            {
+                confirmDownloads(selectedItems, *directory, mayTransfer);
+            },
+            !canDownload,
+            /*shortcut=*/{},
+            noDirectoryHint
+        )
+    );
+    items.push_back(
+        Snc::PopupMenu::item(
+            language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
+            Ui5Icons::download(),
+            [this,
+                selectedItems,
+                directory,
+                mayTransfer =
+                    checkOfEnteredDirectory(*target, language->get("remoteSideModel", "archiveDownloadFailed"))]()
+            {
+                onTransferAsArchive(*directory, selectedItems, mayTransfer);
+            },
+            !canDownload || archiveTransferDialog_ == nullptr,
+            /*shortcut=*/{},
+            noDirectoryHint
+        )
+    );
+    items.push_back(Snc::PopupMenu::separator());
+    return items;
+}
+
+std::vector<NuiFileExplorer::ContextMenuItem> RemoteSideModel::contextMenuItems(
+    std::vector<NuiFileExplorer::Item> const& selectedItems,
+    std::optional<NuiFileExplorer::OtherSide> const& otherSide
+)
+{
+    namespace Snc = ScriptNuiComponents;
     const bool singleItem = selectedItems.size() == 1;
 
     auto items = renameAndDeleteMenuItems(selectedItems);
+    if (otherSide)
+    {
+        std::ranges::copy(otherSide->transferMenuItems, std::back_inserter(items));
+        std::ranges::move(downloadMenuItems(selectedItems, *otherSide), std::back_inserter(items));
+    }
 
     // "Open" variants on the remote side ultimately route the downloaded file through the
     // local Opener (xdg-desktop-portal / ShellExecute), so gate them on the same capability
@@ -110,25 +191,6 @@ RemoteSideModel::contextMenuItems(
     const auto singleFile =
         singleItem && !selectedItems.front().isParentLink && !selectedItems.front().isDirectoryLike();
     const std::vector<NuiFileExplorer::ContextMenuItem> baseItems = {
-        Snc::PopupMenu::item(
-            language->get("fileExplorer", "contextMenu", "download"),
-            Ui5Icons::download(),
-            [this, selectedItems]()
-            {
-                onTransfer(selectedItems, std::nullopt);
-            },
-            !hasItems
-        ),
-        Snc::PopupMenu::item(
-            language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
-            Ui5Icons::download(),
-            [this, selectedItems]()
-            {
-                onTransferAsArchive(selectedItems);
-            },
-            !hasItems || archiveTransferDialog_ == nullptr
-        ),
-        Snc::PopupMenu::separator(),
         Snc::PopupMenu::item(
             language->get("fileExplorer", "contextMenu", "openInEditor"),
             Ui5Icons::document_text(),
@@ -194,6 +256,7 @@ RemoteSideModel::contextMenuItems(
             !singleItem
         )
     );
+    std::ranges::move(synchronizeMenuItems(selectedItems, otherSide), std::back_inserter(items));
     return items;
 }
 
@@ -244,6 +307,11 @@ std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::currentRemot
     return Paths::RemotePath::make(listedPath_.generic_string());
 }
 
+std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::enteredRemotePath() const
+{
+    return Paths::RemotePath::make(currentPath_.value().generic_string());
+}
+
 std::expected<Paths::RemotePath, Paths::PathError> RemoteSideModel::remotePathOf(NuiFileExplorer::Item const& item) const
 {
     if (item.isParentLink)
@@ -275,7 +343,20 @@ std::expected<std::string, Paths::PathError> RemoteSideModel::itemPathText(NuiFi
 
 bool RemoteSideModel::isComplete() const
 {
-    return localModel_ != nullptr && SideModel::isComplete();
+    return localModel_ != nullptr && remoteOperations_ != nullptr;
+}
+
+void RemoteSideModel::remoteOperations(RemoteOperationQueue* remoteOperations)
+{
+    // Replies of the server still under way would use it.
+    if (remoteOperations_ && !remoteOperations)
+    {
+        lifetime_.renew();
+        if (std::exchange(unconfirmedCopies_, 0u) > 0u)
+            showCopyFailed(language->get("remoteSideModel", "copyNotConfirmed"));
+    }
+    remoteOperations_ = remoteOperations;
+    fileEngine_ = remoteOperations ? remoteOperations->fileEngine() : nullptr;
 }
 
 void RemoteSideModel::onActivateItem(NuiFileExplorer::Item const& item)
@@ -313,7 +394,10 @@ void RemoteSideModel::onNewItem(NuiFileExplorer::Item::Type type)
                 [this, isDirectory](bool success, std::string const& info)
                 {
                     if (success)
+                    {
+                        announceFilesChanged();
                         return navigateTo(currentPath_.value());
+                    }
                     Log::error("Failed to create {}: {}", isDirectory ? "directory" : "file", info);
                     confirmDialog_->open({
                         .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
@@ -365,6 +449,7 @@ void RemoteSideModel::askNonEmptyDirectoryDeletions(
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No | ConfirmDialog::Button::None |
                 ConfirmDialog::Button::All | ConfirmDialog::Button::Cancel,
             .focusButton = ConfirmDialog::Button::No,
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this,
                     confirmedToDelete = std::move(confirmedToDelete),
@@ -455,7 +540,7 @@ void RemoteSideModel::enqueueDeletes(
         }
     );
 
-    operationQueue_->enqueueBulkDelete(
+    remoteOperations_->enqueueBulkDelete(
         std::move(entries),
         /*insertRefresh*/ true,
         SharedData::OperationMode::Queued,
@@ -506,6 +591,7 @@ void RemoteSideModel::onDelete(std::vector<NuiFileExplorer::Item> const& items)
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
             .focusButton = ConfirmDialog::Button::No,
             .listItems = pathList(items),
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this, items](std::optional<ConfirmDialog::Button> button)
                 {
@@ -587,7 +673,7 @@ void RemoteSideModel::enqueueSingleDownload(
     bool insertRefresh
 )
 {
-    operationQueue_->enqueueDownload(
+    remoteOperations_->enqueueDownload(
         entry.source,
         entry.destination,
         entry.sizeBytes,
@@ -620,7 +706,7 @@ void RemoteSideModel::enqueueDownloads(std::vector<SharedData::BulkDownloadEntry
     // One file shows as a single transfer card with progress and resume, directories need the scan of a bulk.
     if (accepted.size() == 1 && !accepted.front().isDirectory)
         return enqueueSingleDownload(accepted.front(), accepted.front().mayOverwrite, true);
-    operationQueue_->enqueueBulkDownload(
+    remoteOperations_->enqueueBulkDownload(
         std::move(accepted),
         /*allowOverwrite*/ false,
         /*insertRefresh*/ true,
@@ -648,16 +734,104 @@ void RemoteSideModel::enqueueDownloads(std::vector<SharedData::BulkDownloadEntry
 void RemoteSideModel::onDropExternal(
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir,
-    bool issueWebkitWarning
+    NuiFileExplorer::DropAction suggested,
+    bool mayBeIncomplete
 )
 {
-    // Not implemented yet.
-    (void)items;
-    (void)subDir;
-    (void)issueWebkitWarning;
+    if (!localModel_)
+        return Log::error("Cannot upload dropped items: local model is not set");
+    if (!mayBeIncomplete)
+        return localModel_->onTransfer(*this, items, subDir);
+    confirmDialog_->open({
+        .styleVariant = ScriptNuiComponents::StyleVariant::Primary,
+        .headerText = language->get("sessionFrontend", "externalDropWebkitWarningTitle"),
+        .text = language->get("sessionFrontend", "externalDropWebkitWarningText"),
+        .buttons = ConfirmDialog::Button::Ok,
+        .onClose = lifetime_.guarded(
+            [this, items, subDir, suggested](std::optional<ConfirmDialog::Button>)
+            {
+                onDropExternal(items, subDir, suggested, false);
+            }
+        ),
+    });
+}
+
+std::optional<NuiFileExplorer::DropHint> RemoteSideModel::dropHint(NuiFileExplorer::DraggedItems const& dragged) const
+{
+    using Origin = NuiFileExplorer::DraggedItems::Origin;
+
+    if (dragged.origin == Origin::NoItem)
+        return refusedDropHint();
+    if (dragged.origin == Origin::SameKind)
+        return dropHintWithinSide(dragged);
+    const auto directory = targetDirectory(dragged.subDir);
+    if (!directory)
+        return std::nullopt;
+    return dropHintTo(
+        Ui5Icons::upload(), language->get("fileExplorer", "contextMenu", "uploadTarget"), directory->value()
+    );
+}
+
+NuiFileExplorer::SideActions RemoteSideModel::actionsOnSide() const
+{
+    if (!remoteOperations_)
+        return {};
+    if (awaitsCapabilities_)
+    {
+        const auto reason = language->get("remoteSideModel", "capabilitiesUnknown");
+        return {.moveRefusal = reason, .copyRefusal = reason};
+    }
+    if (!canMove_)
+        return {};
+    return {
+        .move = true,
+        .copy = canCopy_,
+        .copyRefusal = canCopy_ ? std::string{} : language->get("remoteSideModel", "serverCannotCopy"),
+    };
+}
+
+void RemoteSideModel::showActionRefused(NuiFileExplorer::DropAction action)
+{
+    const auto actions = actionsOnSide();
+    showCopyFailed(action == NuiFileExplorer::DropAction::Move ? actions.moveRefusal : actions.copyRefusal);
+}
+
+void RemoteSideModel::onDirectoryListing(
+    std::filesystem::path const& directory,
+    std::optional<std::vector<SharedData::DirectoryEntry>> directoryEntries,
+    std::string const& reason
+)
+{
+    const auto isAnswered = directoryEntries.has_value();
+    if (isAnswered)
+        ++listingNotice_;
+    MovingSideModel::onDirectoryListing(directory, std::move(directoryEntries), reason);
+    if (const auto askAgain = isAnswered ? std::exchange(askAgain_, {}) : nullptr; askAgain)
+        askAgain();
+}
+
+void RemoteSideModel::enqueueCopy(
+    SharedData::RemoteCopyRequest request,
+    std::function<void(std::optional<std::string> const& error)> onAck
+)
+{
+    if (!remoteOperations_)
+        return onAck(transferRefusal());
+    ++unconfirmedCopies_;
+    remoteOperations_->enqueueCopy(
+        std::move(request),
+        lifetime_.guarded(
+            [this, onAck = std::move(onAck)](std::optional<std::string> const& error)
+            {
+                --unconfirmedCopies_;
+                onAck(error);
+            }
+        )
+    );
 }
 
 void RemoteSideModel::onTransfer(
+    NuiFileExplorer::ISideModel& target,
     std::vector<NuiFileExplorer::Item> const& items,
     std::optional<std::string> const& subDir
 )
@@ -671,25 +845,29 @@ void RemoteSideModel::onTransfer(
         Log::error("No items selected for download");
         return;
     }
+    auto const* const local = dynamic_cast<LocalSideModel*>(&target);
+    if (!local)
+        return Log::error("Only a local side takes downloads.");
 
-    if (!localModel_)
-    {
-        Log::error("Cannot download items: local model is not set");
-        return;
-    }
-
-    const auto refuse = [this](Paths::PathError const& error)
-    {
-        showPathRefused(language->get("remoteSideModel", "downloadFailed"), error);
-    };
-    const auto destinationDirectory = localModel_->currentLocalPath() >>= gimo::and_then(
+    const auto destinationDirectory = local->currentLocalPath() >>= gimo::and_then(
         [&subDir](Paths::LocalPath const& directory)
         {
             return FileExplorer::targetDirectoryOf(directory, subDir);
         }
     );
     if (!destinationDirectory)
-        return refuse(destinationDirectory.error());
+        return showPathRefused(language->get("remoteSideModel", "downloadFailed"), destinationDirectory.error());
+    confirmDownloads(items, *destinationDirectory, {});
+}
+
+void RemoteSideModel::confirmDownloads(
+    std::vector<NuiFileExplorer::Item> const& items,
+    Paths::LocalPath const& directory,
+    TargetCheck mayTransfer
+)
+{
+    CHECK_COMPLETE();
+
     // A name this platform cannot hold is refused before anything is written.
     auto candidates = transferCandidates<SharedData::BulkDownloadEntry>(
         items,
@@ -697,10 +875,10 @@ void RemoteSideModel::onTransfer(
         {
             return remotePathOf(item);
         },
-        *destinationDirectory
+        directory
     );
     if (!candidates)
-        return refuse(candidates.error());
+        return showPathRefused(language->get("remoteSideModel", "downloadFailed"), candidates.error());
 
     confirmTransfer<SharedData::BulkDownloadEntry>(
         *std::move(candidates),
@@ -708,10 +886,11 @@ void RemoteSideModel::onTransfer(
             .headerText = language->get("remoteSideModel", "downloadItemsQuestion"),
             .singleText = language->get("remoteSideModel", "downloadConfirmIfSingle"),
             .multipleText = language->get("remoteSideModel", "downloadConfirmIfMultiple"),
-            .destinationDirectory = destinationDirectory->toUtf8(),
+            .destinationDirectory = directory.toUtf8(),
             .overwriteHeaderText = language->get("remoteSideModel", "fileAlreadyExistsOverwrite"),
             .overwriteText = language->get("remoteSideModel", "allowOverwritingFile"),
         },
+        std::move(mayTransfer),
         lifetime_.guarded(
             [this](std::vector<SharedData::BulkDownloadEntry> accepted)
             {
@@ -721,7 +900,11 @@ void RemoteSideModel::onTransfer(
     );
 }
 
-void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> const& items)
+void RemoteSideModel::onTransferAsArchive(
+    Paths::LocalPath const& directory,
+    std::vector<NuiFileExplorer::Item> const& items,
+    TargetCheck mayTransfer
+)
 {
     CHECK_COMPLETE();
 
@@ -735,12 +918,6 @@ void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> con
         Log::error("ArchiveTransferDialog is not wired; cannot open archive download dialog");
         return;
     }
-    if (!localModel_)
-    {
-        Log::error("Cannot download as archive: local model is not wired");
-        return;
-    }
-
     // Root entries: files go straight in, directories are flattened on the
     // backend via a recursive SFTP listDirectory in the archive op's
     // prepareInStrand step. Symlinks and other non-regular / non-directory
@@ -767,28 +944,26 @@ void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> con
         .headerText = language->get("fileExplorer", "contextMenu", "downloadAsArchive"),
         .initialFileStem = defaultStem,
         .initialCodec = ArchiveCodec::Gzip,
+        .askedBy = this,
         .onConfirm = lifetime_.guarded(
-            [this, roots = std::move(roots)](std::optional<ArchiveTransferResult> const& result) mutable
+            [this, directory, mayTransfer = std::move(mayTransfer), roots = std::move(roots)](
+                std::optional<ArchiveTransferResult> const& result
+            ) mutable
             {
                 if (!result)
                 {
                     Log::info("Download as Archive: user cancelled");
                     return;
                 }
-                if (!localModel_)
+
+                if (mayTransfer && !mayTransfer())
                     return;
 
                 const auto filename = fmt::format("{}.tar{}", result->fileStem, archiveCodecExtension(result->codec));
-                auto archivePath = localModel_->currentLocalPath() >>= gimo::and_then(
-                    [&filename](Paths::LocalPath const& directory)
+                auto archivePath = Paths::LocalPathSegment::make(filename) >>= gimo::and_map(
+                    [&directory](Paths::LocalPathSegment const& segment)
                     {
-                        return Paths::LocalPathSegment::make(filename) >>=
-                            gimo::and_map(
-                                [&directory](Paths::LocalPathSegment const& segment)
-                                {
-                                    return directory / segment;
-                                }
-                            );
+                        return directory / segment;
                     }
                 );
                 if (!archivePath)
@@ -797,7 +972,7 @@ void RemoteSideModel::onTransferAsArchive(std::vector<NuiFileExplorer::Item> con
                     );
                 const auto localPath = *std::move(archivePath);
 
-                operationQueue_->enqueueArchiveDownload(
+                remoteOperations_->enqueueArchiveDownload(
                     std::move(roots),
                     localPath,
                     backendCompressionCode(result->codec),
@@ -853,22 +1028,49 @@ void RemoteSideModel::onProperties(NuiFileExplorer::Item const& item)
     );
 }
 
-void RemoteSideModel::navigateTo(std::filesystem::path const& path)
+void RemoteSideModel::listDirectory(std::filesystem::path const& path, WhenGone whenGone)
 {
     CHECK_COMPLETE();
-
     const auto target = FileExplorer::navigationTarget<Paths::RemotePath>(path.generic_string());
     Log::info("Navigating to: {}", target);
-    preNavigatePath_ = currentPath_.value();
-    currentPath_ = std::filesystem::path{target};
+    enter(target);
     fileEngine_->listDirectory(
         currentPath_.value(),
         lifetime_.guarded(
-            [this, directory = currentPath_.value()](
-                std::optional<std::vector<SharedData::DirectoryEntry>> entries, std::string const& info
-            )
+            [this, whenGone, directory = currentPath_.value()](FileEngine::Listing entries)
             {
-                onDirectoryListing(directory, std::move(entries), info);
+                if (entries)
+                    return onDirectoryListing(directory, *std::move(entries));
+                if (entries.error().isGone && showParentOfGone(directory, whenGone))
+                    return;
+                if (entries.error().isConnectionLost)
+                    return onListingCutOff(directory, entries.error().reason);
+                onDirectoryListing(directory, std::nullopt, entries.error().reason);
+            }
+        )
+    );
+}
+
+void RemoteSideModel::onListingCutOff(std::filesystem::path const& directory, std::string const& reason)
+{
+    Log::error("The connection was lost while '{}' was listed: {}", directory.generic_string(), reason);
+    if (directory == currentPath_.value())
+        revertNavigation();
+    // The session tells of the loss a moment later and ends this side, a dialog would cover its Reconnect button.
+    constexpr int noticeDelayMilliseconds = 5000;
+    Nui::setTimeout(
+        noticeDelayMilliseconds,
+        lifetime_.guarded(
+            [this, directory, reason, notice = ++listingNotice_]()
+            {
+                if (!isDisconnected_ && notice == listingNotice_)
+                    showListingFailed(directory, reason);
+            }
+        ),
+        lifetime_.guarded(
+            [this](Nui::TimerHandle&& timer)
+            {
+                listingCutOffTimer_ = std::move(timer);
             }
         )
     );
@@ -951,40 +1153,50 @@ RemoteSideModel::discardWhenDeclined(Ids::InstanceId const& instanceId, Paths::L
 
 // --- IPlacesProvider ---
 
+SideModelSnapshot RemoteSideModel::snapshot() const
+{
+    auto snapshot = SideModel::snapshot();
+    snapshot.places = places_;
+    return snapshot;
+}
+
+void RemoteSideModel::showSnapshot(SideModelSnapshot const& snapshot)
+{
+    SideModel::showSnapshot(snapshot);
+    places_ = snapshot.places.value_or(RemotePlaces{});
+}
+
 void RemoteSideModel::setRemoteHome(std::filesystem::path home, bool readUserDirectories)
 {
-    remoteHome_ = std::move(home);
-    readUserDirectories_ = readUserDirectories;
-    remotePlaces_.reset();
+    places_ = {.home = std::move(home), .readUserDirectories = readUserDirectories};
 }
 
 void RemoteSideModel::requestDefaultPlaces(std::function<void(std::vector<PlaceEntry>)> callback)
 {
-    if (remoteHome_.empty())
-        return callback({});
-    if (remotePlaces_)
-        return callback(defaultPlaceEntries());
+    // Without the server only what is known already can be told.
+    if (places_.home.empty() || places_.known || !isComplete())
+        return callback(places_.entries());
 
     pendingPlacesRequests_.push_back(std::move(callback));
     if (pendingPlacesRequests_.size() > 1)
         return;
-    if (!readUserDirectories_)
+    if (!places_.readUserDirectories)
         return placesFromHomeListing();
 
     fileEngine_->userDirectories(
-        remoteHome_,
+        places_.home,
         lifetime_.guarded(
-            [this, home = remoteHome_](
+            [this, home = places_.home](
                 std::optional<std::vector<std::pair<std::string, std::filesystem::path>>> const& directories,
                 std::string const&
             )
             {
-                if (home != remoteHome_)
+                if (home != places_.home)
                     return retryPlacesRequests();
                 if (!directories || directories->empty())
                     return placesFromHomeListing();
 
-                remotePlaces_.emplace();
+                places_.known.emplace();
                 for (auto const& place : Utility::defaultPlaces)
                 {
                     if (place.userDirectoryName.empty())
@@ -993,7 +1205,7 @@ void RemoteSideModel::requestDefaultPlaces(std::function<void(std::vector<PlaceE
                         *directories, place.userDirectoryName, &std::pair<std::string, std::filesystem::path>::first
                     );
                     if (directory != directories->end())
-                        remotePlaces_->emplace_back(std::string{place.kind}, directory->second);
+                        places_.known->emplace_back(std::string{place.kind}, directory->second);
                 }
                 finishPlacesRequests();
             }
@@ -1004,21 +1216,21 @@ void RemoteSideModel::requestDefaultPlaces(std::function<void(std::vector<PlaceE
 void RemoteSideModel::placesFromHomeListing()
 {
     fileEngine_->listDirectory(
-        remoteHome_,
+        places_.home,
         lifetime_.guarded(
-            [this, home = remoteHome_](
-                std::optional<std::vector<SharedData::DirectoryEntry>> const& entries, std::string const& info
-            )
+            [this, home = places_.home](FileEngine::Listing const& entries)
             {
-                if (home != remoteHome_)
+                if (home != places_.home)
                     return retryPlacesRequests();
                 if (!entries)
                 {
-                    Log::warn("Failed to list the remote home directory for the default places: {}", info);
+                    Log::warn(
+                        "Failed to list the remote home directory for the default places: {}", entries.error().reason
+                    );
                     return finishPlacesRequests();
                 }
 
-                remotePlaces_.emplace();
+                places_.known.emplace();
                 for (auto const& place : Utility::defaultPlaces)
                 {
                     const auto exists = std::ranges::any_of(
@@ -1031,7 +1243,7 @@ void RemoteSideModel::placesFromHomeListing()
                         }
                     );
                     if (exists)
-                        remotePlaces_->emplace_back(std::string{place.kind}, remoteHome_ / place.directoryName);
+                        places_.known->emplace_back(std::string{place.kind}, places_.home / place.directoryName);
                 }
                 finishPlacesRequests();
             }
@@ -1041,7 +1253,7 @@ void RemoteSideModel::placesFromHomeListing()
 
 void RemoteSideModel::finishPlacesRequests()
 {
-    const auto entries = defaultPlaceEntries();
+    const auto entries = places_.entries();
     for (auto const& pending : std::exchange(pendingPlacesRequests_, {}))
         pending(entries);
 }
@@ -1050,29 +1262,4 @@ void RemoteSideModel::retryPlacesRequests()
 {
     for (auto& pending : std::exchange(pendingPlacesRequests_, {}))
         requestDefaultPlaces(std::move(pending));
-}
-
-std::vector<RemoteSideModel::PlaceEntry> RemoteSideModel::defaultPlaceEntries() const
-{
-    std::vector<PlaceEntry> entries{
-        {.icon = iconForPlaceKind("home"),
-            .name = placeDisplayName("home", "home"),
-            .path = remoteHome_.generic_string()}
-    };
-    if (!remotePlaces_)
-        return entries;
-
-    std::ranges::transform(
-        *remotePlaces_,
-        std::back_inserter(entries),
-        [](std::pair<std::string, std::filesystem::path> const& place)
-        {
-            return PlaceEntry{
-                .icon = iconForPlaceKind(place.first),
-                .name = placeDisplayName(place.first, place.first),
-                .path = place.second.generic_string(),
-            };
-        }
-    );
-    return entries;
 }

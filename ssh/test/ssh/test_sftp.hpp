@@ -2347,6 +2347,23 @@ namespace SecureShell::Test
 
     namespace
     {
+        /**
+         * @brief The names in the home directory of files that were moved aside.
+         */
+        std::vector<std::string> namesWithAside(SftpSession& sftp)
+        {
+            auto listing = sftp.listDirectory(remote("/home/test"));
+            std::vector<std::string> names{};
+            if (listing.wait_for(replyTimeout) != std::future_status::ready)
+                return {"timeout"};
+            for (auto const& entry : listing.get().value())
+            {
+                if (entry.name.ends_with(".aside"))
+                    names.push_back(entry.name);
+            }
+            return names;
+        }
+
         std::expected<void, RemoteIo::RemoteError> renameReplace(SftpSession& sftp)
         {
             auto future = sftp.performPromise(
@@ -2391,7 +2408,7 @@ namespace SecureShell::Test
 
         EXPECT_FALSE(renameReplace(*sftp).has_value());
         EXPECT_EQ(readRemote(*sftp, "/home/test/target.txt"), "target");
-        EXPECT_FALSE(remoteExists(*sftp, "/home/test/target.txt.aside"));
+        EXPECT_EQ(namesWithAside(*sftp), std::vector<std::string>{});
         EXPECT_EQ(readRemote(*sftp, "/home/test/source.txt"), "source");
     }
 
@@ -2405,44 +2422,35 @@ namespace SecureShell::Test
 
         const auto result = renameReplace(*sftp);
         ASSERT_FALSE(result.has_value());
-        EXPECT_NE(result.error().message.find("/home/test/target.txt.aside"), std::string::npos) << result.error().message;
         ASSERT_TRUE(serverStartResult->command("failRenames", {{"enabled", false}}));
-        EXPECT_EQ(readRemote(*sftp, "/home/test/target.txt.aside"), "target");
+        const auto kept = namesWithAside(*sftp);
+        ASSERT_EQ(kept.size(), 1u);
+        EXPECT_NE(result.error().message.find("/home/test/" + kept.front()), std::string::npos)
+            << result.error().message;
+        EXPECT_EQ(readRemote(*sftp, "/home/test/" + kept.front()), "target");
         EXPECT_EQ(readRemote(*sftp, "/home/test/source.txt"), "source");
     }
 
-    TEST_F(SftpTests, RenameReplaceRemovesALeftoverAside)
-    {
-        CREATE_SERVER_AND_JOINER(Sftp);
-        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/source.txt"}, {"content", "source"}}));
-        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/target.txt"}, {"content", "target"}}));
-        ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/target.txt.aside"}, {"content", "old"}}));
-        auto [_, sftp] = createSftpSession(serverStartResult->port);
-
-        ASSERT_TRUE(renameReplace(*sftp).has_value());
-        EXPECT_EQ(readRemote(*sftp, "/home/test/target.txt"), "source");
-        EXPECT_FALSE(remoteExists(*sftp, "/home/test/target.txt.aside"));
-        EXPECT_FALSE(remoteExists(*sftp, "/home/test/source.txt"));
-    }
-
-    TEST_F(SftpTests, RenameReplacePutsBackADestinationThatOnlyExistsAside)
+    TEST_F(SftpTests, RenameReplaceNeverTouchesALeftoverAside)
     {
         for (const bool failInPlace : {false, true})
         {
             CREATE_SERVER_AND_JOINER(Sftp);
             ASSERT_TRUE(serverStartResult->command("createFile", {{"path", "/home/test/source.txt"}, {"content", "source"}}));
             ASSERT_TRUE(
-                serverStartResult->command("createFile", {{"path", "/home/test/target.txt.aside"}, {"content", "target"}})
+                serverStartResult->command("createFile", {{"path", "/home/test/target.txt"}, {"content", "target"}})
             );
-            // The rename into place fails, putting the destination back from aside succeeds.
+            ASSERT_TRUE(
+                serverStartResult->command("createFile", {{"path", "/home/test/target.txt.aside"}, {"content", "old"}})
+            );
             if (failInPlace)
-                ASSERT_TRUE(serverStartResult->command("failRenames", {{"after", 0}, {"count", 1}}));
+                ASSERT_TRUE(serverStartResult->command("failRenames", {{"after", 1}, {"count", 1}}));
             auto [_, sftp] = createSftpSession(serverStartResult->port);
 
-            const auto result = renameReplace(*sftp);
-            EXPECT_EQ(result.has_value(), !failInPlace);
+            EXPECT_EQ(renameReplace(*sftp).has_value(), !failInPlace);
             EXPECT_EQ(readRemote(*sftp, "/home/test/target.txt"), failInPlace ? "target" : "source");
-            EXPECT_FALSE(remoteExists(*sftp, "/home/test/target.txt.aside")) << "failInPlace: " << failInPlace;
+            EXPECT_EQ(readRemote(*sftp, "/home/test/target.txt.aside"), "old");
+            EXPECT_EQ(namesWithAside(*sftp), std::vector<std::string>{"target.txt.aside"});
         }
     }
 

@@ -1,6 +1,9 @@
 #pragma once
 
 #include <utility/describe.hpp>
+#include <backend/sftp/path_claims.hpp>
+#include <backend/sftp/written_files.hpp>
+#include <shared_data/file_operations/compared_state.hpp>
 #include <shared_data/file_operations/operation_type.hpp>
 #include <shared_data/file_operations/operation_error_type.hpp>
 #include <shared_data/file_operations/operation_error.hpp>
@@ -10,6 +13,7 @@
 #include <remote_io/remote_file_system.hpp>
 #include <remote_io/transfer_rate_limiter.hpp>
 #include <log/log.hpp>
+#include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
 
 #include <algorithm>
@@ -72,7 +76,51 @@ class Operation
     {
         std::vector<std::filesystem::path> local{};
         std::vector<Paths::RemotePath> remote{};
+
+        bool empty() const
+        {
+            return local.empty() && remote.empty();
+        }
+
+        void append(KeptPartialFiles const& other)
+        {
+            local.insert(local.end(), other.local.begin(), other.local.end());
+            remote.insert(remote.end(), other.remote.begin(), other.remote.end());
+        }
+
+        /**
+         * @brief Removes the files that @p others has too.
+         * @return How many.
+         */
+        std::size_t leaveOut(KeptPartialFiles others)
+        {
+            const auto leaveOutIn = [](auto& paths, auto& otherPaths)
+            {
+                std::ranges::sort(otherPaths);
+                return std::erase_if(
+                    paths,
+                    [&otherPaths](auto const& path)
+                    {
+                        return std::ranges::binary_search(otherPaths, path);
+                    }
+                );
+            };
+            return leaveOutIn(local, others.local) + leaveOutIn(remote, others.remote);
+        }
     };
+
+    /**
+     * @brief The partial files on this machine and on @p server that @p files says are written now.
+     */
+    static KeptPartialFiles partialFilesIn(WrittenFiles const& files, std::string const& server);
+
+    /**
+     * @brief The temporary files this operation writes, or will write once it starts. Nobody else may delete them.
+     */
+    virtual KeptPartialFiles partialFilesInUse() const
+    {
+        return {};
+    }
 
     /**
      * @brief The next cancel keeps the partial files, whatever the options say. Called before cancel(true).
@@ -92,12 +140,32 @@ class Operation
     }
 
     /**
-     * @brief What a cancel leaves to continue, nothing for an operation that deletes its partial files on cancel or
-     *        transfers no files.
+     * @brief What a cancel now leaves to continue, nothing for an operation that deletes its partial files on cancel
+     *        or transfers no files. Only files the operation wrote or inherited, so it may be empty. Asked before
+     *        cancel().
      */
     virtual std::optional<KeptPartialFiles> keptPartialFiles() const
     {
         return std::nullopt;
+    }
+
+    /**
+     * @brief The temporary files that stay behind when the connection is lost now: what this operation wrote on a
+     *        server, and what it wrote locally unless its options delete that. Empty for one that transfers no files.
+     */
+    virtual KeptPartialFiles partialFilesAfterLoss() const
+    {
+        return {};
+    }
+
+    /**
+     * @brief The operation goes on with the work of one whose connection was lost, which left @p partialFiles. They are
+     *        its own from now on: a cancel that deletes partial files deletes them, even before it opened them. Called
+     *        before the first work.
+     */
+    virtual void inheritPartialFiles([[maybe_unused]] KeptPartialFiles partialFiles)
+    {
+        /* noop */
     }
 
     template <typename FunctionT>
@@ -184,6 +252,191 @@ class Operation
     void setWakeAt(std::function<void(std::chrono::steady_clock::time_point)> wakeAt)
     {
         wakeAt_ = std::move(wakeAt);
+    }
+
+    /**
+     * @brief The list a transfer lines up in for its destination, and what it needs for that.
+     */
+    struct FileLine
+    {
+        std::shared_ptr<WrittenFiles> files{};
+        /** @brief See WrittenFiles::Place::server. */
+        std::string server{};
+        /**
+         * @brief A transfer that waited for its destination overwrites what the other one put there. It was added
+         *        while the destination was free, so nobody could ask. Off for the files of a bulk, which has an answer
+         *        for all of them.
+         */
+        bool overwritesAwaited{true};
+    };
+
+    /**
+     * @brief Sets the list of the files that are written, shared by all queues, when the operation is queued. Without
+     *        it nothing waits. Only the first call counts.
+     */
+    void fileLine(FileLine line)
+    {
+        if (fileLine_.files)
+            return;
+        fileLine_ = std::move(line);
+        if (auto writer = this->writer(); writer && fileLine_.files)
+            turn_ = fileLine_.files->queue(*std::move(writer));
+    }
+
+    /**
+     * @brief The places in the lines for the destinations, for the time after a cancel or a lost connection until the
+     *        operation is queued again. Called before cancel().
+     */
+    virtual WrittenFiles::Turns turnsForLater() const
+    {
+        if (turn_)
+            return {turn_->successor()};
+        if (stoppedTurn_)
+            return {stoppedTurn_};
+        return {};
+    }
+
+    /**
+     * @brief The operation goes on with one that left @p turns, see turnsForLater. Called before the first work.
+     */
+    virtual void inheritTurns(WrittenFiles::Turns turns)
+    {
+        std::erase_if(
+            turns,
+            [this](auto const& turn)
+            {
+                return continuesTurn(*turn);
+            }
+        );
+    }
+
+    /**
+     * @return Whether @p earlier is a place in the line for the destination of this operation, which has it now.
+     */
+    bool continuesTurn(WrittenFiles::Turn const& earlier)
+    {
+        return turn_ && turn_->continues(earlier);
+    }
+
+    /**
+     * @brief The partial files of @p turns that others wrote since, they do not belong to the operation any more.
+     */
+    static KeptPartialFiles partialFilesOthersWrote(WrittenFiles::Turns const& turns);
+
+    /**
+     * @brief Whether the operation has nothing to do before another transfer to its destination ended. It needs no
+     *        transfer slot meanwhile, its wake is called then.
+     */
+    virtual bool waitsForFile() const
+    {
+        return turn_ && turn_->waits();
+    }
+
+    /**
+     * @brief The source of the transfer it waits for, see waitsForFile. Empty when no single path tells it.
+     */
+    virtual std::string awaitedSource() const
+    {
+        return turn_ ? turn_->currentSource() : std::string{};
+    }
+
+    /**
+     * @brief What the operation reads, writes and removes. Asked once, when it is queued.
+     */
+    virtual PathClaims::Uses uses() const
+    {
+        return {};
+    }
+
+    /**
+     * @brief Claims what the operation uses until it is destroyed. The queue does so at once when the operation is
+     *        queued, so the claims come in the order the user asked for them.
+     * @param wake Called when the operation may work or waits for another reason, see PathClaims::claim.
+     */
+    void claimUses(std::function<void()> wake)
+    {
+        if (fileLine_.files)
+            claim_ = fileLine_.files->claims().claim(uses(), std::move(wake));
+    }
+
+    /**
+     * @brief What the operation claimed, for the time after a lost connection until it is queued again. nullptr when it
+     *        claimed nothing.
+     */
+    std::shared_ptr<PathClaims::Claim> const& claimForLater() const noexcept
+    {
+        return claim_;
+    }
+
+    /**
+     * @brief The operation goes on with one that left @p claim, see claimForLater. Instead of claimUses().
+     */
+    void inheritClaim(std::shared_ptr<PathClaims::Claim> claim, std::function<void()> wake)
+    {
+        claim_ = std::move(claim);
+        claim_->wakeWith(std::move(wake));
+        claim_->interrupted(false);
+    }
+
+    /**
+     * @brief Ends the claim of an operation that got everything done. In any other case the claim ends with the
+     *        operation and holds up whoever waits to delete what it left, see PathClaims::Claim.
+     */
+    void completeClaim()
+    {
+        if (const auto claim = std::exchange(claim_, nullptr); claim)
+            claim->complete();
+    }
+
+    /**
+     * @brief Whether an operation that ended well passed over something without a failure, so its source is still
+     *        needed.
+     */
+    virtual bool leftSomethingOut() const noexcept
+    {
+        return false;
+    }
+
+    /**
+     * @brief Lets @p other wait for this operation instead of the other way round, see PathClaims::Claim::goAheadOf.
+     *        One that began its work does not wait any more.
+     */
+    void goAheadOf(Operation& other)
+    {
+        if (claim_ && other.claim_ && !other.hasBegun_)
+            claim_->goAheadOf(*other.claim_);
+    }
+
+    /**
+     * @brief The queue lets the operation work from now on.
+     */
+    void begin() noexcept
+    {
+        hasBegun_ = true;
+    }
+
+    /**
+     * @brief Whether the operation may not work yet, because an earlier one uses the same paths.
+     */
+    bool isHeldUp() const
+    {
+        return claim_ && claim_->waits();
+    }
+
+    /**
+     * @brief Whether the operation has nothing to do before another one ended, see waitsForFile and isHeldUp.
+     */
+    bool waitsForOthers() const
+    {
+        return isHeldUp() || waitsForFile();
+    }
+
+    /**
+     * @brief The operation it waits for, see waitsForOthers. Its path is empty when no single one tells it.
+     */
+    PathClaims::Awaited awaited() const
+    {
+        return isHeldUp() ? claim_->awaited() : PathClaims::Awaited{.path = awaitedSource()};
     }
 
     /**
@@ -394,6 +647,168 @@ class Operation
         return awaitsConnection_ && connectionFreed_ && !connectionFreed_->load();
     }
 
+    FileLine const& fileLine() const
+    {
+        return fileLine_;
+    }
+
+    PathClaims::Use use(Paths::RemotePath const& path, PathClaims::Purpose purpose, bool withContent) const
+    {
+        return {.server = fileLine_.server, .path = path.value(), .purpose = purpose, .withContent = withContent};
+    }
+
+    static PathClaims::Use use(Paths::LocalPath const& path, PathClaims::Purpose purpose, bool withContent)
+    {
+        return {.path = path.toUtf8(), .purpose = purpose, .withContent = withContent};
+    }
+
+    /**
+     * @brief Those that wait for the file at @p remote and @p local alone need not wait for the end of the operation.
+     */
+    void noLongerUses(Paths::RemotePath const& remote, Paths::LocalPath const& local)
+    {
+        if (claim_)
+            claim_->drop({{fileLine_.server, remote.value()}, {std::string{}, local.toUtf8()}});
+    }
+
+    /**
+     * @brief The partial files of the transfers whose turn it is, on the server and on this machine.
+     */
+    KeptPartialFiles partialFilesOfOthers() const
+    {
+        return fileLine_.files ? partialFilesIn(*fileLine_.files, fileLine_.server) : KeptPartialFiles{};
+    }
+
+    /**
+     * @brief What the operation writes and where, for the line of its destination. Nothing for one that writes no
+     *        single file.
+     */
+    virtual std::optional<WrittenFiles::Writer> writer() const
+    {
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Lines up for the destination unless the operation did already.
+     * @return Nothing once it may write there. Else what the work step answers: MoreWork first, which lets the queue
+     *         give the slot to another operation, then Waiting.
+     */
+    std::optional<WorkStatus> awaitTurn()
+    {
+        if (!turn_)
+            return std::nullopt;
+        const bool linesUp = turn_->lineUp(wake_);
+        if (turn_->hasCome())
+            return std::nullopt;
+        return linesUp ? WorkStatus::MoreWork : WorkStatus::Waiting;
+    }
+
+    /**
+     * @brief Whether the partial file that this operation wrote or inherited is still its own: no other transfer writes
+     *        it or did since. Lines up for the destination unless the operation did already, so it stays that way until
+     *        the line is left. Nobody can tell after that.
+     */
+    bool ownsPartialFile()
+    {
+        return !stoppedTurn_ && !othersWrotePartialFile() && !awaitTurn();
+    }
+
+    /**
+     * @brief Whether the partial file that is there was written by another transfer since this one was queued.
+     */
+    bool othersWrotePartialFile() const
+    {
+        auto const& turn = turn_ ? turn_ : stoppedTurn_;
+        return turn && turn->othersWrote();
+    }
+
+    /**
+     * @brief Whether the partial file that is there is one of another source. Its end may look like this source, so it
+     *        is not continued.
+     */
+    bool otherSourceWrotePartialFile() const
+    {
+        return turn_ && turn_->otherSourceWrote();
+    }
+
+    /**
+     * @brief Called whenever the operation opened its partial file.
+     */
+    void writesPartialFile()
+    {
+        if (turn_)
+            turn_->writes();
+    }
+
+    /**
+     * @brief Whether and when a transfer may replace its destination.
+     */
+    struct ReplaceRule
+    {
+        bool mayReplace{false};
+        /** @brief What the destination has to hold still, see ComparedStateCheck. */
+        std::optional<SharedData::ComparedState> expected{};
+        /** @brief Only the file of a transfer that this one waited for may be replaced. */
+        bool onlyAwaited{false};
+
+        /**
+         * @brief @p error of a ComparedStateCheck with this rule, in the words of a transfer that may not replace.
+         */
+        Error explain(Error error) const;
+    };
+
+    /**
+     * @brief The rule for a transfer with these options. One that may not replace gets the file it waited for, see
+     *        FileLine::overwritesAwaited.
+     */
+    ReplaceRule
+    replaceRuleFor(bool mayOverwrite, std::optional<SharedData::ComparedState> const& comparedDestination) const;
+
+    /**
+     * @brief Lets the next one write, the destination has the file of this operation.
+     * @param stateNow Tells what that file looks like. Only called when another transfer has to know.
+     */
+    template <typename StateFunctionT>
+    void leaveArrived(StateFunctionT const& stateNow)
+    {
+        const auto turn = std::exchange(turn_, nullptr);
+        if (turn && !turn->leaveUnnoticed())
+            turn->arrived(stateNow());
+    }
+
+    /**
+     * @brief Takes the turn away. An operation that failed keeps its place for turnsForLater(): a lost connection
+     *        makes it fail before the queue asks what is left of it.
+     */
+    std::shared_ptr<WrittenFiles::Turn> giveUpTurn()
+    {
+        if (turn_ && state_ == OperationState::Failed)
+            stoppedTurn_ = turn_->successor();
+        return std::exchange(turn_, nullptr);
+    }
+
+    /**
+     * @brief Lets the next one write.
+     */
+    void leaveLine()
+    {
+        std::ignore = giveUpTurn();
+    }
+
+    /**
+     * @brief Lets the next one write once everything queued on the strand of @p fileSystem ran, such as the removal of
+     *        a partial file.
+     */
+    void leaveLineBehindStrand(std::weak_ptr<RemoteIo::IRemoteFileSystem> const& fileSystem)
+    {
+        auto turn = giveUpTurn();
+        if (!turn || !turn->hasCome())
+            return;
+        // A strand that refuses the task drops it, which leaves the line too.
+        if (const auto session = openSession(fileSystem); session)
+            session->perform([turn = std::move(turn)]() {});
+    }
+
     void enterState(OperationState newState)
     {
         state_ = newState;
@@ -484,6 +899,13 @@ class Operation
     std::function<void(std::chrono::steady_clock::time_point)> wakeAt_{};
 
   private:
+    FileLine fileLine_{};
+    /** @brief The place in the line for the destination, none without a list and after the end. */
+    std::shared_ptr<WrittenFiles::Turn> turn_{};
+    bool hasBegun_{false};
+    std::shared_ptr<PathClaims::Claim> claim_{};
+    /** @brief The successor of the turn of an operation that failed, see giveUpTurn(). */
+    std::shared_ptr<WrittenFiles::Turn> stoppedTurn_{};
     /** @brief The turn of this operation at the transfer rate limit, see permittedContent. */
     std::optional<RemoteIo::TransferThrottle> contentThrottle_{};
     /** @brief Set by the wake of the latest wakingOpen, from any thread. */

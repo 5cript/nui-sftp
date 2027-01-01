@@ -108,6 +108,23 @@ namespace Utility::Test
         EXPECT_EQ(read(directory_.path() / "b"), "a");
     }
 
+    TEST_F(RenameNoReplaceTests, RenameByLinkNeverTakesTheNewNameBack)
+    {
+        const auto from = directory_.path() / "readonly" / "a";
+        const auto to = directory_.path() / "b";
+        std::filesystem::create_directory(from.parent_path());
+        write(from, "a");
+        std::filesystem::permissions(
+            from.parent_path(), std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec
+        );
+        const auto result = Detail::renameByLink(from, to);
+        std::filesystem::permissions(from.parent_path(), std::filesystem::perms::owner_all);
+        if (result)
+            GTEST_SKIP() << "Runs as a user that permissions do not stop";
+        EXPECT_EQ(read(from), "a");
+        EXPECT_EQ(read(to), "a");
+    }
+
     TEST_F(RenameNoReplaceTests, RenameByLinkRefusesAnExistingFile)
     {
         write(directory_.path() / "a", "a");
@@ -145,6 +162,12 @@ namespace Utility::Test
         ASSERT_TRUE(moveIntoPlace(directory_.path() / "a", directory_.path() / "b", true).has_value());
         EXPECT_FALSE(std::filesystem::exists(directory_.path() / "a"));
         EXPECT_EQ(read(directory_.path() / "b"), "a");
+    }
+
+    TEST_F(RenameNoReplaceTests, WhatIsInOneDirectoryLiesOnOneVolume)
+    {
+        EXPECT_FALSE(lieOnDifferentVolumes(directory_.path() / "a", directory_.path()));
+        EXPECT_FALSE(lieOnDifferentVolumes(directory_.path() / "a", directory_.path() / "missing" / "b"));
     }
 
     TEST(RenameTargetTests, OnlyANewNameInTheSameDirectoryIsARenameInPlace)

@@ -101,9 +101,12 @@ target_sources(
         sidebar.cpp
         toolbar.cpp
         session_area.cpp
+        workspace.cpp
         close_tab_rules.cpp
         close_tab_shortcut.cpp
+        local_session.cpp
         session.cpp
+        server_options.cpp
         proto_session.cpp
         settings.cpp
         licenses.cpp
@@ -120,6 +123,8 @@ target_sources(
         dialog/host_key_prompter.cpp
         dialog/password_prompter.cpp
         dialog/confirm_dialog.cpp
+        dialog/dialog_key_rules.cpp
+        dialog/dialog_keys.cpp
         dialog/save_progress_dialog.cpp
         dialog/new_session_dialog.cpp
         dialog/file_property_dialog.cpp
@@ -187,18 +192,19 @@ target_sources(
         session_components/file_tracking/watch_row.cpp
         session_components/session_options.cpp
         session_components/operation_queue.cpp
+        session_components/remote_operation_queue.cpp
         session_components/operation_queue/transfer_limit_control.cpp
         session_components/local_operation_router.cpp
         session_components/terminal_panel.cpp
         session_components/file_explorer_panel.cpp
         session_components/connection_loss_overlay.cpp
         session_components/session_layout_initializer.cpp
-        session_components/session_snapshot_manager.cpp
         sync_dialog/sync_dialog.cpp
         sync_dialog/sync_progress_dialog.cpp
         sync_dialog/backend_sync_provider.cpp
         terminal/terminal_channel.cpp
         terminal/frontend_session_manager.cpp
+        terminal/disconnected_engine.cpp
         terminal/executing_engine.cpp
         terminal/executing_channel.cpp
         terminal/file_engine.cpp
@@ -225,6 +231,8 @@ target_sources(
         file_explorer/side_model.cpp
         file_explorer/remote_side_model.cpp
         file_explorer/local_side_model.cpp
+        file_explorer/unreachable_side_model.cpp
+        file_explorer/remote_places.cpp
         file_explorer/open_local_file.cpp
         file_explorer/file_explorer_texts.cpp
         file_explorer/place_names.cpp
@@ -463,5 +471,8 @@ target_link_libraries(
         script-nui-components
         rapidfuzz::rapidfuzz
 )
+
+# A snapshot that leaves out a field would lose its state in a reconnect, see session_snapshot.hpp.
+target_compile_options(${PROJECT_NAME} PRIVATE -Werror=missing-designated-field-initializers)
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE -DBROWSER_ENGINE=${BROWSER_ENGINE})

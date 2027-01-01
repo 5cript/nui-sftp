@@ -1,5 +1,7 @@
 #pragma once
 
+#include <frontend/file_explorer/side_origin.hpp>
+#include <ids/ids.hpp>
 #include <persistence/state/session_options.hpp>
 #include <persistence/state/ui_options.hpp>
 #include <shared_data/directory_entry.hpp>
@@ -13,6 +15,8 @@
 
 #include <roar/detail/pimpl_special_functions.hpp>
 
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +30,10 @@ namespace NuiFileExplorer
 {
     class FileGrid;
 }
+class RemoteOperationQueue;
+class FileTrackingPanel;
+class DocumentTabs;
+struct FileExplorerSnapshot;
 struct FrontendEvents;
 class ConfirmDialog;
 class InputDialog;
@@ -36,12 +44,15 @@ class RemoteSideModel;
 
 /**
  * @brief Wraps `NuiFileExplorer::FileGrid` into a session_components-style
- *        widget with its own Observed DOM element and SFTP-bound view blocker.
+ *        widget with its own Observed DOM element.
  *        Extracted from Session as part of the session.cpp refactor (Step 4).
  */
 class FileExplorerPanel
 {
   public:
+    /** @brief For the session that replaces this one, see SessionParts. */
+    using Snapshot = FileExplorerSnapshot;
+
     /**
      * @brief Wiring for FileExplorerPanel.  Bundled so the call site does not
      *        degrade into a positional argument marathon as the surface grows.
@@ -72,11 +83,10 @@ class FileExplorerPanel
         Persistence::SessionOptions engineOptions{};
 
         /**
-         * @brief Non-owning pointer to the Session's reactive lost-connection
-         *        flag.  Drives the SFTP-bound view blocker's visibility the
-         *        grid dims whenever the owning Session is reconnecting.
+         * @brief Whether the session lost its server. The side of the server then only shows its last listing and is
+         *        blocked.
          */
-        Nui::Observed<bool>* isInLostConnectionState = nullptr;
+        bool isDisconnected = false;
     };
 
     explicit FileExplorerPanel(Params params);
@@ -91,7 +101,7 @@ class FileExplorerPanel
     void setup();
 
     /**
-     * @brief Sets the user, host and port the remote side names as its origin. Syncing the change is left
+     * @brief Sets the user, host and port the remote sides name as their origin. Syncing the change is left
      * to the caller.
      */
     void setRemoteOrigin(std::string userAndHost);
@@ -103,39 +113,107 @@ class FileExplorerPanel
     void setUploadsNeedUnsafeFastMode(bool value);
 
     /**
-     * @brief Attaches the caller-provided synchronize callback to both sides
-     *        of the grid.  Used by Session::setupFileGrid to wire in the
-     *        sync-dialog + progress-dialog open flow, which themselves stay
-     *        on Session.
+     * @brief What a connected session lends to the sides.
+     */
+    struct Server
+    {
+        RemoteOperationQueue* operations = nullptr;
+        FileTrackingPanel* fileTracking = nullptr;
+        DocumentTabs* documentTabs = nullptr;
+    };
+
+    /**
+     * @brief Lets the sides work with @p server, also those made later. Before a connection ends it is called with
+     *        nothing.
+     */
+    void useServer(Server const& server);
+
+    /**
+     * @brief What "Synchronize..." of the sides calls, they have no such entry without it. Dropped for a file explorer
+     *        without a remote side.
      */
     void setOnSynchronize(std::function<void(std::filesystem::path, std::filesystem::path)> onSync);
 
     /**
-     * @brief Factory for the file-explorer DOM subtree: the grid plus its
-     *        per-panel view blocker.
+     * @brief Factory for the file-explorer DOM subtree.
      */
     Nui::ElementRenderer makeFileExplorerElement();
 
     /**
-     * @brief Handles files dropped from the desktop that the backend read the paths of. Drops onto the local side
-     *        are moved or copied there, @p suggested says which the modifier keys asked for; drops onto the remote
+     * @brief Handles files dropped from the desktop that the backend read the paths of. Drops onto a local side
+     *        are moved or copied there, @p suggested says which the modifier keys asked for; drops onto a remote
      *        side are uploaded.
+     *
+     * @param targetSide The side the files were dropped on. Nothing happens when it is not of this file explorer.
      */
     void onDrop(
-        bool isLocalSide,
+        NuiFileExplorer::SideId const& targetSide,
         std::vector<SharedData::DroppedItem> entries,
         std::optional<std::string> const& subdir,
         NuiFileExplorer::DropAction suggested
     );
 
-    /** @brief Drops layout metadata for the given session layout id. */
-    void dropLayoutMetadata(std::string const& sessionLayoutId);
+    /**
+     * @brief Runs @p configure for the model of each local side, also for one that is made later.
+     */
+    void configureLocalSides(std::function<void(LocalSideModel&)> configure);
+
+    /**
+     * @brief Runs @p configure for the model of each remote side, also for one that is made later.
+     */
+    void configureRemoteSides(std::function<void(RemoteSideModel&)> configure);
+
+    /**
+     * @brief Shows a side of @p origin unless one is shown: next to a single column, or in the right one of two.
+     *
+     * @return The side, nullptr when the session has none of @p origin.
+     */
+    NuiFileExplorer::Side* revealSide(SideOrigin origin);
+
+    /**
+     * @brief Lists the shown sides of @p origin again, after an operation that may have changed their files.
+     */
+    void refreshShownSides(SideOrigin origin);
+
+    /**
+     * @brief Lists the shown sides of @p origin again that show @p directory.
+     */
+    void refreshSidesShowing(SideOrigin origin, std::filesystem::path const& directory);
+
+    /**
+     * @brief Shows @p directory on the sides of @p origin that show none yet.
+     */
+    void showFirstDirectory(SideOrigin origin, std::filesystem::path const& directory);
+
+    /**
+     * @brief Shows the default places of the remote sides, see RemoteSideModel::setRemoteHome().
+     */
+    void setRemoteHome(std::filesystem::path const& home, bool readUserDirectories);
+
+    /**
+     * @brief The columns and all sides as the user sees them now.
+     */
+    FileExplorerSnapshot captureSnapshot();
+
+    /**
+     * @brief Takes the open questions of all sides off the screen, before another file explorer replaces this one.
+     */
+    void closeQuestions();
+
+    void closeMenus();
+
+    /**
+     * @brief Shows the columns and sides of @p snapshot, for a session that replaces the one it was taken from.
+     */
+    void restore(FileExplorerSnapshot const& snapshot);
 
     NuiFileExplorer::FileGrid& fileGrid();
+    /**
+     * @brief The first local side, also while it is hidden.
+     */
     NuiFileExplorer::Side& localFileGridSide();
     NuiFileExplorer::Side* remoteFileGridSide();
     LocalSideModel& localSideModel();
-    RemoteSideModel* remoteSideModel();
 
     /**
      * @brief Raw access to the Observed element handle used by the Lumino

@@ -25,6 +25,13 @@ namespace Utility
     std::expected<void, std::error_code>
     moveIntoPlace(std::filesystem::path const& from, std::filesystem::path const& to, bool replace);
 
+    /**
+     * @brief Whether @p path and @p other lie on different volumes, so that a rename between them would copy. Only told
+     *        on Windows, whose rename copies a file without a way to stop it and calls a directory "access denied".
+     *        Elsewhere the rename itself tells.
+     */
+    bool lieOnDifferentVolumes(std::filesystem::path const& path, std::filesystem::path const& other);
+
     namespace Detail
     {
         /**
@@ -35,7 +42,7 @@ namespace Utility
 
         /**
          * @brief Moves the regular file @p from to @p to by a hard link and removing @p from. The link fails on an
-         *        existing @p to. When @p from cannot be removed, the link is removed again.
+         *        existing @p to. When removing @p from fails, the file keeps both names.
          */
         std::expected<void, std::error_code>
         renameByLink(std::filesystem::path const& from, std::filesystem::path const& to);

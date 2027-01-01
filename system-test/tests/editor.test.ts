@@ -481,10 +481,30 @@ new Suite("Editor").define((suite) => {
         await document.waitForDirty(true);
 
         await fixture.requestCloseAndConfirm(document);
-        await fixture.application.page.press("Escape");
-        await fixture.dialog.waitUntilClosed();
+        await fixture.dialog.holdToClose("Escape");
         assert.equal(await document.isOpen(), true);
         assert.equal(await document.isDirty(), true);
+    });
+
+    suite.test(OpenLocalShell, "a dialog over the editor wants Enter held, and the editor gets nothing of it", async (fixture) => {
+        const document = await fixture.open("deploy.sh");
+        await document.typeAtEnd("# typed");
+        await document.waitForDirty(true);
+
+        const cursor = document.element.byTestId("document-cursor");
+        const before = await cursor.texts();
+
+        await fixture.requestCloseAndConfirm(document);
+        await fixture.dialog.focus("cancel");
+        assert.ok(await fixture.dialog.staysAfterShort("Enter"));
+        assert.ok(await fixture.dialog.staysAfterShort("Space"));
+        assert.ok(await fixture.dialog.staysAfterShort("Escape"));
+
+        await fixture.dialog.holdToClose("Enter");
+        await document.waitForTextFocused();
+        await fixture.application.page.nextFrames();
+        assert.equal(await document.isOpen(), true);
+        assert.deepEqual(await cursor.texts(), before);
     });
 
     suite.test(OpenLocalShell, "a saved layout leaves the open documents out", async (fixture) => {

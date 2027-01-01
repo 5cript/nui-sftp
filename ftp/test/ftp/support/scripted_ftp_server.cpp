@@ -8,6 +8,7 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read.hpp>
 #include <boost/asio/ssl.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_awaitable.hpp>
@@ -26,7 +27,9 @@
 #include <regex>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace FileTransferProtocol::Test
 {
@@ -113,6 +116,20 @@ namespace FileTransferProtocol::Test
             {
                 const auto [error, size] = co_await asio::async_write(socket_, buffer, noThrow);
                 co_return error;
+            }
+
+            /**
+             * @brief Reads one TLS record, such as the ClientHello, and drops it.
+             */
+            asio::awaitable<void> dropTlsRecord()
+            {
+                std::array<unsigned char, 5u> header{};
+                const auto [headerError, headerSize] =
+                    co_await asio::async_read(socket_, asio::buffer(header), noThrow);
+                if (headerError)
+                    co_return;
+                std::vector<char> content(static_cast<std::size_t>(header[3]) * 256u + header[4]);
+                std::ignore = co_await asio::async_read(socket_, asio::buffer(content), noThrow);
             }
 
             asio::awaitable<error_code> readToTheEndBeneathTls()
@@ -539,6 +556,9 @@ namespace FileTransferProtocol::Test
                 co_await transport.writeAll(asio::buffer(behaviour.plaintextFirst));
             if (behaviour.insteadOfHandshake)
             {
+                // Closed with something unread, Windows resets the connection and the client loses the answer.
+                if (!behaviour.insteadOfHandshake->empty())
+                    co_await transport.dropTlsRecord();
                 co_await transport.writeAll(asio::buffer(*behaviour.insteadOfHandshake));
                 co_return TlsOutcome::HandshakeReplaced;
             }

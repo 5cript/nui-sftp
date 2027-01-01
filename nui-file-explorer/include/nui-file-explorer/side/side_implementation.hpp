@@ -1,8 +1,11 @@
 #pragma once
 
+#include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/side_model_interface.hpp>
 #include <nui-file-explorer/item_with_internals.hpp>
 #include <nui-file-explorer/tile_size.hpp>
+#include <nui-file-explorer/side_columns.hpp>
+#include <nui-file-explorer/side/side_host.hpp>
 #include <nui-file-explorer/side/side_settings.hpp>
 #include <nui-file-explorer/side/selection_manager.hpp>
 #include <nui-file-explorer/side/pending_selection.hpp>
@@ -27,6 +30,8 @@
 #include <functional>
 #include <optional>
 #include <unordered_map>
+#include <utility>
+#include <variant>
 #include <vector>
 
 using namespace std::string_literals;
@@ -37,8 +42,12 @@ namespace NuiFileExplorer
 
     struct SideImplementation
     {
+        SideId id{generateSideId()};
         SideSettings settings;
-        Side* otherSide{nullptr};
+        /**
+         * @brief The file explorer this side is part of, set by Side::initialize.
+         */
+        ISideHost* host{nullptr};
         std::unique_ptr<ISideModel> model;
 
         Nui::Observed<std::vector<ItemWithInternals>> items{};
@@ -97,20 +106,11 @@ namespace NuiFileExplorer
         Nui::val typeAheadTimerHandle{Nui::val::undefined()};
 
         Nui::Observed<std::vector<std::filesystem::path>> pathBoxSuggestions{};
+        bool isEnterDownInPathBox{false};
+        /** @brief The button that got the last press of the mouse, null for none. */
+        Nui::val buttonPressedByMouse{Nui::val::null()};
         std::map<long long, std::weak_ptr<Nui::Dom::BasicElement>> searchResultElements;
         std::weak_ptr<Nui::Dom::BasicElement> pathBoxElement{};
-
-        /** @brief Items copied or cut on this side, for a paste on either side. */
-        struct Clipboard
-        {
-            std::vector<Item> items{};
-            /** @brief The items move when they are pasted on this side. */
-            bool cut{false};
-            /** @brief Grows with every copy or cut on any side, the newest clipboard of both sides is pasted. */
-            std::uint64_t sequence{0};
-        };
-        Clipboard clipboard{};
-        std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize{};
 
         ScriptNuiComponents::DropdownMenu newItemMenu{};
         ScriptNuiComponents::DropdownMenu sortMenu{};
@@ -118,18 +118,69 @@ namespace NuiFileExplorer
         ScriptNuiComponents::PopupMenu contextMenuPopup{};
 
         /**
-         * @brief Asks the file grid to swap the columns of both sides. Unset while the sides cannot be swapped.
+         * @brief The column that shows this side, nothing while it is hidden. The left one has the border between the
+         * sides on its right.
          */
-        std::function<void()> onSwapRequested{};
+        Nui::Observed<std::optional<Column>> column{Column::Left};
+
+        Nui::Observed<bool> isBlocked{false};
 
         /**
-         * @brief The side is shown in the left column, which puts the border between the sides on its right.
+         * @brief What the hint for a drag over this side depends on.
          */
-        Nui::Observed<bool> displayedOnLeft{true};
+        struct DragPoint
+        {
+            /** @brief Unset for a drag from the desktop. */
+            std::optional<SideId> source{};
+            /** @brief The item under the pointer, -1 for none. */
+            int itemIndex{-1};
+            DropAction suggested{DropAction::Move};
+            /** @brief False for something from elsewhere that no side takes. */
+            bool bringsItems{true};
+
+            friend bool operator==(DragPoint const&, DragPoint const&) = default;
+        };
 
         /**
-         * @brief The menus of the origin card and the origin chip that choose what this side shows. Made once both
-         * sides have an origin and a swap callback, then kept for as long as the side lives.
+         * @brief Where the drag over this side was last, nothing while there is none.
+         */
+        std::optional<DragPoint> dragPoint{};
+        /**
+         * @brief Nothing hides the hint.
+         */
+        Nui::Observed<std::optional<DropHint>> dropHint{};
+        /**
+         * @brief The item that is highlighted because a drop would go into it, -1 for none.
+         */
+        int dropHoverIndex{-1};
+
+        void endDrag()
+        {
+            dropHoverIndex = -1;
+            if (!dragPoint)
+                return;
+            dragPoint.reset();
+            dropHint = std::nullopt;
+        }
+
+        /**
+         * @brief The directory of the listed items, a new listing of it keeps page and scroll position.
+         */
+        std::filesystem::path listedDirectory{};
+
+        /**
+         * @brief Where the items of a restored side go once it is laid out, which scrolling needs.
+         */
+        std::vector<double> restoredScrollPositions{};
+
+        /**
+         * @brief The kind of the side in the other column, nothing while there is no other column.
+         */
+        Nui::Observed<std::optional<SideKind>> kindNextTo{};
+
+        /**
+         * @brief The menus of the origin card and the origin chip that choose what this side shows. Made in
+         * Side::initialize when there is more than one kind to choose from, then kept for as long as the side lives.
          */
         std::optional<ScriptNuiComponents::Popover> originCardMenu{};
         std::optional<ScriptNuiComponents::Popover> originChipMenu{};
@@ -146,6 +197,36 @@ namespace NuiFileExplorer
                     return entry.item;
                 }
             );
+        }
+
+        void focusSide()
+        {
+            const auto side = sideElement.lock();
+            if (!side)
+                return;
+            auto options = Nui::val::object();
+            options.set("preventScroll", true);
+            side->val().call<void>("focus", options);
+        }
+
+        /**
+         * @brief Lets the keys go to the items again once one of @p entries was picked, the menu it was in is gone.
+         */
+        std::vector<ScriptNuiComponents::PopupMenu::Entry>
+        focusingSide(std::vector<ScriptNuiComponents::PopupMenu::Entry> entries)
+        {
+            for (auto& entry : entries)
+            {
+                auto* const item = std::get_if<ScriptNuiComponents::PopupMenu::MenuItem>(&entry);
+                if (!item)
+                    continue;
+                item->action = [this, action = std::move(item->action)]()
+                {
+                    action();
+                    focusSide();
+                };
+            }
+            return entries;
         }
 
         /**
@@ -174,7 +255,7 @@ namespace NuiFileExplorer
                 ),
             });
 
-            sortMenu.setItems({
+            sortMenu.setItems(focusingSide({
                 Snc::PopupMenu::item(
                     texts.value().sortMenu.nameAscending,
                     std::string{},
@@ -255,7 +336,7 @@ namespace NuiFileExplorer
                         items.modifyNow();
                     }
                 ),
-            });
+            }));
 
             std::vector<Snc::PopupMenu::Entry> viewItems{
                 Snc::PopupMenu::sectionHeader(texts.value().viewMenu.style),
@@ -305,7 +386,7 @@ namespace NuiFileExplorer
                     }
                 ));
             }
-            viewMenu.setItems(std::move(viewItems));
+            viewMenu.setItems(focusingSide(std::move(viewItems)));
         }
 
         /**

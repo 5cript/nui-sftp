@@ -5,7 +5,7 @@ import path from "node:path";
 import {DevToolsConnection} from "./devtools_connection.ts";
 import type {ConnectOptions} from "./devtools_connection.ts";
 import {mentionPattern} from "./expectations.ts";
-import {TimeoutError} from "./utility.ts";
+import {TimeoutError, withTimeout} from "./utility.ts";
 
 /** How long waits and clicks wait unless told otherwise. */
 export const defaultPageTimeoutMilliseconds = 5_000;
@@ -16,6 +16,8 @@ const rendererCrash = "the renderer process of the page crashed";
 /** The buttons of a mouse a test clicks with, and their bit in the buttons that are held. */
 const mouseButtonBits = {left: 1, right: 2} as const;
 export type MouseButton = keyof typeof mouseButtonBits;
+/** How far the mouse moves with the button held to start a drag: more than a click may wobble. */
+const dragStartDistance = 10;
 
 /** The bits of the modifiers of a key press. */
 const modifierBits: Record<string, number> = {Alt: 1, Control: 2, Meta: 4, Shift: 8};
@@ -34,8 +36,12 @@ const namedKeys: Record<string, {code: string; keyCode: number; key?: string}> =
     ArrowUp: {code: "ArrowUp", keyCode: 38},
     ArrowRight: {code: "ArrowRight", keyCode: 39},
     ArrowDown: {code: "ArrowDown", keyCode: 40},
+    Delete: {code: "Delete", keyCode: 46},
     F1: {code: "F1", keyCode: 112},
+    F2: {code: "F2", keyCode: 113},
     F3: {code: "F3", keyCode: 114},
+    F5: {code: "F5", keyCode: 116},
+    ContextMenu: {code: "ContextMenu", keyCode: 93},
 };
 
 /** The bits of the modifiers held, by their names: ["Control", "Shift"]. */
@@ -45,6 +51,18 @@ function modifierBitsOf(held: string[]): number {
             throw new Error(`no such modifier: ${modifier}`);
         return bits | modifierBits[modifier];
     }, 0);
+}
+
+/** The event of a key press like "Control+S", without its type. */
+function keyEventOf(chord: string): {key: string; code: string; windowsVirtualKeyCode: number; modifiers: number} {
+    const parts = chord.split("+");
+    const key = parts.pop()!;
+    const modifiers = modifierBitsOf(parts);
+    const named = namedKeys[key];
+    if (named === undefined && !/^[A-Za-z]$/.test(key))
+        throw new Error(`no such key: ${key}`);
+    const {code, keyCode} = named ?? {code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0)};
+    return {key: named?.key ?? key, code, windowsVirtualKeyCode: keyCode, modifiers};
 }
 
 const toolkitSource = fs.readFileSync(path.join(import.meta.dirname, "page_toolkit.js"), "utf8");
@@ -76,7 +94,8 @@ export interface HeldBackendCalls {
     release(): Promise<void>;
     /**
      * Answers the held call of that index, counted from 0, without the backend: calls the page's function its first
-     * argument names as callbackId, as the backend's answer would. For calls like Nui::showSaveDialog.
+     * argument names, itself or as callbackId, as the backend's answer would. For calls like RpcFilesystem::listFiles
+     * and Nui::showSaveDialog.
      */
     answer(index: number, value: unknown): Promise<void>;
 }
@@ -87,6 +106,18 @@ export interface Box {
     y: number;
     width: number;
     height: number;
+}
+
+/** Calls the page holds back by the end of their name, see Page.holdFutureBackendCalls(). */
+export interface HeldFutureCalls {
+    /** Waits until the page made at least that many calls. */
+    waitForHeld(count: number, options?: WaitOptions): Promise<void>;
+    /** How many calls are held right now. */
+    heldCount(): Promise<number>;
+    /** Answers the oldest held call in place of the backend, which never gets it. */
+    answerFirst(value: unknown): Promise<void>;
+    /** Lets the calls held so far and every later one through. */
+    release(): Promise<void>;
 }
 
 /** How the toolkit in the page finds elements. */
@@ -248,6 +279,17 @@ export class Page {
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x, y});
     }
 
+    /** Gives the page another size, as a resize of the window does. */
+    async resize(width: number, height: number): Promise<void> {
+        await this.connection.send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false});
+        await this.nextFrames();
+    }
+
+    /** Turns the real mouse wheel at a place of the viewport, down for a positive number of pixels. */
+    async turnWheelAt(x: number, y: number, pixels: number): Promise<void> {
+        await this.connection.send("Input.dispatchMouseEvent", {type: "mouseWheel", x, y, deltaX: 0, deltaY: pixels});
+    }
+
     /** Drags with the left mouse button from one place of the viewport to another, in steps. */
     async drag(fromX: number, fromY: number, toX: number, toY: number, steps = 10): Promise<void> {
         await this.connection.send("Input.dispatchMouseEvent", {type: "mouseMoved", x: fromX, y: fromY});
@@ -285,6 +327,39 @@ export class Page {
         await this.connection.send("Input.dispatchMouseEvent", {type, x, y, button, buttons, clickCount: type === "mouseMoved" ? 0 : 1});
     }
 
+    /**
+     * Presses the left mouse button at a place of the viewport and moves the mouse until the browser starts a drag,
+     * which it then leaves to the test: to go on with sendDragEvent and to end with endDrag. Resolves its data.
+     */
+    async beginDrag(x: number, y: number, timeoutMilliseconds: number): Promise<object> {
+        await this.connection.send("Input.setInterceptDrags", {enabled: true});
+        let stopListening = (): void => {};
+        const started = new Promise<object>((resolve) => {
+            stopListening = this.connection.on("Input.dragIntercepted", ({data}) => resolve(data));
+        });
+        try {
+            await this.mouseDownAt(x, y);
+            await this.moveHeldMouseTo(x + dragStartDistance, y + dragStartDistance);
+            return await withTimeout(started, timeoutMilliseconds, `the start of a drag at ${x}, ${y}`);
+        } catch (error) {
+            await this.endDrag(x, y);
+            throw error;
+        } finally {
+            stopListening();
+        }
+    }
+
+    /** Sends an event of a drag that beginDrag started, with modifiers held: ["Control"]. */
+    async sendDragEvent(type: "dragEnter" | "dragOver" | "drop", x: number, y: number, data: object, held: string[] = []): Promise<void> {
+        await this.connection.send("Input.dispatchDragEvent", {type, x, y, data, modifiers: modifierBitsOf(held)});
+    }
+
+    /** Releases the mouse button of a drag that beginDrag started. */
+    async endDrag(x: number, y: number): Promise<void> {
+        await this.mouseUpAt(x, y);
+        await this.connection.send("Input.setInterceptDrags", {enabled: false});
+    }
+
     /** Resolves after two frames of the page: what a frame started has been drawn. */
     async nextFrames(): Promise<void> {
         await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
@@ -312,20 +387,26 @@ export class Page {
 
     /**
      * Presses and releases a key on the real keyboard, with modifiers held: "Control+S", "Control+End", "Enter". A
-     * key is a letter or one of Backspace, Tab, Enter, Escape, Space, End, Home, PageUp, PageDown, the arrows,
-     * F1 and F3. Enter sends no character, so it does not press a focused button: Space does.
+     * key is a letter or one of Backspace, Tab, Enter, Escape, Space, End, Home, PageUp, PageDown, Delete, the
+     * arrows, F1, F2, F3, F5 and ContextMenu. Enter sends no character, so it does not press a focused button: Space does.
      */
     async press(chord: string): Promise<void> {
-        const parts = chord.split("+");
-        const key = parts.pop()!;
-        const modifiers = modifierBitsOf(parts);
-        const named = namedKeys[key];
-        if (named === undefined && !/^[A-Za-z]$/.test(key))
-            throw new Error(`no such key: ${key}`);
-        const {code, keyCode} = named ?? {code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0)};
-        const event = {key: named?.key ?? key, code, windowsVirtualKeyCode: keyCode, modifiers};
+        const event = keyEventOf(chord);
         await this.connection.send("Input.dispatchKeyEvent", {...event, type: "rawKeyDown"});
         await this.connection.send("Input.dispatchKeyEvent", {...event, type: "keyUp"});
+    }
+
+    /** Holds a key of press() until `until` resolved: it goes down, repeats once then and comes up. Enter sends its character. */
+    async hold(chord: string, until: () => Promise<void>): Promise<void> {
+        const event = keyEventOf(chord);
+        const down = {...event, type: "keyDown", ...(event.key === "Enter" ? {text: "\r"} : {})};
+        await this.connection.send("Input.dispatchKeyEvent", down);
+        try {
+            await until();
+            await this.connection.send("Input.dispatchKeyEvent", {...down, autoRepeat: true});
+        } finally {
+            await this.connection.send("Input.dispatchKeyEvent", {...event, type: "keyUp"});
+        }
     }
 
     /**
@@ -360,9 +441,65 @@ export class Page {
             },
             answer: async (index: number, value: unknown) => {
                 await this.evaluate(`(() => {
-                    const {callbackId} = ${calls}.held[${index}][0];
+                    const [first] = ${calls}.held[${index}];
+                    const callbackId = typeof first === "string" ? first : first.callbackId;
                     globalThis.nui_rpc.frontend[callbackId](${JSON.stringify(value)});
                 })()`);
+            },
+        };
+    }
+
+    /** holdBackendCalls() of the only function whose name ends like that, such as one of the only session. */
+    async holdOnlyBackendCalls(nameEnd: string): Promise<HeldBackendCalls> {
+        const names = await this.evaluate<string[]>(
+            `Object.keys(nui_rpc.backend).filter((name) => name.endsWith(${JSON.stringify(nameEnd)}))`,
+        );
+        if (names.length !== 1)
+            throw new Error(`${names.length} functions end with ${nameEnd}`);
+        return this.holdBackendCalls(names[0]);
+    }
+
+    /**
+     * Holds back the calls of every function whose name ends like that, also of functions that do not exist, such as
+     * those of a session that still connects or that lost its server. Resolves with the way to let them through.
+     */
+    async holdFutureBackendCalls(nameEnd: string): Promise<HeldFutureCalls> {
+        const key = JSON.stringify(nameEnd);
+        await this.evaluate(`(() => {
+            const rpc = globalThis.nui_rpc;
+            const backend = rpc.backend;
+            const held = [];
+            globalThis.__heldFutureCalls ??= {};
+            globalThis.__heldFutureCalls[${key}] = {
+                held,
+                release() {
+                    rpc.backend = backend;
+                    for (const [name, args] of held.splice(0))
+                        backend[name]?.(...args);
+                },
+            };
+            rpc.backend = new Proxy(backend, {
+                get: (functions, name) =>
+                    typeof name === "string" && name.endsWith(${key})
+                        ? (...args) => held.push([name, args])
+                        : functions[name],
+            });
+        })()`);
+        const calls = `globalThis.__heldFutureCalls[${key}]`;
+        return {
+            waitForHeld: async (count: number, options: WaitOptions = {}) => {
+                await this.waitFor(`${calls}.held.length >= ${count}`, `${count} held calls of ...${nameEnd}`, options);
+            },
+            heldCount: () => this.evaluate<number>(`${calls}.held.length`),
+            answerFirst: async (value: unknown) => {
+                await this.evaluate(`(() => {
+                    const [, [first]] = ${calls}.held.shift();
+                    const callbackId = typeof first === "string" ? first : first.callbackId;
+                    globalThis.nui_rpc.frontend[callbackId](${JSON.stringify(value)});
+                })()`);
+            },
+            release: async () => {
+                await this.evaluate(`${calls}.release()`);
             },
         };
     }
@@ -371,6 +508,42 @@ export class Page {
     async openDialogsNote(): Promise<string> {
         const dialogs = await this.evaluate<string[]>("__systemTest.openDialogs()");
         return dialogs.length === 0 ? "" : `\nopen dialogs: ${dialogs.join(", ")}`;
+    }
+}
+
+/** What the cursor shows during a drag. "none" drops nothing. */
+export type DropEffect = "copy" | "move" | "link" | "none";
+
+/** A drag that is under way, see PageElement.startDrag(). */
+export class Drag {
+    private readonly page: Page;
+    private readonly data: object;
+    private position: {x: number; y: number};
+    private held: string[] = [];
+
+    constructor(page: Page, data: object, position: {x: number; y: number}) {
+        this.page = page;
+        this.data = data;
+        this.position = position;
+    }
+
+    /** Moves the drag over the target, with modifiers held: ["Control"]. Resolves what the cursor shows there. */
+    async over(target: PageElement, held: string[] = []): Promise<DropEffect> {
+        this.position = await target.actionPoint("drag onto");
+        this.held = held;
+        await this.send("dragEnter");
+        await this.send("dragOver");
+        return this.page.evaluate<DropEffect>("__systemTest.dropEffect()");
+    }
+
+    /** Lets go where the drag is. */
+    async drop(): Promise<void> {
+        await this.send("drop");
+        await this.page.endDrag(this.position.x, this.position.y);
+    }
+
+    private send(type: "dragEnter" | "dragOver" | "drop"): Promise<void> {
+        return this.page.sendDragEvent(type, this.position.x, this.position.y, this.data, this.held);
     }
 }
 
@@ -435,12 +608,37 @@ export class PageElement {
         })()`);
     }
 
-    /** Moves the real mouse onto the element's center once it is visible, not covered and no longer moving. */
-    async hover(options: WaitOptions = {}): Promise<void> {
+    /** Starts a drag of this element with the real mouse. Fails when the page does not let it be dragged. */
+    async startDrag(options: WaitOptions = {}): Promise<Drag> {
+        const point = await this.actionPoint("drag", options);
+        const data = await this.page.beginDrag(point.x, point.y, options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds);
+        return new Drag(this.page, data, point);
+    }
+
+    /** Drags this element onto the target and lets go there, see Drag.over(). Resolves what the cursor showed. */
+    async dragOnto(target: PageElement, held: string[] = []): Promise<DropEffect> {
+        const drag = await this.startDrag();
+        const effect = await drag.over(target, held);
+        await drag.drop();
+        return effect;
+    }
+
+    /**
+     * The element's center once it is visible, enabled, not covered and no longer moving.
+     *
+     * @param action Names what it is for in the error of a timeout.
+     */
+    async actionPoint(action: string, options: WaitOptions = {}): Promise<{x: number; y: number}> {
         const timeout = options.timeoutMilliseconds ?? defaultPageTimeoutMilliseconds;
         const point = await this.call<{ok: boolean; x: number; y: number; reason: string}>("waitForAction", timeout);
         if (!point.ok)
-            throw new TimeoutError(`waited ${timeout} ms to hover ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+            throw new TimeoutError(`waited ${timeout} ms to ${action} ${this}: ${point.reason}${await this.page.openDialogsNote()}`);
+        return {x: point.x, y: point.y};
+    }
+
+    /** Moves the real mouse onto the element's center once it is visible, not covered and no longer moving. */
+    async hover(options: WaitOptions = {}): Promise<void> {
+        const point = await this.actionPoint("hover", options);
         await this.page.moveMouseTo(point.x, point.y);
     }
 

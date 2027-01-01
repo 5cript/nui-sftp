@@ -4,7 +4,9 @@
 
 DEFINE_ID_TYPE(SessionId)
 DEFINE_ID_TYPE(SessionFrontendId)
+DEFINE_ID_TYPE(WorkspaceId)
 DEFINE_ID_TYPE(ChannelId)
+DEFINE_ID_TYPE(TerminalId)
 DEFINE_ID_TYPE(UiSessionId)
 DEFINE_ID_TYPE(FileId)
 DEFINE_ID_TYPE(OperationId)

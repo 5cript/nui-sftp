@@ -96,9 +96,9 @@ namespace Test
             auto completed = std::make_shared<std::promise<void>>();
             auto future = completed->get_future();
             manager_->addSession(
-                [manager = manager_.get(), result, whatFor = std::move(whatFor), prompt](
-                    std::function<void()>
-                ) -> std::expected<SessionConnection, std::string>
+                manager_->workspaces().open(Ids::generateWorkspaceId()),
+                [manager = manager_.get(), result, whatFor = std::move(whatFor), prompt](std::function<void()>)
+                    -> std::expected<SessionConnection, std::string>
                 {
                     std::pair<SessionManager*, std::string> userData{manager, whatFor};
                     std::array<char, 64> buffer{};
@@ -125,6 +125,7 @@ namespace Test
             auto completed = std::make_shared<std::promise<void>>();
             auto future = completed->get_future();
             manager_->addSession(
+                manager_->workspaces().open(Ids::generateWorkspaceId()),
                 [within = std::move(within)](std::function<void()>) -> std::expected<SessionConnection, std::string>
                 {
                     within();

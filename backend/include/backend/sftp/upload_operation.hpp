@@ -135,6 +135,7 @@ class UploadOperation : public Operation
     UploadOperation& operator=(UploadOperation const&) = delete;
     UploadOperation& operator=(UploadOperation&&) = delete;
 
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<WorkStatus, Error> workInStrand() override;
 
@@ -203,7 +204,10 @@ class UploadOperation : public Operation
     void pause(bool doPause) override;
     void keepPartialFiles() override;
     void deletePartialFiles() override;
+    KeptPartialFiles partialFilesInUse() const override;
     std::optional<KeptPartialFiles> keptPartialFiles() const override;
+    KeptPartialFiles partialFilesAfterLoss() const override;
+    void inheritPartialFiles(KeptPartialFiles partialFiles) override;
 
     std::expected<void, Error> prepare();
     std::expected<void, Error> finalize();
@@ -212,6 +216,11 @@ class UploadOperation : public Operation
      * @brief The CannotCheckDestination error of an upload to @p path refused by uploadPathOf(), logged.
      */
     static Error uncheckableDestination(Paths::RemotePath const& path, Log::Toast toast);
+
+    bool leftSomethingOut() const noexcept override
+    {
+        return leftSomethingOut_;
+    }
 
   private:
     /// Returns true if there is more data to write, false if the operation is complete.
@@ -245,6 +254,24 @@ class UploadOperation : public Operation
      *        cannot be checked is not gone, opening it fails the upload.
      */
     bool sourceIsGone() const;
+
+    std::optional<WrittenFiles::Writer> writer() const override;
+
+    /** @brief When an existing destination is replaced, see UploadOperationOptions::mayOverwrite. */
+    ReplaceRule replaceRule() const;
+
+    /** @brief Fails when the destination does not hold any more what replaceRule() expects there. */
+    std::expected<void, Error> requireExpectedDestinationInStrand(RemoteIo::IRemoteFileSystem& fileSystem) const;
+
+    /** @brief Moves the temporary file to the destination, as replaceRule() allows. */
+    std::expected<void, Error>
+    moveIntoPlaceInStrand(RemoteIo::IRemoteFileSystem& fileSystem, SharedData::FileType sourceType) const;
+
+    void leaveArrivedInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
+
+    /** @brief Lines up for another destination, whose temporary file is @p partial. Nothing without a list. */
+    std::shared_ptr<WrittenFiles::Turn>
+    turnFor(Paths::RemotePath const& destination, Paths::RemotePath const& partial) const;
 
     std::expected<void, Error> openOrAdoptFileInStrand(RemoteIo::IRemoteFileSystem& fileSystem);
 
@@ -421,6 +448,8 @@ class UploadOperation : public Operation
     /** @brief The file content replaces, nothing for a new file. */
     std::optional<RemoteIo::FileInformation> replacedFile_{};
     bool isSymlink_{false};
+    /** @brief The link was skipped, as the options want it. */
+    bool leftSomethingOut_{false};
     /** @brief Why the transfer could not read the local file, the error its next work step fails with. */
     std::optional<Error> readFailure_{};
     /** @brief The state of the source right before it was opened, nothing when it could not be read. */
@@ -429,7 +458,7 @@ class UploadOperation : public Operation
     std::optional<std::pair<CheckedPart, bool>> tailCheck_{};
     /** @brief The upload continued a temp file an earlier one left, whose content is not known to be the source's. */
     bool continued_{false};
-    /** @brief The upload opened tempPath_ to write to it, created anew or continued. */
+    /** @brief The upload opened tempPath_ to write to it, created anew or continued, or inherited it. */
     bool openedTemporaryFile_{false};
     /** @brief The file is written in the unsafe fast mode, decided when it is opened. */
     bool unsafeFast_{false};

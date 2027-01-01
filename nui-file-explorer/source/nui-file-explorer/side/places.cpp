@@ -43,8 +43,10 @@ namespace NuiFileExplorer
             if (auto* prov = model->drivesProvider(); prov)
             {
                 prov->requestDrives(
-                    [this](std::vector<IPlacesProvider::PlaceEntry> driveList)
+                    [this, alive = std::weak_ptr{lifetime}](std::vector<IPlacesProvider::PlaceEntry> driveList)
                     {
+                        if (alive.expired())
+                            return;
                         drives.value() = std::move(driveList);
                         drives.modifyNow();
                     }

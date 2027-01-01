@@ -33,6 +33,7 @@
 namespace SecureShell
 {
     class Session;
+    class CopyChannel;
 
     /**
      * @brief The SFTP channel of a session as a remote file system. Every operation completes when it starts, on the
@@ -548,6 +549,7 @@ namespace SecureShell
         RemoteIo::OperationResult<RemoteIo::ReadLinkDeep> run(RemoteIo::ReadLinkDeep const& operation);
         RemoteIo::OperationResult<RemoteIo::ReadLink> run(RemoteIo::ReadLink const& operation);
         RemoteIo::OperationResult<RemoteIo::CreateSymLink> run(RemoteIo::CreateSymLink const& operation);
+        RemoteIo::OperationResult<RemoteIo::CopyRemoteFile> run(RemoteIo::CopyRemoteFile const& operation);
 
         /**
          * @brief Opens @p path with the sftp_open @p flags and keeps the stream until it is closed.
@@ -598,6 +600,8 @@ namespace SecureShell
         std::optional<std::string> givenUp_{};
         std::shared_ptr<RemoteIo::IBufferProvider> bufferProvider_;
         std::vector<std::shared_ptr<FileStream>> fileStreams_;
+        /** @brief Opened by the first copy on the server, and again by the next one after it ended. */
+        std::shared_ptr<CopyChannel> copyChannel_{};
         TransferChunkController chunkController_{};
         RemoteIo::Capabilities capabilities_;
     };

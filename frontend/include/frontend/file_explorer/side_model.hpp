@@ -6,6 +6,8 @@
 #include <frontend/dialog/archive_transfer_dialog.hpp>
 #include <frontend/file_explorer/name_rejection.hpp>
 #include <frontend/file_explorer/overwrite_decisions.hpp>
+#include <frontend/file_explorer/side_model_snapshot.hpp>
+#include <frontend/file_explorer/side_origin.hpp>
 #include <frontend/file_explorer/side_paths.hpp>
 #include <frontend/terminal/file_engine.hpp>
 #include <frontend/test_injections.hpp>
@@ -29,33 +31,10 @@
 #include <iterator>
 #include <memory>
 #include <optional>
-#include <source_location>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
-
-// This should be an assertion, but assert failures are hard to debug in the frontend,
-// log messages and noop is much easier to deal with.
-#define CHECK_COMPLETE_RET(RETX) \
-    do \
-    { \
-        if (!isComplete()) \
-        { \
-            auto loc = std::source_location::current(); \
-            Log::error( \
-                "SideModel is used before the setup is complete. ({}:{} {})", \
-                loc.file_name(), \
-                loc.line(), \
-                loc.function_name() \
-            ); \
-            return RETX; \
-        } \
-    } while (false)
-
-// This should be an assertion, but assert failures are hard to debug in the frontend,
-// log messages and noop is much easier to deal with.
-#define CHECK_COMPLETE() CHECK_COMPLETE_RET()
 
 // Incomplete class, provides base functionality
 class SideModel
@@ -82,8 +61,15 @@ class SideModel
     SideModel(SideModel&&) = default;
     SideModel& operator=(SideModel&&) = default;
 
-    void engine(std::shared_ptr<FileEngine> fileEngine);
-    std::shared_ptr<FileEngine> engine();
+    /**
+     * @brief Which machine this side shows.
+     */
+    virtual SideOrigin origin() const = 0;
+
+    NuiFileExplorer::SideKind kind() const override
+    {
+        return sideKindOf(origin());
+    }
 
     void operationQueue(OperationQueue* operationQueue);
     OperationQueue* operationQueue();
@@ -99,11 +85,43 @@ class SideModel
     {
         navigateTo(path);
     }
+    void navigateTo(std::filesystem::path const& path) override
+    {
+        listDirectory(path, WhenGone::ShowError);
+    }
+    void startIn(std::filesystem::path const& directory) override
+    {
+        listDirectory(directory, WhenGone::ShowParent);
+    }
     void onRefresh() override
     {
         reapplySelectionOnce_ = true;
         navigateTo(currentPath_.value());
     }
+
+    /**
+     * @brief Lists the shown directory again. One that is gone, as after deleting or moving it on another side, is left
+     *        for the nearest parent that is still there. A side that shows no directory stays as it is.
+     */
+    void onOutdated() override;
+
+    /**
+     * @brief What a side that replaces this one shows. The restored directory counts until this side listed any, which
+     *        fails when the connection is lost again at once.
+     */
+    virtual SideModelSnapshot snapshot() const;
+
+    /**
+     * @brief Shows the listing of the side this one replaces, see openRestored().
+     */
+    virtual void showSnapshot(SideModelSnapshot const& snapshot);
+
+    /**
+     * @brief Lists the directory of the snapshot shown last, or the nearest parent that is still there. The old listing
+     *        goes when that fails.
+     */
+    virtual void openRestored();
+
     Nui::Observed<std::filesystem::path> const& currentPath() const override
     {
         return currentPath_;
@@ -135,17 +153,7 @@ class SideModel
     {
         if (preNavigatePath_.empty())
             return;
-        navigateTo(preNavigatePath_);
-    }
-
-    std::string dropMetadata() const override
-    {
-        return dropMetadata_;
-    }
-
-    void dropMetadata(std::string const& value) override
-    {
-        dropMetadata_ = value;
+        listDirectory(preNavigatePath_, WhenGone::ShowParent);
     }
 
     /**
@@ -160,6 +168,13 @@ class SideModel
     }
 
     /**
+     * @brief Sets the function the "Synchronize..." entry of the context menu calls. The menu has no such entry
+     *        without one.
+     */
+    void
+    setOnSynchronize(std::function<void(std::filesystem::path localPath, std::filesystem::path remotePath)> callback);
+
+    /**
      * @brief Sets the callback invoked whenever the favorites list changes. The callback
      *        receives the updated list as strings so the caller can persist it.
      *
@@ -167,17 +182,77 @@ class SideModel
      */
     void setOnFavoritesChanged(std::function<void(std::vector<std::string>)> callback);
 
+    /**
+     * @brief Sets the function called when this side created, renamed or deleted something without the operation
+     *        queue, which leaves other sides outdated.
+     */
+    void setOnFilesChanged(std::function<void()> callback)
+    {
+        onFilesChanged_ = std::move(callback);
+    }
+
+    /**
+     * @brief Marks a side of a session that lost its server: nothing goes there, the menu tells why.
+     */
+    void setDisconnected()
+    {
+        isDisconnected_ = true;
+    }
+
+    std::string transferRefusal() const override;
+    void showTransferRefused() override;
+
+    /**
+     * @brief Takes the questions of this side off the screen as if the user cancelled them, for a side that is
+     *        replaced.
+     */
+    void closeQuestions();
+
     NuiFileExplorer::IFavoritesProvider* favoritesProvider() override
     {
         return this;
     }
     std::shared_ptr<Nui::Observed<std::vector<std::filesystem::path>>> favorites() const override;
+    /**
+     * @brief Shares the favorites of @p first, for a second side of its kind. Before anything shows them.
+     */
+    void shareFavoritesOf(SideModel const& first)
+    {
+        favorites_ = first.favorites_;
+    }
     void addFavorite(std::filesystem::path const& path) override;
     void removeFavorite(std::filesystem::path const& path) override;
 
   protected:
-    // Design smell:
-    virtual bool isComplete() const;
+    /**
+     * @brief What a listing does when its directory does not exist.
+     */
+    enum class WhenGone
+    {
+        ShowError,
+        ShowParent
+    };
+
+    /**
+     * @brief Navigates to @p path. Any other failure than a missing directory shows the error and stays.
+     */
+    virtual void listDirectory(std::filesystem::path const& path, WhenGone whenGone) = 0;
+
+    /**
+     * @brief Lists the parent of @p directory, which does not exist, when @p whenGone asks for that and the side did
+     *        not move on. goBack() then leads to where the side was before, nowhere when that is gone as well.
+     *
+     * @return Whether it does, the missing directory is an error otherwise.
+     */
+    bool showParentOfGone(std::filesystem::path const& directory, WhenGone whenGone);
+
+    /**
+     * @brief Answers the questions about paths on the server, nullptr for a side that reaches none.
+     */
+    virtual FileEngine* serverFiles() const
+    {
+        return nullptr;
+    }
 
     /**
      * @brief Replaces the favorites without telling the callback, for the list the side starts with.
@@ -197,6 +272,74 @@ class SideModel
      */
     std::vector<NuiFileExplorer::ContextMenuItem>
     renameAndDeleteMenuItems(std::vector<NuiFileExplorer::Item> const& selectedItems);
+
+    /**
+     * @brief A separator and the context menu entry to synchronize the selected directory with the one selected on the
+     *        other side. Disabled with a hint unless the other side is shown, of the other kind and each side has
+     *        exactly one selected. Disabled without a connection. Empty when neither
+     *        setOnSynchronize nor setDisconnected was called.
+     */
+    std::vector<NuiFileExplorer::ContextMenuItem> synchronizeMenuItems(
+        std::vector<NuiFileExplorer::Item> const& selectedItems,
+        std::optional<NuiFileExplorer::OtherSide> const& otherSide
+    );
+
+    /**
+     * @brief The band in the context menu that names the @p directory transferred items go to, for one the user does
+     *        not see.
+     *
+     * @param textKey The text of the context menu around the directory, "{}" stands for it.
+     */
+    static NuiFileExplorer::ContextMenuItem transferTargetMenuItem(char const* textKey, std::string const& directory);
+
+    /**
+     * @brief @p text with @p directory in place of its "{}".
+     */
+    static Nui::ElementRenderer targetText(std::string const& text, std::string const& directory);
+
+    /**
+     * @brief The hint for a drop that goes to @p directory: @p icon and @p text, with the directory in place of its
+     *        "{}".
+     */
+    static NuiFileExplorer::DropHint
+    dropHintTo(Nui::ElementRenderer icon, std::string const& text, std::string const& directory);
+
+    /**
+     * @brief The hint for a drop that no side takes.
+     */
+    static NuiFileExplorer::DropHint refusedDropHint();
+
+    /**
+     * @brief Whether a transfer may go to its directory, tells the user when it may not. An empty one always may.
+     */
+    using TargetCheck = std::function<bool()>;
+
+    /**
+     * @brief @p mayTransfer, or a check that always lets the transfer go for an empty one.
+     */
+    static TargetCheck orAlways(TargetCheck mayTransfer)
+    {
+        if (mayTransfer)
+            return mayTransfer;
+        return []()
+        {
+            return true;
+        };
+    }
+
+    /**
+     * @brief A check for transfers into the directory @p target is at or still opens. They may go there unless the side
+     *        fails to open it, also when the user moves on to another one.
+     *
+     * @param headerText Header of the message for a directory that could not be opened.
+     */
+    TargetCheck checkOfEnteredDirectory(SideModel const& target, std::string headerText);
+
+    /**
+     * @brief The item of @p items when it is a single directory with a path, nullptr otherwise. A directory whose name
+     *        is not valid UTF-8 has none.
+     */
+    static NuiFileExplorer::Item const* onlyDirectoryOf(std::vector<NuiFileExplorer::Item> const& items);
 
     /**
      * @brief The UTF-8 path of @p item on its side, refused for the ".." entry and for names that are no single
@@ -221,6 +364,15 @@ class SideModel
      *        already be loading another directory.
      */
     void navigateInto(NuiFileExplorer::Item const& item);
+
+    /**
+     * @brief See @ref setOnFilesChanged.
+     */
+    void announceFilesChanged()
+    {
+        if (onFilesChanged_)
+            onFilesChanged_();
+    }
 
     /**
      * @brief Tells the user the name in @p error cannot be used and why.
@@ -284,12 +436,12 @@ class SideModel
             auto destination = FileExplorer::childOf(destinationDirectory, *name);
             if (!destination)
                 return std::unexpected(destination.error());
-            EntryT entry{
-                .source = *std::move(source),
-                .destination = *std::move(destination),
-                .sizeBytes = item.size,
-                .isDirectory = item.isDirectory(),
-            };
+            EntryT entry{};
+            entry.source = *std::move(source);
+            entry.destination = *std::move(destination);
+            entry.isDirectory = item.isDirectory();
+            if constexpr (requires { entry.sizeBytes; })
+                entry.sizeBytes = item.size;
             if constexpr (requires { entry.mtime; })
             {
                 entry.mtime = item.mtime;
@@ -304,16 +456,19 @@ class SideModel
 
     /**
      * @brief Asks whether to transfer @p candidates, checks which destinations exist, asks about each existing one
-     *        and hands the accepted entries to @p onAccepted. Nothing is transferred when the check fails.
+     *        and hands the accepted entries to @p onAccepted. Nothing is transferred when the check fails, or when the
+     *        @p mayTransfer refuses before the first question or after any answer.
      */
     template <typename EntryT>
     void confirmTransfer(
         std::vector<EntryT> candidates,
         TransferPrompt prompt,
+        TargetCheck mayTransfer,
         std::function<void(std::vector<EntryT>)> onAccepted
     )
     {
-        if (candidates.empty())
+        mayTransfer = orAlways(std::move(mayTransfer));
+        if (candidates.empty() || !mayTransfer())
             return;
         const auto text = candidates.size() > 1
             ? fmt::format(fmt::runtime(prompt.multipleText), candidates.size(), prompt.destinationDirectory)
@@ -340,28 +495,42 @@ class SideModel
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
             .focusButton = ConfirmDialog::Button::Yes,
             .listItems = std::move(listItems),
+            .askedBy = this,
             .onClose = lifetime_.guarded(
-                [this, candidates = std::move(candidates), prompt, onAccepted = std::move(onAccepted)](
-                    std::optional<ConfirmDialog::Button> button
-                ) mutable
+                [this,
+                    candidates = std::move(candidates),
+                    prompt,
+                    mayTransfer = std::move(mayTransfer),
+                    onAccepted = std::move(onAccepted)](std::optional<ConfirmDialog::Button> button) mutable
                 {
                     if (button != ConfirmDialog::Button::Yes)
                     {
                         Log::info("Transfer cancelled");
                         return;
                     }
+                    if (!mayTransfer())
+                        return;
                     checkDestinations<EntryT>(
                         std::move(candidates),
                         std::move(prompt),
-                        [onAccepted = std::move(onAccepted)](std::vector<EntryT> accepted)
+                        mayTransfer,
+                        [mayTransfer, onAccepted = std::move(onAccepted)](std::vector<EntryT> accepted)
                         {
-                            if (!accepted.empty())
+                            if (!accepted.empty() && mayTransfer())
                                 onAccepted(std::move(accepted));
                         }
                     );
                 }
             ),
         });
+    }
+
+    /**
+     * @brief The group of the language files with the texts of this kind of side.
+     */
+    char const* languageGroup() const
+    {
+        return origin() == SideOrigin::Local ? "localSideModel" : "remoteSideModel";
     }
 
     /**
@@ -372,22 +541,15 @@ class SideModel
     void promptRename(NuiFileExplorer::Item const& item, std::expected<PathT, Paths::PathError> const& from)
     {
         if (!from)
-            return showPathRefused(
-                language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renameFailed"), from.error()
-            );
+            return showPathRefused(language->get(languageGroup(), "renameFailed"), from.error());
 
         inputDialog_->open({
-            .whatFor = language->get(isLeft() ? "localSideModel" : "remoteSideModel", "rename"),
-            .prompt = fmt::format(
-                fmt::runtime(language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renamePrompt")),
-                item.name
-            ),
-            .headerText = fmt::format(
-                fmt::runtime(language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renameWithItem")),
-                item.name
-            ),
+            .whatFor = language->get(languageGroup(), "rename"),
+            .prompt = fmt::format(fmt::runtime(language->get(languageGroup(), "renamePrompt")), item.name),
+            .headerText = fmt::format(fmt::runtime(language->get(languageGroup(), "renameWithItem")), item.name),
             .initialValue = item.name,
             .isPassword = false,
+            .askedBy = this,
             .onConfirm = lifetime_.guarded(
                 [this, from = *from, currentName = item.name](std::optional<std::string> const& name)
                 {
@@ -396,7 +558,7 @@ class SideModel
                     const auto directory = from.parent();
                     if (!directory)
                         return showPathRefused(
-                            language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renameFailed"),
+                            language->get(languageGroup(), "renameFailed"),
                             Paths::PathError{
                                 .reason = Paths::PathRejection::EscapesRoot, .input = FileExplorer::pathText(from)
                             }
@@ -424,17 +586,11 @@ class SideModel
 
         const bool isDirectory = type == NuiFileExplorer::Item::Type::Directory;
         inputDialog_->open({
-            .whatFor = language->get(
-                isLeft() ? "localSideModel" : "remoteSideModel", isDirectory ? "newDirectory" : "newFile"
-            ),
-            .prompt = language->get(
-                isLeft() ? "localSideModel" : "remoteSideModel",
-                isDirectory ? "enterNewDirectoryName" : "enterNewFileName"
-            ),
-            .headerText = language->get(
-                isLeft() ? "localSideModel" : "remoteSideModel", isDirectory ? "createNewDirectory" : "createNewFile"
-            ),
+            .whatFor = language->get(languageGroup(), isDirectory ? "newDirectory" : "newFile"),
+            .prompt = language->get(languageGroup(), isDirectory ? "enterNewDirectoryName" : "enterNewFileName"),
+            .headerText = language->get(languageGroup(), isDirectory ? "createNewDirectory" : "createNewFile"),
             .isPassword = false,
+            .askedBy = this,
             .onConfirm = lifetime_.guarded(
                 [this, create = std::move(create)](std::optional<std::string> const& name)
                 {
@@ -443,8 +599,7 @@ class SideModel
                     const auto directory = FileExplorer::parsePath<PathT>(listedPath_.generic_string());
                     if (!directory)
                         return showPathRefused(
-                            language->get(isLeft() ? "localSideModel" : "remoteSideModel", "createItemFailedTitle"),
-                            directory.error()
+                            language->get(languageGroup(), "createItemFailedTitle"), directory.error()
                         );
                     const auto path = FileExplorer::childOf(*directory, std::string_view{*name});
                     if (!path)
@@ -468,6 +623,7 @@ class SideModel
                 if (success)
                 {
                     Log::info("Renamed '{}' to '{}'.", FileExplorer::pathText(from), FileExplorer::pathText(to));
+                    announceFilesChanged();
                     return onRefresh();
                 }
                 if (info == "backend.rename.targetExists" && !overwrite)
@@ -488,11 +644,9 @@ class SideModel
                 );
                 confirmDialog_->open({
                     .styleVariant = ScriptNuiComponents::StyleVariant::Danger,
-                    .headerText = language->get(isLeft() ? "localSideModel" : "remoteSideModel", "renameFailed"),
+                    .headerText = language->get(languageGroup(), "renameFailed"),
                     .text = fmt::format(
-                        fmt::runtime(
-                            language->get(isLeft() ? "localSideModel" : "remoteSideModel", "failedToRenameItem")
-                        ),
+                        fmt::runtime(language->get(languageGroup(), "failedToRenameItem")),
                         FileExplorer::pathText(from),
                         FileExplorer::pathText(to),
                         reason
@@ -503,19 +657,21 @@ class SideModel
         );
         if constexpr (std::is_same_v<PathT, Paths::LocalPath>)
             FileEngine::renameLocal(from, to, overwrite, std::move(onRenamed));
-        else
-            fileEngine_->rename(from, to, overwrite, std::move(onRenamed));
+        else if (auto* const server = serverFiles())
+            server->rename(from, to, overwrite, std::move(onRenamed));
     }
 
     /**
      * @brief Checks which destinations of @p candidates exist, asks about each existing one with the overwrite texts
      *        of @p prompt and hands the accepted entries to @p onAccepted, also when none were accepted. Nothing is
-     *        accepted and @p onAccepted is not called when the check fails or the user cancels a question.
+     *        accepted and @p onAccepted is not called when the check fails, @p mayTransfer refuses after it or the user
+     *        cancels a question.
      */
     template <typename EntryT>
     void checkDestinations(
         std::vector<EntryT> candidates,
         TransferPrompt prompt,
+        TargetCheck mayTransfer,
         std::function<void(std::vector<EntryT>)> onAccepted
     )
     {
@@ -525,10 +681,14 @@ class SideModel
         std::ranges::transform(candidates, std::back_inserter(destinations), &EntryT::destination);
 
         auto onExists = lifetime_.guarded(
-            [this, candidates = std::move(candidates), prompt = std::move(prompt), onAccepted = std::move(onAccepted)](
-                std::vector<bool> exists, std::string const& info
-            ) mutable
+            [this,
+                candidates = std::move(candidates),
+                prompt = std::move(prompt),
+                mayTransfer = std::move(mayTransfer),
+                onAccepted = std::move(onAccepted)](std::vector<bool> exists, std::string const& info) mutable
             {
+                if (mayTransfer && !mayTransfer())
+                    return;
                 // An unknown destination is never taken for absent, the transfer stops instead.
                 if (exists.size() != candidates.size())
                     return showExistenceCheckFailed(
@@ -544,8 +704,8 @@ class SideModel
         );
         if constexpr (std::is_same_v<DestinationT, Paths::LocalPath>)
             FileEngine::existsBatchLocal(destinations, std::move(onExists));
-        else
-            fileEngine_->existsBatchRemote(destinations, std::move(onExists));
+        else if (auto* const server = serverFiles())
+            server->existsBatchRemote(destinations, std::move(onExists));
     }
 
   private:
@@ -575,6 +735,7 @@ class SideModel
                 ConfirmDialog::Button::None | ConfirmDialog::Button::Cancel,
             .focusButton = ConfirmDialog::Button::No,
             .listItems = {{.text = destination}},
+            .askedBy = this,
             .onClose = lifetime_.guarded(
                 [this, decisions, prompt, onAccepted](std::optional<ConfirmDialog::Button> button)
                 {
@@ -606,6 +767,16 @@ class SideModel
     virtual std::optional<std::filesystem::path> parentOf(std::filesystem::path const& directory) const = 0;
 
     /**
+     * @brief Makes @p directory the current one, its listing is still to come. goBack() leads to the one before.
+     */
+    void enter(std::filesystem::path directory);
+
+    /**
+     * @brief Tells the user that @p directory could not be listed, for @p reason unless that is empty.
+     */
+    void showListingFailed(std::filesystem::path const& directory, std::string const& reason);
+
+    /**
      * @brief Shows the directory of the shown items again after a navigation failed, without listing it again.
      */
     void revertNavigation();
@@ -621,7 +792,6 @@ class SideModel
     );
 
   protected:
-    std::shared_ptr<FileEngine> fileEngine_{nullptr};
     Persistence::UiOptions uiOptions_;
     ConfirmDialog* confirmDialog_;
     InputDialog* inputDialog_;
@@ -632,16 +802,25 @@ class SideModel
     Nui::Observed<std::filesystem::path> currentPath_{};
     /** @brief The directory the shown items were listed from, currentPath_ runs ahead while a listing loads. */
     std::filesystem::path listedPath_{};
+    /** @brief The directory the side could not open last, until it goes there again. */
+    std::optional<std::filesystem::path> unopenedPath_{};
+    /** @brief The directory of the side this one replaces, until this side listed one. */
+    std::optional<std::filesystem::path> restoredDirectory_{};
     TEST_ONLY(Nui::Observed<bool> hasListing_{false};)
+    /** @brief Where goBack() leads. */
     std::filesystem::path preNavigatePath_{};
+    /** @brief Where goBack() leads from the directory of the shown items, for when the next one cannot be opened. */
+    std::filesystem::path previousOfListed_{};
     std::function<void(bool, bool)> refreshCallback_{nullptr};
     std::function<void(std::vector<std::filesystem::path> const&)> pendingDeleteCallback_{};
     bool reapplySelectionOnce_{false};
-    std::string dropMetadata_{};
     std::shared_ptr<Nui::Observed<std::vector<std::filesystem::path>>> favorites_{
         std::make_shared<Nui::Observed<std::vector<std::filesystem::path>>>()
     };
     std::function<void(std::vector<std::string>)> onFavoritesChanged_{};
+    std::function<void()> onFilesChanged_{};
+    bool isDisconnected_{false};
+    std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize_{};
     /** @brief Guards callbacks that can arrive after the side model is gone, like RPC replies and dialog closes. */
     Utility::LifetimeToken lifetime_{};
 };

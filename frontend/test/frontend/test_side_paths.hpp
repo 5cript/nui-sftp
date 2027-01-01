@@ -112,6 +112,17 @@ namespace FileExplorer::Test
         EXPECT_FALSE(targetDirectoryOf(directory, std::string{"."}));
     }
 
+    TEST(SidePathsTests, PiecesOfAPathEndAfterTheirSeparator)
+    {
+        using Pieces = std::vector<std::string>;
+        EXPECT_EQ(pathPieces("/home/test"), (Pieces{"/home/", "test"}));
+        EXPECT_EQ(pathPieces("C:/data/a b"), (Pieces{"C:/", "data/", "a b"}));
+        EXPECT_EQ(pathPieces("//server/share"), (Pieces{"//server/", "share"}));
+        EXPECT_EQ(pathPieces("/"), Pieces{"/"});
+        EXPECT_EQ(pathPieces("C:/"), Pieces{"C:/"});
+        EXPECT_EQ(pathPieces(""), Pieces{});
+    }
+
     TEST(SidePathsTests, LocalChildFollowsThePlatformOfTheDirectory)
     {
         const auto windowsDirectory = *Paths::LocalPath::fromUtf8("C:/data", Paths::LocalPlatform::Windows);
@@ -122,5 +133,15 @@ namespace FileExplorer::Test
         const auto posixDirectory = *Paths::LocalPath::fromUtf8("/data", Paths::LocalPlatform::Posix);
         EXPECT_EQ(childOf(posixDirectory, std::string_view{"CON"}).value().toUtf8(), "/data/CON");
         EXPECT_EQ(targetDirectoryOf(posixDirectory, std::string{".."}).value().toUtf8(), "/");
+    }
+
+    TEST(SidePathsTests, ADirectoryHoldsItselfAndWhatIsBelowIt)
+    {
+        EXPECT_TRUE(isAtOrBelow("/home/test", "/home/test"));
+        EXPECT_TRUE(isAtOrBelow("/home/test/deep/er", "/home/test"));
+        EXPECT_TRUE(isAtOrBelow("/home", "/"));
+        EXPECT_FALSE(isAtOrBelow("/home", "/home/test"));
+        EXPECT_FALSE(isAtOrBelow("/home/tester", "/home/test"));
+        EXPECT_FALSE(isAtOrBelow("", "/home/test"));
     }
 }

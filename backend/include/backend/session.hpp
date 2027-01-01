@@ -4,11 +4,10 @@
 #include <remote_io/connection.hpp>
 #include <remote_io/remote_file_system.hpp>
 #include <ids/ids.hpp>
+#include <shared_data/file_operations/resumed_operations.hpp>
 #include <backend/sftp/operation_queue.hpp>
-#include <backend/local_operation_queue.hpp>
+#include <backend/workspace.hpp>
 #include <backend/connection_cuts.hpp>
-#include <backend/sftp/bulk_resume_registry.hpp>
-#include <backend/sftp/kept_transfer_registry.hpp>
 #include <backend/documents/remote_documents.hpp>
 #include <backend/file_tracking/tracker.hpp>
 #include <backend/rpc_helper.hpp>
@@ -33,6 +32,8 @@ struct SessionConnection
     std::unique_ptr<RemoteIo::IConnection> connection;
     /** @brief The SSH session behind the connection, which hosts terminals. Nothing for a protocol without them. */
     SecureShell::Session* terminalHost{nullptr};
+    /** @brief See serverIdentity(). */
+    std::string server{};
 
     /**
      * @brief An SSH session, which is the connection and hosts terminals as well.
@@ -45,10 +46,8 @@ struct SessionConnection
 };
 
 /**
- * @brief This session is the implementation equivalent of one tab in the UI.
- * A tab in the UI represents everything related to one server address and port.
- *
- * These sessions are managed by SessionManager. Each session has an id, ssh channels and file system channels.
+ * @brief One connection to a server, with its terminals, file system channels and operation queue. It ends with the
+ *        connection. A tab of the UI is a Workspace, each connection the tab makes has a session of its own.
  */
 class Session
     : public RpcHelper::StrandRpc
@@ -66,10 +65,9 @@ class Session
         Nui::Window& wnd,
         Nui::RpcHub& hub,
         Persistence::SftpOptions const& sftpOptions,
-        BulkResumeRegistry* bulkResumeRegistry,
-        std::shared_ptr<KeptTransferRegistry> keptTransferRegistry,
-        std::shared_ptr<LocalOperationQueue> localOperationQueue,
+        std::shared_ptr<Workspace> workspace,
         std::shared_ptr<ConnectionCuts> connectionCuts,
+        std::shared_ptr<WrittenFiles> writtenFiles,
         FileTracking::TrackerServices fileTracking = {}
     );
 
@@ -90,13 +88,17 @@ class Session
     void cutOff() noexcept override;
 
     /**
-     * @brief Adopts previously-saved bulk operations into this session's
-     *        OperationQueue.  Each id is looked up in the registry; missing
-     *        entries (already evicted or never saved) are silently skipped.
-     *        Used by SessionManager::adoptBulkResume to drive the
-     *        seamless-reconnect resume path.
+     * @brief Goes on with the operations @p operationIds, which an earlier connection of the workspace did not finish,
+     *        and deletes the partial files that waited for a connection. One that is refused stays interrupted, the
+     *        reason may be that this connection is lost too.
+     * @param isAskedFor The user wants exactly these to go on. Otherwise deletes keep waiting: what they delete may be
+     *        something else by now.
      */
-    void adoptBulkResumes(std::vector<Ids::OperationId> const& operationIds);
+    void resumeInterrupted(
+        std::vector<Ids::OperationId> operationIds,
+        bool isAskedFor,
+        std::function<void(SharedData::ResumedOperations)> onResumed
+    );
 
     /**
      * @brief Ends the watches of this session without telling the frontend, which is gone, and releases the instances
@@ -231,7 +233,7 @@ class Session
 
     /**
      * Handles calls from the frontend for what a file system channel can do, with the channel id as its argument.
-     * Answers {success, capabilities: {probeEntries, symlinks, setModificationTime}}.
+     * Answers {success, capabilities: {probeEntries, symlinks, setModificationTime, serverSideCopy}}.
      */
     void registerRpcSftpCapabilities();
 
@@ -319,6 +321,12 @@ class Session
     void registerRpcSftpAddBulkDeleteOperation();
 
     /**
+     * Handles calls from the frontend to copy or move items within the server, with the channel id, the operation id
+     * and a SharedData::RemoteCopyRequest. Answers {success} once it is queued.
+     */
+    void registerRpcSftpAddCopyOperation();
+
+    /**
      * @brief Handles "Session::{id}::sftp::continueKept" (channel id, operation id) and
      *        "Session::{id}::sftp::discardKept" (channel id, operation ids): goes on with a transfer the user canceled
      *        keeping its partial files, or deletes the partial files of such transfers, see
@@ -326,13 +334,6 @@ class Session
      */
     void registerRpcSftpKeptTransfers();
 
-    /**
-     * @brief Handles "Session::{id}::addLocalDelete" (operation id, local paths): queues the recursive delete of the
-     *        local items in the local operation queue, held while the queue of this session is paused, see
-     *        LocalOperationQueue::addExplorerDelete.
-     */
-    void registerRpcAddLocalDeleteOperation();
-    void registerRpcAddLocalCopyOperation();
     void registerRpcSftpExistsBatch();
     void registerRpcSftpOpenSyncSession();
     void registerRpcSftpRecomputeSyncDiff();
@@ -497,15 +498,13 @@ class Session
     /** @brief Part of connection_, nothing without terminals or once connection_ is gone. */
     SecureShell::Session* terminalHost_{nullptr};
     std::shared_ptr<OperationQueue> operationQueue_;
-    /// Non-owning. Lifetime is the SessionManager's, which outlives all
-    /// sessions it created.
-    BulkResumeRegistry* bulkResumeRegistry_{};
+    /** @brief The tab this is a connection of. It outlives the connection, so its local work and interrupted transfers
+     *         do. Never nullptr. */
+    std::shared_ptr<Workspace> workspace_;
     std::unordered_map<Ids::ChannelId, std::weak_ptr<SecureShell::Channel>, Ids::IdHash> channels_{};
     std::unordered_map<Ids::ChannelId, std::weak_ptr<RemoteIo::IRemoteFileSystem>, Ids::IdHash> sftpChannels_{};
     /** @brief The temp file suffix of uploads, which names where a replaced item is kept during a rename. */
     std::string remoteTempFileSuffix_;
-    /** @brief Runs the local deletes of this session, which go on when it ends. */
-    std::shared_ptr<LocalOperationQueue> localOperationQueue_;
     /** @brief Holds this session for the cuts of its close and the shutdown until connection_ goes. */
     std::shared_ptr<ConnectionCuts> connectionCuts_;
     FileTracking::TrackerServices fileTrackingServices_;

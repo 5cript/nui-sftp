@@ -2,8 +2,6 @@
 #include <frontend/test_injections.hpp>
 #include <frontend/session_components/local_operation_router.hpp>
 #include <frontend/observed_random_access_map.hpp>
-#include <frontend/file_explorer/local_side_model.hpp>
-#include <frontend/file_explorer/remote_side_model.hpp>
 #include <frontend/state_holder_with_dialog.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
 
@@ -58,17 +56,42 @@ using namespace std::chrono_literals;
 namespace
 {
     /**
-     * @brief Shows @p operation as canceled ahead of its completion, with what the completion will say of its partial
-     *        files in @p keepsPartialFiles, so the card does not show the other outcome until then.
+     * @brief Shows @p operation as canceled, with what is to become of its partial files in @p unfinished. Ahead of the
+     *        completion of a running one, so the card does not show another outcome until then.
      * @return False for an operation that ended already: a completion that came first said what became of it.
      */
-    bool showCanceled(DisplayedOperation& operation, bool keepsPartialFiles)
+    bool showCanceled(DisplayedOperation& operation, SharedData::UnfinishedState unfinished)
     {
         if (operation.isCompletedState())
             return false;
-        operation.card().keptPartialFiles(keepsPartialFiles);
+        operation.setError(std::nullopt);
+        operation.card().unfinished(unfinished);
         operation.state(SharedData::OperationState::Canceled);
         return true;
+    }
+
+    SharedData::UnfinishedState leftByCancel(bool keepsPartialFiles)
+    {
+        return keepsPartialFiles ? SharedData::UnfinishedState::Kept : SharedData::UnfinishedState::None;
+    }
+
+    void cancelLocalOperation(
+        Ids::WorkspaceId const& workspaceId,
+        Ids::OperationId const& operationId,
+        std::function<void()> onCanceled
+    )
+    {
+        Nui::RpcClient::callWithBackChannel(
+            "LocalOperationQueue::cancel",
+            [operationId, onCanceled = std::move(onCanceled)](SharedData::ErrorOrSuccess<> const& result)
+            {
+                if (!result)
+                    return Log::error("Failed to cancel operation id {}: {}", operationId.value(), *result.error);
+                onCanceled();
+            },
+            workspaceId,
+            operationId
+        );
     }
 }
 
@@ -77,16 +100,16 @@ struct OperationQueue::Implementation
     Persistence::StateHolder* stateHolder;
     FrontendEvents* events;
     std::optional<std::string> persistenceSessionName;
-    Ids::SessionId sessionId;
+    Ids::WorkspaceId workspaceId;
+    /** @brief The operations on the server, nullptr without a connection. */
+    ServerOperations* server{nullptr};
+    /** @brief Whether there is a server, for the cards. */
+    std::shared_ptr<Nui::Observed<bool>> isConnected{std::make_shared<Nui::Observed<bool>>(false)};
     ConfirmDialog* confirmDialog;
-    std::shared_ptr<FileEngine> fileEngine;
-    LocalSideModel* localModel;
-    RemoteSideModel* remoteModel;
+    std::function<void(SideOrigin)> refreshSides;
 
-    std::vector<Nui::RpcClient::AutoUnregister> onUpdate;
-    Nui::Observed<bool> paused{true};
-    /** @brief The profile starts the queue of every connection paused, the backend creates it paused. */
-    bool startsPaused{true};
+    /** @brief The pause of the workspace, a connection takes it over. */
+    Nui::Observed<bool> paused{false};
     std::shared_ptr<Nui::Observed<bool>> autoClean{std::make_shared<Nui::Observed<bool>>(false)};
     /** @brief Mirrors the backend queue, which starts every connection with it off. */
     std::shared_ptr<Nui::Observed<bool>> unsafeFast{std::make_shared<Nui::Observed<bool>>(false)};
@@ -135,6 +158,7 @@ struct OperationQueue::Implementation
     // true, the live page follows overflow growth so the user is not yanked
     // into a stale history page when a new eviction bumps pageCount.
     bool followLive{true};
+    bool isOnPage{false};
     int liveQueuePageSize{200};
 
     Nui::TimerHandle autoCleanTimer;
@@ -146,19 +170,6 @@ struct OperationQueue::Implementation
     // bulk up/download, or the aggregate id for bulk delete).  Auto-erased on
     // completion, same as transferProgressCallbacks.
     std::unordered_map<std::string, std::function<void(SharedData::BulkProgress const&)>> bulkProgressCallbacks;
-    // Keyed by operationId.value(); used for per-operation sync scan progress events.
-    std::unordered_map<std::string, std::function<void(SharedData::ScanProgress const&)>> syncScanProgressCallbacks;
-
-    // Keyed by syncSessionId.value(); routes the backend's phase-done / diff-progress
-    // streams to the provider.  Cleared via @ref clearSyncSessionRouting.
-    struct SyncSessionRouting
-    {
-        std::array<Ids::OperationId, 2> scanIds{}; // [0]=remote, [1]=local
-        std::function<void(bool isLocal)> onScanPhaseDone;
-        std::function<void(std::string const& reason)> onScanFailed;
-        std::function<void(std::uint64_t)> onDiffProgress;
-    };
-    std::unordered_map<std::string, SyncSessionRouting> syncSessionRouting;
 
     // Minimized-sync restore button state.  `minimizedSyncVisible` drives
     // display; `minimizedSyncShine` is bumped each time we (re)minimize the
@@ -266,6 +277,28 @@ struct OperationQueue::Implementation
     }
 
     /**
+     * @brief Marks the operations on the server that did not end: nothing works on them any more.
+     */
+    void interruptServerOperations()
+    {
+        const auto interrupt = [](auto const& cards)
+        {
+            for (auto const& card : cards)
+            {
+                if (card->isCompletedState() || SharedData::isLocalOperation(card->type()))
+                    continue;
+                // The next connection tries what this one refused.
+                card->setError(std::nullopt);
+                card->card().needsConfirmation(false);
+                card->card().unfinished(SharedData::UnfinishedState::Interrupted);
+            }
+        };
+        interrupt(priorityOperations.observedValues().value());
+        interrupt(history);
+        interrupt(operations.observedValues().value());
+    }
+
+    /**
      * @brief The live and history cards as a Cancel All sees them, in the order priority, live, history.
      */
     std::vector<CancelAll::Card> cancelAllCards()
@@ -276,7 +309,7 @@ struct OperationQueue::Implementation
             cards.push_back({
                 .operationId = operation.key(),
                 .ended = operation.isCompletedState(),
-                .keptPartialFiles = operation.keptPartialFiles(),
+                .unfinished = operation.card().unfinished(),
                 .keepsWhenAsked = operation.card().keepsPartialFilesOnCancel(true),
             });
         };
@@ -389,24 +422,13 @@ struct OperationQueue::Implementation
         recomputePageCount();
     }
 
-    Implementation(
-        Persistence::StateHolder* stateHolder,
-        FrontendEvents* events,
-        std::optional<std::string> persistenceSessionName,
-        ConfirmDialog* confirmDialog,
-        LocalSideModel* localModel,
-        RemoteSideModel* remoteModel,
-        std::function<void(TransferLimit::Limits const&)> onTransferLimitChange
-    )
-        : stateHolder{stateHolder}
-        , events{events}
-        , persistenceSessionName{std::move(persistenceSessionName)}
-        , sessionId{}
-        , confirmDialog{confirmDialog}
-        , fileEngine{nullptr}
-        , localModel{localModel}
-        , remoteModel{remoteModel}
-        , onUpdate{}
+    Implementation(Params const& params, std::function<void(TransferLimit::Limits const&)> onTransferLimitChange)
+        : stateHolder{params.stateHolder}
+        , events{params.events}
+        , persistenceSessionName{params.persistenceSessionName}
+        , workspaceId{params.workspaceId}
+        , confirmDialog{params.confirmDialog}
+        , refreshSides{params.refreshSides}
         , operations{}
         , autoCleanTimer{}
         , transferLimit{{
@@ -416,33 +438,19 @@ struct OperationQueue::Implementation
     {}
 };
 
-OperationQueue::OperationQueue(
-    Persistence::StateHolder* stateHolder,
-    FrontendEvents* events,
-    std::optional<std::string> persistenceSessionName,
-    Persistence::QueueOptions const& queueOptions,
-    ConfirmDialog* confirmDialog,
-    LocalSideModel* localModel,
-    RemoteSideModel* remoteModel
-)
-    : impl_{
-          std::make_unique<Implementation>(
-              stateHolder,
-              events,
-              std::move(persistenceSessionName),
-              confirmDialog,
-              localModel,
-              remoteModel,
-              [this](TransferLimit::Limits const& limits) {
-                  changeTransferLimit(limits);
-              }
-          ),
-      }
+OperationQueue::OperationQueue(Params const& params)
+    : impl_{nullptr}
 {
-    impl_->startsPaused = queueOptions.startInPausedState.value_or(true);
-    impl_->paused = impl_->startsPaused;
+    auto const& queueOptions = params.queueOptions;
+    impl_ = std::make_unique<Implementation>(
+        params,
+        [this](TransferLimit::Limits const& limits)
+        {
+            changeTransferLimit(limits);
+        }
+    );
     *impl_->autoClean = queueOptions.autoRemoveCompletedOperations.value_or(false);
-    impl_->liveQueuePageSize = std::clamp(queueOptions.liveQueuePageSize.value_or(200), 1, 1000);
+    livePageSize(queueOptions);
     impl_->transferLimit.limits({
         .enabled = queueOptions.transferLimitEnabled.value_or(false),
         .download = TransferLimit::storedRate(queueOptions.downloadLimitKibibytesPerSecond),
@@ -451,73 +459,116 @@ OperationQueue::OperationQueue(
 
     Nui::setInterval(
         1000,
-        [this]()
-        {
-            if (impl_->autoClean->value() && (!impl_->operations.empty() || !impl_->priorityOperations.empty()))
+        lifetime_.guarded(
+            [this]()
             {
-                auto now = std::chrono::steady_clock::now();
-                bool anyRemoved = false;
-
-                auto cleanFront = [&](auto& queue)
+                if (impl_->autoClean->value() && (!impl_->operations.empty() || !impl_->priorityOperations.empty()))
                 {
-                    // The ended cards at the front whose time is up go. A card that kept its partial files waits for
-                    // the user to continue or discard them, without holding up the ones behind it.
-                    std::vector<Ids::OperationId> expired;
-                    for (auto const& entry : queue.observedValues().value())
-                    {
-                        if (!entry->isCompletedState())
-                            break;
-                        if (entry->keptPartialFiles())
-                            continue;
-                        if (now - entry->completionTime() < autoRemoveTime)
-                            break;
-                        expired.push_back(entry->key());
-                    }
-                    for (auto const& operationId : expired)
-                        queue.erase(operationId);
-                    anyRemoved = anyRemoved || !expired.empty();
-                };
+                    auto now = std::chrono::steady_clock::now();
+                    bool anyRemoved = false;
 
-                cleanFront(impl_->priorityOperations);
-                cleanFront(impl_->operations);
-
-                // History can contain completed ops (either completed before
-                // being evicted or force-popped while still running and later
-                // finished). Sweep any whose completion window has elapsed.
-                const auto sizeBefore = impl_->history.size();
-                std::erase_if(
-                    impl_->history,
-                    [&](auto const& entry)
+                    auto cleanFront = [&](auto& queue)
                     {
-                        if (!entry->isCompletedState() || entry->keptPartialFiles())
-                            return false;
-                        if (now - entry->completionTime() < autoRemoveTime)
-                            return false;
-                        impl_->historyIndex.erase(entry->key().value());
-                        return true;
+                        // The ended cards at the front whose time is up go. A card that kept its partial files waits
+                        // for the user to continue or discard them, one that waits for a file for another transfer.
+                        // Neither holds up the ones behind it.
+                        std::vector<Ids::OperationId> expired;
+                        for (auto const& entry : queue.observedValues().value())
+                        {
+                            if (entry->card().waitsForFile())
+                                continue;
+                            if (!entry->isCompletedState())
+                                break;
+                            if (entry->isUnfinished())
+                                continue;
+                            if (now - entry->completionTime() < autoRemoveTime)
+                                break;
+                            expired.push_back(entry->key());
+                        }
+                        for (auto const& operationId : expired)
+                            queue.erase(operationId);
+                        anyRemoved = anyRemoved || !expired.empty();
+                    };
+
+                    cleanFront(impl_->priorityOperations);
+                    cleanFront(impl_->operations);
+
+                    // History can contain completed ops (either completed before
+                    // being evicted or force-popped while still running and later
+                    // finished). Sweep any whose completion window has elapsed.
+                    const auto sizeBefore = impl_->history.size();
+                    std::erase_if(
+                        impl_->history,
+                        [&](auto const& entry)
+                        {
+                            if (!entry->isCompletedState() || entry->isUnfinished())
+                                return false;
+                            if (now - entry->completionTime() < autoRemoveTime)
+                                return false;
+                            impl_->historyIndex.erase(entry->key().value());
+                            return true;
+                        }
+                    );
+                    if (impl_->history.size() != sizeBefore)
+                    {
+                        impl_->recomputePageCount();
+                        anyRemoved = true;
                     }
-                );
-                if (impl_->history.size() != sizeBefore)
-                {
-                    impl_->recomputePageCount();
-                    anyRemoved = true;
+
+                    if (anyRemoved)
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                 }
-
-                if (anyRemoved)
-                    Nui::globalEventContext.executeActiveEventsImmediately();
             }
-        },
-        [this](Nui::TimerHandle&& handle)
-        {
-            impl_->autoCleanTimer = std::move(handle);
-        }
+        ),
+        lifetime_.guarded(
+            [this](Nui::TimerHandle&& handle)
+            {
+                impl_->autoCleanTimer = std::move(handle);
+            }
+        )
     );
-    LocalOperationRouter::instance().attach(*this);
+    if (params.startsPaused)
+        setPaused(true);
+    LocalOperationRouter::instance().attach(impl_->workspaceId, *this);
+}
+
+void OperationQueue::livePageSize(Persistence::QueueOptions const& options)
+{
+    impl_->liveQueuePageSize = std::clamp(options.liveQueuePageSize.value_or(200), 1, 1000);
+    impl_->enforceLivePageSize();
+}
+
+void OperationQueue::connect(ServerOperations& server)
+{
+    impl_->server = &server;
+    *impl_->isConnected = true;
+}
+
+void OperationQueue::disconnect(ServerOperations const& server)
+{
+    if (impl_->server != &server)
+        return;
+    impl_->server = nullptr;
+    *impl_->isConnected = false;
+    // The queue of the next connection starts without it.
+    *impl_->unsafeFast = false;
+    impl_->interruptServerOperations();
+    // They belong to the session of that connection.
+    impl_->completionCallbacks.clear();
+    impl_->failedEntriesCallbacks.clear();
+    impl_->transferProgressCallbacks.clear();
+    impl_->bulkProgressCallbacks.clear();
+    hideMinimizedSync();
+}
+
+TransferLimit::Limits OperationQueue::transferLimit() const
+{
+    return impl_->transferLimit.limits();
 }
 
 OperationQueue::~OperationQueue()
 {
-    LocalOperationRouter::instance().detach(*this);
+    LocalOperationRouter::instance().detach(impl_->workspaceId, *this);
 }
 
 template <typename OperationCard>
@@ -531,37 +582,32 @@ void OperationQueue::cancelOperation(OperationCard const& operation, bool keepPa
         return;
     }
 
-    auto doCancel = [this,
-                        operationId = operation.operationId(),
-                        isLocal = SharedData::isLocalOperation(operation.type()),
-                        keepPartialFiles]()
+    auto doCancel =
+        [this,
+            operationId = operation.operationId(),
+            isLocal = SharedData::isLocalOperation(operation.type()),
+            keepPartialFiles]()
     {
         auto onCanceled = lifetime_.guarded(
-            [this, operationId, keepPartialFiles](SharedData::ErrorOrSuccess<> const& result)
+            [this, operationId, keepPartialFiles]()
             {
-                if (!result)
-                {
-                    return Log::error(
-                        "Failed to cancel operation id {}: {}", operationId.value(), result.error.value()
-                    );
-                }
-
                 auto* operation = impl_->findOperation(operationId);
                 if (operation &&
-                    showCanceled(*operation, operation->card().keepsPartialFilesOnCancel(keepPartialFiles)))
+                    showCanceled(
+                        *operation, leftByCancel(operation->card().keepsPartialFilesOnCancel(keepPartialFiles))
+                    ))
                     operation->card().reveal();
                 Nui::globalEventContext.executeActiveEventsImmediately();
             }
         );
         if (isLocal)
-            Nui::RpcClient::callWithBackChannel("LocalOperationQueue::cancel", std::move(onCanceled), operationId);
-        else
-            Nui::RpcClient::callWithBackChannel(
-                fmt::format("OperationQueue::{}::cancel", impl_->sessionId.value()),
-                std::move(onCanceled),
-                operationId,
-                keepPartialFiles
-            );
+            return cancelLocalOperation(impl_->workspaceId, operationId, std::move(onCanceled));
+        auto* const operation = impl_->findOperation(operationId);
+        if (!impl_->server || (operation && operation->isInterrupted()))
+            return cancelAfterLoss(operationId, keepPartialFiles)();
+        impl_->server->cancel(
+            operationId, keepPartialFiles, std::move(onCanceled), cancelAfterLoss(operationId, keepPartialFiles)
+        );
     };
 
     // Keeping the partial files loses nothing that a confirmation would protect.
@@ -586,224 +632,17 @@ void OperationQueue::cancelOperation(OperationCard const& operation, bool keepPa
     }
 }
 
-void OperationQueue::deactivate()
+std::function<void()> OperationQueue::cancelAfterLoss(Ids::OperationId const& operationId, bool keepPartialFiles)
 {
-    impl_->fileEngine.reset();
-    impl_->sessionId = {};
-    // The queue of the next connection starts without it.
-    *impl_->unsafeFast = false;
-}
-
-std::shared_ptr<FileEngine> OperationQueue::fileEngine() const
-{
-    return impl_->fileEngine;
-}
-
-void OperationQueue::activate(std::shared_ptr<FileEngine> fileEngine, Ids::SessionId sessionId)
-{
-    impl_->fileEngine = std::move(fileEngine);
-    impl_->sessionId = std::move(sessionId);
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onOperationAdded", impl_->sessionId.value()),
-            [this](SharedData::OperationAdded const& added)
-            {
-                onOperationAdded(added);
-            }
-        )
+    using SharedData::PartialFilesOnCancel;
+    return lifetime_.guarded(
+        [this, operationId, keepPartialFiles]()
+        {
+            cancelUnfinished(
+                {operationId}, keepPartialFiles ? PartialFilesOnCancel::Kept : PartialFilesOnCancel::Deleted
+            );
+        }
     );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onDownloadProgress", impl_->sessionId.value()),
-            [this](SharedData::TransferProgress const& progress)
-            {
-                onDownloadProgress(progress);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onUploadProgress", impl_->sessionId.value()),
-            [this](SharedData::TransferProgress const& progress)
-            {
-                onUploadProgress(progress);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onArchiveDownloadProgress", impl_->sessionId.value()),
-            [this](SharedData::TransferProgress const& progress)
-            {
-                onArchiveDownloadProgress(progress);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onArchiveUploadProgress", impl_->sessionId.value()),
-            [this](SharedData::TransferProgress const& progress)
-            {
-                onArchiveUploadProgress(progress);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onBulkDownloadProgress", impl_->sessionId.value()),
-            [this](SharedData::BulkProgress const& progress)
-            {
-                onBulkDownloadProgress(progress);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onBulkUploadProgress", impl_->sessionId.value()),
-            [this](SharedData::BulkProgress const& progress)
-            {
-                onBulkUploadProgress(progress);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onScanProgress", impl_->sessionId.value()),
-            [this](SharedData::ScanProgress const& progress)
-            {
-                onScanProgress(progress);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onLocalScanProgress", impl_->sessionId.value()),
-            [this](SharedData::ScanProgress const& progress)
-            {
-                onScanProgress(progress);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onDeleteProgress", impl_->sessionId.value()),
-            [this](SharedData::BulkDeleteProgress const& result)
-            {
-                onDeleteProgress(result);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onOperationCompleted", impl_->sessionId.value()),
-            [this](Nui::val val)
-            {
-                onOperationCompleted(std::move(val));
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onOperationsReordered", impl_->sessionId.value()),
-            [this](SharedData::OperationsReordered const& evt)
-            {
-                onOperationsReordered(evt);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onSyncScanPhaseDone", impl_->sessionId.value()),
-            [this](std::string const& sessionIdString, bool isLocal)
-            {
-                const auto routingIt = impl_->syncSessionRouting.find(sessionIdString);
-                if (routingIt == impl_->syncSessionRouting.end())
-                    return;
-                // The per-operation progress entry for this side is no longer interesting.
-                const auto& scanId = routingIt->second.scanIds[isLocal ? 1 : 0];
-                impl_->syncScanProgressCallbacks.erase(scanId.value());
-                if (routingIt->second.onScanPhaseDone)
-                    routingIt->second.onScanPhaseDone(isLocal);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onSyncScanFailed", impl_->sessionId.value()),
-            [this](std::string const& sessionIdString, bool isLocal, std::string const& reason)
-            {
-                const auto routingIt = impl_->syncSessionRouting.find(sessionIdString);
-                if (routingIt == impl_->syncSessionRouting.end())
-                    return;
-                Log::error("Sync scan of the {} side failed: {}", isLocal ? "local" : "remote", reason);
-                for (auto const& scanId : routingIt->second.scanIds)
-                    impl_->syncScanProgressCallbacks.erase(scanId.value());
-                if (routingIt->second.onScanFailed)
-                    routingIt->second.onScanFailed(reason);
-            }
-        )
-    );
-
-    impl_->onUpdate.push_back(
-        Nui::RpcClient::autoRegisterFunction(
-            fmt::format("OperationQueue::{}::onSyncDiffProgress", impl_->sessionId.value()),
-            [this](std::string const& sessionIdString, std::string const& comparedString)
-            {
-                const auto routingIt = impl_->syncSessionRouting.find(sessionIdString);
-                if (routingIt == impl_->syncSessionRouting.end())
-                    return;
-                if (!routingIt->second.onDiffProgress)
-                    return;
-                std::uint64_t compared = 0;
-                try
-                {
-                    compared = std::stoull(comparedString);
-                }
-                catch (std::exception const&)
-                {
-                    return;
-                }
-                routingIt->second.onDiffProgress(compared);
-            }
-        )
-    );
-
-    Nui::RpcClient::callWithBackChannel(
-        fmt::format("OperationQueue::{}::isPaused", impl_->sessionId.value()),
-        lifetime_.guarded(
-            [this](SharedData::ErrorOrSuccess<SharedData::IsPaused> const& result)
-            {
-                onIsPaused(result);
-            }
-        )
-    );
-
-    Nui::RpcClient::callWithBackChannel(
-        fmt::format("OperationQueue::{}::unsafeFastMode", impl_->sessionId.value()),
-        lifetime_.guarded(
-            [this](SharedData::ErrorOrSuccess<SharedData::UnsafeFastModeState> const& result)
-            {
-                onUnsafeFastMode(result);
-            }
-        )
-    );
-
-    // The connect request carries no queue options, so the limit of the server reaches the backend here.
-    sendTransferLimit(impl_->transferLimit.limits());
 }
 
 void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
@@ -815,13 +654,12 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         if (added.insertRefresh)
             localRefresh = [this]()
             {
-                impl_->localModel->onRefresh();
+                impl_->refreshSides(SideOrigin::Local);
             };
         if (added.insertRefresh)
             remoteRefresh = [this]()
             {
-                if (impl_->remoteModel)
-                    impl_->remoteModel->onRefresh();
+                impl_->refreshSides(SideOrigin::Remote);
             };
 
         Log::info("Operation of type '{}' added to frontend queue", Utility::enumToString(added.type));
@@ -849,7 +687,6 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 impl_->autoClean,
                 localRefresh
             );
-            card->allowOverwrite(added.allowOverwrite.value_or(false));
             return card;
         }
         else if (added.type == SharedData::OperationType::Upload)
@@ -876,7 +713,6 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 impl_->autoClean,
                 remoteRefresh
             );
-            card->allowOverwrite(added.allowOverwrite.value_or(false));
             return card;
         }
         else if (added.type == SharedData::OperationType::Scan)
@@ -938,8 +774,6 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 *impl_->confirmDialog,
                 added.type,
                 added.remotePath ? added.remotePath->value() : std::string{},
-                added.type == SharedData::OperationType::Delete ? added.remotePath.value_or(Paths::RemotePath{})
-                                                                : Paths::RemotePath{},
                 [this](OperationCard<DisplayedDeleteOperation> const& operation)
                 {
                     cancelOperation(operation);
@@ -956,7 +790,6 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 *impl_->confirmDialog,
                 added.type,
                 added.localPath ? added.localPath->toUtf8() : std::string{},
-                Paths::RemotePath{},
                 [this](OperationCard<DisplayedDeleteOperation> const& operation)
                 {
                     cancelOperation(operation);
@@ -980,6 +813,23 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
                 },
                 impl_->autoClean,
                 localRefresh,
+                added.scanPhase.value_or(false)
+            );
+        }
+        else if (SharedData::isTransferWithinServer(added.type))
+        {
+            return std::make_unique<DisplayedBulkOperation>(
+                added.operationId,
+                *impl_->confirmDialog,
+                added.type,
+                added.source.value_or(Paths::RemotePath{}).value(),
+                added.destination.value_or(Paths::RemotePath{}).value(),
+                [this](OperationCard<DisplayedBulkOperation> const& operation)
+                {
+                    cancelOperation(operation);
+                },
+                impl_->autoClean,
+                remoteRefresh,
                 added.scanPhase.value_or(false)
             );
         }
@@ -1164,7 +1014,7 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         .continueTransfer =
             [this, opId = added.operationId]()
         {
-            continueKept(opId);
+            continueUnfinished(opId);
         },
         .discardPartialFiles =
             [this, opId = added.operationId]()
@@ -1176,9 +1026,12 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         {
             openRemoveKeptMenu(anchorId, opId);
         },
+        .isConnected = impl_->isConnected,
     });
-    // A continuation comes back under the id of the card that kept its partial files and takes its place.
-    if (auto* kept = impl_->findOperation(added.operationId); kept && kept->keptPartialFiles())
+    // A continuation comes back under the id of the card that kept its partial files and takes its place, and so does
+    // an operation that a new connection goes on with.
+    if (auto* before = impl_->findOperation(added.operationId);
+        before && before->card().unfinished() != SharedData::UnfinishedState::None)
         impl_->eraseOperation(added.operationId);
     Log::info("Inserting operation id: {} into operation queue", added.operationId.value());
     try
@@ -1237,66 +1090,20 @@ void OperationQueue::onDeleteProgress(SharedData::BulkDeleteProgress const& prog
     renderer->setProgress(progress);
 }
 
-void OperationQueue::onLocalCopyProgress(SharedData::BulkProgress const& progress)
+void OperationQueue::onTransferProgress(SharedData::TransferProgress const& progress)
 {
-    auto* operation = impl_->findProgressing(progress.operationId);
-    if (!operation)
-    {
-        Log::error("Received local copy progress for unknown operation id: {}", progress.operationId.value());
-        return;
-    }
-    if (!SharedData::isLocalTransfer(operation->type()))
-    {
-        Log::error(
-            "Received local copy progress for operation id: {} which is no local copy", progress.operationId.value()
-        );
-        return;
-    }
-    if (auto* card = operation->getCardSpecifically<DisplayedBulkOperation>(); card)
-        card->setProgress(progress);
-}
-
-void OperationQueue::onDownloadProgress(SharedData::TransferProgress const& progress)
-{
-    auto* operation = impl_->findProgressing(progress.operationId);
-    if (!operation)
-    {
-        Log::error("Received download progress for unknown operation id: {}", progress.operationId.value());
-        return;
-    }
-    if (operation->type() != SharedData::OperationType::Download)
-    {
-        Log::error(
-            "Received download progress for operation id: {} which is not a download", progress.operationId.value()
-        );
-        return;
-    }
-    auto* card = operation->getCardSpecifically<DisplayedTransferOperation>();
+    auto* const operation = impl_->findProgressing(progress.operationId);
+    auto* const card = operation ? operation->getCardSpecifically<DisplayedTransferOperation>() : nullptr;
     if (!card)
-    {
-        Log::error(
-            "Received download progress for operation id: {} which has no download renderer",
-            progress.operationId.value()
-        );
-        return;
-    }
+        return Log::error("Received progress of an unknown transfer: {}", progress.operationId.value());
     card->setProgress(progress);
-    {
-        const auto cbIt = impl_->transferProgressCallbacks.find(progress.operationId.value());
-        if (cbIt != impl_->transferProgressCallbacks.end() && progress.max > progress.min)
-            cbIt->second(static_cast<double>(progress.current - progress.min) / (progress.max - progress.min));
-    }
+    const auto callback = impl_->transferProgressCallbacks.find(progress.operationId.value());
+    if (callback != impl_->transferProgressCallbacks.end() && progress.max > progress.min)
+        callback->second(static_cast<double>(progress.current - progress.min) / (progress.max - progress.min));
 }
 
 void OperationQueue::onScanProgress(SharedData::ScanProgress const& progress)
 {
-    // Route to any registered per-operation callback (e.g. from enqueueSyncScans).
-    {
-        const auto cbIt = impl_->syncScanProgressCallbacks.find(progress.operationId.value());
-        if (cbIt != impl_->syncScanProgressCallbacks.end())
-            cbIt->second(progress);
-    }
-
     auto* operation = impl_->findProgressing(progress.operationId);
     if (!operation)
         return; // Scan-only operations (for sync) may not be in the display map — that is fine.
@@ -1315,6 +1122,8 @@ void OperationQueue::onScanProgress(SharedData::ScanProgress const& progress)
         case SharedData::OperationType::BulkUpload:
         case SharedData::OperationType::LocalCopy:
         case SharedData::OperationType::LocalMove:
+        case SharedData::OperationType::RemoteCopy:
+        case SharedData::OperationType::RemoteMove:
         {
             if (auto* card = operation->getCardSpecifically<DisplayedBulkOperation>(); card)
                 card->setScanProgress(progress.totalBytes, progress.totalScanned);
@@ -1340,187 +1149,17 @@ void OperationQueue::onScanProgress(SharedData::ScanProgress const& progress)
     }
 }
 
-void OperationQueue::onBulkDownloadProgress(SharedData::BulkProgress const& progress)
+void OperationQueue::onBulkProgress(SharedData::BulkProgress const& progress)
 {
-    // Log::debug("Received bulk download progress for operation id: {}.", progress.operationId.value());
-
-    auto* operation = impl_->findProgressing(progress.operationId);
-    if (!operation)
-    {
-        Log::error("Received bulk download progress for unknown operation id: {}", progress.operationId.value());
-        return;
-    }
-    if (operation->type() != SharedData::OperationType::BulkDownload)
-    {
-        Log::error(
-            "Received bulk download progress for operation id: {} which is not a bulk download",
-            progress.operationId.value()
-        );
-        return;
-    }
-    auto* card = operation->getCardSpecifically<DisplayedBulkOperation>();
+    auto* const operation = impl_->findProgressing(progress.operationId);
+    auto* const card = operation ? operation->getCardSpecifically<DisplayedBulkOperation>() : nullptr;
+    // The server may finish a canceled copy after its card was removed.
     if (!card)
-    {
-        Log::error(
-            "Received bulk download progress for operation id: {} which has no bulk download renderer",
-            progress.operationId.value()
-        );
-        return;
-    }
+        return Log::debug("Received progress of an unknown bulk operation: {}", progress.operationId.value());
     card->setProgress(progress);
-    {
-        const auto cbIt = impl_->bulkProgressCallbacks.find(progress.operationId.value());
-        if (cbIt != impl_->bulkProgressCallbacks.end())
-            cbIt->second(progress);
-    }
-}
-
-void OperationQueue::onUploadProgress(SharedData::TransferProgress const& progress)
-{
-    auto* operation = impl_->findProgressing(progress.operationId);
-    if (!operation)
-    {
-        Log::error("Received upload progress for unknown operation id: {}", progress.operationId.value());
-        return;
-    }
-    if (operation->type() != SharedData::OperationType::Upload)
-    {
-        Log::error(
-            "Received upload progress for operation id: {} which is not an upload", progress.operationId.value()
-        );
-        return;
-    }
-    auto* renderer = operation->getCardSpecifically<DisplayedTransferOperation>();
-    if (!renderer)
-    {
-        Log::error(
-            "Received upload progress for operation id: {} which has no upload renderer", progress.operationId.value()
-        );
-        return;
-    }
-    renderer->setProgress(progress);
-    {
-        const auto cbIt = impl_->transferProgressCallbacks.find(progress.operationId.value());
-        if (cbIt != impl_->transferProgressCallbacks.end() && progress.max > progress.min)
-            cbIt->second(static_cast<double>(progress.current - progress.min) / (progress.max - progress.min));
-    }
-}
-
-void OperationQueue::onArchiveDownloadProgress(SharedData::TransferProgress const& progress)
-{
-    auto* operation = impl_->findProgressing(progress.operationId);
-    if (!operation)
-    {
-        Log::error("Received archive download progress for unknown operation id: {}", progress.operationId.value());
-        return;
-    }
-    if (operation->type() != SharedData::OperationType::ArchiveDownload)
-    {
-        Log::error(
-            "Received archive download progress for operation id: {} which is not an archive download",
-            progress.operationId.value()
-        );
-        return;
-    }
-    auto* card = operation->getCardSpecifically<DisplayedTransferOperation>();
-    if (!card)
-    {
-        Log::error(
-            "Received archive download progress for operation id: {} which has no transfer renderer",
-            progress.operationId.value()
-        );
-        return;
-    }
-    card->setProgress(progress);
-    {
-        const auto cbIt = impl_->transferProgressCallbacks.find(progress.operationId.value());
-        if (cbIt != impl_->transferProgressCallbacks.end() && progress.max > progress.min)
-            cbIt->second(static_cast<double>(progress.current - progress.min) / (progress.max - progress.min));
-    }
-}
-
-void OperationQueue::onArchiveUploadProgress(SharedData::TransferProgress const& progress)
-{
-    auto* operation = impl_->findProgressing(progress.operationId);
-    if (!operation)
-    {
-        Log::error("Received archive upload progress for unknown operation id: {}", progress.operationId.value());
-        return;
-    }
-    if (operation->type() != SharedData::OperationType::ArchiveUpload)
-    {
-        Log::error(
-            "Received archive upload progress for operation id: {} which is not an archive upload",
-            progress.operationId.value()
-        );
-        return;
-    }
-    auto* card = operation->getCardSpecifically<DisplayedTransferOperation>();
-    if (!card)
-    {
-        Log::error(
-            "Received archive upload progress for operation id: {} which has no transfer renderer",
-            progress.operationId.value()
-        );
-        return;
-    }
-    card->setProgress(progress);
-    {
-        const auto cbIt = impl_->transferProgressCallbacks.find(progress.operationId.value());
-        if (cbIt != impl_->transferProgressCallbacks.end() && progress.max > progress.min)
-            cbIt->second(static_cast<double>(progress.current - progress.min) / (progress.max - progress.min));
-    }
-}
-
-void OperationQueue::onBulkUploadProgress(SharedData::BulkProgress const& progress)
-{
-    // Log::debug("Received bulk upload progress for operation id: {}.", progress.operationId.value());
-
-    auto* operation = impl_->findProgressing(progress.operationId);
-    if (!operation)
-    {
-        Log::error("Received bulk upload progress for unknown operation id: {}", progress.operationId.value());
-        return;
-    }
-    if (operation->type() != SharedData::OperationType::BulkUpload)
-    {
-        Log::error(
-            "Received bulk upload progress for operation id: {} which is not a bulk upload",
-            progress.operationId.value()
-        );
-        return;
-    }
-    auto* renderer = operation->getCardSpecifically<DisplayedBulkOperation>();
-    if (!renderer)
-    {
-        Log::error(
-            "Received bulk upload progress for operation id: {} which has no bulk upload renderer",
-            progress.operationId.value()
-        );
-        return;
-    }
-    renderer->setProgress(progress);
-    {
-        const auto cbIt = impl_->bulkProgressCallbacks.find(progress.operationId.value());
-        if (cbIt != impl_->bulkProgressCallbacks.end())
-            cbIt->second(progress);
-    }
-}
-
-void OperationQueue::onOperationCompleted(Nui::val val)
-{
-    SharedData::OperationCompleted completed{};
-    try
-    {
-        Nui::WebApi::Console::log(val);
-        Nui::convertFromVal(val, completed);
-    }
-    catch (std::exception const& e)
-    {
-        Log::error("Failed to convert OperationCompleted: {}", e.what());
-        return;
-    }
-    onOperationCompleted(std::move(completed));
+    if (const auto callback = impl_->bulkProgressCallbacks.find(progress.operationId.value());
+        callback != impl_->bulkProgressCallbacks.end())
+        callback->second(progress);
 }
 
 void OperationQueue::onOperationCompleted(SharedData::OperationCompleted completed)
@@ -1531,9 +1170,7 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
     {
         // The card of a canceled transfer may have been removed before its completion came, nothing to tell the user.
         Log::error(
-            Log::Toast::Skip,
-            "Received operation completed for unknown operation id: {}",
-            completed.operationId.value()
+            Log::Toast::Skip, "Received operation completed for unknown operation id: {}", completed.operationId.value()
         );
         return;
     }
@@ -1556,12 +1193,12 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
         );
         operation->failedEntries(std::move(completed.failedEntries));
     }
+    if (auto* const card = operation->getCardSpecifically<DisplayedBulkOperation>(); card && completed.entryCount)
+        card->setEntryCount(*completed.entryCount);
     // A card that a cancel showed as ended already was revealed then, or belongs to a Cancel All.
     const bool endsNow = !operation->isCompletedState();
-    // A cancel may have shown the card as keeping its partial files, a transfer that ended otherwise kept none.
-    operation->card().keptPartialFiles(
-        completed.reason == SharedData::OperationCompletionReason::Canceled && completed.keptPartialFiles
-    );
+    // A cancel may have shown the card as keeping its partial files. Only now it is known whether there are any.
+    operation->card().unfinished(completed.unfinished);
     switch (completed.reason)
     {
         case (SharedData::OperationCompletionReason::Completed):
@@ -1578,6 +1215,8 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
         case (SharedData::OperationCompletionReason::Canceled):
         {
             operation->state(SharedData::OperationState::Canceled);
+            if (partial)
+                impl_->recordFailed(completed.operationId);
             break;
         }
         case (SharedData::OperationCompletionReason::Failed):
@@ -1616,22 +1255,16 @@ void OperationQueue::onOperationCompleted(SharedData::OperationCompleted complet
 }
 
 void OperationQueue::enqueueLocalDelete(
-    std::vector<Paths::LocalPath> const& targets,
+    SharedData::LocalDeleteRequest const& request,
     std::function<void(std::optional<std::string> const& error)> onAck
 )
 {
-    std::vector<std::string> paths;
-    paths.reserve(targets.size());
-    std::ranges::transform(targets, std::back_inserter(paths), &Paths::LocalPath::toUtf8);
-    Log::info("Frontend Operation Queue local delete: {} items", paths.size());
+    Log::info("Frontend Operation Queue local delete: {} items", request.items.size());
 
     const auto operationId = Ids::generateOperationId();
-    LocalOperationRouter::instance().host(operationId, *this);
-    // With a connection the delete is held while the queue of the connection is paused.
-    const auto rpcName = isActive() ? fmt::format("Session::{}::addLocalDelete", impl_->sessionId.value())
-                                    : std::string{"LocalOperationQueue::addDelete"};
+    LocalOperationRouter::instance().expect(operationId, impl_->workspaceId);
     Nui::RpcClient::callWithBackChannel(
-        rpcName,
+        "LocalOperationQueue::addDelete",
         [onAck = std::move(onAck), operationId](SharedData::ErrorOrSuccess<> const& result)
         {
             if (!result)
@@ -1641,8 +1274,9 @@ void OperationQueue::enqueueLocalDelete(
             }
             onAck(std::nullopt);
         },
-        operationId.value(),
-        paths
+        impl_->workspaceId,
+        operationId,
+        request
     );
 }
 
@@ -1654,12 +1288,9 @@ void OperationQueue::enqueueLocalCopy(
     Log::info("Frontend Operation Queue local {}: {} items", request.move ? "move" : "copy", request.entries.size());
 
     const auto operationId = Ids::generateOperationId();
-    LocalOperationRouter::instance().host(operationId, *this);
-    // With a connection the copy is held while the queue of the connection is paused.
-    const auto rpcName = isActive() ? fmt::format("Session::{}::addLocalCopy", impl_->sessionId.value())
-                                    : std::string{"LocalOperationQueue::addCopy"};
+    LocalOperationRouter::instance().expect(operationId, impl_->workspaceId);
     Nui::RpcClient::callWithBackChannel(
-        rpcName,
+        "LocalOperationQueue::addCopy",
         [onAck = std::move(onAck), operationId](SharedData::ErrorOrSuccess<> const& result)
         {
             if (!result)
@@ -1669,14 +1300,10 @@ void OperationQueue::enqueueLocalCopy(
             }
             onAck(std::nullopt);
         },
-        operationId.value(),
+        impl_->workspaceId,
+        operationId,
         request
     );
-}
-
-bool OperationQueue::isActive() const
-{
-    return impl_->sessionId.isValid();
 }
 
 void OperationQueue::addCompletionCallback(Ids::OperationId const& opId, std::function<void(bool success)> callback)
@@ -1710,212 +1337,9 @@ Nui::Observed<bool>& OperationQueue::pausedState()
     return impl_->paused;
 }
 
-std::vector<ResumableOp> OperationQueue::snapshotInFlight()
-{
-    std::vector<ResumableOp> out;
-    using Map = ObservedRandomAccessMap<Ids::OperationId, DisplayedOperation, std::map>;
-    out.reserve(
-        impl_->priorityOperations.observedValues().value().size() + impl_->operations.observedValues().value().size()
-    );
-    std::size_t scanned = 0;
-    std::size_t skippedCompleted = 0;
-    auto harvest = [&out, &scanned, &skippedCompleted](Map& container)
-    {
-        for (auto const& entry : container.observedValues().value())
-        {
-            if (!entry)
-                continue;
-            ++scanned;
-            auto descriptor = entry->resumableDescriptor();
-            if (descriptor)
-                out.push_back(std::move(*descriptor));
-            else if (auto kept = entry->keptDescriptor(); kept)
-                out.push_back(*std::move(kept));
-            else
-                ++skippedCompleted;
-        }
-    };
-    harvest(impl_->priorityOperations);
-    harvest(impl_->operations);
-    // A card that kept its partial files may have moved on to the history.
-    for (auto const& entry : impl_->history)
-    {
-        if (auto kept = entry->keptDescriptor(); kept)
-            out.push_back(*std::move(kept));
-    }
-    Log::info(
-        "OperationQueue::snapshotInFlight: priority={} normal={} scanned={} skippedCompleted={} captured={}",
-        impl_->priorityOperations.observedValues().value().size(),
-        impl_->operations.observedValues().value().size(),
-        scanned,
-        skippedCompleted,
-        out.size()
-    );
-    return out;
-}
-
 void OperationQueue::unpause()
 {
-    if (!impl_->paused.value())
-        return;
-    Nui::RpcClient::callWithBackChannel(
-        fmt::format("OperationQueue::{}::pauseUnpause", impl_->sessionId.value()),
-        lifetime_.guarded(
-            [this](SharedData::ErrorOrSuccess<> const& result)
-            {
-                if (result)
-                {
-                    impl_->paused = false;
-                    Nui::globalEventContext.executeActiveEventsImmediately();
-                }
-            }
-        ),
-        false
-    );
-}
-
-void OperationQueue::openSyncSession(
-    Ids::SyncSessionId syncSessionId,
-    std::filesystem::path localPath,
-    std::filesystem::path remotePath,
-    bool respectIgnoreFiles,
-    bool recursive,
-    bool ignoreHidden,
-    std::function<void(SharedData::ScanProgress const&)> onRemoteProgress,
-    std::function<void(SharedData::ScanProgress const&)> onLocalProgress,
-    std::function<void(bool)> onScanPhaseDone,
-    std::function<void(std::string const&)> onScanFailed,
-    std::function<void(std::uint64_t)> onDiffProgress
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot open sync session");
-        return;
-    }
-
-    const auto remoteScanId = Ids::generateOperationId();
-    const auto localScanId = Ids::generateOperationId();
-
-    // Register per-operation scan-progress + per-session routing before hitting the
-    // backend so no events are missed.
-    impl_->syncScanProgressCallbacks[remoteScanId.value()] = std::move(onRemoteProgress);
-    impl_->syncScanProgressCallbacks[localScanId.value()] = std::move(onLocalProgress);
-    impl_->syncSessionRouting[syncSessionId.value()] = Implementation::SyncSessionRouting{
-        .scanIds = {remoteScanId, localScanId},
-        .onScanPhaseDone = std::move(onScanPhaseDone),
-        .onScanFailed = std::move(onScanFailed),
-        .onDiffProgress = std::move(onDiffProgress),
-    };
-
-    impl_->fileEngine->openSyncSession(
-        localPath,
-        remotePath,
-        syncSessionId,
-        remoteScanId,
-        localScanId,
-        respectIgnoreFiles,
-        recursive,
-        ignoreHidden,
-        lifetime_.guarded(
-            [this, syncSessionId, remoteScanId, localScanId](bool success, std::string const& info)
-            {
-                if (success)
-                    return;
-                Log::error(
-                    "Failed to open sync session (remoteId={}, localId={}): {}",
-                    remoteScanId.value(),
-                    localScanId.value(),
-                    info
-                );
-                // No scan runs, so neither phase would ever report back.
-                const auto routingIt = impl_->syncSessionRouting.find(syncSessionId.value());
-                if (routingIt != impl_->syncSessionRouting.end() && routingIt->second.onScanFailed)
-                    routingIt->second.onScanFailed(info);
-            }
-        )
-    );
-}
-
-void OperationQueue::clearSyncSessionRouting(Ids::SyncSessionId syncSessionId)
-{
-    const auto routingIt = impl_->syncSessionRouting.find(syncSessionId.value());
-    if (routingIt == impl_->syncSessionRouting.end())
-        return;
-    // Drop the per-scan-operation progress entries too in case a phase-done never fired.
-    for (auto const& scanId : routingIt->second.scanIds)
-        impl_->syncScanProgressCallbacks.erase(scanId.value());
-    impl_->syncSessionRouting.erase(routingIt);
-}
-
-void OperationQueue::recomputeSyncDiff(
-    Ids::SyncSessionId syncSessionId,
-    SharedData::Sync::DiffOptions options,
-    SharedData::Sync::LoadedParents loadedParents,
-    std::function<void(SharedData::Sync::DiffSnapshot)> onSnapshot
-)
-{
-    if (!impl_->fileEngine)
-        return;
-    impl_->fileEngine->recomputeSyncDiff(
-        syncSessionId, std::move(options), std::move(loadedParents), std::move(onSnapshot)
-    );
-}
-
-void OperationQueue::loadSyncDiffChildren(
-    Ids::SyncSessionId syncSessionId,
-    SharedData::Sync::DiffSection section,
-    std::string const& parentRelKey,
-    std::uint64_t generation,
-    std::function<void(std::vector<SharedData::Sync::DiffTreeNode>)> onResolved,
-    std::function<void(std::string const&)> onRejected
-)
-{
-    if (!impl_->fileEngine)
-        return;
-    impl_->fileEngine->loadSyncDiffChildren(
-        syncSessionId, section, parentRelKey, generation, std::move(onResolved), std::move(onRejected)
-    );
-}
-
-void OperationQueue::executeSyncSelection(
-    SharedData::Sync::SyncExecutionRequest request,
-    std::function<void(SharedData::Sync::SyncExecutionResult)> onResolved,
-    std::function<void(std::string const&)> onRejected
-)
-{
-    if (!impl_->fileEngine)
-        return onRejected("No file engine set");
-    const auto localDeleteId = request.localDeleteId;
-    LocalOperationRouter::instance().host(localDeleteId, *this);
-    impl_->fileEngine->executeSyncSelection(
-        std::move(request),
-        [onResolved = std::move(onResolved), localDeleteId](SharedData::Sync::SyncExecutionResult result)
-        {
-            if (result.localDeletes.empty())
-                LocalOperationRouter::instance().forget(localDeleteId);
-            onResolved(std::move(result));
-        },
-        [onRejected = std::move(onRejected), localDeleteId](std::string const& reason)
-        {
-            LocalOperationRouter::instance().forget(localDeleteId);
-            onRejected(reason);
-        }
-    );
-}
-
-void OperationQueue::cancelSyncDiff(Ids::SyncSessionId syncSessionId)
-{
-    if (!impl_->fileEngine)
-        return;
-    impl_->fileEngine->cancelSyncDiff(syncSessionId);
-}
-
-void OperationQueue::closeSyncSession(Ids::SyncSessionId syncSessionId)
-{
-    if (!impl_->fileEngine)
-        return;
-    impl_->fileEngine->closeSyncSession(syncSessionId);
+    setPaused(false);
 }
 
 void OperationQueue::removeCallbacks(Ids::OperationId const& opId)
@@ -1964,50 +1388,14 @@ void OperationQueue::requestMoveOperation(Ids::OperationId const& opId, std::siz
     }
     // Local operations run in the backend's local operation queue, which keeps its own order.
     if (const auto* operation = impl_->findOperation(opId);
-        !isActive() || (operation && SharedData::isLocalOperation(operation->type())))
+        !impl_->server || (operation && SharedData::isLocalOperation(operation->type())))
         return;
-    Nui::RpcClient::callWithBackChannel(
-        fmt::format("OperationQueue::{}::moveOperation", impl_->sessionId.value()),
-        [opId](SharedData::ErrorOrSuccess<> const& result)
-        {
-            if (!result)
-                Log::error("moveOperation RPC failed for op {}: {}", opId.value(), result.error.value());
-        },
-        opId,
-        static_cast<std::int32_t>(newIndex)
-    );
-}
-
-void OperationQueue::onIsPaused(SharedData::ErrorOrSuccess<SharedData::IsPaused> const& result)
-{
-    if (result)
-    {
-        Log::info("Initial pause state of operation queue is: {}", result.paused ? "paused" : "running");
-        impl_->paused = result.paused;
-        Nui::globalEventContext.executeActiveEventsImmediately();
-        if (result.paused && !impl_->startsPaused)
-            unpause();
-    }
-    else
-    {
-        Log::error("Failed to get initial paused state: {}", result.error.value());
-    }
-}
-
-void OperationQueue::onUnsafeFastMode(SharedData::ErrorOrSuccess<SharedData::UnsafeFastModeState> const& result)
-{
-    if (!result)
-    {
-        Log::error("Failed to get the unsafe fast mode of the operation queue: {}", result.error.value());
-        return;
-    }
-    *impl_->unsafeFast = result.enabled;
-    Nui::globalEventContext.executeActiveEventsImmediately();
+    impl_->server->move(opId, newIndex);
 }
 
 void OperationQueue::changeUnsafeFast(bool enable)
 {
-    if (!isActive())
+    if (!impl_->server)
         return;
     if (!enable)
         return setUnsafeFast(false);
@@ -2051,80 +1439,57 @@ void OperationQueue::changeUnsafeFast(bool enable)
 
 void OperationQueue::setUnsafeFast(bool enable)
 {
-    Nui::RpcClient::callWithBackChannel(
-        fmt::format("OperationQueue::{}::setUnsafeFastMode", impl_->sessionId.value()),
+    if (!impl_->server)
+        return;
+    impl_->server->unsafeFast(
+        enable,
         lifetime_.guarded(
-            [this, enable](SharedData::ErrorOrSuccess<> const& result)
+            [this, enable]()
             {
-                if (!result)
-                {
-                    Log::error("Failed to turn the unsafe fast mode {}: {}", enable ? "on" : "off", result.error.value());
-                    return;
-                }
                 *impl_->unsafeFast = enable;
                 Nui::globalEventContext.executeActiveEventsImmediately();
             }
-        ),
-        enable
+        )
     );
 }
 
-void OperationQueue::togglePause()
+void OperationQueue::setPaused(bool doPause)
 {
+    impl_->paused = doPause;
     Nui::RpcClient::callWithBackChannel(
-        fmt::format("OperationQueue::{}::pauseUnpause", impl_->sessionId.value()),
-        lifetime_.guarded(
-            [this, requestToPauseUnpauseWas = !impl_->paused.value()](SharedData::ErrorOrSuccess<> const& result)
-            {
-                if (result)
-                {
-                    Log::info("{} operation queue successfully", requestToPauseUnpauseWas ? "Paused" : "Unpaused");
-                    impl_->paused = !impl_->paused.value();
-                    Nui::globalEventContext.executeActiveEventsImmediately();
-                }
-                else
-                    Log::error(
-                        "Failed to {} operation queue: {}",
-                        requestToPauseUnpauseWas ? "pause" : "unpause",
-                        result.error.value()
-                    );
-            }
-        ),
-        !impl_->paused.value()
+        "LocalOperationQueue::pause",
+        [doPause](SharedData::ErrorOrSuccess<> const& result)
+        {
+            if (!result)
+                Log::error("Failed to {} the local operations: {}", doPause ? "pause" : "continue", *result.error);
+        },
+        impl_->workspaceId,
+        doPause
     );
+    if (impl_->server)
+        impl_->server->pause(doPause);
+    Nui::globalEventContext.executeActiveEventsImmediately();
 }
 
 void OperationQueue::askBackendToCancelAll(CancelAll::Variant variant)
 {
-    if (!isActive())
-    {
-        LocalOperationRouter::instance().cancelHostedBy(*this);
-        showCancelAll(CancelAll::outcomeWithoutSession(variant, impl_->cancelAllCards()));
-        Nui::globalEventContext.executeActiveEventsImmediately();
-        return;
-    }
-    Nui::RpcClient::callWithBackChannel(
-        fmt::format("OperationQueue::{}::cancelAll", impl_->sessionId.value()),
-        lifetime_.guarded(
-            [this,
-                variant,
-                before = CancelAll::cardsBefore(impl_->cancelAllCards())](SharedData::ErrorOrSuccess<> const& result)
-            {
-                if (result)
-                {
-                    Log::info("Operation queue all was canceled");
-                    showCancelAll(CancelAll::outcome(variant, before, impl_->cancelAllCards()));
-                    Nui::globalEventContext.executeActiveEventsImmediately();
-                }
-                else
-                    Log::error("Failed to cancel all operation queue: {}", result.error.value());
-            }
-        ),
-        Utility::enumToString(CancelAll::partialFilesOnCancel(variant))
+    const auto before = CancelAll::cardsBefore(impl_->cancelAllCards());
+    // First: a local delete that waits for a download into its directory would go on once that is canceled.
+    LocalOperationRouter::instance().cancel({before.active.begin(), before.active.end()});
+    auto onCanceled = lifetime_.guarded(
+        [this, variant, before]()
+        {
+            showCancelAll(variant, CancelAll::outcome(variant, before, impl_->cancelAllCards()));
+            Nui::globalEventContext.executeActiveEventsImmediately();
+        }
     );
+    if (!impl_->server)
+        return onCanceled();
+    // After a loss the cards are the interrupted ones it cancels in the workspace.
+    impl_->server->cancelAll(variant, onCanceled, onCanceled);
 }
 
-void OperationQueue::showCancelAll(CancelAll::Outcome const& outcome)
+void OperationQueue::showCancelAll(CancelAll::Variant variant, CancelAll::Outcome const& outcome)
 {
     const CancelAll::OperationIds removed{outcome.removed.begin(), outcome.removed.end()};
     impl_->eraseOperationsIf(
@@ -2134,17 +1499,13 @@ void OperationQueue::showCancelAll(CancelAll::Outcome const& outcome)
         }
     );
 
-    std::vector<Ids::OperationId> canceled{};
-    canceled.reserve(outcome.canceled.size());
     for (auto const& card : outcome.canceled)
     {
-        canceled.push_back(card.operationId);
         if (auto* operation = impl_->findOperation(card.operationId))
-            showCanceled(*operation, card.keepsPartialFiles);
+            showCanceled(*operation, leftByCancel(card.keepsPartialFiles));
     }
-    // The local operations among them are not in the queue of the session, their cards hear of the end as well.
-    LocalOperationRouter::instance().cancelShownIn(*this, canceled);
 
+    cancelUnfinished(outcome.interrupted, CancelAll::partialFilesOnCancel(variant));
     forgetKeptInBackend(outcome.forgotten);
     discardKept(outcome.discarded);
 }
@@ -2153,33 +1514,18 @@ void OperationQueue::forgetKeptInBackend(std::vector<Ids::OperationId> operation
 {
     if (operationIds.empty())
         return;
+    if (impl_->server)
+        return impl_->server->forgetKept(std::move(operationIds));
     const auto count = operationIds.size();
-    if (isActive())
-    {
-        Nui::RpcClient::callWithBackChannel(
-            fmt::format("OperationQueue::{}::forgetKept", impl_->sessionId.value()),
-            [count](SharedData::ErrorOrSuccess<> const& result)
-            {
-                if (!result)
-                    Log::error("Cannot forget {} canceled transfer(s): {}", count, result.error.value());
-            },
-            std::move(operationIds)
-        );
-        return;
-    }
-    Nui::val ids = Nui::val::array();
-    for (auto const& operationId : operationIds)
-        ids.call<void>("push", operationId.value());
-    Nui::val parameters = Nui::val::object();
-    parameters.set("operationIds", ids);
     Nui::RpcClient::callWithBackChannel(
-        "SessionManager::forgetKeptTransfers",
-        [count](Nui::val reply)
+        "Workspace::forgetUnfinished",
+        [count](SharedData::ErrorOrSuccess<> const& result)
         {
-            if (reply.hasOwnProperty("error"))
-                Log::error("Cannot forget {} canceled transfer(s): {}", count, reply["error"].as<std::string>());
+            if (!result)
+                Log::error("Cannot forget {} canceled transfer(s): {}", count, *result.error);
         },
-        parameters
+        impl_->workspaceId,
+        operationIds
     );
 }
 
@@ -2211,19 +1557,17 @@ void OperationQueue::openCancelMenu(
     impl_->cancelMenu.openNextTo(anchorId);
 }
 
-void OperationQueue::continueKept(Ids::OperationId const& operationId)
+void OperationQueue::continueUnfinished(Ids::OperationId const& operationId)
 {
-    if (!impl_->fileEngine)
+    auto* const operation = impl_->findOperation(operationId);
+    if (!impl_->server || !operation)
         return;
-    // The transfer comes back under its id and replaces the card, see onOperationAdded. A failure leaves the card.
-    impl_->fileEngine->continueKept(
-        operationId,
-        [operationId](bool success, std::string const& info)
-        {
-            if (!success)
-                Log::error("Cannot continue the transfer {}: {}", operationId.value(), info);
-        }
-    );
+    // It comes back under its id and replaces the card, see onOperationAdded. A failure leaves the card.
+    if (!operation->isInterrupted())
+        return impl_->server->continueKept(operationId);
+    operation->setError(std::nullopt);
+    operation->card().needsConfirmation(false);
+    impl_->server->resume(operationId);
 }
 
 void OperationQueue::discardKept(Ids::OperationId const& operationId)
@@ -2235,70 +1579,9 @@ void OperationQueue::discardKept(std::vector<Ids::OperationId> operationIds)
 {
     if (operationIds.empty())
         return;
-    const auto count = operationIds.size();
-    const auto removeCards = [this](std::vector<Ids::OperationId> const& discarded)
-    {
-        const CancelAll::OperationIds gone{discarded.begin(), discarded.end()};
-        impl_->eraseOperationsIf(
-            [&gone](DisplayedOperation& operation)
-            {
-                return gone.contains(operation.key());
-            }
-        );
-        Nui::globalEventContext.executeActiveEventsImmediately();
-    };
-
-    if (isActive())
-    {
-        if (!impl_->fileEngine)
-            return Log::error("Cannot delete the partial files of {} canceled transfer(s): no file engine", count);
-        impl_->fileEngine->discardKept(
-            operationIds,
-            lifetime_.guarded(
-                [operationIds, count, removeCards](bool success, std::string const& info)
-                {
-                    if (!success)
-                        return Log::error("Cannot delete the partial files of {} canceled transfer(s): {}", count, info);
-                    removeCards(operationIds);
-                }
-            )
-        );
-        return;
-    }
-
-    Nui::val ids = Nui::val::array();
-    for (auto const& operationId : operationIds)
-        ids.call<void>("push", operationId.value());
-    Nui::val parameters = Nui::val::object();
-    parameters.set("operationIds", ids);
-    Nui::RpcClient::callWithBackChannel(
-        "SessionManager::discardKeptTransfers",
-        lifetime_.guarded(
-            [count, removeCards](Nui::val reply)
-            {
-                if (reply.hasOwnProperty("error"))
-                {
-                    return Log::error(
-                        "Cannot delete the partial files of {} canceled transfer(s): {}",
-                        count,
-                        reply["error"].as<std::string>()
-                    );
-                }
-                std::vector<Ids::OperationId> discarded{};
-                for (auto const& operationId : emscripten::vecFromJSArray<std::string>(reply["discarded"]))
-                    discarded.push_back(Ids::makeOperationId(operationId));
-                if (discarded.size() < count)
-                {
-                    Log::warn(
-                        "{} canceled transfer(s) keep their partial files on the server until a session is connected",
-                        count - discarded.size()
-                    );
-                }
-                removeCards(discarded);
-            }
-        ),
-        parameters
-    );
+    if (impl_->server)
+        return impl_->server->discardKept(std::move(operationIds));
+    cancelUnfinished(std::move(operationIds), SharedData::PartialFilesOnCancel::Deleted);
 }
 
 void OperationQueue::removeKept(Ids::OperationId const& operationId)
@@ -2345,8 +1628,8 @@ void OperationQueue::changeAutoClean(bool doClean)
             impl_->history,
             [&](auto const& entry)
             {
-                // A card that kept its partial files waits for the user to continue or discard them.
-                if (!entry->isCompletedState() || entry->keptPartialFiles())
+                // An unfinished one waits for the user to continue or discard it.
+                if (!entry->isCompletedState() || entry->isUnfinished())
                     return false;
                 impl_->historyIndex.erase(entry->key().value());
                 return true;
@@ -2363,28 +1646,10 @@ void OperationQueue::changeAutoClean(bool doClean)
     );
 }
 
-void OperationQueue::sendTransferLimit(TransferLimit::Limits const& limits)
-{
-    if (impl_->sessionId.value().empty())
-        return;
-    Nui::RpcClient::callWithBackChannel(
-        fmt::format("OperationQueue::{}::setTransferRateLimits", impl_->sessionId.value()),
-        lifetime_.guarded(
-            [](SharedData::ErrorOrSuccess<> const& result)
-            {
-                if (!result)
-                    Log::error("Failed to set the transfer rate limit: {}", result.error.value());
-            }
-        ),
-        limits.enabled,
-        limits.download,
-        limits.upload
-    );
-}
-
 void OperationQueue::changeTransferLimit(TransferLimit::Limits const& limits)
 {
-    sendTransferLimit(limits);
+    if (impl_->server)
+        impl_->server->limitTransfers(limits);
     saveQueueOptions([limits](Persistence::QueueOptions& options) {
         options.transferLimitEnabled = limits.enabled;
         options.downloadLimitKibibytesPerSecond = limits.download;
@@ -2431,6 +1696,164 @@ void OperationQueue::saveQueueOptions(std::function<void(Persistence::QueueOptio
             );
         }
     );
+}
+
+bool OperationQueue::isOnPage() const
+{
+    return impl_->isOnPage;
+}
+
+void OperationQueue::isOnPage(bool value)
+{
+    impl_->isOnPage = value;
+}
+
+bool OperationQueue::shows(Ids::OperationId const& operationId) const
+{
+    return impl_->findOperation(operationId) != nullptr;
+}
+
+std::vector<Ids::OperationId> OperationQueue::operationsToResume() const
+{
+    std::vector<Ids::OperationId> operationIds{};
+    const auto add = [&operationIds](auto const& entries)
+    {
+        for (auto const& entry : entries)
+        {
+            if (entry->isInterrupted() || entry->card().unfinished() == SharedData::UnfinishedState::ToDelete)
+                operationIds.push_back(entry->key());
+        }
+    };
+    add(impl_->priorityOperations.observedValues().value());
+    add(impl_->history);
+    add(impl_->operations.observedValues().value());
+    return operationIds;
+}
+
+void OperationQueue::onResumed(SharedData::ResumedOperations const& resumed)
+{
+    for (auto const& operationId : resumed.ended)
+        endUnfinished(operationId);
+    for (auto const& [operationId, error] : resumed.refused)
+    {
+        if (auto* const operation = impl_->findOperation(operationId); operation && operation->isInterrupted())
+            operation->setError(error);
+    }
+    for (auto const& operationId : resumed.toConfirm)
+    {
+        if (auto* const operation = impl_->findOperation(operationId); operation && operation->isInterrupted())
+            operation->card().needsConfirmation(true);
+    }
+    onUnfinishedOperations(resumed.canceled);
+}
+
+void OperationQueue::endUnfinished(Ids::OperationId const& operationId)
+{
+    auto* const operation = impl_->findOperation(operationId);
+    if (!operation)
+        return;
+    // Its partial file is gone, a loss swallowed the report.
+    if (operation->card().unfinished() == SharedData::UnfinishedState::ToDelete)
+        return impl_->eraseOperation(operationId);
+    if (!operation->isInterrupted())
+        return;
+    const auto isWithinServer = SharedData::isTransferWithinServer(operation->type());
+    if (!isWithinServer && !SharedData::isArchiveTransfer(operation->type()))
+        return impl_->eraseOperation(operationId);
+    operation->card().unfinished(SharedData::UnfinishedState::None);
+    operation->setError(
+        SharedData::OperationError{
+            .type = SharedData::OperationErrorType::ChannelClosed,
+            .extraInfo = language->get("operationQueue", isWithinServer ? "serverCopyCannotGoOn" : "archiveCannotGoOn"),
+        }
+    );
+    operation->state(SharedData::OperationState::Failed);
+    impl_->recordFailed(operationId);
+}
+
+void OperationQueue::cancelUnfinished(
+    std::vector<Ids::OperationId> operationIds,
+    SharedData::PartialFilesOnCancel partialFiles
+)
+{
+    if (operationIds.empty())
+        return;
+    Nui::RpcClient::callWithBackChannel(
+        "Workspace::cancelUnfinished",
+        lifetime_.guarded(
+            [this, partialFiles, count = operationIds.size()](
+                SharedData::ErrorOrSuccess<SharedData::UnfinishedOperationStates> const& answer
+            )
+            {
+                if (!answer)
+                {
+                    return Log::error(
+                        "Cannot cancel {} unfinished operation(s): {}", count, answer.error.value_or("unknown")
+                    );
+                }
+                std::vector<Ids::OperationId> toDelete{};
+                for (auto const& [operationId, state] : answer.operations)
+                {
+                    auto* const operation = impl_->findOperation(operationId);
+                    // A new connection went on with it while the cancel was on its way.
+                    if (operation && !operation->isCompletedState() && !operation->isInterrupted() && impl_->server)
+                    {
+                        const auto keeps = partialFiles == SharedData::PartialFilesOnCancel::Kept;
+                        impl_->server->cancel(operationId, keeps, {}, cancelAfterLoss(operationId, keeps));
+                    }
+                    if (state == SharedData::UnfinishedState::ToDelete)
+                        toDelete.push_back(operationId);
+                }
+                onUnfinishedOperations(answer.operations);
+                if (impl_->server)
+                    discardKept(std::move(toDelete));
+            }
+        ),
+        impl_->workspaceId,
+        operationIds,
+        partialFiles
+    );
+}
+
+void OperationQueue::onUnfinishedOperations(std::vector<SharedData::UnfinishedOperationState> const& operations)
+{
+    for (auto const& operation : operations)
+        showUnfinished(operation);
+    Nui::globalEventContext.executeActiveEventsImmediately();
+}
+
+void OperationQueue::showUnfinished(SharedData::UnfinishedOperationState const& unfinished)
+{
+    using SharedData::UnfinishedState;
+    auto* const operation = impl_->findOperation(unfinished.operationId);
+    if (!operation || operation->card().unfinished() == UnfinishedState::None)
+        return;
+    // The connection that queues it cancels it then, and its end says so.
+    if (unfinished.state == UnfinishedState::Resuming || unfinished.state == UnfinishedState::Interrupted)
+        return;
+    if (operation->isInterrupted())
+        showCanceled(*operation, unfinished.state);
+    else if (unfinished.state == UnfinishedState::None)
+        impl_->eraseOperation(unfinished.operationId);
+    else
+        operation->card().unfinished(unfinished.state);
+}
+
+void OperationQueue::onOperationWaits(SharedData::OperationWaits const& waits)
+{
+    auto* const operation = impl_->findOperation(waits.operationId);
+    if (!operation)
+        return;
+    using Awaited = OperationCardInterface::Awaited;
+    operation->card().waitsFor(
+        waits.waits ? std::optional{Awaited{.source = waits.source, .state = waits.state}} : std::nullopt
+    );
+    Nui::globalEventContext.executeActiveEventsImmediately();
+}
+
+void OperationQueue::closeMenus()
+{
+    impl_->cancelMenu.close();
 }
 
 Nui::ElementRenderer OperationQueue::makeRegularLiveList()
@@ -2678,7 +2101,7 @@ Nui::ElementRenderer OperationQueue::operator()()
                 }(),
                 .attributes = {
                     onClick = [this](){
-                        togglePause();
+                        setPaused(!impl_->paused.value());
                     }
                 },
             }),
@@ -2897,428 +2320,3 @@ Nui::ElementRenderer OperationQueue::operator()()
     // clang-format on
 }
 
-void OperationQueue::enqueueDownload(
-    Paths::RemotePath const& source,
-    Paths::LocalPath const& destination,
-    std::uint64_t sizeBytes,
-    std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onComplete,
-    bool allowOverwrite,
-    bool insertRefresh,
-    bool createMissingDirectories,
-    SharedData::OperationMode mode
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot enqueue download");
-        onComplete(std::nullopt, "No file engine set");
-        return;
-    }
-
-    Log::info("Frontend Operation Queue download: {} -> {}", source.value(), destination.toUtf8());
-    impl_->fileEngine->addDownload(
-        source,
-        destination,
-        sizeBytes,
-        std::move(onComplete),
-        allowOverwrite,
-        insertRefresh,
-        createMissingDirectories,
-        mode
-    );
-}
-void OperationQueue::enqueueUpload(
-    Paths::LocalPath const& source,
-    Paths::RemotePath const& destination,
-    std::uint64_t sizeBytes,
-    std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onComplete,
-    bool allowOverwrite,
-    bool insertRefresh,
-    bool createMissingDirectories,
-    SharedData::OperationMode mode
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot enqueue upload");
-        onComplete(std::nullopt, "No file engine set");
-        return;
-    }
-
-    Log::info("Frontend Operation Queue upload: {} -> {}", source.toUtf8(), destination.value());
-    impl_->fileEngine->addUpload(
-        source,
-        destination,
-        sizeBytes,
-        std::move(onComplete),
-        allowOverwrite,
-        insertRefresh,
-        createMissingDirectories,
-        mode
-    );
-}
-void OperationQueue::enqueueArchiveDownload(
-    std::vector<SharedData::ArchiveDownloadRoot> roots,
-    Paths::LocalPath const& localArchivePath,
-    int compressionCodec,
-    int compressionLevel,
-    bool xzExtreme,
-    bool mayOverwrite,
-    SharedData::OperationMode mode,
-    std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onOperationCreated
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot enqueue archive download");
-        onOperationCreated(std::nullopt, "No file engine set");
-        return;
-    }
-
-    Log::info(
-        "Frontend Operation Queue archive download: {} roots → {} (codec={}, level={}, extreme={})",
-        roots.size(),
-        localArchivePath.toUtf8(),
-        compressionCodec,
-        compressionLevel,
-        xzExtreme
-    );
-    impl_->fileEngine->addArchiveDownload(
-        std::move(roots),
-        localArchivePath,
-        compressionCodec,
-        compressionLevel,
-        xzExtreme,
-        mayOverwrite,
-        mode,
-        [onOperationCreated =
-                std::move(onOperationCreated)](std::optional<Ids::OperationId> opId, std::string const& info)
-        {
-            onOperationCreated(opId, info);
-        }
-    );
-}
-
-void OperationQueue::enqueueArchiveUpload(
-    std::vector<Paths::LocalPath> localPaths,
-    Paths::RemotePath const& remoteArchivePath,
-    int compressionCodec,
-    int compressionLevel,
-    bool xzExtreme,
-    bool mayOverwrite,
-    SharedData::OperationMode mode,
-    std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onOperationCreated
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot enqueue archive upload");
-        onOperationCreated(std::nullopt, "No file engine set");
-        return;
-    }
-
-    Log::info(
-        "Frontend Operation Queue archive upload: {} paths → {} (codec={}, level={}, extreme={})",
-        localPaths.size(),
-        remoteArchivePath.value(),
-        compressionCodec,
-        compressionLevel,
-        xzExtreme
-    );
-    impl_->fileEngine->addArchiveUpload(
-        std::move(localPaths),
-        remoteArchivePath,
-        compressionCodec,
-        compressionLevel,
-        xzExtreme,
-        mayOverwrite,
-        mode,
-        [onOperationCreated =
-                std::move(onOperationCreated)](std::optional<Ids::OperationId> opId, std::string const& info)
-        {
-            onOperationCreated(opId, info);
-        }
-    );
-}
-
-void OperationQueue::enqueueRename(
-    Paths::RemotePath const& oldPath,
-    Paths::RemotePath const& newPath,
-    std::function<void(std::optional<Ids::OperationId> const&, std::string const& info)> onComplete,
-    SharedData::OperationMode mode
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot enqueue rename");
-        onComplete(std::nullopt, "No file engine set");
-        return;
-    }
-
-    Log::info("Frontend Operation Queue rename: {} -> {}", oldPath.value(), newPath.value());
-    impl_->fileEngine->addRename(oldPath, newPath, std::move(onComplete), mode);
-}
-void OperationQueue::enqueueDelete(
-    std::vector<Paths::RemotePath> const& paths,
-    bool recursive,
-    std::function<void(std::optional<std::vector<Ids::OperationId>> const&, std::string const& info)> onComplete,
-    SharedData::OperationMode mode
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot enqueue delete");
-        onComplete(std::nullopt, "No file engine set");
-        return;
-    }
-    impl_->fileEngine->removeOnQueueUnchecked(paths, recursive, std::move(onComplete), mode);
-}
-
-void OperationQueue::enqueueBulkDownload(
-    std::vector<SharedData::BulkDownloadEntry> entries,
-    bool allowOverwrite,
-    bool insertRefresh,
-    SharedData::OperationMode mode,
-    std::function<void(Ids::OperationId const& opId, bool success)> onEachComplete,
-    std::function<void(bool success, std::string const& info)> onBulkAck,
-    std::function<void(std::vector<Ids::OperationId> const&)> onEnqueued
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot enqueue bulk download");
-        if (onBulkAck)
-            onBulkAck(false, "No file engine set");
-        return;
-    }
-
-    // Pre-allocate the OperationIds so per-entry completion callbacks can be
-    // registered BEFORE the RPC returns.  Otherwise progress events for the
-    // first entries might arrive and be dropped before their callbacks exist.
-    // We reserve one extra id at the back for the aggregate bulk-download card
-    // so it cannot collide with any per-entry id.
-    std::vector<Ids::OperationId> operationIds;
-    operationIds.reserve(entries.size() + 1);
-    for (std::size_t idx = 0; idx < entries.size(); ++idx)
-        operationIds.push_back(Ids::generateOperationId());
-    operationIds.push_back(Ids::generateOperationId()); // aggregate bulk-card id
-
-    if (onEachComplete)
-    {
-        // Register completion callbacks only for the per-entry ids — the
-        // aggregate card's completion surfaces through the operation-queue
-        // observer, not this per-entry callback.
-        for (std::size_t idx = 0; idx < entries.size(); ++idx)
-        {
-            auto const& opId = operationIds[idx];
-            impl_->completionCallbacks.emplace(
-                opId.value(),
-                [onEachComplete, opId](bool success)
-                {
-                    onEachComplete(opId, success);
-                }
-            );
-        }
-    }
-
-    if (onEnqueued)
-        onEnqueued(operationIds);
-
-    Log::info("Frontend Operation Queue bulk download: {} entries, one RPC", entries.size());
-    impl_->fileEngine->addBulkDownload(
-        std::move(entries), std::move(operationIds), allowOverwrite, insertRefresh, mode, std::move(onBulkAck)
-    );
-}
-
-void OperationQueue::enqueueBulkUpload(
-    std::vector<SharedData::BulkUploadEntry> entries,
-    bool allowOverwrite,
-    bool insertRefresh,
-    SharedData::OperationMode mode,
-    std::function<void(Ids::OperationId const& opId, bool success)> onEachComplete,
-    std::function<void(bool success, std::string const& info)> onBulkAck,
-    std::function<void(std::vector<Ids::OperationId> const&)> onEnqueued
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot enqueue bulk upload");
-        if (onBulkAck)
-            onBulkAck(false, "No file engine set");
-        return;
-    }
-
-    // Reserve one extra id at the back for the aggregate bulk-upload card —
-    // see enqueueBulkDownload for rationale.
-    std::vector<Ids::OperationId> operationIds;
-    operationIds.reserve(entries.size() + 1);
-    for (std::size_t idx = 0; idx < entries.size(); ++idx)
-        operationIds.push_back(Ids::generateOperationId());
-    operationIds.push_back(Ids::generateOperationId()); // aggregate bulk-card id
-
-    if (onEachComplete)
-    {
-        for (std::size_t idx = 0; idx < entries.size(); ++idx)
-        {
-            auto const& opId = operationIds[idx];
-            impl_->completionCallbacks.emplace(
-                opId.value(),
-                [onEachComplete, opId](bool success)
-                {
-                    onEachComplete(opId, success);
-                }
-            );
-        }
-    }
-
-    if (onEnqueued)
-        onEnqueued(operationIds);
-
-    Log::info("Frontend Operation Queue bulk upload: {} entries, one RPC", entries.size());
-    impl_->fileEngine->addBulkUpload(
-        std::move(entries), std::move(operationIds), allowOverwrite, insertRefresh, mode, std::move(onBulkAck)
-    );
-}
-
-void OperationQueue::enqueueResumable(ResumableOp const& op)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("OperationQueue::enqueueResumable: no file engine, cannot resume an operation");
-        return;
-    }
-
-    auto report = [](std::string description)
-    {
-        return
-            [description = std::move(description)](std::optional<Ids::OperationId> const& opId, std::string const& info)
-        {
-            if (opId)
-                Log::info("Resumed {} as id {}", description, opId->value());
-            else
-                Log::error("Failed to resume {}: {}", description, info);
-        };
-    };
-
-    // Resumes take the big-file path, the small-file path does not honour tryContinue.
-    constexpr auto resumeSize = static_cast<std::uint64_t>(Constants::bigFileCutOff) + 1;
-
-    std::visit(
-        Utility::overloaded{
-            [&](Resumable::Download const& download)
-            {
-                enqueueDownload(
-                    download.source,
-                    download.destination,
-                    resumeSize,
-                    report(fmt::format("download {} -> {}", download.source.value(), download.destination.toUtf8())),
-                    download.allowOverwrite,
-                    /*insertRefresh=*/true,
-                    /*createMissingDirectories=*/false,
-                    SharedData::OperationMode::Queued
-                );
-            },
-            [&](Resumable::Upload const& upload)
-            {
-                enqueueUpload(
-                    upload.source,
-                    upload.destination,
-                    resumeSize,
-                    report(fmt::format("upload {} -> {}", upload.source.toUtf8(), upload.destination.value())),
-                    upload.allowOverwrite,
-                    /*insertRefresh=*/true,
-                    /*createMissingDirectories=*/false,
-                    SharedData::OperationMode::Queued
-                );
-            },
-            [&](Resumable::Rename const& rename)
-            {
-                enqueueRename(
-                    rename.source,
-                    rename.destination,
-                    report(fmt::format("rename {} -> {}", rename.source.value(), rename.destination.value())),
-                    SharedData::OperationMode::Queued
-                );
-            },
-            [&](Resumable::Delete const& remove)
-            {
-                enqueueDelete(
-                    {remove.target},
-                    remove.recursive,
-                    [target = remove.target](
-                        std::optional<std::vector<Ids::OperationId>> const& ids, std::string const& info
-                    )
-                    {
-                        if (ids)
-                            Log::info("Resumed delete of {} ({} op(s) created)", target.value(), ids->size());
-                        else
-                            Log::error("Failed to re-enqueue delete of {}: {}", target.value(), info);
-                    },
-                    SharedData::OperationMode::Queued
-                );
-            },
-            [](Resumable::Bulk const&)
-            {
-                // Bulks are adopted through SessionManager::adoptBulkResume, see SessionSnapshotManager::apply.
-            },
-            [&](Resumable::Kept const& kept)
-            {
-                restoreKept(kept);
-            },
-        },
-        op
-    );
-}
-
-void OperationQueue::restoreKept(Resumable::Kept const& kept)
-{
-    onOperationAdded(kept.added);
-    auto* operation = impl_->findOperation(kept.added.operationId);
-    if (!operation)
-        return;
-    operation->card().barPosition(kept.progress, kept.maximum);
-    operation->card().keptPartialFiles(true);
-    operation->state(SharedData::OperationState::Canceled);
-    Nui::globalEventContext.executeActiveEventsImmediately();
-}
-
-void OperationQueue::enqueueBulkDelete(
-    std::vector<SharedData::BulkDeleteEntry> entries,
-    bool insertRefresh,
-    SharedData::OperationMode mode,
-    std::function<void(bool success)> onBulkComplete,
-    std::function<void(bool success, std::string const& info)> onBulkAck,
-    std::function<void(Ids::OperationId const&)> onEnqueued
-)
-{
-    if (!impl_->fileEngine)
-    {
-        Log::error("No file engine set for operation queue, cannot enqueue bulk delete");
-        if (onBulkAck)
-            onBulkAck(false, "No file engine set");
-        return;
-    }
-
-    // Single OperationId for the aggregate file-bulk card so the per-bulk
-    // completion callback can be registered before the RPC returns.  Per-
-    // directory cards (created backend-side for directory entries) use
-    // their own ids and aren't tracked here — those are normal Delete
-    // operations the user can monitor in the queue.
-    const auto bulkOperationId = Ids::generateOperationId();
-    if (onBulkComplete)
-    {
-        impl_->completionCallbacks.emplace(
-            bulkOperationId.value(),
-            [onBulkComplete](bool success)
-            {
-                onBulkComplete(success);
-            }
-        );
-    }
-
-    if (onEnqueued)
-        onEnqueued(bulkOperationId);
-
-    Log::info("Frontend Operation Queue bulk delete: {} entries, one RPC", entries.size());
-    impl_->fileEngine->addBulkDelete(std::move(entries), bulkOperationId, insertRefresh, mode, std::move(onBulkAck));
-}

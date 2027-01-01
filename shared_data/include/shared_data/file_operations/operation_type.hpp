@@ -20,6 +20,8 @@ namespace SharedData
         LocalDelete,
         LocalCopy,
         LocalMove,
+        RemoteCopy,
+        RemoteMove,
         ArchiveDownload,
         ArchiveUpload,
         CustomAction
@@ -34,12 +36,29 @@ namespace SharedData
     }
 
     /**
+     * @brief True for a copy or move within a server.
+     */
+    inline bool isTransferWithinServer(OperationType type)
+    {
+        return type == OperationType::RemoteCopy || type == OperationType::RemoteMove;
+    }
+
+    /**
      * @brief True for packing into or unpacking from an archive. Nothing continues its partial file, a cancel always
      *        deletes it.
      */
     inline bool isArchiveTransfer(OperationType type)
     {
         return type == OperationType::ArchiveDownload || type == OperationType::ArchiveUpload;
+    }
+
+    /**
+     * @brief True for a transfer from the server, its partial files are local.
+     */
+    inline bool isDownload(OperationType type)
+    {
+        return type == OperationType::Download || type == OperationType::BulkDownload ||
+            type == OperationType::ArchiveDownload;
     }
 
     /**

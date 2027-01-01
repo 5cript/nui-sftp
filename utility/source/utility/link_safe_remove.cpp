@@ -87,7 +87,8 @@ namespace Utility
             auto lastError = ::GetLastError();
             if (isMissingError(lastError))
                 return false;
-            if (lastError == ERROR_ACCESS_DENIED && inspection.kind != NoFollowKind::Link)
+            // GetFileAttributesW and SetFileAttributesW take a link itself as well.
+            if (lastError == ERROR_ACCESS_DENIED)
             {
                 const auto attributes = ::GetFileAttributesW(path.c_str());
                 if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0)

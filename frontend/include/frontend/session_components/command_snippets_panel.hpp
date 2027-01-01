@@ -30,22 +30,25 @@ class CommandSnippetsPanel
      * @param confirmDialog Dialog for destructive confirmations; not owned.
      * @param snippetImportDialog Dialog for importing pasted snippets; not owned.
      * @param snippetPresetsDialog Dialog offering the shipped preset folders; not owned.
-     * @param runInTerminal Sends a command to the owning session's last interacted terminal.
-     *                      The bool decides whether the command runs immediately (true) or is
-     *                      only inserted for editing (false).
-     * @param connectionLost The owning session's lost connection state; disables everything that
-     *                       acts on the terminal while true. Not owned, outlives the panel.
      */
     CommandSnippetsPanel(
         CommandStoreClient* commandStoreClient,
         FrontendEvents* events,
         ConfirmDialog* confirmDialog,
         SnippetImportDialog* snippetImportDialog,
-        SnippetPresetsDialog* snippetPresetsDialog,
-        std::function<void(std::string const&, bool)> runInTerminal,
-        Nui::Observed<bool>* connectionLost
+        SnippetPresetsDialog* snippetPresetsDialog
     );
     ROAR_PIMPL_SPECIAL_FUNCTIONS(CommandSnippetsPanel);
+
+    /**
+     * @brief Joins the panel to the session that shows it, before it is rendered there. A session that replaces another
+     *        one takes over its panel.
+     *
+     * @param runInTerminal Sends a command to the last interacted terminal of the session. The bool decides whether the
+     *                      command runs immediately (true) or is only inserted for editing (false).
+     * @param isDisconnected Whether the session lost its server, then nothing runs and the buttons for it are disabled.
+     */
+    void useTerminal(std::function<void(std::string const&, bool)> runInTerminal, bool isDisconnected);
 
     Nui::ElementRenderer operator()();
 

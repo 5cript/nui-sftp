@@ -4,10 +4,12 @@
 #include <backend/sftp/local_copy_operation.hpp>
 #include <backend/sftp/local_delete_operation.hpp>
 #include <backend/sftp/transfer_rate.hpp>
+#include <backend/sftp/written_files.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <shared_data/file_operations/compared_state.hpp>
 #include <shared_data/file_operations/local_copy_request.hpp>
+#include <shared_data/file_operations/local_delete_request.hpp>
 #include <shared_data/file_operations/operation_completed.hpp>
 #include <shared_data/file_operations/operation_mode.hpp>
 
@@ -28,12 +30,11 @@
 #include <vector>
 
 /**
- * @brief Runs local deletes, copies and moves apart from the SSH sessions, so closing a tab or losing a connection
- *        never stops one.
+ * @brief Runs the local deletes, copies and moves of a Workspace apart from its connection, so losing or getting back
+ *        a connection never stops or starts one.
  *
- * The operations run one after another on the strand the queue shares with the sessions, a work step at a time, and
- * report to the frontend under "LocalOperationQueue::...". An operation a session started waits while the queue of
- * that session is paused, for as long as the session exists.
+ * The operations run one after another, a work step at a time, on the strand of the workspaces, whose queues take
+ * turns. They report to the frontend under "LocalOperationQueue::...".
  */
 class LocalOperationQueue
     : public RpcHelper::StrandRpc
@@ -52,10 +53,9 @@ class LocalOperationQueue
         bool insertRefresh{false};
         /** @brief A priority delete runs before the others and is never held. */
         SharedData::OperationMode mode{SharedData::OperationMode::Queued};
-        /** @brief The session whose paused queue holds the delete, none for a delete without a session. */
-        std::optional<Ids::SessionId> owner{};
-        /** @brief The queue of @ref owner is paused, so the delete starts held. */
-        bool held{false};
+        /** @brief Runs like a priority delete, but its card shows among the others, where it is seen to wait or fail.
+         */
+        bool runsAtOnce{false};
         /** @brief See LocalDeleteOperation::LocalDeleteOperationOptions::comparedStates. */
         std::vector<SharedData::ComparedState> comparedStates{};
     };
@@ -64,10 +64,6 @@ class LocalOperationQueue
     {
         Ids::OperationId operationId{};
         SharedData::LocalCopyRequest request{};
-        /** @brief The session whose paused queue holds the copy, none for a copy without a session. */
-        std::optional<Ids::SessionId> owner{};
-        /** @brief The queue of @ref owner is paused, so the copy starts held. */
-        bool held{false};
     };
 
     LocalOperationQueue(
@@ -78,39 +74,34 @@ class LocalOperationQueue
         std::shared_ptr<std::atomic_bool const> localDeletionPrevented
     );
     ~LocalOperationQueue() override = default;
+
+    /**
+     * @brief Sets the list shared by all queues, so a delete waits for the upload that still reads its files. Without
+     *        it nothing waits. Before the first operation.
+     */
+    void writtenFiles(std::shared_ptr<WrittenFiles> files);
     LocalOperationQueue(LocalOperationQueue const&) = delete;
     LocalOperationQueue& operator=(LocalOperationQueue const&) = delete;
     LocalOperationQueue(LocalOperationQueue&&) = delete;
     LocalOperationQueue& operator=(LocalOperationQueue&&) = delete;
 
     /**
-     * @brief Handles "LocalOperationQueue::addDelete" (operation id, local paths), the delete of explorer items
-     *        without a session, "LocalOperationQueue::addCopy" (operation id, SharedData::LocalCopyRequest), their
-     *        copy or move, and "LocalOperationQueue::cancel" (operation id).
-     */
-    void registerRpc();
-
-    /**
      * @brief Queues a delete with one card, labelled with the directory its targets lie in. Refused as a whole when
-     *        one target is a root directory or contains a home directory. Assumed in strand.
+     *        one target is a root directory or contains a home directory. From any thread. A closed queue ends it as
+     *        canceled.
      */
     std::expected<void, Operation::Error> addDelete(DeleteRequest request);
 
     /**
-     * @brief Queues the delete of the explorer items @p pathsUtf8 with their content, as @ref addDelete with a card
-     *        that refreshes the local listing. Refused when deletion is prevented in the settings or a path is not
-     *        an item that may be deleted. Assumed in strand.
+     * @brief Queues the delete of explorer items, as @ref addDelete with a card that refreshes the local listing.
+     *        Without a directory among them it is not held and runs before the others. What changes until the delete
+     *        gets to it stays. Refused when deletion is prevented in the settings or a path is not an item that may
+     *        be deleted. Assumed in strand.
      *
-     * @param owner The session whose explorer asks, none without one.
-     * @param held The queue of @p owner is paused.
      * @return A message for Utility::localizedMessage or the language file saying why nothing was queued.
      */
-    std::expected<void, std::string> addExplorerDelete(
-        Ids::OperationId operationId,
-        std::vector<std::string> const& pathsUtf8,
-        std::optional<Ids::SessionId> owner,
-        bool held
-    );
+    std::expected<void, std::string>
+    addExplorerDelete(Ids::OperationId operationId, SharedData::LocalDeleteRequest const& request);
 
     /**
      * @brief Queues a copy or move of explorer items with one card that refreshes the local listing. A move is
@@ -123,14 +114,14 @@ class LocalOperationQueue
     std::expected<void, std::string> addCopy(CopyRequest request);
 
     /**
-     * @brief Holds the operations of @p owner, or lets them run again. Assumed in strand.
+     * @brief Holds the operations but those with priority, also later ones, or lets them run again. Assumed in strand.
      */
-    void hold(Ids::SessionId const& owner, bool held);
+    void pause(bool doPause);
 
     /**
-     * @brief The operations of @p owner run on their own from now on, never held again. Assumed in strand.
+     * @brief Ends every operation as canceled and also later ones, for a workspace that closes. Assumed in strand.
      */
-    void release(Ids::SessionId const& owner);
+    void close();
 
     /**
      * @brief Ends the operation @p operationId as canceled and tells the frontend. Assumed in strand.
@@ -148,10 +139,10 @@ class LocalOperationQueue
     std::size_t operationCount() const;
 
     /**
-     * @brief Works the first operation that is not held for one step and tells the frontend when it ends. Assumed in
-     *        strand; the queue drives itself, this is public for tests.
+     * @brief Works the first operation that is not held and waits for no other for one step, and tells the frontend
+     *        when it ends. Assumed in strand; the queue drives itself, this is public for tests.
      *
-     * @return True while an operation that is not held is left.
+     * @return True while such an operation is left.
      */
     bool work();
 
@@ -165,25 +156,36 @@ class LocalOperationQueue
     {
         Ids::OperationId operationId;
         std::variant<std::unique_ptr<LocalDeleteOperation>, std::unique_ptr<LocalCopyOperation>> operation;
-        std::optional<Ids::SessionId> owner;
-        bool held;
         bool priority;
         /** @brief The rate of a copy, none for a delete. */
         std::shared_ptr<TransferRate> rate{};
+        /** @brief What the frontend shows that it waits for. */
+        std::optional<PathClaims::Awaited> shownWaitingFor{};
 
         Operation& base() const;
-        /**
-         * @brief Holds or lets go of the operation. A copy let go of restarts its rate sample, it was not worked on
-         *        while held.
-         */
-        void hold(bool doHold);
         std::vector<std::pair<std::string, Operation::Error>> const& failed() const;
+        std::optional<SharedData::EntryCount> entryCount() const;
     };
 
     /**
      * @brief Inserts @p queued, a priority operation before every other one, and starts working.
      */
     void enqueue(QueuedOperation queued);
+
+    /**
+     * @brief Whether @p queued waits because the queue is paused.
+     */
+    bool isHeld(QueuedOperation const& queued) const;
+
+    /**
+     * @brief The first operation that can be worked on.
+     */
+    std::deque<QueuedOperation>::iterator nextToWork();
+
+    /**
+     * @brief Tells the frontend when @p queued began or ended to wait for another operation.
+     */
+    void reportWaiting(QueuedOperation& queued);
 
     /**
      * @brief Posts the next work step unless one is posted already.
@@ -198,7 +200,10 @@ class LocalOperationQueue
     std::string rpcName(std::string_view event) const;
 
     std::shared_ptr<std::atomic_bool const> localDeletionPrevented_;
+    std::shared_ptr<WrittenFiles> writtenFiles_{};
     std::deque<QueuedOperation> operations_{};
+    bool paused_{false};
+    bool closed_{false};
     bool scheduled_{false};
     std::function<void(OperationCompleted const&)> completionObserver_{};
 };

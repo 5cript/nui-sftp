@@ -115,6 +115,7 @@ namespace FileTransferProtocol
                       RemoteErrorKind::NoConnection,
                       fmt::format("Could not open the data connection: {}", error.message())
                   );
+            failure.isOfTransferOnly = true;
             if (!tunnel)
                 return failure;
             return throughProxy(std::move(failure), tunnel->route);

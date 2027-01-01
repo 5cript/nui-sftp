@@ -19,6 +19,14 @@ namespace NuiFileExplorer
             std::string sortMenu{"Sort"};
             std::string viewMenu{"View"};
             std::string searchPlaceholder{"Search"};
+            /**
+             * @brief Hides the other column.
+             */
+            std::string onlyThisSide{"Only This Side"};
+            /**
+             * @brief Shows the other column again.
+             */
+            std::string twoSides{"Two Sides"};
         };
 
         struct NewMenu
@@ -91,18 +99,18 @@ namespace NuiFileExplorer
 
         struct ContextMenu
         {
-            std::string synchronize{"Synchronize..."};
-            std::string synchronizeHint{"Select exactly one directory on each side to synchronize."};
             std::string cut{"Cut"};
             std::string copy{"Copy"};
             std::string paste{"Paste"};
+            std::string copyToOtherSide{"Copy to Other Side"};
+            std::string moveToOtherSide{"Move to Other Side"};
+            std::string sameDirectoryOnBothSides{"Both sides show the same directory."};
         };
 
         struct Origin
         {
-            std::string local{"Local"};
-            std::string remote{"Remote"};
             std::string showOnThisSide{"Show on this side"};
+            std::string swapSides{"Swap Sides"};
         };
 
         Toolbar toolbar{};

@@ -17,7 +17,6 @@ struct DisplayedDeleteOperation
         ConfirmDialog& confirmDialog,
         SharedData::OperationType type,
         std::string displayPath,
-        Paths::RemotePath target,
         std::function<void(OperationCard const& operation)> doRemoveSelf,
         std::shared_ptr<Nui::Observed<bool>> doDeletionCountdown,
         std::function<void()> onCompleteAction,
@@ -33,8 +32,6 @@ struct DisplayedDeleteOperation
           }
         , ScanningCard{scanning}
         , displayPath_{std::move(displayPath)}
-        , target_{std::move(target)}
-        , recursive_{scanning}
         , progressBar_({
               .height = std::string{progressHeight},
               .minimum = 0,
@@ -58,6 +55,15 @@ struct DisplayedDeleteOperation
         }
     }
 
+    void waitsFor(std::optional<Awaited> awaited) override
+    {
+        using ScriptNuiComponents::ProgressBarTextMode;
+        const auto from = awaited ? ProgressBarTextMode::Percent : ProgressBarTextMode::None;
+        if (progressBar_.textMode() == from)
+            progressBar_.setTextMode(awaited ? ProgressBarTextMode::None : ProgressBarTextMode::Percent);
+        OperationCard::waitsFor(std::move(awaited));
+    }
+
     void setProgress(SharedData::BulkDeleteProgress const& progress)
     {
         scanPhase_.end();
@@ -74,19 +80,6 @@ struct DisplayedDeleteOperation
         progressBar_.setMaximum(static_cast<long long>(progress.totalFiles));
 
         Nui::globalEventContext.executeActiveEventsImmediately();
-    }
-
-    std::optional<ResumableOp> resumableDescriptor() const override
-    {
-        // A local delete runs in the local operation queue, which a reconnect does not touch.
-        if (isCompletedState() || type_ == SharedData::OperationType::LocalDelete)
-            return std::nullopt;
-        // A bulk delete is re-issued by the backend from its own backup.
-        if (type_ == SharedData::OperationType::BulkDelete)
-            return Resumable::Bulk{.operationId = operationId()};
-        if (target_.empty())
-            return std::nullopt;
-        return Resumable::Delete{.target = target_, .recursive = recursive_};
     }
 
     Nui::ElementRenderer body() const override
@@ -123,15 +116,24 @@ struct DisplayedDeleteOperation
                 span{
                     class_ = "opq-status-text"
                 }(
-                    observe(filesDeleted_, totalFiles_, state_, scanPhase_.scanning, scanPhase_.totalScanned),
-                    [this](){
+                    observe(
+                        filesDeleted_, totalFiles_, state_, scanPhase_.scanning, scanPhase_.totalScanned, unfinished_,
+                        error_, waitsFor_, needsConfirmation_
+                    ),
+                    [this]() -> std::string {
+                        if (isInterrupted())
+                            return interruptedText();
+                        // It waits before its first step, the note says for what.
+                        if (waitsForFile())
+                            return {};
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
                         return fmt::format("{}/{}", filesDeleted_.value(), totalFiles_.value());
                     }
                 )
             ),
-            progressBar_()
+            progressBar_(),
+            waitingNote()
         );
         // clang-format on
     }
@@ -141,10 +143,6 @@ struct DisplayedDeleteOperation
     Nui::Observed<std::uint64_t> filesDeleted_{0ull};
     Nui::Observed<std::uint64_t> totalFiles_{0ull};
     std::string displayPath_;
-    /** @brief The remote item a single delete removes, unset for local and bulk deletes. */
-    Paths::RemotePath target_;
-    /** @brief The delete scanned a directory, so it removes content and resumes doing the same. */
-    bool recursive_{false};
     /** @brief Shows "0%" until the first progress or the end, then counts. */
     ScriptNuiComponents::ProgressBar progressBar_;
 };

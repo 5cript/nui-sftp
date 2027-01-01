@@ -138,6 +138,30 @@ namespace RemoteIo::Test
                 }
             );
         }
+
+        std::vector<std::string> asides() const
+        {
+            auto paths = fileSystem_->pathsBelow(remotePath("/"));
+            std::erase_if(
+                paths,
+                [](std::string const& path)
+                {
+                    return !path.ends_with(".aside");
+                }
+            );
+            return paths;
+        }
+
+        /**
+         * @brief Expects that the replaced file is kept under one other name, which @p error tells.
+         */
+        void expectKeptAside(RemoteError const& error) const
+        {
+            const auto kept = asides();
+            ASSERT_EQ(kept.size(), 1u);
+            EXPECT_EQ(fileSystem_->contentOf(remotePath(kept.front())), "destination");
+            EXPECT_NE(error.message.find(kept.front()), std::string::npos) << error.message;
+        }
     };
 
     INSTANTIATE_TEST_SUITE_P(
@@ -276,7 +300,7 @@ namespace RemoteIo::Test
             ASSERT_TRUE(replaced.has_value()) << replaced.error().toString();
             EXPECT_EQ(fileSystem_->contentOf(destination), "source") << destinationExists;
             EXPECT_FALSE(fileSystem_->exists(source)) << destinationExists;
-            EXPECT_FALSE(fileSystem_->exists(aside)) << destinationExists;
+            EXPECT_EQ(asides(), std::vector<std::string>{}) << destinationExists;
         }
     }
 
@@ -296,7 +320,76 @@ namespace RemoteIo::Test
         EXPECT_EQ(failed.error().kind, RemoteErrorKind::NoSpace);
         EXPECT_EQ(fileSystem_->contentOf(destination), "destination");
         EXPECT_EQ(fileSystem_->contentOf(source), "source");
-        EXPECT_FALSE(fileSystem_->exists(aside));
+        EXPECT_EQ(asides(), std::vector<std::string>{});
+    }
+
+    TEST_P(RemoteFileSystemRenameHelperTests, RenameReplaceNeverReplacesWhatItMovedDespiteAnError)
+    {
+        fileSystem_->addFile(destination, "destination");
+        fileSystem_->failAfter<Rename>(
+            [](Rename const& operation)
+            {
+                return operation.source == source;
+            },
+            RemoteError{.kind = RemoteErrorKind::TimedOut}
+        );
+
+        const auto failed = renameReplace();
+        ASSERT_FALSE(failed.has_value());
+        EXPECT_EQ(fileSystem_->contentOf(destination), "source");
+        if (GetParam().semantics != RenameSemantics::Replaces)
+            expectKeptAside(failed.error());
+    }
+
+    TEST_P(RemoteFileSystemRenameHelperTests, RenameReplaceOnlyPutsBackWhatItKnowsIsMissing)
+    {
+        if (GetParam().semantics == RenameSemantics::Replaces)
+            GTEST_SKIP() << "Nothing is moved aside";
+        // The destination is looked at before it is moved aside too.
+        for (auto const& [unknown, looksBefore] : {std::pair{source, 0}, std::pair{destination, 1}})
+        {
+            SetUp();
+            fileSystem_->addFile(destination, "destination");
+            fileSystem_->failWhen<Rename>(
+                [](Rename const& operation)
+                {
+                    return operation.source == source;
+                },
+                RemoteError{.kind = RemoteErrorKind::TimedOut}
+            );
+            fileSystem_->failWhen<Lstat>(
+                [unknown, left = looksBefore](Lstat const& operation) mutable
+                {
+                    return operation.path == unknown && left-- <= 0;
+                },
+                RemoteError{.kind = RemoteErrorKind::TimedOut}
+            );
+
+            const auto failed = renameReplace();
+            ASSERT_FALSE(failed.has_value());
+            EXPECT_EQ(fileSystem_->contentOf(source), "source");
+            EXPECT_FALSE(fileSystem_->exists(destination));
+            expectKeptAside(failed.error());
+        }
+    }
+
+    TEST_P(RemoteFileSystemRenameHelperTests, RenameReplaceNamesWhatItMovedAsideDespiteAnError)
+    {
+        if (GetParam().semantics == RenameSemantics::Replaces)
+            GTEST_SKIP() << "Nothing is moved aside";
+        fileSystem_->addFile(destination, "destination");
+        fileSystem_->failAfter<Rename>(
+            [](Rename const& operation)
+            {
+                return operation.source == destination;
+            },
+            RemoteError{.kind = RemoteErrorKind::TimedOut}
+        );
+
+        const auto failed = renameReplace();
+        ASSERT_FALSE(failed.has_value());
+        EXPECT_EQ(fileSystem_->contentOf(source), "source");
+        expectKeptAside(failed.error());
     }
 
     TEST_P(RemoteFileSystemRenameHelperTests, RenameReplaceNamesWhereTheDestinationIsKeptWhenTheRestoreFails)
@@ -305,7 +398,7 @@ namespace RemoteIo::Test
         fileSystem_->failWhen<Rename>(
             [](Rename const& operation)
             {
-                return operation.source == source || operation.source == aside;
+                return operation.source == source || operation.source.value().ends_with(".aside");
             },
             RemoteError{.kind = RemoteErrorKind::ConnectionLost}
         );
@@ -315,13 +408,10 @@ namespace RemoteIo::Test
         EXPECT_EQ(failed.error().kind, RemoteErrorKind::ConnectionLost);
         EXPECT_EQ(fileSystem_->contentOf(source), "source");
         if (fileSystem_->contentOf(destination) != "destination")
-        {
-            EXPECT_EQ(fileSystem_->contentOf(aside), "destination");
-            EXPECT_NE(failed.error().message.find(aside.value()), std::string::npos) << failed.error().message;
-        }
+            expectKeptAside(failed.error());
     }
 
-    TEST_P(RemoteFileSystemRenameHelperTests, RenameReplaceIsNotBlockedByALeftoverAside)
+    TEST_P(RemoteFileSystemRenameHelperTests, RenameReplaceNeverTouchesALeftoverAside)
     {
         for (const bool destinationExists : {false, true})
         {
@@ -334,9 +424,8 @@ namespace RemoteIo::Test
             ASSERT_TRUE(replaced.has_value()) << replaced.error().toString();
             EXPECT_EQ(fileSystem_->contentOf(destination), "source") << destinationExists;
             EXPECT_FALSE(fileSystem_->exists(source)) << destinationExists;
-            // A rename that replaces never looks for an aside.
-            if (GetParam().semantics != RenameSemantics::Replaces)
-                EXPECT_FALSE(fileSystem_->exists(aside)) << destinationExists;
+            EXPECT_EQ(asides(), std::vector<std::string>{aside.value()}) << destinationExists;
+            EXPECT_EQ(fileSystem_->contentOf(aside), "leftover") << destinationExists;
         }
     }
 

@@ -29,6 +29,8 @@ class FtpTerminalEngine
          * @brief The server and how to log in, with the references resolved.
          */
         Persistence::FtpSessionOptions options;
+        /** @brief The workspace the session is a connection of. */
+        Ids::WorkspaceId workspaceId;
         std::function<void()> onConnectionLoss;
     };
 

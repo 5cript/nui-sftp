@@ -15,3 +15,7 @@
     box-sizing: content-box;
     padding: 3px 5px;
 }
+/* Only groups the session it shows. */
+.workspace {
+    display: contents;
+}

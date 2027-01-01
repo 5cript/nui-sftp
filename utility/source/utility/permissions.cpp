@@ -3,7 +3,15 @@
 #include <fstream>
 #include <string>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#    ifndef WIN32_LEAN_AND_MEAN
+#        define WIN32_LEAN_AND_MEAN
+#    endif
+#    include <windows.h>
+
+#    include <memory>
+#    include <type_traits>
+#else
 #    include <cerrno>
 #    include <fcntl.h>
 #    include <sys/stat.h>
@@ -117,5 +125,54 @@ namespace Utility
 #else
         return status.permissions();
 #endif
+    }
+
+    std::expected<void, std::error_code>
+    copyAttributes(std::filesystem::path const& from, std::filesystem::path const& to, bool withCreationTime)
+    {
+#ifdef _WIN32
+        const auto lastError = []()
+        {
+            return std::unexpected(std::error_code{static_cast<int>(::GetLastError()), std::system_category()});
+        };
+        WIN32_FILE_ATTRIBUTE_DATA source{};
+        if (::GetFileAttributesExW(from.c_str(), GetFileExInfoStandard, &source) == 0)
+            return lastError();
+        if (withCreationTime)
+        {
+            struct HandleCloser
+            {
+                void operator()(HANDLE handle) const noexcept
+                {
+                    if (handle != INVALID_HANDLE_VALUE)
+                        ::CloseHandle(handle);
+                }
+            };
+            const std::unique_ptr<std::remove_pointer_t<HANDLE>, HandleCloser> file{::CreateFileW(
+                to.c_str(),
+                FILE_WRITE_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                nullptr,
+                OPEN_EXISTING,
+                0,
+                nullptr
+            )};
+            if (file.get() == INVALID_HANDLE_VALUE ||
+                ::SetFileTime(file.get(), &source.ftCreationTime, nullptr, nullptr) == 0)
+                return lastError();
+        }
+        constexpr DWORD kept = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+        const auto attributes = ::GetFileAttributesW(to.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES)
+            return lastError();
+        const auto wanted = (attributes & ~kept) | (source.dwFileAttributes & kept);
+        if (wanted != attributes && ::SetFileAttributesW(to.c_str(), wanted) == 0)
+            return lastError();
+#else
+        static_cast<void>(from);
+        static_cast<void>(to);
+        static_cast<void>(withCreationTime);
+#endif
+        return {};
     }
 }

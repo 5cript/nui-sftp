@@ -5,11 +5,13 @@
 #include <gimo_ext/std-expected.hpp>
 #include <gimo_ext/std-optional.hpp>
 
+#include <algorithm>
 #include <expected>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace FileExplorer
 {
@@ -133,6 +135,33 @@ namespace FileExplorer
                     return pathText(parent);
                 }
             );
+    }
+
+    /**
+     * @brief Whether the normalized @p path is @p directory or below it.
+     */
+    inline bool isAtOrBelow(std::filesystem::path const& path, std::filesystem::path const& directory)
+    {
+        return std::ranges::mismatch(directory, path).in1 == directory.end();
+    }
+
+    /**
+     * @brief The pieces of @p path that a line may break between, each with the separator after it. Together they are
+     *        the whole path.
+     */
+    inline std::vector<std::string> pathPieces(std::string_view path)
+    {
+        std::vector<std::string> pieces{};
+        std::size_t begin = 0;
+        while (begin < path.size())
+        {
+            const auto name = path.find_first_not_of('/', begin);
+            const auto separator = name == std::string_view::npos ? name : path.find('/', name);
+            const auto end = separator == std::string_view::npos ? path.size() : separator + 1;
+            pieces.emplace_back(path.substr(begin, end - begin));
+            begin = end;
+        }
+        return pieces;
     }
 
     /**

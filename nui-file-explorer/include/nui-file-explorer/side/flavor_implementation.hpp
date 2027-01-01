@@ -12,7 +12,7 @@ namespace NuiFileExplorer
     class FlavorImplementation
     {
       public:
-        FlavorImplementation(Side& side, Side* otherSide);
+        explicit FlavorImplementation(Side& side);
         virtual ~FlavorImplementation() = default;
 
         virtual Nui::ElementRenderer operator()() = 0;
@@ -21,7 +21,6 @@ namespace NuiFileExplorer
 
       protected:
         SideImplementation& impl() const;
-        SideImplementation* otherImpl() const;
 
         /**
          *  @brief Resolve the item index from an event target by walking up to the nearest `[data-index]` ancestor.
@@ -36,13 +35,17 @@ namespace NuiFileExplorer
          */
         void setHoverItem(int index);
 
+        /**
+         *  @brief Shows what a drop at @p point does, unless the hint is for this point already.
+         */
+        void showDropHint(SideImplementation::DragPoint const& point);
+        std::optional<DropHint> dropHintAt(SideImplementation::DragPoint const& point);
+
         void onDelegatedDragStart(Nui::WebApi::DragEvent event);
         void onDelegatedDragOver(Nui::WebApi::DragEvent event);
         void onDelegatedDragLeave(Nui::WebApi::DragEvent event);
         void onDelegatedDrop(Nui::WebApi::DragEvent event);
 
         Side* side_;
-        Side* otherSide_;
-        int currentHoverIndex_{-1};
     };
 }

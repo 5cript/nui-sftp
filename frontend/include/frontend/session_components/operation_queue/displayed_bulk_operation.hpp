@@ -56,6 +56,14 @@ struct DisplayedBulkOperation
 
     void setProgress(SharedData::BulkProgress const& progress)
     {
+        if (progress.isWhatArrived)
+        {
+            // The bar stays where the cancel stopped it, only the entries tell what is there.
+            setEntryCount({.arrived = progress.fileCurrentIndex, .total = progress.fileCount});
+            arrived({.arrived = progress.fileCurrentIndex, .total = progress.fileCount});
+            Nui::globalEventContext.executeActiveEventsImmediately();
+            return;
+        }
         scanPhase_.end();
         std::vector<std::uint64_t> entryIndices{};
         entryIndices.reserve(progress.inFlight.size());
@@ -107,6 +115,16 @@ struct DisplayedBulkOperation
         Nui::globalEventContext.executeActiveEventsImmediately();
     }
 
+    /**
+     * @brief What arrived, told when the operation completed. The progress counts what failed as done in some
+     * transfers.
+     */
+    void setEntryCount(SharedData::EntryCount const& count)
+    {
+        fileCurrentIndex = count.arrived;
+        fileCount = count.total;
+    }
+
     Nui::ElementRenderer body() const override
     {
         using namespace Nui::Elements;
@@ -140,26 +158,30 @@ struct DisplayedBulkOperation
                 span{
                     class_ = "opq-status-text opq-status-count"
                 }(
-                    observe(fileCurrentIndex, fileCount, state_, scanPhase_.scanning, scanPhase_.totalScanned),
+                    observe(
+                        fileCurrentIndex, fileCount, state_, scanPhase_.scanning, scanPhase_.totalScanned, unfinished_,
+                        error_, waitsFor_
+                    ),
                     [this](){
+                        if ((isInterrupted() || waitsForFile()) && scanPhase_.scanning.value())
+                            return std::string{};
                         if (scanPhase_.scanning.value() && !isCompletedState())
                             return scanPhase_.text();
                         // On successful completion, pin the numerator to the
                         // total so a dropped or late terminal progress tick
                         // can't leave the card stuck at (N-1)/N.
-                        const auto finished = state_.value() == SharedData::OperationState::Completed ||
-                            state_.value() == SharedData::OperationState::PartialSuccess;
-                        const auto current = (finished && fileCount.value() > 0)
-                            ? fileCount.value()
-                            : fileCurrentIndex.value();
-                        return fmt::format("{}/{}", current, fileCount.value());
+                        if (state_.value() == SharedData::OperationState::Completed && fileCount.value() > 0)
+                            return fmt::format("{}/{}", fileCount.value(), fileCount.value());
+                        return fmt::format("{}/{}", fileCurrentIndex.value(), fileCount.value());
                     }
                 ),
                 span{
                     class_ = "opq-status-text opq-status-speed"
                 }(
-                    observe(bytesPerSecond),
+                    observe(bytesPerSecond, state_, unfinished_, error_),
                     [this](){
+                        if (isInterrupted())
+                            return interruptedText();
                         return fmt::format(
                             "{}/s",
                             Utility::formatBytes(
@@ -174,7 +196,7 @@ struct DisplayedBulkOperation
             }(
                 totalProgressBar_()
             ),
-            cancelNote(totalProgressBar_),
+            note(totalProgressBar_),
             div{
                 class_ = "opq-bulk-files"
             }(
@@ -196,11 +218,18 @@ struct DisplayedBulkOperation
             // terminal progress tick can otherwise leave the bar short of 100%
             // and the speed frozen at its last sample. Mirrors the count-pin in
             // body(). In-flight rows are gone by then; clear any leftovers.
-            if (newState == SharedData::OperationState::Completed ||
-                newState == SharedData::OperationState::PartialSuccess)
+            if (newState == SharedData::OperationState::Completed)
             {
                 bytesPerSecond = 0;
                 totalProgressBar_.setProgress(totalProgressBar_.maximum());
+            }
+            // The bytes of what failed count as done in some transfers, the entries tell what arrived.
+            if (newState == SharedData::OperationState::PartialSuccess)
+            {
+                bytesPerSecond = 0;
+                totalProgressBar_.setTextMode(ScriptNuiComponents::ProgressBarTextMode::Counts);
+                totalProgressBar_.setMaximum(static_cast<long long>(fileCount.value()));
+                totalProgressBar_.setProgress(static_cast<long long>(fileCurrentIndex.value()));
             }
             if (totalProgressBar_.textMode() == ScriptNuiComponents::ProgressBarTextMode::Percent)
                 totalProgressBar_.setTextMode(ScriptNuiComponents::ProgressBarTextMode::Bytes);
@@ -209,26 +238,6 @@ struct DisplayedBulkOperation
                 totalProgressBar_.setZeroAsComplete();
             inFlightRows_.clear();
         }
-    }
-
-    std::pair<std::int64_t, std::int64_t> barPosition() const override
-    {
-        return {totalProgressBar_.progress(), totalProgressBar_.maximum()};
-    }
-
-    void barPosition(std::int64_t progress, std::int64_t maximum) override
-    {
-        scanPhase_.end();
-        totalProgressBar_.setTextMode(ScriptNuiComponents::ProgressBarTextMode::Bytes);
-        totalProgressBar_.setMaximum(maximum);
-        totalProgressBar_.setProgress(progress);
-    }
-
-    std::optional<ResumableOp> resumableDescriptor() const override
-    {
-        if (isCompletedState() || SharedData::isLocalOperation(type_))
-            return std::nullopt;
-        return Resumable::Bulk{.operationId = operationId()};
     }
 
   private:

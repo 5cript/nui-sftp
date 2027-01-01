@@ -15,6 +15,7 @@
 #include <shared_data/file_operations/operation_mode.hpp>
 #include <shared_data/file_operations/bulk_transfer_request.hpp>
 #include <shared_data/file_operations/bulk_delete_request.hpp>
+#include <shared_data/file_operations/remote_copy_request.hpp>
 #include <shared_data/sync/sync_execution.hpp>
 #include <tar_archive/compression.hpp>
 
@@ -61,6 +62,7 @@ namespace
             {"probeEntries", capabilities.probeEntries},
             {"symlinks", capabilities.symlinks},
             {"setModificationTime", capabilities.setModificationTime},
+            {"serverSideCopy", capabilities.serverSideCopy},
         };
     }
 
@@ -90,10 +92,9 @@ Session::Session(
     Nui::Window& wnd,
     Nui::RpcHub& hub,
     Persistence::SftpOptions const& sftpOptions,
-    BulkResumeRegistry* bulkResumeRegistry,
-    std::shared_ptr<KeptTransferRegistry> keptTransferRegistry,
-    std::shared_ptr<LocalOperationQueue> localOperationQueue,
+    std::shared_ptr<Workspace> workspace,
     std::shared_ptr<ConnectionCuts> connectionCuts,
+    std::shared_ptr<WrittenFiles> writtenFiles,
     FileTracking::TrackerServices fileTracking
 )
     : RpcHelper::StrandRpc{executor, std::move(strand), wnd, hub}
@@ -107,14 +108,13 @@ Session::Session(
           hub,
           sftpOptions,
           id_,
-          std::move(keptTransferRegistry),
+          workspace->unfinishedOperations(),
           sftpOptions.concurrency.value_or(Persistence::defaultSftpConcurrency)
       )}
-    , bulkResumeRegistry_{bulkResumeRegistry}
+    , workspace_{std::move(workspace)}
     , remoteTempFileSuffix_{Persistence::effectiveTempFileSuffix(
           sftpOptions.uploadOptions ? sftpOptions.uploadOptions->tempFileSuffix : std::nullopt
       )}
-    , localOperationQueue_{std::move(localOperationQueue)}
     , connectionCuts_{std::move(connectionCuts)}
     , fileTrackingServices_{std::move(fileTracking)}
     , downloadTempFileSuffix_{Persistence::effectiveTempFileSuffix(
@@ -122,6 +122,7 @@ Session::Session(
       )}
 {
     assert(connectionCuts_ && "a session is made with the connection cuts of its manager");
+    operationQueue_->writtenFiles(std::move(writtenFiles), std::move(connection.server));
     if (connection_)
         connectionCuts_->add(id_, *this);
 }
@@ -181,9 +182,8 @@ void Session::start()
             self->registerRpcSftpAddBulkDownloadOperation();
             self->registerRpcSftpAddBulkUploadOperation();
             self->registerRpcSftpAddBulkDeleteOperation();
+            self->registerRpcSftpAddCopyOperation();
             self->registerRpcSftpKeptTransfers();
-            self->registerRpcAddLocalDeleteOperation();
-            self->registerRpcAddLocalCopyOperation();
             self->registerRpcSftpExistsBatch();
             self->registerRpcSftpOpenSyncSession();
             self->registerRpcSftpRecomputeSyncDiff();
@@ -255,13 +255,8 @@ void Session::stop()
                 self->tracker_->shutDown();
             self->tracker_.reset();
 
-            // Backup any in-flight or queued bulk operations before
-            // teardown so a seamless reconnect can adopt them.  Always
-            // happens — the frontend's adopt/discard signals (and the
-            // registry TTL) handle cleanup if no resume occurs.
-            if (self->bulkResumeRegistry_)
-                self->operationQueue_->dumpBulkResumes(*self->bulkResumeRegistry_);
-            self->localOperationQueue_->release(self->id_);
+            // Always, whether a reconnect follows is up to the frontend. What nobody resumes goes with the workspace.
+            self->operationQueue_->rememberInterrupted();
             self->operationQueue_->dropAll();
             self->operationQueue_.reset();
 
@@ -302,51 +297,71 @@ void Session::stop()
     waitForPostedWork.get_future().get();
 }
 
-void Session::adoptBulkResumes(std::vector<Ids::OperationId> const& operationIds)
+void Session::resumeInterrupted(
+    std::vector<Ids::OperationId> operationIds,
+    bool isAskedFor,
+    std::function<void(SharedData::ResumedOperations)> onResumed
+)
 {
-    if (operationIds.empty())
-        return;
-
     within_strand_do(
-        [weak = weak_from_this(), operationIds]()
+        [weak = weak_from_this(),
+            operationIds = std::move(operationIds),
+            isAskedFor,
+            onResumed = std::move(onResumed)]()
         {
-            auto self = weak.lock();
+            using SharedData::UnfinishedState;
+            const auto self = weak.lock();
+            // They wait, this session has ended.
             if (!self || !self->operationQueue_)
-                return;
-            if (!self->bulkResumeRegistry_)
-            {
-                Log::warn("Session::adoptBulkResumes called without a registry — ignoring");
-                return;
-            }
-            // Resume needs a file system channel.  All currently-supported bulk
-            // kinds re-enter the same Session::sftp::addBulk* code paths,
-            // which expect a channel id.  We adopt against the most-recently
-            // opened channel by convention; if none exists, the resume
-            // is dropped back into the registry for a later attempt.
+                return onResumed({});
+            SharedData::ResumedOperations answer{};
             const auto fileSystem = self->anySftpChannel();
             if (!fileSystem)
             {
-                Log::warn(
-                    "Session::adoptBulkResumes: no file system channel open yet, deferring {} resume(s)",
-                    operationIds.size()
-                );
-                return;
+                Log::warn("No file system channel to resume {} operation(s) on, they wait", operationIds.size());
+                for (auto const& operationId : operationIds)
+                    answer.refused.push_back({operationId, {.type = SharedData::OperationErrorType::ChannelClosed}});
+                return onResumed(std::move(answer));
             }
             // Queueing asks the server with a timeout.
             waitForProcessingThread(*fileSystem);
 
-            for (auto const& opId : operationIds)
+            auto& queue = *self->operationQueue_;
+            auto& unfinished = *self->workspace_->unfinishedOperations();
+            queue.deleteDuePartialFiles(fileSystem);
+            for (auto const& operationId : operationIds)
             {
-                auto entry = self->bulkResumeRegistry_->take(opId);
-                if (!entry)
+                const auto left = unfinished.find(operationId);
+                const auto state = unfinished.state(operationId);
+                if (left && state != UnfinishedState::Interrupted)
                 {
-                    Log::info(
-                        "Session::adoptBulkResumes: no backup for operation '{}' (already evicted?)", opId.value()
-                    );
+                    answer.canceled.push_back({.operationId = operationId, .state = state});
                     continue;
                 }
-                self->operationQueue_->adoptBulkResume(fileSystem, opId, std::move(*entry));
+                if (!left || !left->continuation)
+                {
+                    std::ignore = unfinished.cancel(operationId, SharedData::PartialFilesOnCancel::Deleted);
+                    answer.ended.push_back(operationId);
+                    continue;
+                }
+                if (left->isDelete() && !isAskedFor)
+                {
+                    answer.toConfirm.push_back(operationId);
+                    continue;
+                }
+                const auto queued = queue.resumeInterrupted(fileSystem, operationId);
+                if (queued)
+                    continue;
+                Log::warn("Cannot resume '{}': {}", operationId.value(), queued.error().toString());
+                if (const auto state = unfinished.state(operationId); state != UnfinishedState::Interrupted)
+                    answer.canceled.push_back({.operationId = operationId, .state = state});
+                else
+                    answer.refused.push_back({.operationId = operationId, .error = queued.error()});
             }
+            // The answer first: an operation that ended is no canceled one, whose card goes with its partial files.
+            onResumed(std::move(answer));
+            // Those of the ones that were canceled or ended just now.
+            queue.deleteDuePartialFiles(fileSystem);
         }
     );
 }
@@ -1395,7 +1410,6 @@ void Session::registerOperationQueuePauseUnpause()
                 }
 
                 self->operationQueue_->paused(pause);
-                self->localOperationQueue_->hold(self->id_, pause);
                 self->wakeOperationQueue();
                 return reply(SharedData::success());
             }
@@ -1629,7 +1643,7 @@ void Session::registerRpcSftpExecuteSyncSelection()
                                 // Its delete guard asks the server with a timeout.
                                 waitForProcessingThread(*channel);
                                 auto result = self.operationQueue_->executeSyncPlan(
-                                    channel, *session, std::move(plan), request, *self.localOperationQueue_
+                                    channel, *session, std::move(plan), request, self.workspace_->localOperations()
                                 );
                                 self.wakeOperationQueue();
                                 nlohmann::json json;
@@ -1906,47 +1920,41 @@ void Session::registerRpcSftpAddBulkDeleteOperation()
         );
 }
 
-void Session::registerRpcAddLocalDeleteOperation()
+void Session::registerRpcSftpAddCopyOperation()
 {
-    on(fmt::format("Session::{}::addLocalDelete", id_.value()))
+    on(fmt::format("Session::{}::sftp::addCopy", id_.value()))
         .perform(
             [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, std::vector<std::string> const& paths
+                RpcHelper::RpcOnce&& reply,
+                std::string const& channelIdString,
+                std::string const& operationIdString,
+                nlohmann::json const& requestJson
             )
             {
                 auto self = weak.lock();
-                if (!self || !self->operationQueue_)
+                if (!self)
                     return reply.error("Session no longer exists");
-                const auto added = self->localOperationQueue_->addExplorerDelete(
-                    Ids::makeOperationId(operationIdString), paths, self->id_, self->operationQueue_->paused()
-                );
-                if (!added)
-                    return reply.error(added.error());
-                reply(SharedData::success());
-            }
-        );
-}
 
-void Session::registerRpcAddLocalCopyOperation()
-{
-    on(fmt::format("Session::{}::addLocalCopy", id_.value()))
-        .perform(
-            [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, SharedData::LocalCopyRequest request
-            )
-            {
-                auto self = weak.lock();
-                if (!self || !self->operationQueue_)
-                    return reply.error("Session no longer exists");
-                const auto added = self->localOperationQueue_->addCopy({
-                    .operationId = Ids::makeOperationId(operationIdString),
-                    .request = std::move(request),
-                    .owner = self->id_,
-                    .held = self->operationQueue_->paused(),
-                });
-                if (!added)
-                    return reply.error(added.error());
-                reply(SharedData::success());
+                auto request = RpcHelper::parseRequest<SharedData::RemoteCopyRequest>(requestJson, "copy");
+                if (!request)
+                    return reply.error(request.error());
+                if (request->entries.empty())
+                    return reply.error("backend.localCopy.nothingToCopy");
+
+                auto description = fmt::format(
+                    "the {} of {} entries within the server", request->move ? "move" : "copy", request->entries.size()
+                );
+                self->queueOnChannel(
+                    std::move(reply),
+                    Ids::makeChannelId(channelIdString),
+                    std::move(description),
+                    [operationId = Ids::makeOperationId(operationIdString), request = *std::move(request)](
+                        OperationQueue& queue, std::shared_ptr<RemoteIo::IRemoteFileSystem> const& channel
+                    )
+                    {
+                        return queuedReply(queue.addRemoteCopyOperation(channel, operationId, request));
+                    }
+                );
             }
         );
 }

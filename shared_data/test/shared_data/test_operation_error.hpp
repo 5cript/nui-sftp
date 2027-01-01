@@ -75,6 +75,16 @@ namespace SharedData::Test
         EXPECT_EQ(read.toString(), error.toString());
     }
 
+    TEST(OperationErrorTests, EveryPartEndsWithASingleDot)
+    {
+        OperationError error{.type = OperationErrorType::CopyFailed, .extraInfo = "Permission denied."};
+        EXPECT_EQ(error.toString(), "CopyFailed: Permission denied.");
+        error.extraInfo = "Permission denied";
+        EXPECT_EQ(error.toString(), "CopyFailed: Permission denied.");
+        error.remoteError = RemoteIo::RemoteError{.kind = RemoteIo::RemoteErrorKind::Failure, .message = "Failure."};
+        EXPECT_FALSE(error.toString().contains(".."));
+    }
+
     TEST(OperationErrorTests, ErrorWithoutExtraInfoStaysWithout)
     {
         const nlohmann::json json = OperationError{.type = OperationErrorType::UnknownError};

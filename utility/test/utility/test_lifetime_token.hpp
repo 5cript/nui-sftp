@@ -60,6 +60,27 @@ namespace Utility::Test
         EXPECT_TRUE(moved.watch().lock());
     }
 
+    TEST(LifetimeTokenTests, ARenewedTokenEndsTheCallbacksMadeBefore)
+    {
+        int calls = 0;
+        const auto count = [&calls]()
+        {
+            ++calls;
+        };
+        LifetimeToken token;
+        auto before = token.guarded(count);
+        const auto watched = token.watch();
+
+        token.renew();
+
+        before();
+        EXPECT_EQ(calls, 0);
+        EXPECT_TRUE(watched.expired());
+        auto after = token.guarded(count);
+        after();
+        EXPECT_EQ(calls, 1);
+    }
+
     TEST(LifetimeTokenTests, GuardedCallablesKeepTheirArguments)
     {
         const LifetimeToken token;

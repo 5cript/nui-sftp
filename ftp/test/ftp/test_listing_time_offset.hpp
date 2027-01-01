@@ -89,7 +89,6 @@ namespace FileTransferProtocol::Test
         static constexpr std::string_view winterAheadByOne_ = "01-15-26  01:00PM                    3 winter.txt\r\n";
         static constexpr std::string_view summerAheadByOne_ = "07-15-26  01:00PM                    3 summer.txt\r\n";
 
-      private:
         MetadataSession measuringSession(std::shared_ptr<ControlConnection> const& connection) const
         {
             auto session = sessionOf(connection);
@@ -123,6 +122,25 @@ namespace FileTransferProtocol::Test
         ASSERT_NO_FATAL_FAILURE(expectNoonOf(first, "directory", summer_));
         EXPECT_EQ(offset_->known(), std::chrono::hours{1});
         ASSERT_NO_FATAL_FAILURE(expectNoonOf(listUtc(connection, "/two"), "summer.txt", summer_));
+    }
+
+    TEST_F(ListingTimeOffsetTests, AListingThatExplainsAMissingDirectoryIsUtcToo)
+    {
+        Script script{};
+        script.reply("220 Ready");
+        listingOf(enters(script, "/one"), "LIST", "", std::string{winterAheadByOne_});
+        script.expect("MDTM", "/one/winter.txt").reply("213 20260115120000").expectDisconnect();
+        const auto connection = plainConnection(std::move(script));
+
+        const auto listed =
+            run(connection,
+                [session = measuringSession(connection)]() -> asio::awaitable<ListingResult>
+                {
+                    co_return co_await listDirectoryExplained(session, "/one");
+                });
+
+        ASSERT_NO_FATAL_FAILURE(expectNoonOf(listed, "winter.txt", winter_));
+        EXPECT_EQ(offset_->known(), std::chrono::hours{1});
     }
 
     TEST_F(ListingTimeOffsetTests, IsMeasuredAgainOnceForgotten)

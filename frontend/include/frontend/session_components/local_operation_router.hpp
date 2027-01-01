@@ -4,6 +4,7 @@
 #include <shared_data/file_operations/bulk_delete_progress.hpp>
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/operation_added.hpp>
+#include <shared_data/file_operations/operation_waits.hpp>
 #include <shared_data/file_operations/scan_progress.hpp>
 
 #include <nui/frontend/val.hpp>
@@ -17,11 +18,10 @@ class OperationQueue;
 
 /**
  * @brief Shows the operations of the backend's LocalOperationQueue, which belong to no connection, in the operation
- *        queues of the session tabs.
+ *        queues of the workspaces.
  *
- * An operation shows in the queue that started it. When that queue goes away, with its tab or on a reconnect, the
- * card moves to the queue attached last, and without any queue to the next one that attaches. A delete that ends
- * while no queue is attached is reported as a notification.
+ * An operation belongs to the workspace that started it, whatever session that shows: its events go to the queue
+ * attached for the workspace. What ends while that has no queue on the page is reported as a notification.
  */
 class LocalOperationRouter
 {
@@ -35,64 +35,61 @@ class LocalOperationRouter
     ~LocalOperationRouter() = default;
 
     /**
-     * @brief @p queue can show cards from now on and takes the cards that have no queue.
+     * @brief The operations of @p workspace show in @p queue from now on, also those that run already.
      */
-    void attach(OperationQueue& queue);
+    void attach(Ids::WorkspaceId const& workspace, OperationQueue& queue);
 
     /**
-     * @brief @p queue goes away, its cards move to another queue.
+     * @brief @p queue goes away. Another one that took its place for @p workspace stays.
      */
-    void detach(OperationQueue& queue);
+    void detach(Ids::WorkspaceId const& workspace, OperationQueue const& queue);
 
     /**
-     * @brief The events of @p operationId go to @p queue. Call before the operation is queued.
+     * @brief The events of @p operationId go to the queue of @p workspace. Call before the operation is queued.
      */
-    void host(Ids::OperationId const& operationId, OperationQueue& queue);
+    void expect(Ids::OperationId const& operationId, Ids::WorkspaceId const& workspace);
 
     /**
-     * @brief Drops @p operationId, which was not queued or whose card is gone.
+     * @brief Drops @p operationId, which was not queued.
      */
     void forget(Ids::OperationId const& operationId);
 
     /**
-     * @brief Cancels every operation shown in @p queue and drops it, for a queue that clears its cards.
+     * @brief Cancels the local operations among @p operationIds. Their cards stay and hear of the end.
      */
-    void cancelHostedBy(OperationQueue const& queue);
-
-    /**
-     * @brief Cancels those of @p operationIds that are shown in @p queue. Their cards stay and hear of the end.
-     */
-    void cancelShownIn(OperationQueue const& queue, std::vector<Ids::OperationId> const& operationIds);
+    void cancel(std::vector<Ids::OperationId> const& operationIds);
 
   private:
     LocalOperationRouter();
 
     struct Routed
     {
-        OperationQueue* host{nullptr};
+        Ids::WorkspaceId workspace{};
         std::optional<SharedData::OperationAdded> added{};
         std::optional<SharedData::ScanProgress> scanProgress{};
         std::optional<SharedData::BulkDeleteProgress> deleteProgress{};
         std::optional<SharedData::BulkProgress> copyProgress{};
+        std::optional<SharedData::OperationWaits> waits{};
     };
 
     void onOperationAdded(SharedData::OperationAdded const& added);
     void onScanProgress(SharedData::ScanProgress const& progress);
     void onDeleteProgress(SharedData::BulkDeleteProgress const& progress);
     void onCopyProgress(SharedData::BulkProgress const& progress);
+    void onOperationWaits(SharedData::OperationWaits const& waits);
     void onOperationCompleted(Nui::val val);
 
     /**
      * @brief Shows the card of @p routed in @p queue as far as its operation got.
      */
-    static void show(Routed& routed, OperationQueue& queue);
+    static void show(Routed const& routed, OperationQueue& queue);
 
     /**
-     * @brief The queue attached last, nullptr without any.
+     * @brief The queue that shows the operations of @p workspace, nullptr without any.
      */
-    OperationQueue* newestQueue() const;
+    OperationQueue* queueOf(Ids::WorkspaceId const& workspace) const;
 
-    std::vector<OperationQueue*> queues_{};
+    std::unordered_map<Ids::WorkspaceId, OperationQueue*, Ids::IdHash> queues_{};
     std::unordered_map<Ids::OperationId, Routed, Ids::IdHash> routed_{};
     std::vector<Nui::RpcClient::AutoUnregister> registrations_{};
 };

@@ -53,6 +53,8 @@ namespace SharedData
         CopyIntoItself,
         CopyFailed,
         // The server cannot check what an upload would replace, only the unsafe fast mode uploads to it.
-        CannotCheckDestination
+        CannotCheckDestination,
+        // The server refused to rename an item, maybe to another file system, and cannot copy it either.
+        CannotMoveWithoutCopy
     );
 }

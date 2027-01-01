@@ -1,7 +1,7 @@
 #pragma once
 
 #include "test_operation_queue.hpp"
-#include <backend/sftp/bulk_resume_registry.hpp>
+#include <backend/sftp/unfinished_operations.hpp>
 #include <backend/sftp/operation_queue.hpp>
 #include <remote_io/async/processing_thread.hpp>
 #include <remote_io/fake_remote_file_system.hpp>
@@ -733,20 +733,19 @@ namespace Test
         ASSERT_EQ(held->hasEntered.wait_for(waitLimit), std::future_status::ready);
 
         // As a session teardown does, while the bulk is out with its second file.
-        BulkResumeRegistry registry;
         std::promise<void> dumping;
         auto dumped = postToStrand(
             [&]()
             {
                 dumping.set_value();
-                queue->dumpBulkResumes(registry);
+                queue->rememberInterrupted();
             }
         );
         ASSERT_EQ(dumping.get_future().wait_for(waitLimit), std::future_status::ready);
         held->release();
         ASSERT_EQ(dumped.wait_for(waitLimit), std::future_status::ready);
 
-        const auto backup = registry.take(card);
+        const auto backup = bulkOf(*unfinishedOperations_, card);
         ASSERT_TRUE(backup.has_value());
         ASSERT_TRUE(std::holds_alternative<SharedData::BulkDownloadRequest>(backup->request));
         auto const& entries = std::get<SharedData::BulkDownloadRequest>(backup->request).entries;

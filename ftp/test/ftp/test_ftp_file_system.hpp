@@ -357,8 +357,13 @@ namespace FileTransferProtocol::Test
         const auto link = later(RemoteIo::CreateSymLink{.target = "a", .linkPath = remote("/dir/link")});
         ASSERT_FALSE(link) << "created a link";
         EXPECT_EQ(link.error().kind, RemoteIo::RemoteErrorKind::Unsupported);
+        const auto copy =
+            later(RemoteIo::CopyRemoteFile{.source = remote("/dir/file"), .destination = remote("/dir/copy")});
+        ASSERT_FALSE(copy) << "copied a file";
+        EXPECT_EQ(copy.error().kind, RemoteIo::RemoteErrorKind::Unsupported);
 
         const auto capabilities = fileSystem->capabilities();
+        EXPECT_FALSE(capabilities.serverSideCopy);
         EXPECT_EQ(capabilities.maxParallelTransfers, 3u);
         EXPECT_TRUE(capabilities.preferAsyncTransfers);
         EXPECT_EQ(capabilities.renameSemantics, RemoteIo::RenameSemantics::Unknown);
@@ -469,6 +474,43 @@ namespace FileTransferProtocol::Test
         ASSERT_FALSE(removed) << "removed what the server refused to delete";
         EXPECT_EQ(removed.error().protocolCode, 550) << removed.error().toString();
         EXPECT_EQ(removed.error().message, "Delete operation failed.") << removed.error().toString();
+    }
+
+    TEST_P(FtpFileSystemTests, AListingTellsThatItsDirectoryIsGoneAndKeepsAnyOtherRefusal)
+    {
+        // vsftpd refuses both alike, the listing of the parent tells them apart.
+        auto script = loggedInScript();
+        script.expect("CWD", "/dir/gone").reply("550 Failed to change directory.");
+        listsIn(script, "/dir", std::string{listedDirectory});
+        script.expect("CWD", "/dir/b").reply("550 Failed to change directory.");
+        listsIn(script, "/dir", std::string{listedDirectory});
+        script.expect("CWD", "/dir/busy").reply("450 Try again later.").expectDisconnect();
+        connect(std::move(script));
+
+        const auto gone = later(RemoteIo::ListDirectory{.path = remote("/dir/gone")});
+        ASSERT_FALSE(gone);
+        EXPECT_EQ(gone.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << gone.error().toString();
+        const auto denied = later(RemoteIo::ListDirectory{.path = remote("/dir/b")});
+        ASSERT_FALSE(denied);
+        EXPECT_NE(denied.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << denied.error().toString();
+        EXPECT_EQ(denied.error().protocolCode, 550);
+        const auto busy = later(RemoteIo::ListDirectory{.path = remote("/dir/busy")});
+        ASSERT_FALSE(busy);
+        EXPECT_EQ(busy.error().protocolCode, 450);
+    }
+
+    TEST_P(FtpFileSystemTests, ADirectoryThatIsEnteredButNotListedIsNotGone)
+    {
+        // A lookup would not find it, its parent hides it.
+        auto script = loggedInScript();
+        enters(script, "/dir/hidden").expect("EPSV").passive(DataPlan{}).expect("LIST").reply("550 Failed.");
+        script.expectDisconnect();
+        connect(std::move(script));
+
+        const auto listed = later(RemoteIo::ListDirectory{.path = remote("/dir/hidden")});
+        ASSERT_FALSE(listed);
+        EXPECT_NE(listed.error().kind, RemoteIo::RemoteErrorKind::NoSuchFile) << listed.error().toString();
+        EXPECT_EQ(listed.error().protocolCode, 550);
     }
 
     TEST_P(FtpFileSystemTests, FiltersOutEmptyDirectoriesAndWhatIsNoDirectory)

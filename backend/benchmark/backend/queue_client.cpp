@@ -1,6 +1,6 @@
 #include "queue_client.hpp"
 
-#include <backend/sftp/kept_transfer_registry.hpp>
+#include <backend/sftp/unfinished_operations.hpp>
 #include <constants/sftp.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
@@ -59,7 +59,7 @@ namespace Benchmark
             hub,
             options,
             Ids::generateSessionId(),
-            std::make_shared<KeptTransferRegistry>(),
+            std::make_shared<UnfinishedOperations>(),
             options.concurrency.value_or(Persistence::defaultSftpConcurrency)
         );
         runOnStrand(

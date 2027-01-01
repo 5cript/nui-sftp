@@ -225,6 +225,13 @@
         return {ok: result.ok, actual: resolveAll(spec).length};
     };
 
+    let lastDragOver = null;
+    // A side stops the event from getting any further, so this looks at it before anything else and reads it later.
+    globalThis.addEventListener("dragover", (event) => (lastDragOver = event), {capture: true});
+
+    /** What the cursor shows after the last dragover: a page that does not take that event takes no drop either. */
+    const dropEffect = () => (lastDragOver?.defaultPrevented ? lastDragOver.dataTransfer.dropEffect : "none");
+
     /** The dialogs that are open, with their texts: what usually explains why something did not happen. */
     const openDialogs = () => [...document.querySelectorAll("dialog[open]")].map((dialog) => `${describe(dialog)} "${textOf(dialog)}"`);
 
@@ -243,6 +250,7 @@
         waitForAttributeValue,
         waitForClass,
         waitForCount,
+        dropEffect,
         openDialogs,
     };
 })();

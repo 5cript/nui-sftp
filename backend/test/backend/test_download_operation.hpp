@@ -101,10 +101,18 @@ namespace Test
         auto [_, sftp] = createSftpSession(serverStartResult->port);
 
         const auto localPath = downloadDir_.path() / "file1.txt";
+        std::uint64_t lastMaximum = 0;
+        std::uint64_t lastCurrent = 0;
 
         DownloadOperation operation{
             sftp,
             {
+                .progressCallback =
+                    [&lastMaximum, &lastCurrent](auto, auto maximum, auto current, auto)
+                {
+                    lastMaximum = maximum;
+                    lastCurrent = current;
+                },
                 .remotePath = remote("/home/test/file1.txt"),
                 .localPath = toLocal(localPath),
             }
@@ -122,7 +130,10 @@ namespace Test
         ASSERT_EQ(workStatus, DownloadOperation::WorkStatus::Complete);
 
         ASSERT_TRUE(std::filesystem::exists(localPath));
-        EXPECT_EQ(readLocalFile(localPath), "Fake file content");
+        const auto content = readLocalFile(localPath);
+        EXPECT_EQ(content, "Fake file content");
+        EXPECT_EQ(lastMaximum, content.size());
+        EXPECT_EQ(lastCurrent, content.size());
     }
 
     TEST_F(DownloadOperationTests, PreservesProvidedEntryMtimeOnDownload)
@@ -394,6 +405,40 @@ namespace Test
 
         ASSERT_TRUE(operation.cancel(true).has_value());
         EXPECT_FALSE(std::filesystem::exists(localPath.generic_string() + ".filepart"));
+    }
+
+    TEST_F(DownloadOperationTests, AFinishedFileThatStillHasItsPartialNameIsNotWrittenTo)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+
+        const auto finished = downloadDir_.path() / "file1.txt";
+        const auto partial = downloadDir_.path() / "file1.txt.filepart";
+        std::ofstream{finished} << "finished";
+        std::filesystem::create_hard_link(finished, partial);
+        const auto permissions = std::filesystem::status(finished).permissions();
+        for (const bool tryContinue : {false, true})
+        {
+            DownloadOperation operation{
+                sftp,
+                {
+                    .remotePath = remote("/home/test/file1.txt"),
+                    .localPath = toLocal(finished),
+                    .mayOverwrite = true,
+                    .tryContinue = tryContinue,
+                    .doCleanup = true,
+                }
+            };
+            const auto prepared = operation.prepare();
+            ASSERT_FALSE(prepared.has_value());
+            EXPECT_TRUE(prepared.error().toString().contains("file1.txt.filepart")) << prepared.error().toString();
+            std::ignore = operation.cancel(true);
+            std::string content{};
+            std::getline(std::ifstream{finished}, content);
+            EXPECT_EQ(content, "finished");
+            EXPECT_EQ(std::filesystem::status(finished).permissions(), permissions);
+            EXPECT_TRUE(std::filesystem::exists(partial));
+        }
     }
 
     TEST_F(DownloadOperationTests, NoCleanupKeepsFilepartOnCancel)

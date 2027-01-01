@@ -196,8 +196,8 @@ struct CommandSnippetsPanel::Implementation
     ConfirmDialog* confirmDialog;
     SnippetImportDialog* snippetImportDialog;
     SnippetPresetsDialog* snippetPresetsDialog;
-    std::function<void(std::string const&, bool)> runInTerminal;
-    Nui::Observed<bool>* connectionLost;
+    std::function<void(std::string const&, bool)> runInTerminal{};
+    bool isDisconnected{false};
 
     Nui::Observed<std::string> searchQuery{};
     Nui::Observed<std::string> folderSelection{selectionAll};
@@ -254,17 +254,13 @@ struct CommandSnippetsPanel::Implementation
         FrontendEvents* events,
         ConfirmDialog* confirmDialog,
         SnippetImportDialog* snippetImportDialog,
-        SnippetPresetsDialog* snippetPresetsDialog,
-        std::function<void(std::string const&, bool)> runInTerminal,
-        Nui::Observed<bool>* connectionLost
+        SnippetPresetsDialog* snippetPresetsDialog
     )
         : client{client}
         , events{events}
         , confirmDialog{confirmDialog}
         , snippetImportDialog{snippetImportDialog}
         , snippetPresetsDialog{snippetPresetsDialog}
-        , runInTerminal{std::move(runInTerminal)}
-        , connectionLost{connectionLost}
     {}
 
     /// The tags of the snippets in the selected folder, Favorites or All, so the bar stays short.
@@ -553,7 +549,7 @@ struct CommandSnippetsPanel::Implementation
     void submitVariableForm(bool execute)
     {
         // Enter in a field submits too, so the disabled buttons alone do not cover it.
-        if (connectionLost->value() || (execute && !variableFormComplete()))
+        if (isDisconnected || (execute && !variableFormComplete()))
             return;
         runInTerminal(Utility::CommandTemplate::substitute(variableFormCommand, variableFormValues), execute);
         client->bumpSnippetUse(variableFormSnippetId);
@@ -572,14 +568,14 @@ struct CommandSnippetsPanel::Implementation
             ),
             .buttons = ConfirmDialog::Button::Yes | ConfirmDialog::Button::No,
             .focusButton = ConfirmDialog::Button::No,
-            .onClose =
-                [this, id = snippet.id, command = snippet.command](std::optional<ConfirmDialog::Button> button) {
-                    if (!button || *button != ConfirmDialog::Button::Yes || connectionLost->value())
-                        return;
-                    runInTerminal(command, true);
-                    client->bumpSnippetUse(id);
-                    Nui::globalEventContext.executeActiveEventsImmediately();
-                },
+            .onClose = [this, id = snippet.id, command = snippet.command](std::optional<ConfirmDialog::Button> button)
+            {
+                if (!button || *button != ConfirmDialog::Button::Yes || isDisconnected)
+                    return;
+                runInTerminal(command, true);
+                client->bumpSnippetUse(id);
+                Nui::globalEventContext.executeActiveEventsImmediately();
+            },
         });
     }
 
@@ -1063,18 +1059,18 @@ Nui::ElementRenderer CommandSnippetsPanel::Implementation::renderCard(SnippetCar
                 div{class_ = "cmds-card-buttons"}(
                     button{
                         class_ = "cmds-insert",
-                        CommandPanels::connectionTooltip(
-                            *connectionLost, std::string{language->get("commandSnippetsPanel", "insertTooltip")}),
-                        CommandPanels::disabledWhileDisconnected(*connectionLost),
+                        title = CommandPanels::connectionTooltip(
+                            isDisconnected, std::string{language->get("commandSnippetsPanel", "insertTooltip")}),
+                        disabled = isDisconnected,
                         onClick = [this, snippet](Nui::val) {
                             sendSnippet(snippet, false);
                         },
                     }(Ui5Icons::paste(), span{}(language->get("commandSnippetsPanel", "insert"))),
                     button{
                         class_ = "cmds-run",
-                        CommandPanels::connectionTooltip(
-                            *connectionLost, std::string{language->get("commandSnippetsPanel", "runTooltip")}),
-                        CommandPanels::disabledWhileDisconnected(*connectionLost),
+                        title = CommandPanels::connectionTooltip(
+                            isDisconnected, std::string{language->get("commandSnippetsPanel", "runTooltip")}),
+                        disabled = isDisconnected,
                         onClick = [this, snippet](Nui::val) {
                             sendSnippet(snippet, true);
                         },
@@ -1266,20 +1262,28 @@ Nui::ElementRenderer CommandSnippetsPanel::Implementation::renderVariableForm()
         using Nui::Attributes::title;
         return button{
             class_ = execute == variableFormExecute ? "cmds-button cmds-button-primary" : "cmds-button",
-            disabled = Nui::observe(variableFormPreview, *connectionLost).generate([this, execute]() {
-                return connectionLost->value() || (execute && !variableFormComplete());
-            }),
-            title = Nui::observe(variableFormPreview, *connectionLost).generate([this, execute]() {
-                if (connectionLost->value())
-                    return std::string{language->get("commandPanels", "disconnectedTooltip")};
-                if (execute && !variableFormComplete())
-                    return std::string{language->get("commandSnippetsPanel", "runNeedsAllParameters")};
-                return std::string{};
-            }),
-            onClick =
-                [this, execute](Nui::val) {
-                    submitVariableForm(execute);
-                },
+            disabled = Nui::observe(variableFormPreview)
+                .generate(
+                    [this, execute]()
+                    {
+                        return isDisconnected || (execute && !variableFormComplete());
+                    }
+                ),
+            title = Nui::observe(variableFormPreview)
+                .generate(
+                    [this, execute]()
+                    {
+                        if (isDisconnected)
+                            return std::string{language->get("commandPanels", "disconnectedTooltip")};
+                        if (execute && !variableFormComplete())
+                            return std::string{language->get("commandSnippetsPanel", "runNeedsAllParameters")};
+                        return std::string{};
+                    }
+                ),
+            onClick = [this, execute](Nui::val)
+            {
+                submitVariableForm(execute);
+            },
         }(text);
     };
 
@@ -1314,19 +1318,10 @@ CommandSnippetsPanel::CommandSnippetsPanel(
     FrontendEvents* events,
     ConfirmDialog* confirmDialog,
     SnippetImportDialog* snippetImportDialog,
-    SnippetPresetsDialog* snippetPresetsDialog,
-    std::function<void(std::string const&, bool)> runInTerminal,
-    Nui::Observed<bool>* connectionLost
+    SnippetPresetsDialog* snippetPresetsDialog
 )
-    : impl_{std::make_unique<Implementation>(
-          commandStoreClient,
-          events,
-          confirmDialog,
-          snippetImportDialog,
-          snippetPresetsDialog,
-          std::move(runInTerminal),
-          connectionLost
-      )}
+    : impl_{std::make_unique<
+          Implementation>(commandStoreClient, events, confirmDialog, snippetImportDialog, snippetPresetsDialog)}
 {
     // A null client means the backend store failed to open; the panel then only shows a notice.
     if (impl_->client)
@@ -1362,6 +1357,12 @@ CommandSnippetsPanel::CommandSnippetsPanel(
 CommandSnippetsPanel::~CommandSnippetsPanel() = default;
 CommandSnippetsPanel::CommandSnippetsPanel(CommandSnippetsPanel&&) = default;
 CommandSnippetsPanel& CommandSnippetsPanel::operator=(CommandSnippetsPanel&&) = default;
+
+void CommandSnippetsPanel::useTerminal(std::function<void(std::string const&, bool)> runInTerminal, bool isDisconnected)
+{
+    impl_->runInTerminal = std::move(runInTerminal);
+    impl_->isDisconnected = isDisconnected;
+}
 
 Nui::ElementRenderer CommandSnippetsPanel::operator()()
 {

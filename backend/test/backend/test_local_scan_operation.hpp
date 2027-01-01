@@ -427,6 +427,8 @@ namespace Test
     {
         std::ofstream{scanRoot_.path() / "big.iso.filepart"} << "partial";
         std::ofstream{scanRoot_.path() / ".filepart"} << "a name, not a temp file";
+        std::ofstream{scanRoot_.path() / ".big.iso.nui-sftp-copy-3"} << "partial";
+        std::filesystem::create_directory(scanRoot_.path() / ".nui-sftp-copy-abc-1.filepartNotes");
 
         LocalScanOperation operation{{
             .localPath = toLocal(scanRoot_.path()),
@@ -437,9 +439,15 @@ namespace Test
         ASSERT_EQ(runScanToCompletion(operation), LocalScanOperation::WorkStatus::Complete);
 
         const auto tree = operation.ejectScanTree();
-        auto const* temp = SharedData::Sync::findScanNode(tree, "big.iso.filepart");
-        ASSERT_NE(temp, nullptr);
-        EXPECT_EQ(temp->availability, SharedData::Sync::Availability::Excluded);
+        for (
+            auto const* const name :
+            {"big.iso.filepart", ".big.iso.nui-sftp-copy-3", ".nui-sftp-copy-abc-1.filepartNotes"}
+        )
+        {
+            auto const* temp = SharedData::Sync::findScanNode(tree, name);
+            ASSERT_NE(temp, nullptr);
+            EXPECT_EQ(temp->availability, SharedData::Sync::Availability::Excluded) << name;
+        }
         auto const* bare = SharedData::Sync::findScanNode(tree, ".filepart");
         ASSERT_NE(bare, nullptr);
         EXPECT_EQ(bare->availability, SharedData::Sync::Availability::Listed);
@@ -559,6 +567,7 @@ namespace Test
         LocalScanOperation flat{{.localPath = toLocal(scanRoot_.path()), .recursive = true}};
         ASSERT_EQ(runScanToCompletion(flat), LocalScanOperation::WorkStatus::Complete);
         EXPECT_FALSE(hasEntryNamed(flat.ejectEntries(), "pipe")) << "transfers never see untransferable entries";
+        EXPECT_EQ(flat.skippedSpecialFiles(), std::vector{toLocal(fifo).toUtf8()});
     }
 #endif
 

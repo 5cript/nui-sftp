@@ -25,20 +25,19 @@ class CommandHistoryPanel
      * @param commandStoreClient The process global command store client; not owned.
      * @param events Frontend event hub; not owned.
      * @param confirmDialog Dialog for destructive confirmations; not owned.
-     * @param runInTerminal Sends a command to the owning session's last interacted terminal.
-     *                      The bool decides whether the command runs immediately (true) or is
-     *                      only inserted for editing (false).
-     * @param connectionLost The owning session's lost connection state; disables everything that
-     *                       acts on the terminal while true. Not owned, outlives the panel.
      */
-    CommandHistoryPanel(
-        CommandStoreClient* commandStoreClient,
-        FrontendEvents* events,
-        ConfirmDialog* confirmDialog,
-        std::function<void(std::string const&, bool)> runInTerminal,
-        Nui::Observed<bool>* connectionLost
-    );
+    CommandHistoryPanel(CommandStoreClient* commandStoreClient, FrontendEvents* events, ConfirmDialog* confirmDialog);
     ROAR_PIMPL_SPECIAL_FUNCTIONS(CommandHistoryPanel);
+
+    /**
+     * @brief Joins the panel to the session that shows it, before it is rendered there. A session that replaces another
+     *        one takes over its panel.
+     *
+     * @param runInTerminal Sends a command to the last interacted terminal of the session. The bool decides whether the
+     *                      command runs immediately (true) or is only inserted for editing (false).
+     * @param isDisconnected Whether the session lost its server, then nothing runs and the buttons for it are disabled.
+     */
+    void useTerminal(std::function<void(std::string const&, bool)> runInTerminal, bool isDisconnected);
 
     Nui::ElementRenderer operator()();
 

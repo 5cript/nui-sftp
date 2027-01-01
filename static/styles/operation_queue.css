@@ -396,6 +396,23 @@ header.opq-controls {
     }
 }
 
+.opq-error-btn {
+    flex-shrink: 0;
+    height: 26px;
+    margin-left: 10px;
+    padding: 0 10px;
+    border: 1px solid color-mix(in srgb, var(--opq-red) 45%, transparent);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--opq-red);
+    font-size: 12px;
+    cursor: pointer;
+
+    &:hover {
+        background: color-mix(in srgb, var(--opq-red) 16%, transparent);
+    }
+}
+
 .opq-discard-btn {
     display: inline-flex;
     align-items: center;
@@ -462,16 +479,17 @@ header.opq-controls {
     background-image: repeating-linear-gradient(135deg, #9a7637 0 5px, #5e4a26 5px 10px);
 }
 
-.opq-cancel-note {
+.opq-note {
     font-size: 11px;
     color: var(--opq-muted);
+    overflow-wrap: anywhere;
 
     &:empty {
         display: none;
     }
 }
 
-.opq-card.opq-kept .opq-cancel-note {
+.opq-card.opq-kept .opq-note {
     color: var(--opq-warn);
 }
 
@@ -771,6 +789,60 @@ header.opq-controls>.script-nui-split-button {
     --opq-state-color: rgba(104, 52, 52, 0.3);
     border-color: rgba(168, 0, 0, 0.50);
     color: var(--opq-red)
+}
+
+/* Waits for a connection: neither running nor ended. */
+.opq-card.opq-interrupted {
+    --opq-state-color: rgba(255, 181, 52, 0.06);
+    border: 1px dashed rgba(255, 181, 52, 0.40);
+
+    .opq-status-text,
+    .opq-bytes-per-second {
+        color: var(--opq-warn);
+    }
+
+    .script-nui-progress-bar-fill {
+        opacity: 0.5;
+    }
+}
+
+/* Waits until another transfer to its destination ended, then it goes on by itself. */
+.opq-card.opq-waiting {
+    --opq-state-color: rgba(255, 181, 52, 0.12);
+    border-color: rgba(255, 181, 52, 0.50);
+
+    &>div:nth-child(2) {
+        color: var(--opq-warn);
+    }
+
+    .opq-note {
+        color: inherit;
+    }
+
+    /* The row of a file that is done, no other file takes it for a while. */
+    .opq-bulk-file-row:has(> .opq-route-segment:empty) {
+        display: none;
+    }
+
+    .opq-bytes-per-second,
+    .opq-status-speed {
+        visibility: hidden;
+    }
+}
+
+/* The connection could not go on with it, the user or the next connection can try again. */
+.opq-card.opq-refused {
+    --opq-state-color: rgba(255, 80, 80, 0.06);
+    border: 1px dashed rgba(255, 80, 80, 0.45);
+
+    .opq-status-text,
+    .opq-bytes-per-second {
+        color: var(--opq-warn);
+    }
+
+    .script-nui-progress-bar-fill {
+        opacity: 0.5;
+    }
 }
 
 .opq-card.opq-canceled {

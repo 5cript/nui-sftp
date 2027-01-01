@@ -16,10 +16,10 @@ namespace ComparedStateCheck
     {
         Operation::Error changedError(std::string const& path)
         {
-            Log::warn("'{}' changed since it was compared, it is neither replaced nor deleted.", path);
+            Log::warn("'{}' changed since it was looked at, it is neither replaced nor deleted.", path);
             return Operation::Error{
                 .type = Operation::ErrorType::ChangedSinceCompare,
-                .extraInfo = fmt::format("'{}' changed after the compare", path),
+                .extraInfo = fmt::format("'{}' changed meanwhile", path),
             };
         }
 
@@ -139,6 +139,24 @@ namespace ComparedStateCheck
     remoteStateOfInStrand(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path)
     {
         return stateOfInStrand(fileSystem, path, fileSystem.inStrand(RemoteIo::Lstat{.path = path}));
+    }
+
+    std::optional<SharedData::ComparedState> knownLocalState(std::filesystem::path const& path)
+    {
+        if (const auto state = localStateOf(path); state)
+            return *state;
+        return std::nullopt;
+    }
+
+    std::optional<SharedData::ComparedState>
+    knownRemoteStateInStrand(RemoteIo::IRemoteFileSystem& fileSystem, Paths::RemotePath const& path)
+    {
+        const auto state = fileSystem.capabilities().probeEntries
+            ? stateOfInStrand(fileSystem, path, fileSystem.inStrand(RemoteIo::ProbeEntry{.path = path}))
+            : remoteStateOfInStrand(fileSystem, path);
+        if (state)
+            return *state;
+        return std::nullopt;
     }
 
     bool probeMayMislead(SharedData::ComparedState const& compared, SharedData::ComparedState const& probed)

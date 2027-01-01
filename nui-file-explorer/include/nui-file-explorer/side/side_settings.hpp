@@ -11,15 +11,6 @@
 namespace NuiFileExplorer
 {
     /**
-     * @brief Which machine a side shows, labelled in the path bar and on top of Places.
-     */
-    enum class SideOrigin
-    {
-        Local,
-        Remote
-    };
-
-    /**
      * @brief A warning about the machine a side shows, for something it cannot do that users would expect.
      */
     struct OriginWarning
@@ -58,11 +49,5 @@ namespace NuiFileExplorer
 
         // Texts the side renders, English unless translations are passed.
         Texts texts{};
-
-        /**
-         * @brief Shows the origin chip and card when set. The user and host are set through
-         * Side::originHost.
-         */
-        std::optional<SideOrigin> origin{std::nullopt};
     };
 }

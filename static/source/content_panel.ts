@@ -28,9 +28,9 @@ import { ChannelId } from './ids.ts';
  */
 export interface PanelFactories {
     terminalFactory: () => HTMLElement | undefined;
-    terminalDelete: (channelId: ChannelId | undefined) => any;
+    terminalDelete: (terminalId: string | undefined) => any;
     localShellFactory: (shellName: string) => HTMLElement | undefined;
-    localShellDelete: (channelId: ChannelId | undefined) => any;
+    localShellDelete: (terminalId: string | undefined) => any;
     fileExplorerFactory: () => HTMLElement | undefined;
     fileExplorerDelete: () => any;
     operationQueueFactory: () => HTMLElement | undefined;
@@ -73,6 +73,27 @@ export interface DocumentPlacement {
     front: boolean;
 }
 
+/** The tabs of a panel in the order of its layout and what the layout does not keep of them. */
+export interface PanelView {
+    tabs: {
+        layoutId: string;
+        /** The title a terminal got from its process, absent while it shows the translated one. */
+        title?: string;
+    }[];
+    /** The tab that holds the keyboard focus, by its place in tabs. */
+    focused?: number;
+    /** The tab the user worked in last. */
+    lastUsed?: number;
+}
+
+/** The terminals of a panel in the order of its layout. */
+export interface TerminalIds {
+    /** Of C++'s TerminalPanel. */
+    server: string[];
+    /** The channel of each one, null for one that has none yet. */
+    localShells: (ChannelId | null)[];
+}
+
 /** The widget types of the anchors that name one, the terminal is resolved by ContentPanel. */
 const anchorTypes: Partial<Record<DocumentAnchor, new (...args: any[]) => Widget>> = {
     FileExplorer: FileExplorer,
@@ -92,6 +113,14 @@ const splitModes: Partial<Record<DocumentPlacementAction, DockLayout.InsertMode>
 
 /** A tab area or split area of a layout whose widgets are layout ids. */
 type DehydratedArea = any;
+
+export function isServerTerminal(widget: Widget): boolean {
+    return widget instanceof Terminal;
+}
+
+function isTerminal(widget: Widget): boolean {
+    return isServerTerminal(widget) || widget instanceof LocalShellTerminal;
+}
 
 /** Sizes as shares of their sum, equal shares when they sum to nothing. */
 function shares(sizes: number[]): number[] {
@@ -172,6 +201,8 @@ export class ContentPanel {
     private fileTrackingAttention: FileTrackingAttention | undefined;
     /** The terminal the user worked in last, the anchor Terminal of a document placement. */
     private lastTerminal: Widget | undefined;
+    /** The terminal or document the user worked in last. */
+    private lastTypedIn: Widget | undefined;
     /** The documents the user worked in, the one used last first, where nextToLastDocument puts new documents. */
     private usedDocuments: DocumentTab[] = [];
     /** The documents in the order they were opened or restored, the one opened last last. */
@@ -258,7 +289,7 @@ export class ContentPanel {
                 // FTP sessions have no terminals, a layout saved elsewhere loses them.
                 if (this.engineType === 'ftp')
                     return undefined;
-                return new Terminal('Terminal', this.factories.terminalFactory, this.factories.terminalDelete);
+                return this.makeTerminal();
             case 'file-explorer':
                 return new FileExplorer('FileExplorer', this.factories.fileExplorerFactory, this.factories.fileExplorerDelete);
             case 'operation-queue':
@@ -274,6 +305,12 @@ export class ContentPanel {
             default:
                 return undefined;
         }
+    }
+
+    /** Undefined when C++ refused the terminal. */
+    private makeTerminal(): Terminal | undefined {
+        const node = this.factories.terminalFactory();
+        return node ? new Terminal('Terminal', () => node, this.factories.terminalDelete) : undefined;
     }
 
     /** Updates a channel's tab title by channelId. Returns false if not found. */
@@ -346,6 +383,8 @@ export class ContentPanel {
             this.usedDocuments = [widget, ...this.usedDocuments.filter(used => used !== widget)];
         else if (widget instanceof Terminal || widget instanceof LocalShellTerminal)
             this.lastTerminal = widget;
+        if (widget instanceof DocumentTab || (widget !== undefined && isTerminal(widget)))
+            this.lastTypedIn = widget;
     }
 
     /**
@@ -449,6 +488,66 @@ export class ContentPanel {
         return { ...layout, main: pruneArea(layout.main, layoutId => documentIdOfLayoutId(layoutId) === undefined) ?? null };
     }
 
+    /** Whether nothing has the focus, or the reconnect dialog of the session, which goes away with it. */
+    private nothingElseHasFocus(): boolean {
+        const active = document.activeElement;
+        return active === null || active === document.body
+            || (active.closest('dialog')?.parentElement?.contains(this.dock.node) ?? false);
+    }
+
+    /** What restoreView shows again in a panel made from the layout of this one. */
+    view(lastUsed: Widget | undefined): PanelView {
+        const widgets = this.nuiWidgets();
+        const placeOf = (predicate: (widget: NuiWidget) => boolean) => {
+            const place = widgets.findIndex(predicate);
+            return place < 0 ? undefined : place;
+        };
+        return {
+            tabs: widgets.map(widget => ({
+                layoutId: widget.layoutId,
+                title: isTerminal(widget) && widget.titleKey === undefined ? widget.title.label : undefined,
+            })),
+            focused: this.nothingElseHasFocus()
+                ? placeOf(widget => widget === (this.lastTypedIn ?? widgets.find(isTerminal)))
+                : placeOf(widget => widget.node.contains(document.activeElement)),
+            lastUsed: placeOf(widget => widget === lastUsed),
+        };
+    }
+
+    /**
+     * Gives the tabs their titles of view back. Returns the widgets in the order of view.tabs, undefined for a tab the
+     * panel could not restore.
+     */
+    restoreView(view: PanelView): (NuiWidget | undefined)[] {
+        const remaining = this.nuiWidgets();
+        return view.tabs.map(tab => {
+            const place = remaining.findIndex(widget => widget.layoutId === tab.layoutId);
+            if (place < 0)
+                return undefined;
+            const [widget] = remaining.splice(place, 1);
+            if (tab.title !== undefined) {
+                widget.titleKey = undefined;
+                widget.title.label = tab.title;
+                widget.title.caption = tab.title;
+            }
+            return widget;
+        });
+    }
+
+    terminalIds(): TerminalIds {
+        const dataOf = (widget: NuiWidget) => widget.node.querySelector<HTMLElement>('.terminal-channel')?.dataset;
+        const channelOf = (widget: NuiWidget) => (dataOf(widget)?.channelid ?? null) as ChannelId | null;
+        const widgets = this.nuiWidgets();
+        return {
+            server: widgets.filter(widget => widget instanceof Terminal).map(widget => dataOf(widget)?.terminalid ?? ''),
+            localShells: widgets.filter(widget => widget instanceof LocalShellTerminal).map(channelOf),
+        };
+    }
+
+    private nuiWidgets(): NuiWidget[] {
+        return Array.from(this.dock.widgets()).filter(widget => widget instanceof NuiWidget) as NuiWidget[];
+    }
+
     /**
      * Tears down the Lumino tree on session close.
      *
@@ -508,12 +607,10 @@ export class ContentPanel {
         dock.addWidget(explorer, { mode: 'split-right', ref: term });
         dock.addWidget(history, { mode: 'tab-after', ref: explorer });
         dock.addWidget(snippets, { mode: 'tab-after', ref: history });
-        if (this.engineType === 'ssh') {
-            const queue = new OperationQueue('OperationQueue', f.operationQueueFactory, f.operationQueueDelete);
-            const fileTracking = this.makeFileTracking();
-            dock.addWidget(queue, { mode: 'split-bottom', ref: term });
-            dock.addWidget(fileTracking, { mode: 'tab-after', ref: queue });
-        }
+        const queue = new OperationQueue('OperationQueue', f.operationQueueFactory, f.operationQueueDelete);
+        dock.addWidget(queue, { mode: 'split-bottom', ref: term });
+        if (this.engineType === 'ssh')
+            dock.addWidget(this.makeFileTracking(), { mode: 'tab-after', ref: queue });
         this.applyDefaultSplit(dock);
         // The file explorer stays the visible tab of its area.
         dock.selectWidget(explorer);

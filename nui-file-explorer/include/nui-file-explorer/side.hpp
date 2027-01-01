@@ -2,7 +2,9 @@
 
 #include <nui-file-explorer/item.hpp>
 #include <nui-file-explorer/flavor.hpp>
+#include <nui-file-explorer/side_identity.hpp>
 #include <nui-file-explorer/side_model_interface.hpp>
+#include <nui-file-explorer/side_view.hpp>
 #include <nui-file-explorer/item_with_internals.hpp>
 #include <nui-file-explorer/side/side_settings.hpp>
 #include <nui-file-explorer/side/side_implementation.hpp>
@@ -14,6 +16,7 @@
 #include <nui/frontend/api/keyboard_event.hpp>
 #include <nui/frontend/api/mouse_event.hpp>
 
+#include <functional>
 #include <memory>
 
 namespace NuiFileExplorer
@@ -39,17 +42,20 @@ namespace NuiFileExplorer
         Side& operator=(Side&&);
 
         /**
-         * @brief Initialize passing a pointer to the other side, so that they can interact with each other if needed.
-         *
-         * @param otherSide Other side of the file grid. Its optionally can be nullptr if the file grid only has one
-         * side.
+         * @brief Makes the side part of a file explorer, which has to outlive it.
          */
-        void initialize(Side* otherSide);
+        void initialize(ISideHost& host);
 
         ISideModel& model();
 
         /**
-         * @brief Pulls items from model and displays them.
+         * @brief Tells this side from all others. Stays the same for as long as the side lives.
+         */
+        SideIdentity identity() const;
+
+        /**
+         * @brief Pulls items from model and displays them. With @p reapplySelection, items of the same directory as
+         *        before also keep the page and the scroll position.
          */
         void updateItems(bool sorted, bool reapplySelection);
 
@@ -111,13 +117,6 @@ namespace NuiFileExplorer
         void placesOpen(std::optional<bool> value);
 
         /**
-         * @brief Whether the hosting element is currently wide enough for the
-         *        inline (always-open) places-panel layout.  Derived from
-         *        ResizeObserver; not writable by callers.
-         */
-        bool placesWide() const;
-
-        /**
          * @brief Returns all selected items.
          */
         std::vector<Item> selectedItems() const;
@@ -145,32 +144,32 @@ namespace NuiFileExplorer
         void originWarning(std::optional<OriginWarning> value);
 
         /**
-         * @brief Lets the origin card and the origin chip open a menu that chooses what this side shows. Picking the
-         * origin of the other side calls @p requestSwap. Does nothing unless both sides have an origin. An empty
-         * callback renders the card and the chip without the menu again.
-         *
-         * @param requestSwap Swaps the columns of both sides.
-         */
-        void onSwapRequested(std::function<void()> requestSwap);
-
-        /**
-         * @brief Tells the side whether it is shown in the left column. It moves there on the next sync of events,
+         * @brief Tells the side which column shows it, nothing hides it. It moves there on the next sync of events,
          * without being rendered again.
+         *
+         * @param kindNextTo The kind of the side in the other column, nothing without one.
          */
-        void displayedOnLeft(bool value);
+        void showInColumn(std::optional<Column> column, std::optional<SideKind> kindNextTo);
 
         /**
-         * @brief Sets a callback invoked when both sides have exactly one directory-like item
-         *        selected and the user triggers the "Synchronize..." context menu entry.
-         *        The callback receives (localPath, remotePath) regardless of which side's
-         *        context menu was opened.
-         *
-         * @param callback Called with (localPath, remotePath).
+         * @brief Dims the side and takes no mouse and keyboard input for it, or ends that. The caller syncs the change.
          */
-        void setOnSynchronize(
-            std::function<void(std::filesystem::path localPath, std::filesystem::path remotePath)>
-                callback
-        );
+        void blocked(bool value);
+
+        /**
+         * @brief What the user selected and which of the items are on the screen.
+         */
+        SideView view();
+
+        /**
+         * @brief Shows the items of the model with @p view, on a side that replaces the one it was taken from.
+         */
+        void restoreView(SideView const& view);
+
+        /**
+         * @brief Gives the side the keyboard focus. It has to be displayed.
+         */
+        void focus();
 
         /**
          * @brief Returns the paths of all selected items.
@@ -235,6 +234,10 @@ namespace NuiFileExplorer
         Nui::ElementRenderer operator()();
 
       private:
+        /**
+         * @brief How the file explorer names the kind of this side, nullptr without a name.
+         */
+        SideKindSettings const* kindSettings() const;
         Nui::ElementRenderer originIconAndKind();
         std::string originClass(std::string const& baseClass) const;
         Nui::ElementRenderer originChip();
@@ -243,30 +246,86 @@ namespace NuiFileExplorer
         Nui::ElementRenderer originCardContent(bool withChevron);
         Nui::ElementRenderer originCardWarning();
         Nui::ElementRenderer originMenu(std::optional<ScriptNuiComponents::Popover>* menu);
-        Nui::ElementRenderer originMenuItem(Side& shown, std::optional<ScriptNuiComponents::Popover>* menu);
+        Nui::ElementRenderer
+        originMenuItem(SideKindSettings const& shown, std::optional<ScriptNuiComponents::Popover>* menu);
+        Nui::ElementRenderer swapMenuItem(std::optional<ScriptNuiComponents::Popover>* menu);
         Nui::ElementRenderer headMenu();
+        Nui::ElementRenderer headTools();
         Nui::ElementRenderer pathBar();
         Nui::ElementRenderer filter();
         Nui::ElementRenderer pathBarSuggestions();
+        Nui::ElementRenderer otherColumnButton();
+
+        /**
+         * @brief Calls @p callback with each element that scrolls the items and its index.
+         */
+        void forEachScroller(std::function<void(std::size_t, Nui::val)> const& callback);
+        std::vector<double> scrollerPositions();
+
+        /**
+         * @brief The scroll positions of the shown items, those still to be restored on a side that is not laid out.
+         */
+        std::vector<double> scrollPositionsToKeep();
+
+        /**
+         * @brief Scrolls each scroller to its position in @p positions, to the top without one.
+         */
+        void scrollTo(std::vector<double> const& positions);
         void onContextMenu(ItemWithInternals* item, Nui::val event);
+
+        /**
+         * @brief Opens the context menu of the selected items next to the first of them, for the menu key.
+         */
+        void onContextMenuKey(Nui::val event);
+
+        /**
+         * @brief Opens the context menu of @p item, or of the selected items without one, at a point of the window.
+         */
+        void openContextMenu(ItemWithInternals* item, double x, double y);
+
+        /**
+         * @brief The context menu entries that copy or move @p items to the directory @p other shows, none when it is
+         *        of another kind.
+         */
+        std::vector<ContextMenuItem> otherSideMenuItems(std::vector<Item> const& items, Side& other);
         void onItemClicked(ItemWithInternals const& item, Nui::WebApi::MouseEvent event);
         void processKeyboardEvent(Nui::WebApi::KeyboardEvent event);
 
         /**
-         * @brief Puts @p items on this side's clipboard, @p cut moves them when they are pasted on this side. Only a
-         *        side that accepts drops on itself can cut.
+         * @brief Puts @p items on the clipboard, @p cut moves them when they are pasted on a side of this kind. Only a
+         *        side that can move items within itself can cut. Any other empties the clipboard, so that no later
+         * paste takes what was on it before.
          */
         void copyToClipboard(std::vector<Item> items, bool cut);
 
         /**
-         * @brief The clipboard a paste on this side takes: the one of either side copied or cut to last, nullptr when
-         *        there is nothing this side can paste.
+         * @brief Why this side cannot paste what is on the clipboard, empty when it can or does not say.
          */
-        SideImplementation::Clipboard* pasteableClipboard();
+        std::string pasteRefusal() const;
 
         /**
-         * @brief Pastes what was copied or cut last on either side: items of the other side are transferred, items of
-         *        this side are copied or moved within it.
+         * @brief Why this side cannot move or copy its own items, empty when it can or does not say.
+         */
+        std::string refusalOf(DropAction action) const;
+
+        /**
+         * @brief Tells the user what @ref refusalOf says, if there is a reason.
+         */
+        void showRefusalOf(DropAction action);
+
+        /**
+         * @brief Tells the user why this side cannot paste what is on the clipboard, if there is a reason.
+         */
+        void showPasteRefused();
+
+        /**
+         * @brief The clipboard if this side can paste what is on it, nullptr otherwise.
+         */
+        Clipboard* pasteableClipboard();
+
+        /**
+         * @brief Pastes what was copied or cut last on any side: items of a side of another kind are transferred, all
+         *        others are copied or moved.
          *
          * @param into The directory that takes the items, the directory this side shows when unset.
          */
@@ -314,6 +373,10 @@ namespace NuiFileExplorer
 
       private:
         Nui::ElementRenderer placesPanel();
+        /**
+         * @brief The frame around the side while a drop would go to it, with the label of ISideModel::dropHint().
+         */
+        Nui::ElementRenderer dropHint();
 
       private:
         std::unique_ptr<SideImplementation> impl_;

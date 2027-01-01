@@ -44,7 +44,7 @@ namespace CancelAll::Test
             return Card{
                 .operationId = Ids::makeOperationId(name),
                 .ended = true,
-                .keptPartialFiles = true,
+                .unfinished = SharedData::UnfinishedState::Kept,
                 .keepsWhenAsked = true,
             };
         }
@@ -158,29 +158,46 @@ namespace CancelAll::Test
         EXPECT_EQ(names(result.removed), (Names{}));
     }
 
-    TEST(CancelAllTests, WithoutASessionEveryCardGoesAndTheKeptPartialFilesStayUnlessDeleted)
+    TEST(CancelAllTests, InterruptedCardsStayAsCanceledOnes)
     {
         using namespace CancelAllTestDetail;
-        const std::vector<Card> cards{running("r"), runningArchive("a"), ended("e"), kept("k")};
+        auto interrupted = running("i");
+        interrupted.unfinished = SharedData::UnfinishedState::Interrupted;
+        const std::vector<Card> cards{runningArchive("r"), interrupted, ended("e"), kept("k")};
         for (const auto variant : {Variant::Plain, Variant::KeepingPartialFiles})
         {
-            const auto result = outcomeWithoutSession(variant, cards);
-            EXPECT_EQ(names(result.canceled), (Names{}));
-            EXPECT_EQ(names(result.removed), (Names{"r", "a", "e", "k"}));
+            const auto result = outcome(variant, cardsBefore(cards), cards);
+            EXPECT_EQ(names(result.canceled), (Names{"r"}));
+            EXPECT_EQ(names(result.interrupted), (Names{"i"}));
+            EXPECT_EQ(names(result.removed), (Names{"e", "k"}));
             EXPECT_EQ(names(result.forgotten), (Names{"k"}));
             EXPECT_EQ(names(result.discarded), (Names{}));
         }
     }
 
-    TEST(CancelAllTests, WithoutASessionDeletingPartialFilesDiscardsTheKeptOnes)
+    TEST(CancelAllTests, AnOperationInterruptedAfterTheCancelAllIsLeftAlone)
     {
         using namespace CancelAllTestDetail;
-        const std::vector<Card> cards{running("r"), ended("e"), kept("k")};
-        const auto result = outcomeWithoutSession(Variant::DeletingPartialFiles, cards);
+        auto interrupted = running("i");
+        interrupted.unfinished = SharedData::UnfinishedState::Interrupted;
+        const auto result = outcome(Variant::Plain, cardsBefore({}), {interrupted});
+        EXPECT_EQ(names(result.interrupted), (Names{}));
         EXPECT_EQ(names(result.canceled), (Names{}));
-        EXPECT_EQ(names(result.removed), (Names{"r", "e"})) << "the kept card stays until its partial files are gone";
-        EXPECT_EQ(names(result.forgotten), (Names{}));
-        EXPECT_EQ(names(result.discarded), (Names{"k"}));
+    }
+
+    TEST(CancelAllTests, ACardWhosePartialFilesWaitToBeDeletedStaysUntilTheyAre)
+    {
+        using namespace CancelAllTestDetail;
+        auto waiting = kept("w");
+        waiting.unfinished = SharedData::UnfinishedState::ToDelete;
+        const std::vector<Card> cards{waiting};
+        for (const auto variant : {Variant::Plain, Variant::DeletingPartialFiles, Variant::KeepingPartialFiles})
+        {
+            const auto result = outcome(variant, cardsBefore(cards), cards);
+            EXPECT_EQ(names(result.removed), (Names{}));
+            EXPECT_EQ(names(result.forgotten), (Names{}));
+            EXPECT_EQ(names(result.discarded), (Names{"w"}));
+        }
     }
 
     TEST(CancelAllTests, AKeptCardThatWentBeforeTheReplyIsNeitherForgottenNorDiscarded)

@@ -1,4 +1,5 @@
 #include "test_buffer_provider.hpp"
+#include "test_fake_server_side_copy.hpp"
 #include "test_processing_thread.hpp"
 #include "test_remote_error.hpp"
 #include "test_remote_file_system.hpp"

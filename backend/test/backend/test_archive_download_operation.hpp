@@ -123,6 +123,56 @@ namespace Test
         EXPECT_FALSE(std::filesystem::exists(archiveDir_.path() / "root.tar"));
     }
 
+    TEST_F(ArchiveDownloadOperationTests, KnowsThatItLeftOutAFileWithoutAValidName)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(serverStartResult->command("rawName", {{"directory", "/home/test/Documents"}, {"name", "x/.."}}));
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+
+        ArchiveDownloadOperation operation{
+            sftp,
+            {
+                .roots = {makeDirectoryEntry("/home/test/Documents")},
+                .localArchivePath = toLocal(archiveDir_.path() / "documents.tar"),
+            }
+        };
+        operation.addScanRoot(
+            std::make_unique<ScanOperation>(
+                sftp, ScanOperation::ScanOperationOptions{.remotePath = remote("/home/test/Documents")}
+            )
+        );
+        const auto result = runToCompletion(operation);
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_TRUE(operation.leftSomethingOut());
+    }
+
+    TEST_F(ArchiveDownloadOperationTests, AFinishedArchiveThatStillHasItsPartialNameIsNotWrittenTo)
+    {
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+
+        const auto finished = archiveDir_.path() / "files.tar";
+        const auto partial = archiveDir_.path() / "files.tar.filepart";
+        std::ofstream{finished} << "finished";
+        std::filesystem::create_hard_link(finished, partial);
+        ArchiveDownloadOperation operation{
+            sftp,
+            {
+                .roots = {makeFileEntry("/home/test/file1.txt", 17u)},
+                .localArchivePath = toLocal(finished),
+                .mayOverwrite = true,
+            }
+        };
+        const auto result = runToCompletion(operation);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_TRUE(result.error().toString().contains("files.tar.filepart")) << result.error().toString();
+        std::ignore = operation.cancel(true);
+        std::string content{};
+        std::getline(std::ifstream{finished}, content);
+        EXPECT_EQ(content, "finished");
+        EXPECT_TRUE(std::filesystem::exists(partial));
+    }
+
     TEST_F(ArchiveDownloadOperationTests, NoEntriesFails)
     {
         CREATE_SERVER_AND_JOINER(sftpServer);

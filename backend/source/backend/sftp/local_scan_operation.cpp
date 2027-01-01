@@ -110,6 +110,7 @@ LocalScanOperation::scanner(Paths::RelativePath const& relative)
         if (statusError)
             return failed(statusError);
         SharedData::DirectoryEntry::FileType type;
+        bool isSpecial = false;
 #ifdef _WIN32
         // A junction is a reparse point that std::filesystem reports as a directory.
         std::error_code linkError{};
@@ -140,8 +141,7 @@ LocalScanOperation::scanner(Paths::RelativePath const& relative)
         else
         {
             // Sockets, devices and FIFOs are not uploadable, a sync tree keeps them as excluded placeholders.
-            if (!buildTree_)
-                continue;
+            isSpecial = true;
             type = SharedData::fileTypeFromStdFilesystemType(status.type());
             if (type == SharedData::DirectoryEntry::FileType::Regular ||
                 type == SharedData::DirectoryEntry::FileType::Directory)
@@ -186,6 +186,12 @@ LocalScanOperation::scanner(Paths::RelativePath const& relative)
             if (segment &&
                 ignoreMatcher_.isIgnored(relative / *segment, type == SharedData::DirectoryEntry::FileType::Directory))
                 continue;
+        }
+
+        if (isSpecial && !buildTree_)
+        {
+            skippedSpecialFiles_.push_back(Paths::nativeToUtf8(entry.path()));
+            continue;
         }
 
         // The size of what a followed link points to, like a regular file's own.

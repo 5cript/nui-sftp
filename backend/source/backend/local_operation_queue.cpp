@@ -1,11 +1,14 @@
 #include <backend/local_operation_queue.hpp>
 #include <backend/local_delete_guard.hpp>
 #include <backend/rpc_helper.hpp>
+#include <backend/sftp/compared_state_check.hpp>
 #include <shared_data/error_or_success.hpp>
 #include <shared_data/file_operations/bulk_delete_progress.hpp>
 #include <shared_data/file_operations/bulk_progress.hpp>
 #include <shared_data/file_operations/operation_added.hpp>
+#include <shared_data/file_operations/operation_waits.hpp>
 #include <shared_data/file_operations/scan_progress.hpp>
+#include <utility/extended_length_path.hpp>
 #include <utility/localized_message.hpp>
 #include <paths/common_parent.hpp>
 #include <log/log.hpp>
@@ -17,6 +20,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <utility>
 
 namespace
@@ -39,6 +43,7 @@ namespace
             .bytesPerSecond = bytesPerSecond,
             .inFlight = {},
             .failedEntryIndices = {},
+            .isWhatArrived = progress.isWhatArrived,
         };
         if (progress.currentFile)
         {
@@ -51,13 +56,23 @@ namespace
         }
         return bulk;
     }
-}
 
-void LocalOperationQueue::QueuedOperation::hold(bool doHold)
-{
-    if (held && !doHold && rate)
-        rate->restart();
-    held = doHold;
+    /**
+     * @brief What has to be at @p target when its delete gets to it: what is there now, or nothing of the kind when
+     *        that is not what the explorer listed. A listed file must not turn into a directory with its content.
+     */
+    SharedData::ComparedState stateToDelete(Paths::LocalPath const& target, bool wasDirectory)
+    {
+        using SharedData::FileType;
+
+        auto state = ComparedStateCheck::knownLocalState(Utility::extendedLengthPath(target.native()))
+                         .value_or(SharedData::ComparedState{});
+        if (wasDirectory && state.type == FileType::Regular)
+            state.type = FileType::Directory;
+        else if (!wasDirectory && state.type == FileType::Directory)
+            state.type = FileType::Regular;
+        return state;
+    }
 }
 
 Operation& LocalOperationQueue::QueuedOperation::base() const
@@ -82,6 +97,12 @@ std::vector<std::pair<std::string, Operation::Error>> const& LocalOperationQueue
     );
 }
 
+std::optional<SharedData::EntryCount> LocalOperationQueue::QueuedOperation::entryCount() const
+{
+    auto const* const copy = std::get_if<std::unique_ptr<LocalCopyOperation>>(&operation);
+    return copy ? std::optional{(*copy)->entryCount()} : std::nullopt;
+}
+
 LocalOperationQueue::LocalOperationQueue(
     boost::asio::any_io_executor executor,
     std::shared_ptr<boost::asio::strand<boost::asio::any_io_executor>> strand,
@@ -93,60 +114,14 @@ LocalOperationQueue::LocalOperationQueue(
     , localDeletionPrevented_{std::move(localDeletionPrevented)}
 {}
 
+void LocalOperationQueue::writtenFiles(std::shared_ptr<WrittenFiles> files)
+{
+    writtenFiles_ = std::move(files);
+}
+
 std::string LocalOperationQueue::rpcName(std::string_view event) const
 {
     return fmt::format("LocalOperationQueue::{}", event);
-}
-
-void LocalOperationQueue::registerRpc()
-{
-    on(rpcName("addDelete"))
-        .perform(
-            [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, std::vector<std::string> const& paths
-            )
-            {
-                auto self = weak.lock();
-                if (!self)
-                    return reply.error("The local operation queue no longer exists");
-                const auto added =
-                    self->addExplorerDelete(Ids::makeOperationId(operationIdString), paths, std::nullopt, false);
-                if (!added)
-                    return reply.error(added.error());
-                reply(SharedData::success());
-            }
-        );
-
-    on(rpcName("addCopy"))
-        .perform(
-            [weak = weak_from_this()](
-                RpcHelper::RpcOnce&& reply, std::string const& operationIdString, SharedData::LocalCopyRequest request
-            )
-            {
-                auto self = weak.lock();
-                if (!self)
-                    return reply.error("The local operation queue no longer exists");
-                const auto added = self->addCopy({
-                    .operationId = Ids::makeOperationId(operationIdString),
-                    .request = std::move(request),
-                });
-                if (!added)
-                    return reply.error(added.error());
-                reply(SharedData::success());
-            }
-        );
-
-    on(rpcName("cancel"))
-        .perform(
-            [weak = weak_from_this()](RpcHelper::RpcOnce&& reply, Ids::OperationId operationId)
-            {
-                auto self = weak.lock();
-                if (!self)
-                    return reply.error("The local operation queue no longer exists");
-                self->cancel(operationId);
-                reply(SharedData::success());
-            }
-        );
 }
 
 std::expected<void, Operation::Error> LocalOperationQueue::addDelete(DeleteRequest request)
@@ -166,7 +141,7 @@ std::expected<void, Operation::Error> LocalOperationQueue::addDelete(DeleteReque
     }
 
     auto parent = LocalDeleteOperation::commonParentOf(request.targets);
-    const auto priority = request.mode == SharedData::OperationMode::PriorityQueued;
+    const auto priority = request.runsAtOnce || request.mode == SharedData::OperationMode::PriorityQueued;
     auto operation = std::make_unique<LocalDeleteOperation>(LocalDeleteOperation::LocalDeleteOperationOptions{
         .itemsRemovedProgress =
             [weak = weak_from_this(), operationId = request.operationId](
@@ -209,24 +184,28 @@ std::expected<void, Operation::Error> LocalOperationQueue::addDelete(DeleteReque
         .comparedStates = std::move(request.comparedStates),
     });
 
-    enqueue(QueuedOperation{
+    SharedData::OperationAdded added{
         .operationId = request.operationId,
-        .operation = std::move(operation),
-        .owner = std::move(request.owner),
-        .held = request.held && !priority,
-        .priority = priority,
-    });
-
-    RpcHelper::callRemoteSafely(
-        *hub_,
-        rpcName("onOperationAdded"),
-        SharedData::OperationAdded{
-            .operationId = request.operationId,
-            .type = SharedData::OperationType::LocalDelete,
-            .mode = request.mode,
-            .insertRefresh = request.insertRefresh,
-            .localPath = std::move(parent),
-            .scanPhase = request.recursive,
+        .type = SharedData::OperationType::LocalDelete,
+        .mode = request.mode,
+        .insertRefresh = request.insertRefresh,
+        .localPath = std::move(parent),
+        .scanPhase = request.recursive,
+    };
+    within_strand_do(
+        [weak = weak_from_this(), added = std::move(added), operation = std::move(operation), priority]() mutable
+        {
+            auto self = weak.lock();
+            if (!self)
+                return;
+            RpcHelper::callRemoteSafely(*self->hub_, self->rpcName("onOperationAdded"), added);
+            self->enqueue(
+                QueuedOperation{
+                    .operationId = added.operationId,
+                    .operation = std::move(operation),
+                    .priority = priority,
+                }
+            );
         }
     );
     return {};
@@ -310,8 +289,6 @@ std::expected<void, std::string> LocalOperationQueue::addCopy(CopyRequest reques
     enqueue(QueuedOperation{
         .operationId = request.operationId,
         .operation = std::move(operation),
-        .owner = std::move(request.owner),
-        .held = request.held,
         .priority = false,
         .rate = std::move(rate),
     });
@@ -334,6 +311,25 @@ std::expected<void, std::string> LocalOperationQueue::addCopy(CopyRequest reques
 
 void LocalOperationQueue::enqueue(QueuedOperation queued)
 {
+    if (closed_)
+    {
+        std::ignore = queued.base().cancel(true);
+        return complete(queued, SharedData::OperationCompletionReason::Canceled, std::nullopt);
+    }
+    queued.base().fileLine({.files = writtenFiles_});
+    const auto wake = [weak = weak_from_this(), strand = strand_]()
+    {
+        boost::asio::post(
+            *strand,
+            [weak]()
+            {
+                if (const auto self = weak.lock())
+                    self->schedule();
+            }
+        );
+    };
+    queued.base().setWake(wake);
+    queued.base().claimUses(wake);
     const auto position = queued.priority ? std::ranges::find_if(
                                                 operations_,
                                                 [](QueuedOperation const& other)
@@ -346,12 +342,8 @@ void LocalOperationQueue::enqueue(QueuedOperation queued)
     schedule();
 }
 
-std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
-    Ids::OperationId operationId,
-    std::vector<std::string> const& pathsUtf8,
-    std::optional<Ids::SessionId> owner,
-    bool held
-)
+std::expected<void, std::string>
+LocalOperationQueue::addExplorerDelete(Ids::OperationId operationId, SharedData::LocalDeleteRequest const& request)
 {
     if (!localDeletionPrevented_ || localDeletionPrevented_->load())
     {
@@ -360,26 +352,30 @@ std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
     }
 
     std::vector<Paths::LocalPath> targets;
-    targets.reserve(pathsUtf8.size());
+    targets.reserve(request.items.size());
+    std::vector<SharedData::ComparedState> states;
+    states.reserve(request.items.size());
     const auto homes = localHomeDirectories();
-    for (auto const& path : pathsUtf8)
+    for (auto const& item : request.items)
     {
-        auto target = localDeleteTarget(path, homes);
+        auto target = localDeleteTarget(item.path, homes);
         if (!target)
         {
             Log::error("Refusing to delete locally: {}", target.error());
-            return std::unexpected(Utility::localizedMessage("backend.rpcFilesystem.removeRefused", path));
+            return std::unexpected(Utility::localizedMessage("backend.rpcFilesystem.removeRefused", item.path));
         }
+        states.push_back(stateToDelete(*target, item.isDirectory));
         targets.push_back(*std::move(target));
     }
+    const bool anyDirectory = std::ranges::any_of(request.items, &SharedData::LocalDeleteItem::isDirectory);
 
     return addDelete({
                .operationId = std::move(operationId),
                .targets = std::move(targets),
-               .recursive = true,
+               .recursive = anyDirectory,
                .insertRefresh = true,
-               .owner = std::move(owner),
-               .held = held,
+               .runsAtOnce = !anyDirectory,
+               .comparedStates = std::move(states),
            }) >>=
         gimo::or_map_error(
             [](Operation::Error const& error)
@@ -389,27 +385,22 @@ std::expected<void, std::string> LocalOperationQueue::addExplorerDelete(
         );
 }
 
-void LocalOperationQueue::hold(Ids::SessionId const& owner, bool held)
+void LocalOperationQueue::pause(bool doPause)
 {
+    if (std::exchange(paused_, doPause) == doPause || doPause)
+        return;
+    // A held copy was not worked on, its rate starts anew.
     for (auto& queued : operations_)
     {
-        if (queued.owner == owner && !queued.priority)
-            queued.hold(held);
-    }
-    if (!held)
-        schedule();
-}
-
-void LocalOperationQueue::release(Ids::SessionId const& owner)
-{
-    for (auto& queued : operations_)
-    {
-        if (queued.owner != owner)
-            continue;
-        queued.owner.reset();
-        queued.hold(false);
+        if (queued.rate)
+            queued.rate->restart();
     }
     schedule();
+}
+
+bool LocalOperationQueue::isHeld(QueuedOperation const& queued) const
+{
+    return paused_ && !queued.priority;
 }
 
 void LocalOperationQueue::cancel(Ids::OperationId const& operationId)
@@ -427,13 +418,18 @@ void LocalOperationQueue::cancel(Ids::OperationId const& operationId)
 
 void LocalOperationQueue::cancelAll()
 {
-    // Taken out first: an owner hearing of its cancel may queue anew.
-    auto cancelled = std::exchange(operations_, {});
-    for (auto const& queued : cancelled)
+    // Taken out first: who hears of the cancel may queue anew.
+    for (auto const& queued : std::exchange(operations_, {}))
     {
         std::ignore = queued.base().cancel(true);
         complete(queued, SharedData::OperationCompletionReason::Canceled, std::nullopt);
     }
+}
+
+void LocalOperationQueue::close()
+{
+    closed_ = true;
+    cancelAll();
 }
 
 std::size_t LocalOperationQueue::operationCount() const
@@ -441,13 +437,42 @@ std::size_t LocalOperationQueue::operationCount() const
     return operations_.size();
 }
 
+auto LocalOperationQueue::nextToWork() -> std::deque<QueuedOperation>::iterator
+{
+    for (auto& queued : operations_)
+        reportWaiting(queued);
+    return std::ranges::find_if(
+        operations_,
+        [this](QueuedOperation const& queued)
+        {
+            return !isHeld(queued) && !queued.base().isHeldUp();
+        }
+    );
+}
+
+void LocalOperationQueue::reportWaiting(QueuedOperation& queued)
+{
+    auto const& operation = queued.base();
+    auto waitsFor = operation.waitsForOthers() ? std::optional{operation.awaited()} : std::nullopt;
+    if (waitsFor == queued.shownWaitingFor)
+        return;
+    queued.shownWaitingFor = std::move(waitsFor);
+    const auto shown = queued.shownWaitingFor.value_or(PathClaims::Awaited{});
+    RpcHelper::callRemoteSafely(
+        *hub_,
+        rpcName("onOperationWaits"),
+        SharedData::OperationWaits{
+            .operationId = queued.operationId,
+            .waits = queued.shownWaitingFor.has_value(),
+            .source = shown.path,
+            .state = shown.state,
+        }
+    );
+}
+
 bool LocalOperationQueue::work()
 {
-    const auto runnable = [](QueuedOperation const& queued)
-    {
-        return !queued.held;
-    };
-    const auto next = std::ranges::find_if(operations_, runnable);
+    const auto next = nextToWork();
     if (next == operations_.end())
         return false;
 
@@ -459,10 +484,12 @@ bool LocalOperationQueue::work()
     }
     else if (*result == Operation::WorkStatus::Complete)
     {
+        if (next->failed().empty() && !next->base().leftSomethingOut())
+            next->base().completeClaim();
         complete(*next, SharedData::OperationCompletionReason::Completed, std::nullopt);
         operations_.erase(next);
     }
-    return std::ranges::any_of(operations_, runnable);
+    return nextToWork() != operations_.end();
 }
 
 void LocalOperationQueue::schedule()
@@ -491,7 +518,7 @@ void LocalOperationQueue::complete(
 )
 {
     if (error)
-        Log::error("Local operation failed: {}", error->toString());
+        Log::error(Log::Toast::Skip, "Local operation failed: {}", error->toString());
     OperationCompleted completed{
         .reason = reason,
         .operationId = queued.operationId,
@@ -499,6 +526,8 @@ void LocalOperationQueue::complete(
         .error = std::move(error),
         .failedEntries = queued.failed(),
     };
+    if (reason == SharedData::OperationCompletionReason::Completed)
+        completed.entryCount = queued.entryCount();
     if (completionObserver_)
         completionObserver_(completed);
     RpcHelper::callRemoteSafely(*hub_, rpcName("onOperationCompleted"), completed);

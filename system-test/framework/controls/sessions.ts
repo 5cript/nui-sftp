@@ -187,6 +187,16 @@ export class Session {
         throw new Error(`no tab brings the session "${this.name}" to the front`);
     }
 
+    /**
+     * Brings the session to the front during a drag, which keeps the real mouse for itself: with a DOM click on the
+     * tab at the place of the session, so no tab may have been dragged before.
+     */
+    async selectDuringDrag(options: WaitOptions = {}): Promise<void> {
+        const tabs = `${byTestId(sessionTabsId)} ${tabSelector}`;
+        await this.owner.page.evaluate(`document.querySelectorAll(${JSON.stringify(tabs)})[${await this.position()}].click()`);
+        await this.element.waitForAttribute(selectedAttribute, true, options);
+    }
+
     /** Ends the session with the button of the toolbar and resolves once it is gone. */
     async end(options: WaitOptions = {}): Promise<void> {
         await this.requestEnd(options);
@@ -215,7 +225,7 @@ export class Session {
         return this.element.waitForCount(0, {timeoutMilliseconds: options.timeoutMilliseconds ?? defaultEndTimeoutMilliseconds});
     }
 
-    /** Whether the session lost the connection to its server. A reconnect that comes through replaces the session. */
+    /** Whether the session lost the connection to its server. */
     isConnectionLost(): Promise<boolean> {
         return this.element.hasAttribute(connectionLostAttribute);
     }
@@ -223,6 +233,13 @@ export class Session {
     /** Waits until the session noticed that the connection to its server is gone. */
     waitForConnectionLoss(options: WaitOptions = {}): Promise<void> {
         return this.element.waitForAttribute(connectionLostAttribute, true, options);
+    }
+
+    /** Waits until the session has its server back and is open again. */
+    async waitUntilReconnected(options: WaitOptions = {}): Promise<void> {
+        const timeoutMilliseconds = options.timeoutMilliseconds ?? defaultConnectTimeoutMilliseconds;
+        await this.element.waitForAttribute(connectionLostAttribute, false, {timeoutMilliseconds});
+        await this.waitUntilOpen(options);
     }
 
     /**

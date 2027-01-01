@@ -3,6 +3,7 @@
 #include <frontend/dialog/confirm_dialog.hpp>
 #include <frontend/documents/document_store.hpp>
 #include <frontend/documents/unsaved_sequence.hpp>
+#include <frontend/notifications.hpp>
 #include <log/log.hpp>
 #include <text_document/detect.hpp>
 #include <utility/language.hpp>
@@ -22,6 +23,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 
 namespace
 {
@@ -82,6 +84,29 @@ namespace
     }
 }
 
+/**
+ * @brief The opens without an answer. They go from one session of a workspace to the next one.
+ */
+struct DocumentOpens
+{
+    using Answer = std::expected<Ids::DocumentId, Documents::OpenFailure>;
+
+    struct Open
+    {
+        Documents::Origin origin;
+        /** @brief What asked for it, a later Open in Editor may change that. */
+        EditorOpening opening;
+        /** @brief Hands the file to its external program, may be empty. */
+        std::function<void()> openExternally{};
+    };
+
+    /** @brief By request. */
+    std::unordered_map<std::uint64_t, Open> pending{};
+    std::uint64_t next{0u};
+    /** @brief The session that shows the documents, empty without one. */
+    std::function<void(Open, Answer const&)> onAnswer{};
+};
+
 struct DocumentTabs::Implementation
 {
     /** @brief A document shown in a tab of the session, with the listeners that keep the tab's marks current. */
@@ -94,26 +119,39 @@ struct DocumentTabs::Implementation
         std::shared_ptr<void> movesListener;
     };
 
-    /** @brief An open not answered yet: its file, and whether a double click or Open in Editor asked for it. */
-    struct PendingOpen
-    {
-        Documents::Origin origin;
-        EditorOpening opening;
-    };
-
     Params params;
     /** @brief The server the session's remote side shows, nothing before it is connected. */
     std::optional<RemoteBinding> remote{};
     std::unordered_map<std::string, View> views{};
-    /** @brief The opens not answered yet, by request, so a second open of one file waits for the first. */
-    std::unordered_map<std::uint64_t, PendingOpen> pendingOpens{};
-    /** @brief The request of the next open. */
-    std::uint64_t nextOpen{0u};
+    /** @brief So a second open of one file waits for the first. Never nullptr. */
+    std::shared_ptr<DocumentOpens> opens{std::make_shared<DocumentOpens>()};
+    bool hasLayout{false};
     Utility::LifetimeToken lifetime{};
 
     explicit Implementation(Params params)
         : params{std::move(params)}
-    {}
+    {
+        answerOpens();
+    }
+
+    ~Implementation()
+    {
+        opens->onAnswer = {};
+    }
+
+    Implementation(Implementation const&) = delete;
+    Implementation(Implementation&&) = delete;
+    Implementation& operator=(Implementation const&) = delete;
+    Implementation& operator=(Implementation&&) = delete;
+
+    /** @brief The answers of the opens come here from now on. */
+    void answerOpens()
+    {
+        opens->onAnswer = [this](DocumentOpens::Open open, DocumentOpens::Answer const& answer)
+        {
+            onAnswer(std::move(open), answer);
+        };
+    }
 
     std::optional<Ids::DocumentId> shownDocumentOf(Documents::Origin const& origin) const
     {
@@ -146,13 +184,13 @@ struct DocumentTabs::Implementation
         if (activateShown(origin))
             return true;
         const auto pending = std::ranges::find_if(
-            pendingOpens,
+            opens->pending,
             [&origin](auto const& open)
             {
                 return Documents::sameFile(open.second.origin, origin);
             }
         );
-        if (pending == pendingOpens.end())
+        if (pending == opens->pending.end())
             return false;
         if (opening == EditorOpening::OpenInEditor)
             pending->second.opening = EditorOpening::OpenInEditor;
@@ -160,60 +198,41 @@ struct DocumentTabs::Implementation
     }
 
     /**
-     * @brief Notes an open of @p origin until its answer, the request to hand to onOpened.
+     * @brief Notes @p open until its answer, which goes to the function returned.
      */
-    std::uint64_t notePending(Documents::Origin const& origin, EditorOpening opening)
+    std::function<void(DocumentOpens::Answer const&)> note(DocumentOpens::Open open)
     {
-        const auto request = nextOpen++;
-        pendingOpens.emplace(request, PendingOpen{.origin = origin, .opening = opening});
-        return request;
+        const auto request = opens->next++;
+        opens->pending.emplace(request, std::move(open));
+        return [opens = opens, request, store = params.store](DocumentOpens::Answer const& answer)
+        {
+            auto asked = opens->pending.extract(request);
+            if (!asked.empty() && opens->onAnswer)
+                return opens->onAnswer(std::move(asked.mapped()), answer);
+            // Nobody waits for the document any more.
+            if (answer)
+                store->close(*answer);
+        };
     }
 
     /**
-     * @brief The kind of the open @p request, which a later Open in Editor may have changed, and forgets the request.
+     * @brief A tab for the document that was opened, or the failure shown.
      */
-    EditorOpening answered(std::optional<std::uint64_t> request, EditorOpening opening)
+    void onAnswer(DocumentOpens::Open open, DocumentOpens::Answer const& opened)
     {
-        if (!request)
-            return opening;
-        const auto pending = pendingOpens.find(*request);
-        if (pending == pendingOpens.end())
-            return opening;
-        const auto asked = pending->second.opening;
-        pendingOpens.erase(pending);
-        return asked;
-    }
-
-    /**
-     * @brief What an open hands its answer to: a tab for the document, or the failure shown.
-     */
-    std::function<void(std::expected<Ids::DocumentId, Documents::OpenFailure> const&)> onOpened(
-        Documents::Origin origin,
-        std::function<void()> openExternally,
-        EditorOpening opening,
-        std::optional<std::uint64_t> request
-    )
-    {
-        return lifetime.guarded(
-            [this, origin = std::move(origin), openExternally = std::move(openExternally), opening, request](
-                std::expected<Ids::DocumentId, Documents::OpenFailure> const& opened
-            ) mutable
-            {
-                const bool doubleClick = answered(request, opening) == EditorOpening::DoubleClick;
-                if (!opened)
-                {
-                    if (doubleClick && opensExternallyOnDoubleClick(opened.error()))
-                        return handToExternalProgram(openExternally);
-                    return showOpenFailure(origin, opened.error(), std::move(openExternally));
-                }
-                if (doubleClick && isBinary(*opened))
-                {
-                    params.store->close(*opened);
-                    return handToExternalProgram(openExternally);
-                }
-                addTab(*opened, "The tab of a document could not be added");
-            }
-        );
+        const bool doubleClick = open.opening == EditorOpening::DoubleClick;
+        if (!opened)
+        {
+            if (doubleClick && opensExternallyOnDoubleClick(opened.error()))
+                return handToExternalProgram(open.openExternally);
+            return showOpenFailure(open.origin, opened.error(), std::move(open.openExternally));
+        }
+        if (doubleClick && isBinary(*opened))
+        {
+            params.store->close(*opened);
+            return handToExternalProgram(open.openExternally);
+        }
+        addTab(*opened, "The tab of a document could not be added");
     }
 
     /** @brief Hands the file to its external program, when the open has one. */
@@ -232,9 +251,12 @@ struct DocumentTabs::Implementation
 
     /**
      * @brief Shows the document @p id in a tab where the editor options place it, or closes it with @p failure logged.
+     *        Before there is a layout it waits for onLayoutAdded().
      */
     void addTab(Ids::DocumentId const& id, std::string_view failure)
     {
+        if (!hasLayout)
+            return;
         const auto placement = placementOf(params.store->editorOptions().value());
         if (!contentPanelManager().call<bool>("addDocumentTab", params.sessionLayoutId, id.value(), placement))
         {
@@ -265,7 +287,7 @@ struct DocumentTabs::Implementation
         std::function<void()> openExternally
     )
     {
-        if (failure.failure == SharedData::DocumentOpenFailure::TooLarge)
+        if (failure.failure == SharedData::DocumentOpenFailure::TooLarge && openExternally)
         {
             params.confirmDialog->open({
                 .headerText = language->get("documentEditor", "tooLargeHeader"),
@@ -279,7 +301,7 @@ struct DocumentTabs::Implementation
                 .onClose = lifetime.guarded(
                     [openExternally = std::move(openExternally)](std::optional<ConfirmDialog::Button> button)
                     {
-                        if (button == ConfirmDialog::Button::Yes && openExternally)
+                        if (button == ConfirmDialog::Button::Yes)
                             openExternally();
                     }
                 ),
@@ -303,16 +325,59 @@ DocumentTabs::DocumentTabs(Params params)
 
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(DocumentTabs);
 
+DocumentTabs::Snapshot DocumentTabs::snapshot()
+{
+    std::erase_if(
+        impl_->opens->pending,
+        [](auto const& open)
+        {
+            if (!std::holds_alternative<Documents::RemoteOrigin>(open.second.origin))
+                return false;
+            Notifications::warning(
+                fmt::format(
+                    "{}: {}",
+                    fmt::format(
+                        fmt::runtime(language->get("documentEditor", "openFailedHeader")),
+                        Documents::fileNameOf(open.second.origin)
+                    ),
+                    language->get("documentEditor", "openNotConnected")
+                )
+            );
+            return true;
+        }
+    );
+    // It belongs to a panel of this session.
+    for (auto& [request, open] : impl_->opens->pending)
+        open.openExternally = {};
+    impl_->opens->onAnswer = {};
+    return {.opens = std::exchange(impl_->opens, std::make_shared<DocumentOpens>())};
+}
+
+void DocumentTabs::showSnapshot(Snapshot snapshot)
+{
+    impl_->opens = std::move(snapshot.opens);
+    impl_->answerOpens();
+}
+
+void DocumentTabs::onLayoutAdded()
+{
+    impl_->hasLayout = true;
+    for (auto const& id : impl_->params.store->openDocuments().documentsOf(impl_->params.owner))
+    {
+        if (!impl_->views.contains(id.value()))
+            impl_->addTab(id, "The tab of a document without one could not be added");
+    }
+}
+
 void DocumentTabs::openLocal(Paths::LocalPath const& path, std::function<void()> openExternally, EditorOpening opening)
 {
     if (impl_->shownOrOpening(path, opening))
         return;
-    const auto request = impl_->notePending(path, opening);
     impl_->params.store->openLocal(
         path,
         impl_->params.owner,
         sizeLimitOf(opening),
-        impl_->onOpened(path, std::move(openExternally), opening, request)
+        impl_->note({.origin = path, .opening = opening, .openExternally = std::move(openExternally)})
     );
 }
 
@@ -336,6 +401,11 @@ void DocumentTabs::bindRemote(RemoteBinding binding)
             }
         )
     );
+}
+
+void DocumentTabs::unbindRemote()
+{
+    impl_->remote.reset();
 }
 
 void DocumentTabs::showConnection(Documents::Connection connection)
@@ -373,7 +443,7 @@ void DocumentTabs::openBackup(SharedData::DocumentBackup const& backup)
         origin.sessionId,
         origin.server,
         backup,
-        impl_->onOpened(origin, {}, EditorOpening::OpenInEditor, std::nullopt)
+        impl_->note({.origin = origin, .opening = EditorOpening::OpenInEditor})
     );
 }
 
@@ -392,8 +462,7 @@ void DocumentTabs::openRemote(
     };
     if (impl_->shownOrOpening(origin, opening))
         return;
-    const auto request = impl_->notePending(origin, opening);
-    auto onOpened = impl_->onOpened(origin, std::move(openExternally), opening, request);
+    auto onOpened = impl_->note({.origin = origin, .opening = opening, .openExternally = std::move(openExternally)});
     impl_->params.store->openRemote(std::move(origin), impl_->params.owner, sizeLimitOf(opening), std::move(onOpened));
 }
 

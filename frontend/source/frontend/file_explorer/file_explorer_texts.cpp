@@ -52,6 +52,8 @@ NuiFileExplorer::Texts fileExplorerTexts()
                 .sortMenu = language->get("fileExplorer", "toolbar", "sortMenu"),
                 .viewMenu = language->get("fileExplorer", "toolbar", "viewMenu"),
                 .searchPlaceholder = language->get("fileExplorer", "toolbar", "searchPlaceholder"),
+                .onlyThisSide = language->get("fileExplorer", "toolbar", "onlyThisSide"),
+                .twoSides = language->get("fileExplorer", "toolbar", "twoSides"),
             },
         .newMenu =
             {
@@ -87,19 +89,23 @@ NuiFileExplorer::Texts fileExplorerTexts()
             },
         .contextMenu =
             {
-                .synchronize = language->get("fileExplorer", "contextMenu", "synchronize"),
-                .synchronizeHint = language->get("fileExplorer", "contextMenu", "synchronizeHint"),
                 .cut = language->get("fileExplorer", "contextMenu", "cut"),
                 .copy = language->get("fileExplorer", "contextMenu", "copy"),
                 .paste = language->get("fileExplorer", "contextMenu", "paste"),
+                .copyToOtherSide = language->get("fileExplorer", "contextMenu", "copyToOtherSide"),
+                .moveToOtherSide = language->get("fileExplorer", "contextMenu", "moveToOtherSide"),
+                .sameDirectoryOnBothSides = language->get("fileExplorer", "contextMenu", "sameDirectoryOnBothSides"),
             },
-        .origin =
-            {
-                .local = language->get("fileExplorer", "origin", "local"),
-                .remote = language->get("fileExplorer", "origin", "remote"),
-                .showOnThisSide = language->get("fileExplorer", "origin", "showOnThisSide"),
-            },
+        .origin = {
+            .showOnThisSide = language->get("fileExplorer", "origin", "showOnThisSide"),
+            .swapSides = language->get("fileExplorer", "origin", "swapSides"),
+        },
     };
+}
+
+std::string sideOriginLabel(SideOrigin origin)
+{
+    return language->get("fileExplorer", "origin", origin == SideOrigin::Local ? "local" : "remote");
 }
 
 std::string fileExplorerErrorText(NuiFileExplorer::Error const& error)

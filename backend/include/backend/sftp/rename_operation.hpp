@@ -35,6 +35,7 @@ class RenameOperation : public Operation
         return false;
     }
 
+    PathClaims::Uses uses() const override;
     std::expected<WorkStatus, Error> work() override;
     std::expected<void, Error> cancel(bool adoptCancelState) override;
 

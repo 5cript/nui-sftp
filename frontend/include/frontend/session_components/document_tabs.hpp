@@ -2,6 +2,7 @@
 
 #include <frontend/documents/document_origin.hpp>
 #include <frontend/session_components/editor_opening.hpp>
+#include <frontend/session_snapshot.hpp>
 #include <ids/ids.hpp>
 #include <paths/local_path.hpp>
 #include <paths/remote_path.hpp>
@@ -33,6 +34,9 @@ class InputDialog;
 class DocumentTabs
 {
   public:
+    /** @brief See SessionParts. The DocumentStore keeps the documents that are open, the layout their tabs. */
+    using Snapshot = DocumentTabsSnapshot;
+
     struct Params
     {
         Documents::DocumentStore* store = nullptr;
@@ -65,6 +69,22 @@ class DocumentTabs
     ROAR_PIMPL_SPECIAL_FUNCTIONS(DocumentTabs);
 
     /**
+     * @brief Hands the opens without an answer over, for a session that leaves. Those of remote files end with the
+     *        connection, the user is told.
+     */
+    Snapshot snapshot();
+
+    /**
+     * @brief Goes on with the opens of the session before this one.
+     */
+    void showSnapshot(Snapshot snapshot);
+
+    /**
+     * @brief The layout can take tabs from now on: shows the documents of the slot that have none yet.
+     */
+    void onLayoutAdded();
+
+    /**
      * @brief Opens the local file at @p path in a tab, or brings its tab to the front when the session shows it
      *        already or opens it now. A file too large for the editor is offered to @p openExternally instead; on a
      *        double click (@p opening) a file the editor does not take goes there without a question.
@@ -80,6 +100,11 @@ class DocumentTabs
      *        reconnect, save through it too.
      */
     void bindRemote(RemoteBinding binding);
+
+    /**
+     * @brief Opens no more remote files. The documents that are open stay as they are, see showConnection().
+     */
+    void unbindRemote();
 
     /**
      * @brief The session's server is no longer connected, or the session tries to get it back: the slot's remote

@@ -61,6 +61,8 @@ namespace
             return std::unexpected{std::string{"Malformed capabilities response"}};
         return FileEngine::Capabilities{
             .probeEntries = reply["capabilities"]["probeEntries"].as<bool>(),
+            .serverSideCopy = reply["capabilities"].hasOwnProperty("serverSideCopy") &&
+                reply["capabilities"]["serverSideCopy"].as<bool>(),
         };
     }
 }
@@ -137,6 +139,16 @@ void FileEngine::whenOpen(std::function<void(bool opened)> onOpen)
     if (impl_->sftpChannelId)
         return onOpen(true);
     impl_->openListeners.push_back(std::move(onOpen));
+    open();
+}
+
+bool FileEngine::isOpen() const
+{
+    return impl_->sftpChannelId.has_value();
+}
+
+void FileEngine::open()
+{
     lazyOpen([](std::optional<Ids::ChannelId> const&, std::string const&) {});
 }
 
@@ -173,11 +185,7 @@ void FileEngine::capabilities(
     );
 }
 
-void FileEngine::listDirectory(
-    std::filesystem::path const& path,
-    std::function<void(std::optional<std::vector<SharedData::DirectoryEntry>> entries, std::string const& info)>
-        onComplete
-)
+void FileEngine::listDirectory(std::filesystem::path const& path, std::function<void(Listing)> onComplete)
 {
     lazyOpen(
         [this, path, onComplete = std::move(onComplete)](auto const& channelId, std::string const& info)
@@ -185,7 +193,7 @@ void FileEngine::listDirectory(
             if (!channelId)
             {
                 Log::error("Cannot list directory, no sftp channel");
-                onComplete(std::nullopt, info);
+                onComplete(std::unexpected(ListingFailure{.reason = info}));
                 return;
             }
 
@@ -198,24 +206,21 @@ void FileEngine::listDirectory(
 
                     if (val.hasOwnProperty("error") || !val.hasOwnProperty("entries"))
                     {
-                        if (val.hasOwnProperty("error"))
-                        {
-                            Log::error("(Frontend) Failed to list directory: {}", val["error"].as<std::string>());
-                        }
-                        else
-                        {
-                            Log::error("(Frontend) Failed to list directory: no entries");
-                        }
-                        onComplete(
-                            std::nullopt, val.hasOwnProperty("error") ? val["error"].as<std::string>() : "No entries"
-                        );
-                        return;
+                        ListingFailure failure{
+                            .reason = val.hasOwnProperty("error")
+                                ? val["error"].as<std::string>()
+                                : std::string{"No entries"},
+                            .isGone = val.hasOwnProperty("isGone") && val["isGone"].as<bool>(),
+                            .isConnectionLost =
+                                val.hasOwnProperty("isConnectionLost") && val["isConnectionLost"].as<bool>(),
+                        };
+                        Log::error("(Frontend) Failed to list directory: {}", failure.reason);
+                        return onComplete(std::unexpected(std::move(failure)));
                     }
 
                     onComplete(
                         nlohmann::json::parse(Nui::JSON::stringify(val))["entries"]
-                            .get<std::vector<SharedData::DirectoryEntry>>(),
-                        "Success"
+                            .get<std::vector<SharedData::DirectoryEntry>>()
                     );
                 },
                 channelId.value().value(),
@@ -1030,6 +1035,38 @@ void FileEngine::addBulkDelete(
                 },
                 channelId.value().value(),
                 bulkOperationId.value(),
+                request
+            );
+        }
+    );
+}
+
+void FileEngine::addCopy(
+    SharedData::RemoteCopyRequest request,
+    Ids::OperationId const& operationId,
+    std::function<void(bool success, std::string const& info)> onQueued
+)
+{
+    lazyOpen(
+        [this, request = std::move(request), operationId, onQueued = std::move(onQueued)](
+            auto const& channelId, std::string const& info
+        )
+        {
+            if (!channelId)
+            {
+                Log::error("Cannot copy or move on the server, no channel");
+                return onQueued(false, info);
+            }
+            Nui::RpcClient::callWithBackChannel(
+                fmt::format("Session::{}::sftp::addCopy", impl_->engine->sessionId().value()),
+                [onQueued](Nui::val reply)
+                {
+                    if (reply.hasOwnProperty("error"))
+                        return onQueued(false, reply["error"].as<std::string>());
+                    onQueued(true, "Success");
+                },
+                channelId->value(),
+                operationId.value(),
                 request
             );
         }

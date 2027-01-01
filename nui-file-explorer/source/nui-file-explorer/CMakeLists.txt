@@ -6,6 +6,7 @@ if (EMSCRIPTEN)
         STATIC
             "${CMAKE_CURRENT_LIST_DIR}/file_grid.cpp"
             "${CMAKE_CURRENT_LIST_DIR}/side.cpp"
+            "${CMAKE_CURRENT_LIST_DIR}/side_id.cpp"
             "${CMAKE_CURRENT_LIST_DIR}/drop_event_extractor.cpp"
             "${CMAKE_CURRENT_LIST_DIR}/path_suggestion_cache.cpp"
             "${CMAKE_CURRENT_LIST_DIR}/side/flavor_implementation.cpp"
