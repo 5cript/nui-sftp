@@ -47,6 +47,14 @@ namespace NuiFileExplorer
     {
         return *side_->impl_;
     }
+    std::string FlavorImplementation::iconKindOf(Item const& item)
+    {
+        if (item.type == Item::Type::Directory)
+            return "directory";
+        if (item.isDirectoryLike())
+            return "directory-link";
+        return "file";
+    }
     void FlavorImplementation::onDrop(Nui::WebApi::DragEvent event, std::optional<Item> const& droppedOnItem)
     {
         event.stopPropagation();

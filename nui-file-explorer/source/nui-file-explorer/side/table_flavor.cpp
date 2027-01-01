@@ -371,9 +371,7 @@ namespace NuiFileExplorer
                                 alt = "???",
                                 width = "16",
                                 height = "16",
-                                style = item.item.type == Item::Type::Directory
-                                    ? "--nui-file-grid-icon-filter: hue-rotate(120deg)"
-                                    : "--nui-file-grid-icon-filter: invert(100%) brightness(2)",
+                                "data-icon-kind"_attr = iconKindOf(item.item),
                             }(),
                             span{}(item.displayFilename)
                         ),
