@@ -14,10 +14,11 @@ scripts/screenshots/take.sh
 - The demo tree is copied to the SFTP server (default: the sftp-container `sftpuser@192.168.178.70:5000`) under
   `/home/sftpuser/demo`, which is replaced on every run. A directory there that this script did not create is never
   touched.
+- `server_copy` copies a folder of 6 GB on the server, which needs 12 GB free there. Both are removed after the scenes.
 - Output goes to `build/screenshots/`: framed PNGs (rounded corners, an outline and a drop shadow on a transparent
   border, like Spectacle), raw captures in `raw/`, and the profile and app logs in `work/`.
-- Pick scenes with `--scenes session,settings`. The scenes are `session`, `history`, `snippets`, `synchronize`,
-  `download_as_archive`, `live_edit`, `theming`, `settings` and `local`. Use `--scale 2` for HiDPI images.
+- Pick scenes with `--scenes session,settings`. The scenes are `session`, `server_copy`, `history`, `snippets`,
+  `synchronize`, `download_as_archive`, `live_edit`, `theming`, `settings` and `local`. Use `--scale 2` for HiDPI images.
 
 ## Upload
 
