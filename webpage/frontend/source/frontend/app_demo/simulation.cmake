@@ -1,0 +1,33 @@
+# The simulated backend without anything of the browser, shared by the page and its tests. Expects WEBPAGE_APP_ROOT, the
+# root of the repository.
+set(WEBPAGE_SIMULATION_SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/command_library.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/comparison.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/demo_data.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/file_tree.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/line_editor.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/lower_case.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/open_documents.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/shell.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/simulated_backend.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/simulated_session.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/transfer_queue.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/window_layout.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/world.cpp"
+    "${WEBPAGE_APP_ROOT}/shared_data/source/shared_data/directory_entry.cpp"
+    "${WEBPAGE_APP_ROOT}/shared_data/source/shared_data/file_operations/compared_state.cpp"
+    "${WEBPAGE_APP_ROOT}/shared_data/source/shared_data/sync/case_fold.cpp"
+    "${WEBPAGE_APP_ROOT}/shared_data/source/shared_data/sync/diff.cpp"
+    "${WEBPAGE_APP_ROOT}/shared_data/source/shared_data/sync/diff_tree_store.cpp"
+    "${WEBPAGE_APP_ROOT}/shared_data/source/shared_data/sync/enqueue_minimizer.cpp"
+    "${WEBPAGE_APP_ROOT}/utility/source/utility/utf8.cpp"
+)
+set(WEBPAGE_SIMULATION_INCLUDES
+    "${WEBPAGE_APP_ROOT}/shared_data/include"
+    "${WEBPAGE_APP_ROOT}/remote_io/include"
+    "${WEBPAGE_APP_ROOT}/ids/include"
+    "${WEBPAGE_APP_ROOT}/paths/include"
+    "${WEBPAGE_APP_ROOT}/utility/include"
+    "${WEBPAGE_APP_ROOT}/constants/include"
+    "${WEBPAGE_APP_ROOT}/dependencies/gimo/include"
+)
