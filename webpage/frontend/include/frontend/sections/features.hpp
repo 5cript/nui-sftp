@@ -7,10 +7,7 @@
 namespace NuiSftpPage::Sections
 {
     /**
-     * @brief Features section with the eight-slide product carousel.
-     *
-     * Owns the carousel and the shared page index so the slide state survives
-     * across re-renders of the page frame.
+     * @brief The feature carousel with a list of all features to jump to.
      */
     class Features
     {
