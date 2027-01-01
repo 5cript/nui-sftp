@@ -86,7 +86,8 @@ namespace NuiSftpPage::Sections
                     p{class_ = "hero-sub"}(
                         "Terminals and file transfers share one SSH connection, "
                         "and FTP servers open in the same file view. "
-                        "Synchronize folders, edit remote files with your local apps, "
+                        "Copy files on the server without downloading them, synchronize folders, "
+                        "edit remote files with your local apps, "
                         "and keep the commands you use. Free and open source."
                     ),
                     div{class_ = "hero-actions"}(
