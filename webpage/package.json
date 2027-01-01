@@ -9,5 +9,8 @@
     "devDependencies": {
         "live-server": "^1.2.2",
         "parcel": "^2.13.0"
+    },
+    "overrides": {
+        "@lezer/lr": "1.4.13"
     }
 }
