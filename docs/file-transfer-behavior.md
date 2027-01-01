@@ -208,6 +208,40 @@ Shift-JIS), then names are converted in both directions:
   that page lacks. FileZilla Server knows UTF-8 only: with another character set just ASCII names work there.
 - User name and password are sent as they are.
 
+## FTP on IIS
+
+IIS, the FTP server of Windows, differs from other servers in a few more ways than its names and times.
+
+### Partial uploads
+
+IIS usually deletes the partial file of an upload over plain FTP that is cancelled or loses its connection, also when
+the cancel was to keep it. Continue then starts from the beginning. The site setting `keepPartialUploads` keeps such
+files.
+
+Over TLS the partial file mostly stays, with or without that setting, but up to 16 KiB at its end can be bytes that were
+never sent. Before it continues an upload, nui-sftp compares the last 64 KiB of the partial file with the source and
+starts over when they differ. The finished file is right either way.
+
+### Links
+
+IIS lists a link to a directory, symbolic link or junction, as a plain directory. Only an attempt to remove it tells
+them apart, so on a server that says it is Windows:
+
+- A recursive delete tries to remove each directory before it opens it. A link goes and its target keeps its files. A
+  directory that IIS refuses to remove keeps its content and is listed as failed. Links and empty directories are gone
+  while the card still scans, so a cancel does not bring them back.
+- A sync that deletes a directory does the same. When the link itself stays, its target counts as content of the synced
+  directory, and files in it can be replaced and deleted.
+- File Tracking does not check for links. Through one it deletes only files it uploaded there itself.
+
+Links to files are listed as empty files.
+
+### IIS on a client version of Windows
+
+Client versions like Windows 11 serve two downloads over plain FTP at a time, for all sites together. Further ones wait
+until one ends, and fail when that takes longer than the "Transfer Stall Timeout" of the session, 30 seconds by default.
+Downloads over TLS and Windows Server do not have this limit.
+
 ## Sync
 
 A sync compares the files of both sides by size and modification time. Times compare at the coarser precision of
