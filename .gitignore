@@ -13,3 +13,4 @@ install
 .mcp.json
 licenses/npm-licenses.json
 webpage/design/*
+__pycache__/
