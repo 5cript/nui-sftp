@@ -28,6 +28,17 @@ if (NOT COMMAND set_common_options)
     endfunction()
 endif()
 
+set(WEBPAGE_SCREENSHOT_BASE
+    "https://s3.g.s4.mega.io/jgemkib4a5fte35rktt5wxrwkw4ejk4ybemkf/nui-sftp-releases/images/Website"
+    CACHE STRING "Where the page loads its app pictures from, without a trailing slash"
+)
+option(WEBPAGE_TESTS "Build the tests of the backend that is simulated for the app on the page" OFF)
+
+set(WEBPAGE_APP_BUNDLE "" CACHE PATH
+    "The frontend of the app for the walkthrough: the bin directory of a release build. Without it the section is left out"
+)
+set(WEBPAGE_APP_LANGUAGES "en_US" CACHE STRING "Languages the app on the page comes with, comma separated")
+
 set(WEBPAGE_PREJS_FILE "${CMAKE_CURRENT_LIST_DIR}/frontend/source/frontend/js/module.js")
 
 if (EMSCRIPTEN)
@@ -50,11 +61,14 @@ else()
         SOURCE_DIR
             "${CMAKE_CURRENT_LIST_DIR}"
         CMAKE_OPTIONS
+            "-DWEBPAGE_SCREENSHOT_BASE=${WEBPAGE_SCREENSHOT_BASE}"
+            "-DWEBPAGE_APP_BUNDLE=${WEBPAGE_APP_BUNDLE}"
     )
 
-    # Stage committed static assets (SVG icons, etc.) into the parcel dist
-    # after the webpage builds, so the C++ runtime can reference them as
-    # `assets/<name>` URLs. Screenshots are loaded from S4 at runtime.
+    # Stage committed static assets (excerpts, licenses) into the parcel dist
+    # after the webpage builds, so the page can reference them as
+    # `assets/<name>` URLs at runtime. Screenshots are loaded from
+    # WEBPAGE_SCREENSHOT_BASE.
     set(WEBPAGE_DIST_DIR "${CMAKE_BINARY_DIR}/module_nui-sftp-webpage/bin")
     add_custom_command(
         TARGET nui-sftp-webpage-emscripten POST_BUILD
@@ -64,4 +78,39 @@ else()
         COMMENT "Staging committed page assets into webpage dist"
         VERBATIM
     )
+
+    if (WEBPAGE_APP_BUNDLE)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        find_program(WEBPAGE_WASM_OPT wasm-opt
+            HINTS "${CMAKE_BINARY_DIR}/_deps/emscripten-src/upstream/bin"
+        )
+        set(WEBPAGE_PACKAGED_APP "${CMAKE_BINARY_DIR}/packaged_app")
+        add_custom_command(
+            OUTPUT "${WEBPAGE_PACKAGED_APP}/manifest.json"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/scripts/package_app.py"
+                --bundle "${WEBPAGE_APP_BUNDLE}"
+                --output "${WEBPAGE_PACKAGED_APP}"
+                --languages "${WEBPAGE_APP_LANGUAGES}"
+                "$<$<BOOL:${WEBPAGE_WASM_OPT}>:--wasm-opt;${WEBPAGE_WASM_OPT}>"
+            COMMAND_EXPAND_LISTS
+            DEPENDS
+                "${CMAKE_CURRENT_LIST_DIR}/scripts/package_app.py"
+                "${WEBPAGE_APP_BUNDLE}/index.wasm"
+            COMMENT "Packing the frontend of the app for the webpage"
+            VERBATIM
+        )
+        add_custom_target(nui-sftp-webpage-app DEPENDS "${WEBPAGE_PACKAGED_APP}/manifest.json")
+        add_dependencies(nui-sftp-webpage-emscripten nui-sftp-webpage-app)
+        add_custom_command(
+            TARGET nui-sftp-webpage-emscripten POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${WEBPAGE_PACKAGED_APP}" "${WEBPAGE_DIST_DIR}/app"
+            COMMENT "Staging the frontend of the app into webpage dist"
+            VERBATIM
+        )
+    endif()
+
+    if (WEBPAGE_TESTS)
+        enable_testing()
+        add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/test/app_demo")
+    endif()
 endif()

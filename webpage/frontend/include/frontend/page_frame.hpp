@@ -21,6 +21,11 @@ namespace NuiSftpPage
 
         Nui::ElementRenderer render();
 
+        /**
+         * @brief Starts what needs its elements in the document. Called once, after the page was rendered.
+         */
+        void start();
+
       private:
         struct Implementation;
         std::unique_ptr<Implementation> impl_;

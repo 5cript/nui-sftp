@@ -5,18 +5,74 @@
     <title>NuiSftp - A modern SFTP, FTP &amp; SSH workbench</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Free and open source SFTP, FTP and SSH client for Windows, Linux and macOS." />
+    <meta name="theme-color" content="#eef0f8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#05060a" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://nui-sftp.nuicpp.org/" />
+    <meta property="og:title" content="NuiSftp - A modern SFTP, FTP &amp; SSH workbench" />
+    <meta property="og:description" content="Free and open source SFTP, FTP and SSH client for Windows, Linux and macOS." />
+    <meta property="og:image" content="https://s3.g.s4.mega.io/jgemkib4a5fte35rktt5wxrwkw4ejk4ybemkf/nui-sftp-releases/images/Screenshots/session.png" />
+    <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="./source/preferences.js"></script>
 
-    <link rel="stylesheet" href="./styles/styles.css" />
-    <link rel="stylesheet" href="../../../../dependencies/5cript-nui-components/styles/carousel.css" />
+    <link rel="stylesheet" href="./styles/main.css" />
 
-    <script type="module" src="./source/lightbox.js"></script>
-    <script type="module" src="./source/clipboard.js"></script>
+    <script type="module" src="./source/showcase.js"></script>
+    <script type="module" src="./source/app_frame.js"></script>
     <script type="module" defer src="../bin/index.js"></script>
 </head>
+<!-- Shown until the page is loaded, and to visitors without WebAssembly. The words are the ones of hero.cpp. -->
 <body>
+    <div class="backdrop">
+        <svg class="brand-mark" viewBox="0 0 500 500" aria-hidden="true">
+            <g transform="matrix(1.4755152,0,0,1.4755152,-118.95322,-118.94235)">
+                <path class="brand-mark__down" d="m 364.3,293.5 -0.3,0.4 -26.6,31.8 -22.6,26.8 -22.6,-26.8 -26.6,-31.8 -0.3,-0.4 h 29 v -28.2 c 0.1,0 0.1,0 0.1,0 l 0.2,-31.8 c -0.1,-3.2 -0.2,-6.4 -0.5,-9.7 -1.8,-26 -24.3,-39.5 -47.2,-37.1 -25,2.5 -39.7,20.2 -41,46.3 0,0.6 0,1.2 0,1.9 0,0.9 0,1.8 0,2.7 L 202,233 192.9,222.4 c -0.2,-0.2 -0.3,-0.4 -0.6,-0.6 l -7.3,-8.7 -11.4,13.5 -9.1,10.8 v -89.9 h 41.3 v 24.1 c 13.5,-17.2 33.5,-24.3 55.6,-24.1 46.7,0.4 73,36.3 73.3,80.9 v 4.6 c 0,0 0.1,7.5 0.1,7.5 v 24.8 c 0.1,0 0.3,28.2 0.3,28.2 h 29 z" />
+                <polygon class="brand-mark__up" points="164.7,292 135.7,292 136,291.6 162.6,259.8 185.1,233 207.7,259.8 234.2,291.6 234.5,292 205.5,292 205.4,320.1 205.2,352.5 185.1,352.3 165,352.5 164.9,320.1" />
+            </g>
+        </svg>
+    </div>
+    <header class="nav glass">
+        <a class="nav__brand" href="./"><span class="brand-mark"></span><span>NuiSftp</span></a>
+    </header>
+    <main>
+        <section class="hero hero--still">
+            <div class="hero__pinned">
+                <div class="hero__first-screen">
+                    <div class="hero__words">
+                        <h1>A modern SFTP &amp; FTP workbench</h1>
+                        <p class="hero__lead">
+                            Terminals and file transfers share one SSH connection, and FTP servers open in the same file view.
+                        </p>
+                        <div class="hero__actions">
+                            <a class="button button--action" href="https://github.com/5cript/nui-sftp/releases/latest">Download</a>
+                            <a class="button button--glass" href="https://github.com/5cript/nui-sftp">View source</a>
+                        </div>
+                        <p class="hero__facts">For Windows, Linux and macOS. Free and open source, MIT license.</p>
+                    </div>
+                </div>
+                <div class="ride">
+                    <div class="ride__words">
+                        <h2>Shells and transfers on one connection</h2>
+                        <div class="ride__texts">
+                            <p class="ride__text">
+                                Each terminal is a channel of the same SSH connection. The server sets how many can be open.
+                            </p>
+                            <p class="ride__text">
+                                The file explorer shows one side or two: local files, files on the server, or both next to each other.
+                            </p>
+                            <p class="ride__text">
+                                File transfers run on that connection as well, several at a time.
+                            </p>
+                            <p class="ride__text">
+                                Commands that are needed often can be saved as snippets, with placeholders for the parts that
+                                change.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
 </body>
 </html>
