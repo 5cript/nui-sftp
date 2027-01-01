@@ -23,6 +23,12 @@ namespace NuiFileExplorer
         SideImplementation& impl() const;
 
         /**
+         *  @brief What the icon of @p item shows, as the value of `data-icon-kind`. The stylesheet filters by it.
+         *  @return "directory", "directory-link" for a link to a directory, or "file" for anything else.
+         */
+        static std::string iconKindOf(Item const& item);
+
+        /**
          *  @brief Resolve the item index from an event target by walking up to the nearest `[data-index]` ancestor.
          *  @param target The event target (typically `event.val()["target"]`).
          *  @return Item index, or -1 if no item ancestor was found.

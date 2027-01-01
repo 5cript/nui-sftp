@@ -237,6 +237,20 @@
     }
 }
 
+/* The file icons are black. A host sets the filters of its own background, always filter functions and never "none",
+   other functions get appended to them. */
+.nui-file-grid img[data-icon-kind="file"] {
+    --nui-file-grid-icon-filter: var(--nui-file-grid-file-icon-filter, invert(100%) brightness(2));
+}
+
+.nui-file-grid img[data-icon-kind="directory"] {
+    --nui-file-grid-icon-filter: var(--nui-file-grid-directory-icon-filter, hue-rotate(120deg));
+}
+
+.nui-file-grid img[data-icon-kind="directory-link"] {
+    --nui-file-grid-icon-filter: var(--nui-file-grid-directory-link-icon-filter, invert(100%) brightness(2));
+}
+
 .nui-file-grid-item-icons {
     display: flex;
     flex-direction: column;

@@ -306,6 +306,9 @@
     --nui-file-grid-tile-hover-background: rgba(255, 255, 255, 0.75);
     --nui-file-grid-tile-hover-border: rgba(0, 0, 0, 0.28);
 
+    /* Leaves the black file icons as they are. */
+    --nui-file-grid-file-icon-filter: invert(0%);
+
     --nui-file-grid-origin-accent: color-mix(in srgb, var(--theme-color) 80%, var(--anti-brightness-mixin) var(--anti-brightness-mixin-percent));
     --nui-file-grid-origin-warning-color: color-mix(in srgb, var(--script-nui-components-toast-warning, #e0a02e) 70%, var(--anti-brightness-mixin) 30%);
     --document-editor-unsaved-color: color-mix(in srgb, var(--script-nui-components-toast-warning, #e0a02e) 70%, var(--anti-brightness-mixin) 30%);
