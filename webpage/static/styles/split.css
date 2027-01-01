@@ -1,0 +1,181 @@
+/* A section with words on one side and a figure on the other. Every second one is mirrored by split--mirrored. */
+.split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr);
+    align-items: center;
+    gap: clamp(28px, 5vw, 76px);
+}
+.split--mirrored {
+    grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+}
+.split--mirrored .split__words {
+    order: 1;
+}
+.split__words {
+    display: grid;
+    align-content: center;
+    gap: 20px;
+}
+.split__paragraphs {
+    display: grid;
+    gap: 14px;
+}
+.split__words p {
+    max-width: 58ch;
+    color: var(--ink-dim);
+    font-size: 17px;
+}
+.split__words .split__note {
+    color: var(--ink-muted);
+    font-size: 14px;
+}
+.split__figure {
+    min-width: 0;
+    margin: 0;
+    border-radius: var(--radius-xl);
+}
+
+@media (max-width: 900px) {
+    .split,
+    .split--mirrored {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .split--mirrored .split__words {
+        order: 0;
+    }
+    /* The figure comes before the controls that change it. */
+    .split__words:has(.conditions) {
+        display: contents;
+    }
+    .split__words:has(.conditions) + .split__figure {
+        order: 1;
+    }
+    .split__words .conditions {
+        order: 2;
+    }
+    .split__words:has(.conditions) .split__note {
+        order: 3;
+    }
+    .split:has(.conditions) {
+        gap: 20px;
+    }
+}
+
+/* Glass pipes of the illustrations. */
+.glass-pipe__stop--local {
+    stop-color: var(--local);
+}
+.glass-pipe__stop--remote {
+    stop-color: var(--remote);
+}
+.glass-pipe__body {
+    fill-opacity: 0.18;
+    stroke-opacity: 0.85;
+    stroke-width: 1.5;
+}
+.glass-pipe__shine {
+    fill: none;
+    stroke: light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.34));
+    stroke-linecap: round;
+    stroke-width: 2.5;
+}
+.pipe-flow {
+    fill: none;
+    stroke: var(--remote);
+    stroke-width: 15;
+    stroke-dasharray: var(--block) var(--gap);
+    animation: pipe-flow var(--round) linear infinite;
+}
+@keyframes pipe-flow {
+    from {
+        stroke-dashoffset: calc(var(--block) + var(--gap));
+    }
+    to {
+        stroke-dashoffset: 0px;
+    }
+}
+/* How far a chunk has come, from 0 to 1. Registered, so it can be animated. */
+@property --way {
+    syntax: '<number>';
+    inherits: false;
+    initial-value: 0;
+}
+.pipe-chunk {
+    offset-distance: calc(var(--way) * 100%);
+    offset-rotate: auto;
+    transform-origin: 0 0;
+    animation: pipe-chunk var(--round) linear(0, 0.5 var(--first-half, 50%), 1) infinite;
+    animation-delay: calc(var(--head-start) * var(--round) * -1);
+}
+@keyframes pipe-chunk {
+    from {
+        --way: 0;
+    }
+    to {
+        --way: 1;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .pipe-flow {
+        animation: none;
+    }
+    .pipe-chunk {
+        animation-play-state: paused;
+    }
+}
+
+/* The sliders of 5cript-nui-components, their colours come from the tokens. */
+.conditions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 28px;
+}
+.conditions--single {
+    grid-template-columns: minmax(0, 1fr);
+}
+.condition {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 6px 10px;
+    color: var(--ink-dim);
+    font-size: 14px;
+    line-height: 1.3;
+}
+.condition__value {
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    font-weight: 620;
+    white-space: nowrap;
+}
+.condition .script-nui-slider {
+    --script-nui-components-slider-track-color: var(--line-strong);
+    --script-nui-components-slider-track-fill-color: var(--action);
+    --script-nui-components-slider-thumb-color: light-dark(#ffffff, #e9eaf3);
+    --script-nui-components-slider-thumb-size: 20px;
+    --script-nui-components-slider-track-height: 5px;
+    grid-column: 1 / -1;
+    margin: 0;
+    touch-action: pan-y;
+}
+@media (pointer: coarse) {
+    .condition .script-nui-slider {
+        --script-nui-components-slider-thumb-size: 26px;
+        height: 34px;
+    }
+}
+@media (max-width: 340px) {
+    .conditions {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+    }
+}
+
+.script-nui-slider:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--remote-ink);
+    outline-offset: 2px;
+}
+.script-nui-slider:focus-visible::-moz-range-thumb {
+    outline: 2px solid var(--remote-ink);
+    outline-offset: 2px;
+}
