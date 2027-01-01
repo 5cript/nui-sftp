@@ -51,6 +51,16 @@ namespace NuiSftpPage::Sections
 
                 return std::vector<Feature>{
                     {
+                        "server_copy",
+                        "Copy on the server, without the download",
+                        "Open an SFTP server in both panels and drag files or whole folders from one to the other. "
+                        "The server does the work itself, so copying a large backup is limited by its disk and not by "
+                        "your internet connection. Copies need a server with the copy-data extension, which OpenSSH "
+                        "has since version 9.0.",
+                        {"No download needed", "Files and folders", "Progress and speed"},
+                        screenshotUrl("server_copy.png"),
+                    },
+                    {
                         "sync",
                         "Folder synchronization",
                         "Compare a local and a remote folder and review the differences before anything is "
@@ -58,6 +68,15 @@ namespace NuiSftpPage::Sections
                         "only one, and leave out hidden files or whatever .gitignore lists.",
                         {"Preview", "Per-file selection", "One or both directions"},
                         screenshotUrl("synchronize.png"),
+                    },
+                    {
+                        "file_explorer",
+                        "Local or remote in every column",
+                        "The file explorer can show your local filesystem and the server filesystem independently "
+                        "in two panels that you can set to show either. Two local panels are handy for sorting files "
+                        "on your machine, two remote panels for doing the same on the server. Drag files from one to "
+                        "the other, or copy and paste them, whatever the two show.",
+                        {"One or two columns", "Drag and drop", "Copy and paste"},
                     },
                     {
                         "live_edit",

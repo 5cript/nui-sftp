@@ -85,6 +85,13 @@ There will not be support for any other systems (Mobile Devices or BSD).
 
 # Feature List
 
+## Copy and Move on the Server
+Copy and move files on an SFTP server without downloading them. Open the server in both panels and drag files or whole folders from one to the other, or use cut, copy and paste. The server does the work itself, so copying a large backup is limited by its disk and not by your internet connection. The operation queue shows progress and speed, and a copy can be cancelled like any transfer. Copies need a server with the `copy-data` extension, which OpenSSH has since version 9.0. [Copies and moves within the server](docs/file-transfer-behavior.md#copies-and-moves-within-the-server) describes the details.
+![ServerCopy](https://s3.g.s4.mega.io/jgemkib4a5fte35rktt5wxrwkw4ejk4ybemkf/nui-sftp-releases/images/Screenshots/server_copy.png)
+
+## File Explorer
+The file explorer can show your local filesystem and the server filesystem independently in two panels that you can set to show either. Two local panels are handy for sorting files on your machine, two remote panels for doing the same on the server. Drag files from one panel to the other, or copy and paste them, whatever the two show. An FTP session shows the server in one panel only.
+
 ## Synchronization
 Compare a local and a remote folder and review the differences before anything is transferred. Choose the files to upload, download or delete, synchronize in both directions or only one, and leave out hidden files or whatever `.gitignore` lists.
 ![Synchronize](https://s3.g.s4.mega.io/jgemkib4a5fte35rktt5wxrwkw4ejk4ybemkf/nui-sftp-releases/images/Screenshots/synchronize.png)
