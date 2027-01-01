@@ -1,0 +1,711 @@
+.sc-layers {
+    --chrome: light-dark(#eceef2, #0e0e14);
+    --chrome-glass: light-dark(rgba(240, 242, 252, 0.46), rgba(30, 33, 50, 0.46));
+    --field: light-dark(rgba(44, 48, 76, 0.13), rgba(8, 9, 16, 0.42));
+    --terminal: light-dark(rgba(24, 25, 34, 0.93), rgba(12, 13, 20, 0.66));
+    --splitter: light-dark(#8f9096, #67676b);
+    --app-line: light-dark(rgba(28, 30, 48, 0.34), rgba(255, 255, 255, 0.24));
+    --app-line-soft: light-dark(rgba(28, 30, 48, 0.16), rgba(255, 255, 255, 0.12));
+    --app-text: light-dark(#15172a, #f0f0f5);
+    --app-text-dim: light-dark(#4c5066, #b3b5c4);
+    --accent: light-dark(oklch(0.5 0.12 195), oklch(0.78 0.13 195));
+    --selection: light-dark(oklch(0.55 0.18 295), oklch(0.7 0.18 295));
+    --shine: light-dark(#fff, rgba(240, 243, 255, 0.74));
+    --shine-far: light-dark(#fff, rgba(236, 240, 255, 0.5));
+    --shine-dim: light-dark(rgba(132, 138, 205, 0.55), rgba(255, 255, 255, 0.16));
+    --edge-deep: light-dark(oklch(0.72 0.07 275), oklch(0.3 0.06 275));
+    --edge-clear: light-dark(oklch(0.9 0.04 275), oklch(0.56 0.07 275));
+    --hair: 1px;
+    --rim: max(1px, var(--hair) * 0.8);
+
+    position: absolute;
+    inset: 0;
+    color: var(--app-text);
+    font-size: 14px;
+    line-height: 1.3;
+    user-select: none;
+}
+.sc-layers__description {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+.sc-layers__window {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-style: preserve-3d;
+    transform-origin: 0 0;
+    pointer-events: none;
+}
+.is-moving:not(.is-still) .sc-layers__window,
+.is-moving:not(.is-still) .sc-layers__slab,
+.is-moving .sc-layers__flyer {
+    will-change: transform;
+}
+.sc-layers__plate,
+.sc-layers__slab,
+.sc-layers__flyer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-style: preserve-3d;
+}
+.sc-layers__plate {
+    inset: 0;
+    border-radius: 28px;
+}
+
+.sc-layers__ground {
+    position: absolute;
+    inset: 84px 38px 4px 54px;
+    border-radius: 40px;
+    /* A shadow leaves out its own box, whose edge would show below the base plate. */
+    --shade: light-dark(rgba(58, 52, 140, 0.34), rgba(0, 0, 0, 0.6));
+    background: var(--shade);
+    box-shadow: 0 0 68px 44px var(--shade);
+}
+
+/* Four strips below the face: the side of the glass as the camera sees it. Masks, filters and will-change
+   on many parts each cost a pass per frame, so everything here is painted once instead. */
+.sc-layers__edge {
+    --strip: 19px;
+    --far-edge: color-mix(in oklab, var(--edge-clear) 34%, transparent);
+    --run: var(--edge-clear), var(--edge-deep) 13%, var(--edge-clear) 24%, var(--edge-deep) 47%, var(--edge-deep) 60%,
+        var(--edge-clear) 82%, var(--edge-deep);
+
+    position: absolute;
+    inset: calc(-1 * var(--frame));
+    border: var(--rim) solid var(--shine-dim);
+    border-bottom-color: var(--shine-far);
+    border-left-color: var(--shine-far);
+    border-radius: 22px;
+    background:
+        linear-gradient(90deg, var(--run)) 0 100% / 100% var(--strip),
+        linear-gradient(var(--run)) 0 0 / var(--strip) 100%,
+        linear-gradient(transparent, var(--far-edge)) 100% 0 / var(--strip) 100%,
+        linear-gradient(90deg, var(--far-edge), transparent) 0 0 / 100% var(--strip);
+    background-origin: border-box;
+    background-repeat: no-repeat;
+}
+.sc-layers__plate .sc-layers__edge {
+    --strip: 34px;
+    inset: 0;
+    border-radius: inherit;
+    --edge-deep: light-dark(oklch(0.74 0.09 285), oklch(0.33 0.1 285));
+    --edge-clear: light-dark(oklch(0.87 0.07 220), oklch(0.6 0.1 235));
+}
+.sc-layers__slab--local {
+    --edge-deep: light-dark(oklch(0.66 0.17 300), oklch(0.38 0.17 298));
+    --edge-clear: light-dark(oklch(0.84 0.1 305), oklch(0.66 0.2 302));
+}
+.sc-layers__slab--remote {
+    --edge-deep: light-dark(oklch(0.68 0.1 205), oklch(0.38 0.075 210));
+    --edge-clear: light-dark(oklch(0.86 0.09 195), oklch(0.72 0.12 195));
+}
+
+.sc-layers__plate-face {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border: var(--rim) solid var(--shine-dim);
+    border-top-color: var(--shine);
+    border-radius: inherit;
+    background:
+        radial-gradient(38% 62% at 44% 72%, light-dark(oklch(0.66 0.2 300 / 0.5), oklch(0.58 0.23 298 / 0.8)), transparent),
+        radial-gradient(36% 66% at 84% 64%, light-dark(oklch(0.76 0.13 195 / 0.62), oklch(0.7 0.14 195 / 0.7)), transparent),
+        linear-gradient(112deg, light-dark(rgba(255, 255, 255, 0.72), rgba(190, 200, 255, 0.2)), transparent 34%),
+        light-dark(rgba(226, 230, 248, 0.62), rgba(38, 42, 72, 0.6));
+}
+.sc-layers__glass {
+    position: absolute;
+    inset: calc(-1 * var(--frame));
+    border-radius: 22px;
+}
+/* A blur of this size is the most expensive thing on the stage, so only glass over text gets it. */
+.sc-layers:not(.is-whole, .sc-layers--compact) .sc-layers__slab--queue .sc-layers__glass,
+.sc-layers:not(.is-whole) .is-front .sc-layers__glass {
+    -webkit-backdrop-filter: blur(16px) saturate(170%) brightness(1.12);
+    backdrop-filter: blur(16px) saturate(170%) brightness(1.12);
+}
+/* On a phone denser glass does the same: the edge of the base plate lies right behind the queue. */
+.sc-layers--compact .sc-layers__slab--queue {
+    --chrome-glass: light-dark(rgba(240, 242, 252, 0.9), rgba(30, 33, 50, 0.9));
+}
+.sc-layers__bevel {
+    position: absolute;
+    inset: 0;
+    border: var(--rim) solid var(--shine-dim);
+    border-top-color: var(--shine);
+    border-left-color: var(--shine);
+    border-radius: inherit;
+    background: linear-gradient(118deg, light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.26)), light-dark(rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05)) 38%, light-dark(rgba(255, 255, 255, 0.46), rgba(255, 255, 255, 0.16)));
+    box-shadow:
+        inset 0 0 14px light-dark(rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.16)),
+        inset 0 -3px 5px -2px light-dark(rgba(70, 70, 150, 0.3), rgba(0, 0, 0, 0.5));
+}
+.sc-layers__solid {
+    position: absolute;
+    inset: var(--frame);
+    background: var(--chrome);
+    opacity: 0;
+}
+.sc-layers__plate .sc-layers__solid {
+    inset: 0;
+    background: var(--splitter);
+}
+.sc-layers__panel {
+    position: absolute;
+    inset: var(--frame);
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--chrome-glass);
+}
+.is-whole .sc-layers__panel {
+    background: none;
+}
+.sc-layers__slab .sc-layers__solid,
+.is-whole .sc-layers__panel {
+    border-radius: var(--corners);
+}
+.sc-layers__content {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+}
+.sc-layers__seat {
+    position: absolute;
+    border: var(--hair) solid light-dark(rgba(70, 72, 150, 0.2), rgba(214, 222, 255, 0.12));
+    border-radius: 14px;
+    background: light-dark(rgba(60, 66, 140, 0.04), rgba(0, 0, 0, 0.12));
+}
+.sc-layers__guide {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100px;
+    height: var(--rim);
+    background: light-dark(rgba(74, 70, 160, 0.5), rgba(226, 232, 255, 0.55));
+    transform-origin: 0 0;
+}
+.sc-layers__shade {
+    position: absolute;
+    top: 0;
+    left: 0;
+    --shade: light-dark(rgba(46, 46, 120, 0.26), rgba(3, 4, 16, 0.6));
+}
+.sc-layers__shade::before {
+    content: '';
+    position: absolute;
+    inset: 32px;
+    border-radius: 12px;
+    background: var(--shade);
+    box-shadow: 0 0 40px 24px var(--shade);
+}
+.sc-layers__shade[data-shade='local'] {
+    --shade: light-dark(rgba(96, 40, 170, 0.28), rgba(16, 2, 40, 0.62));
+}
+.sc-layers__shade[data-shade='remote'] {
+    --shade: light-dark(rgba(10, 88, 120, 0.28), rgba(0, 14, 24, 0.62));
+}
+.sc-layers__shade[data-shade='toolbar'] {
+    display: none;
+}
+.sc-layers__file-shade {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 88px;
+    height: 94px;
+    opacity: 0;
+    --shade: light-dark(rgba(40, 34, 100, 0.46), rgba(2, 2, 10, 0.7));
+}
+.sc-layers__file-shade::before {
+    content: '';
+    position: absolute;
+    inset: 17px;
+    border-radius: 8px;
+    background: var(--shade);
+    box-shadow: 0 0 20px 12px var(--shade);
+}
+
+/* App parts */
+.sc-layers__icon {
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.sc-layers b,
+.sc-layers strong {
+    font-weight: 560;
+}
+.sc-layers em {
+    color: var(--app-text-dim);
+    font-style: normal;
+}
+.sc-layers__control {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 12px;
+    border: var(--hair) solid var(--app-line);
+    border-radius: 6px;
+    background: var(--field);
+    white-space: nowrap;
+}
+.sc-layers__control--square {
+    flex: none;
+    justify-content: center;
+    width: 36px;
+    padding: 0;
+}
+.sc-layers__control--plain {
+    border-color: transparent;
+    background: none;
+}
+.sc-layers__control--select {
+    border-radius: 3px;
+    border-bottom-color: var(--app-text-dim);
+}
+.sc-layers__control--select .sc-layers__icon {
+    margin-left: 20px;
+}
+.sc-layers__control--split {
+    gap: 0;
+    padding: 0;
+}
+.sc-layers__control--split b {
+    padding: 0 11px;
+}
+.sc-layers__control--split i {
+    display: grid;
+    place-items: center;
+    align-self: stretch;
+    width: 25px;
+    border-left: var(--hair) solid var(--app-line-soft);
+    color: var(--accent);
+}
+.sc-layers__control.is-accent {
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--selection), light-dark(oklch(0.58 0.14 195), oklch(0.78 0.13 195)));
+    color: light-dark(#fff, #0a0a10);
+}
+.sc-layers__toolbar {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 54px;
+    padding: 0 10px;
+}
+.sc-layers__rule {
+    width: 1px;
+    height: 26px;
+    background: var(--app-line);
+}
+.sc-layers__space {
+    flex: 1;
+}
+.sc-layers__sessions {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    padding: 0 10px;
+    border-top: var(--hair) solid var(--app-line-soft);
+    background: light-dark(rgba(255, 255, 255, 0.5), var(--field));
+}
+.sc-layers__session {
+    padding: 4px 16px 5px;
+    border: var(--hair) solid var(--app-line-soft);
+    border-radius: 7px;
+    background: linear-gradient(var(--accent), var(--accent)) 50% 100% / calc(100% - 26px) 2px no-repeat;
+}
+.sc-layers__tabs {
+    display: flex;
+    flex: none;
+    align-items: flex-end;
+    gap: 3px;
+    height: 36px;
+    padding: 0 6px;
+    border-bottom: var(--hair) solid color-mix(in oklab, var(--accent) 50%, transparent);
+}
+.sc-layers__tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 22px;
+    height: 31px;
+    padding: 0 9px 0 15px;
+    border: var(--hair) solid var(--app-line-soft);
+    border-bottom: 0;
+    border-radius: 9px 9px 0 0;
+    color: var(--app-text-dim);
+    white-space: nowrap;
+}
+.sc-layers__tab--add {
+    gap: 0;
+    height: 27px;
+    margin-left: auto;
+    padding: 0 7px;
+    border-style: dashed;
+}
+.sc-layers__tab.is-active {
+    border-color: color-mix(in oklab, var(--accent) 55%, transparent);
+    background: linear-gradient(var(--accent), var(--accent)) 50% 100% / calc(100% - 22px) 2px no-repeat;
+    color: var(--app-text);
+    font-weight: 560;
+}
+.sc-layers__slab--terminal .sc-layers__content {
+    background: linear-gradient(var(--terminal), var(--terminal)) 0 36px no-repeat;
+}
+.sc-layers__terminal-bar {
+    display: flex;
+    justify-content: flex-end;
+    gap: 14px;
+    flex: none;
+    padding: 6px 14px;
+    color: oklch(0.78 0.13 195);
+}
+.sc-layers__terminal {
+    flex: 1;
+    margin: 0;
+    padding: 6px 12px;
+    overflow: hidden;
+    color: #eceef6;
+    font-family: var(--mono);
+    font-size: 14px;
+    line-height: 22.5px;
+}
+.sc-layers__queue-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    height: 52px;
+    padding: 0 10px;
+    border-bottom: var(--hair) solid color-mix(in oklab, var(--accent) 45%, transparent);
+}
+.sc-layers__queue-tabs {
+    display: flex;
+    flex: none;
+    gap: 4px;
+    height: 34px;
+    padding: 0 8px;
+    background: var(--field);
+    color: var(--app-text-dim);
+}
+.sc-layers__queue-tabs span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+}
+.sc-layers__queue-tabs .is-active {
+    border-bottom: 2px solid var(--accent);
+    color: var(--app-text);
+}
+.sc-layers__queue-tabs i {
+    min-width: 17px;
+    border-radius: 9px;
+    background: light-dark(#d98080, #5c1a1a);
+    color: light-dark(#3c0c0c, #fff);
+    font-size: 12px;
+    font-style: normal;
+    text-align: center;
+}
+.sc-layers__row {
+    display: grid;
+    grid-template: auto auto / 30px 1fr auto;
+    gap: 8px 8px;
+    align-items: center;
+    padding: 13px 14px 15px 10px;
+    border-bottom: var(--hair) solid var(--app-line-soft);
+    font-size: 14px;
+}
+.sc-layers__row-icon {
+    grid-row: span 2;
+    color: var(--accent);
+}
+.sc-layers__row-path {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--app-text-dim);
+    white-space: nowrap;
+}
+.sc-layers__row-count {
+    display: flex;
+    gap: 14px;
+    font-variant-numeric: tabular-nums;
+}
+.sc-layers__row-count span {
+    min-width: 62px;
+    text-align: right;
+}
+.sc-layers__bar {
+    position: relative;
+    grid-column: 2 / 4;
+    height: 22px;
+    overflow: hidden;
+    border-radius: 11px;
+    background: light-dark(#6c7080, #565a69);
+}
+.sc-layers__bar-fill {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: #cf6136;
+}
+.is-done .sc-layers__bar-fill {
+    background: #45a145;
+}
+.sc-layers__bar-text {
+    position: relative;
+    display: block;
+    color: #fff;
+    font: 600 13px/22px var(--mono);
+    text-align: center;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.sc-layers__queue-foot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 44px;
+    margin-top: auto;
+    padding: 0 12px;
+    border-top: var(--hair) solid color-mix(in oklab, var(--accent) 45%, transparent);
+}
+.sc-layers__switch {
+    width: 30px;
+    height: 18px;
+    border-radius: 9px;
+    background: radial-gradient(circle at 21px 50%, #fff 6px, transparent 7px), var(--accent);
+}
+
+.sc-layers__column-tools {
+    display: flex;
+    flex: none;
+    gap: 7px;
+    padding: 8px 8px 4px;
+}
+.sc-layers__search {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 10px;
+    border-bottom: var(--hair) solid var(--app-line-soft);
+}
+.sc-layers__search span {
+    width: 190px;
+    padding: 6px 10px;
+    border: var(--hair) solid var(--app-line-soft);
+    border-bottom-color: var(--app-text-dim);
+    background: var(--field);
+    color: var(--app-text-dim);
+}
+.sc-layers__location strong {
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+    gap: 6px;
+    padding: 0 11px;
+    border-right: var(--hair) solid var(--app-line);
+    color: light-dark(color-mix(in oklab, var(--accent) 84%, #000), var(--accent));
+    font-family: var(--body);
+    font-size: 13px;
+    font-weight: 680;
+}
+.sc-layers__wallpaper {
+    position: absolute;
+    inset: 0 0 48px;
+}
+.sc-layers__slab--local .sc-layers__wallpaper,
+.sc-layers__slab--remote .sc-layers__wallpaper {
+    background:
+        radial-gradient(110% 60% at 50% 20%, light-dark(rgba(150, 130, 200, 0.2), rgba(44, 62, 116, 0.5)), transparent),
+        radial-gradient(90% 60% at 90% 100%, light-dark(rgba(120, 160, 200, 0.22), rgba(20, 32, 66, 0.6)), transparent),
+        light-dark(rgba(238, 240, 244, 0.72), rgba(5, 6, 10, 0.6));
+}
+.sc-layers__tile {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border: var(--hair) solid light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.24));
+    border-radius: 11px;
+    background: light-dark(rgba(255, 255, 255, 0.52), rgba(255, 255, 255, 0.11));
+    color: light-dark(#161a2e, #fff);
+    font-size: 13px;
+    font-weight: 580;
+    white-space: nowrap;
+}
+.sc-layers__tile svg {
+    color: light-dark(#0c0d14, #fff);
+}
+.sc-layers__folder-back {
+    fill: #1e938a;
+}
+.sc-layers__folder-front {
+    fill: #4fe6d9;
+}
+.sc-layers__tile.is-away {
+    opacity: 0;
+    transition: opacity 500ms ease;
+}
+.sc-layers__tile.is-picked {
+    border-color: var(--selection);
+    background: color-mix(in oklch, var(--selection) 45%, transparent);
+}
+.sc-layers__tile:not(.is-fresh) {
+    transition:
+        background-color 700ms ease,
+        border-color 700ms ease;
+}
+.sc-layers__tile.is-picked {
+    transition-duration: 120ms;
+}
+.sc-layers__tile.is-fresh {
+    border-color: var(--selection);
+    background-color: color-mix(in oklch, var(--selection) 62%, transparent);
+}
+.sc-layers__tile--flying {
+    inset: 0;
+    border-color: light-dark(oklch(0.9 0.06 295), oklch(0.84 0.1 295));
+    background: linear-gradient(150deg, light-dark(oklch(0.84 0.09 295), oklch(0.62 0.18 295)), light-dark(oklch(0.74 0.13 295), oklch(0.46 0.17 295)) 70%);
+}
+.sc-layers__flyer {
+    pointer-events: none;
+    --edge-deep: light-dark(oklch(0.56 0.16 295), oklch(0.36 0.13 295));
+    --edge-clear: light-dark(oklch(0.7 0.14 295), oklch(0.56 0.16 295));
+}
+.sc-layers__flyer .sc-layers__edge {
+    --strip: 9px;
+    inset: 0;
+    border-radius: 11px;
+}
+.sc-layers__path {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 48px;
+    padding: 0 8px;
+    border-top: var(--hair) solid var(--app-line-soft);
+}
+.sc-layers__location {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    height: 36px;
+    border: var(--hair) solid var(--app-line);
+    border-bottom-color: var(--app-text-dim);
+    border-radius: 3px;
+    background: var(--field);
+}
+.sc-layers__location > span {
+    padding: 0 10px;
+    white-space: nowrap;
+}
+
+.sc-layers__part {
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 16px;
+    background: none;
+}
+.sc-layers__part:focus-visible {
+    outline: none;
+}
+.sc-layers__glass[data-part],
+.sc-layers__part {
+    cursor: pointer;
+    pointer-events: auto;
+}
+.is-focused .sc-layers__glass {
+    outline: 3px solid var(--remote-ink);
+    outline-offset: 4px;
+}
+.sc-layers__name {
+    position: absolute;
+    bottom: calc(100% + 18px);
+    left: 4px;
+    font: 620 25px/1 var(--display);
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms ease;
+}
+.sc-layers--compact .sc-layers__name {
+    bottom: calc(100% + 11px);
+    font-size: 22px;
+}
+.is-front .sc-layers__name {
+    opacity: 1;
+}
+.sc-layers__content {
+    transition: opacity 260ms ease;
+}
+.is-behind .sc-layers__content {
+    opacity: 0.46;
+}
+/* The name of the slab in front lies over these. */
+.sc-layers--compact .is-behind .sc-layers__content,
+.sc-layers__window:has(.sc-layers__slab--remote.is-front) .sc-layers__slab--toolbar .sc-layers__content {
+    opacity: 0.34;
+}
+
+.sc-layers__controls {
+    position: absolute;
+    left: calc(50% - var(--page) / 2);
+    top: 0;
+    display: flex;
+    gap: 8px;
+}
+.sc-layers__action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    min-height: 44px;
+    padding: 0 16px 0 13px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    background: var(--glass-sheen), var(--glass-strong);
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.sc-layers__action--square {
+    width: 44px;
+    padding: 0;
+}
+
+@media (max-width: 720px) {
+    .sc-layers__controls {
+        right: 0;
+        left: 0;
+        justify-content: center;
+    }
+    .sc-layers__control--select .sc-layers__icon {
+        margin-left: 10px;
+    }
+}
