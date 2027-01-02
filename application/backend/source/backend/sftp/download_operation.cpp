@@ -333,6 +333,14 @@ DownloadOperation::handleSymlinkInStrand(RemoteIo::IRemoteFileSystem& fileSystem
     // The link is created under the temp name and moved into place like a file. Its copy keeps the link's own
     // content, so a relative link still points into the downloaded tree.
     auto const& linkText = readResult.value().linkContent;
+    if (linkText.empty())
+    {
+        // It was one when it was listed.
+        Log::error("DownloadOperation: '{}' is no link on the server anymore.", options_.remotePath.value());
+        return std::unexpected(
+            Error{.type = ErrorType::CannotCreateSymlink, .extraInfo = "It is no link on the server anymore"}
+        );
+    }
     if (!Paths::isValidUtf8(linkText))
     {
         Log::error("DownloadOperation: The link '{}' points to a name that is not UTF-8.", options_.remotePath.value());
