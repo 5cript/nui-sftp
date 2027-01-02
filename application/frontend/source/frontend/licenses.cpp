@@ -10,6 +10,9 @@
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/attributes.hpp>
 #include <nui/frontend/api/console.hpp>
+#include <nui/frontend/utility/with_event_context.hpp>
+#include <nui/event_system/event_context.hpp>
+#include <nui/event_system/listen.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -95,12 +98,14 @@ namespace
 
 struct Licenses::Implementation
 {
+    /// Updates of the page do not touch this one, and filtering the licenses does not update the page.
+    Nui::EventContext context{};
     FrontendEvents* events;
-    Nui::Observed<bool> loaded{false};
-    Nui::Observed<std::vector<LicenseEntry>> entries{};
-    Nui::Observed<std::string> filter{};
+    bool loaded{false};
+    Nui::Observed<std::vector<LicenseEntry>> entries{context};
+    Nui::Observed<std::string> filter{context};
     /// Index into `entries`, or -1 to show the "All" view.
-    Nui::Observed<long long> selectedIndex{-1};
+    Nui::Observed<long long> selectedIndex{context, -1};
     ScriptNuiComponents::Tabs tabs{ScriptNuiComponents::Tabs::ClassNames{
         .bar = "lm-TabBar lm-TabBar-content",
         .item = "licenses-page-tab-item",
@@ -110,8 +115,9 @@ struct Licenses::Implementation
     }};
     int licensesTabId{-1};
     int aboutTabId{-1};
-    Nui::Observed<int> activeTabId{-1};
+    Nui::Observed<int> activeTabId{context, -1};
     LanguageChangeListener languageListener{};
+    Nui::ListenRemover<decltype(FrontendEvents::licensesOpen)> openListener{};
 
     explicit Implementation(FrontendEvents* events)
         : events{events}
@@ -137,12 +143,45 @@ Licenses::Licenses(FrontendEvents* events)
             return true;
         }
     );
+
+    impl_->openListener = Nui::smartListen(
+        impl_->events->licensesOpen,
+        [this](bool isOpen)
+        {
+            if (!isOpen)
+                return;
+            loadIfNeeded();
+            impl_->selectTab(impl_->licensesTabId);
+            impl_->context.sync();
+            Nui::globalEventContext.sync();
+        }
+    );
+
+    impl_->languageListener = language->listenToLanguageChange(
+        [this](std::string const&)
+        {
+            const auto retitle = [this](int tabId, char const* key)
+            {
+                impl_->tabs.modifyTabById(
+                    tabId,
+                    [key](ScriptNuiComponents::Tabs::Tab* tab)
+                    {
+                        if (tab)
+                            tab->title = language->get("licenses", key);
+                    }
+                );
+            };
+            retitle(impl_->licensesTabId, "licensesTab");
+            retitle(impl_->aboutTabId, "aboutTab");
+            Nui::globalEventContext.sync();
+        }
+    );
 }
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(Licenses);
 
 void Licenses::loadIfNeeded()
 {
-    if (impl_->loaded.value())
+    if (impl_->loaded)
         return;
 
     try
@@ -167,8 +206,7 @@ void Licenses::loadIfNeeded()
             [](LicenseEntry const& a, LicenseEntry const& b) {
                 return toLower(a.name) < toLower(b.name);
             });
-        impl_->entries.value() = std::move(merged);
-        impl_->entries.modify();
+        impl_->entries = std::move(merged);
         impl_->loaded = true;
     }
     catch (std::exception const& e)
@@ -374,26 +412,7 @@ Nui::ElementRenderer Licenses::operator()()
     using namespace Nui::Attributes;
     using Nui::Elements::div;
 
-    Nui::listen(impl_->events->licensesOpen, [this](bool isOpen) {
-        if (!isOpen)
-            return;
-        loadIfNeeded();
-        impl_->selectTab(impl_->licensesTabId);
-    });
-
-    impl_->languageListener = language->listenToLanguageChange([this](std::string const&) {
-        const auto retitle = [this](int tabId, char const* key) {
-            impl_->tabs.modifyTabById(tabId, [key](ScriptNuiComponents::Tabs::Tab* tab) {
-                if (tab)
-                    tab->title = language->get("licenses", key);
-            });
-        };
-        retitle(impl_->licensesTabId, "licensesTab");
-        retitle(impl_->aboutTabId, "aboutTab");
-    });
-
-
-    return div{
+    return Nui::withEventContext({impl_->context, Nui::globalEventContext}, div{
         class_ = "licenses-page-background-blocker",
         style = Nui::observe(impl_->events->licensesOpen).generate([](bool isOpen) -> std::string {
             return isOpen ? "display: flex;" : "display: none;";
@@ -412,10 +431,10 @@ Nui::ElementRenderer Licenses::operator()()
             ),
             // The about page covers the licenses instead of toggling them, since any style change
             // on the licenses relays out the large license text, which takes a few hundred ms.
-            div{class_ = "licenses-page-content"}(
+            Nui::withEventContext(impl_->context, div{class_ = "licenses-page-content"}(
                 sidebar(),
                 main()
-            ),
+            )),
             div{
                 class_ = "licenses-about-page",
                 style = Nui::observe(impl_->activeTabId).generate([this]() -> std::string {
@@ -425,5 +444,5 @@ Nui::ElementRenderer Licenses::operator()()
                 about()
             )
         )
-    );
+    ));
 }
