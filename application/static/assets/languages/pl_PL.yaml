@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "Wymagane ponowne uruchomienie"
   settingsRestartRequiredText: "Zmieniono ustawienie, które zacznie działać dopiero po ponownym uruchomieniu aplikacji.\nUruchom aplikację ponownie, aby zastosować zmiany."
   restartRequiredMessage: "Zmieniono ustawienie, które zacznie działać dopiero po ponownym uruchomieniu aplikacji."
-  loadingSettings: "Wczytywanie interfejsu ustawień"
   deleteSessionButton: "Usuń sesję"
   deleteSessionConfirmHeader: "Czy na pewno usunąć tę sesję?"
   deleteSessionConfirmText: "Usunięcia konfiguracji sesji nie można cofnąć"

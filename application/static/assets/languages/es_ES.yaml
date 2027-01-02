@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "Se requiere reiniciar"
   settingsRestartRequiredText: "Ha cambiado un ajuste que solo tiene efecto después de reiniciar la aplicación.\nReinicie la aplicación para aplicar los cambios."
   restartRequiredMessage: "Se cambió un ajuste que solo tiene efecto tras reiniciar la aplicación."
-  loadingSettings: "Cargando la configuración"
   deleteSessionButton: "Eliminar sesión"
   deleteSessionConfirmHeader: "¿Seguro que desea eliminar esta sesión?"
   deleteSessionConfirmText: "La eliminación de la configuración de la sesión no se puede deshacer"

@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "É necessário reiniciar"
   settingsRestartRequiredText: "Você alterou uma configuração que só entra em vigor depois que o aplicativo é reiniciado.\nReinicie o aplicativo para aplicar as alterações."
   restartRequiredMessage: "Foi alterada uma configuração que só entra em vigor depois de reiniciar o aplicativo."
-  loadingSettings: "Carregando a tela de configurações"
   deleteSessionButton: "Excluir sessão"
   deleteSessionConfirmHeader: "Tem certeza de que deseja excluir esta sessão?"
   deleteSessionConfirmText: "A exclusão da configuração da sessão não pode ser desfeita"

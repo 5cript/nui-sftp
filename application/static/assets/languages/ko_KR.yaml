@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "다시 시작 필요"
   settingsRestartRequiredText: "앱을 다시 시작해야 적용되는 설정을 변경했습니다.\n변경 사항을 적용하려면 앱을 다시 시작하세요."
   restartRequiredMessage: "앱을 다시 시작해야 적용되는 설정이 변경되었습니다."
-  loadingSettings: "설정 화면 불러오는 중"
   deleteSessionButton: "세션 삭제"
   deleteSessionConfirmHeader: "이 세션을 삭제할까요?"
   deleteSessionConfirmText: "세션 구성 삭제는 되돌릴 수 없습니다"

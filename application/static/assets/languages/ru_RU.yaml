@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "Требуется перезапуск"
   settingsRestartRequiredText: "Вы изменили настройку, которая вступит в силу только после перезапуска приложения.\nПерезапустите приложение, чтобы применить изменения."
   restartRequiredMessage: "Изменена настройка, которая вступит в силу только после перезапуска приложения."
-  loadingSettings: "Загрузка интерфейса настроек"
   deleteSessionButton: "Удалить сеанс"
   deleteSessionConfirmHeader: "Действительно удалить этот сеанс?"
   deleteSessionConfirmText: "Удаление конфигурации сеанса нельзя отменить"

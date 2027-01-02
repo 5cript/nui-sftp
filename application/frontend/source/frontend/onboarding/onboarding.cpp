@@ -103,10 +103,7 @@ namespace Frontend
         void beginAwaitingSettingsLoad()
         {
             step = OnboardingStep::WaitingForSettingsLoad;
-            // Hide the spotlight while the settings panel runs its 3-pass
-            // reveal (loader -> heavy subtree -> loader hidden). Showing
-            // step 2 over the loader is visually confusing because the
-            // target button is not yet visible.
+            // Hide the spotlight until the settings panel shows its sections.
             overlay.hide();
 
             // If a previous open already latched the load-complete signal

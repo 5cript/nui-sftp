@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "Neustart erforderlich"
   settingsRestartRequiredText: "Sie haben eine Einstellung geändert, die erst nach einem Neustart der Anwendung wirksam wird.\nBitte starten Sie die Anwendung neu, um die Änderungen anzuwenden."
   restartRequiredMessage: "Eine Einstellung wurde geändert, die erst nach einem Neustart der Anwendung wirksam wird."
-  loadingSettings: "Benutzeroberfläche für Einstellungen wird geladen"
   deleteSessionButton: "Sitzung löschen"
   deleteSessionConfirmHeader: "Sind Sie sicher, dass Sie diese Sitzung löschen möchten?"
   deleteSessionConfirmText: "Das Löschen der Sitzungskonfiguration kann nicht rückgängig gemacht werden"

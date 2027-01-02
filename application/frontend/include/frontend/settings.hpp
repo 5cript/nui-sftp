@@ -44,6 +44,11 @@ class Settings
     void addNewSession();
 
   private:
+    /**
+     * @brief Puts the sections on the page, if they are not there yet.
+     */
+    void showSections();
+
     Nui::ElementRenderer side();
     Nui::ElementRenderer header();
     Nui::ElementRenderer inheritableSettings();

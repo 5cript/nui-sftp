@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "需要重新启动"
   settingsRestartRequiredText: "您更改了一项仅在应用程序重新启动后才生效的设置。\n请重新启动应用程序以应用更改。"
   restartRequiredMessage: "更改了一项仅在应用程序重新启动后才生效的设置。"
-  loadingSettings: "正在加载设置界面"
   deleteSessionButton: "删除会话"
   deleteSessionConfirmHeader: "确定要删除此会话吗？"
   deleteSessionConfirmText: "删除会话配置的操作无法撤销"

@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "再起動が必要"
   settingsRestartRequiredText: "アプリケーションの再起動後にのみ有効になる設定が変更されました。\n変更を適用するにはアプリケーションを再起動してください。"
   restartRequiredMessage: "アプリケーションの再起動後にのみ有効になる設定が変更されました。"
-  loadingSettings: "設定画面を読み込み中"
   deleteSessionButton: "セッションを削除"
   deleteSessionConfirmHeader: "このセッションを削除してもよろしいですか？"
   deleteSessionConfirmText: "セッション設定の削除は元に戻せません"

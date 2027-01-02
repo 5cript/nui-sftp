@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "Redémarrage nécessaire"
   settingsRestartRequiredText: "Vous avez modifié un paramètre qui ne prend effet qu'après le redémarrage de l'application.\nVeuillez redémarrer l'application pour appliquer les modifications."
   restartRequiredMessage: "Un paramètre modifié ne prendra effet qu'après le redémarrage de l'application."
-  loadingSettings: "Chargement des paramètres"
   deleteSessionButton: "Supprimer la session"
   deleteSessionConfirmHeader: "Voulez-vous vraiment supprimer cette session ?"
   deleteSessionConfirmText: "La suppression de la configuration de session est irréversible"

@@ -200,8 +200,8 @@ struct Settings::Implementation
 
     std::unique_ptr<SettingsSearch> search{};
 
-    Nui::Observed<bool> wasInitiallyLoaded{context, false};
-    Nui::Observed<bool> initialLoadDone{context, false};
+    /** @brief Whether the sections are on the page. They take long to render, so not before the first opening. */
+    Nui::Observed<bool> sectionsShown{context, false};
     /** @brief The session whose values the page shows, empty while they load. */
     TEST_ONLY(Nui::Observed<std::string> shownSession{context};)
 
@@ -432,49 +432,12 @@ Settings::Settings(
         [this](bool open)
         {
             if (open)
-            {
                 applySettingsToUi();
-                if (!*impl_->wasInitiallyLoaded)
-                {
-                    // Three-pass reveal:
-                    //  Frame 1: loader-only tree paints.
-                    //  Frame 2: mount heavy sections() subtree (still covered by loader).
-                    //  Frame 3: hide loader — content is already laid out underneath.
-                    // rAF callbacks receive a DOMHighResTimeStamp; the Nui::bind
-                    // functor must accept it or emscripten raises a BindingError
-                    // (void0ArgsFunctor called with 1 argument).
-                    auto raf = Nui::val::global("requestAnimationFrame");
-                    raf(Nui::bind(
-                        [raf, this](Nui::val)
-                        {
-                            raf(Nui::bind(
-                                [raf, this](Nui::val)
-                                {
-                                    impl_->wasInitiallyLoaded = true;
-                                    updateSettingsPage(impl_->context);
-                                    raf(Nui::bind(
-                                        [this](Nui::val)
-                                        {
-                                            impl_->initialLoadDone = true;
-                                            impl_->events->settingsInitialLoadComplete = true;
-                                            updateSettingsPage(impl_->context);
-                                            logSearchIndexProblems(impl_->searchIndex);
-                                        },
-                                        std::placeholders::_1
-                                    ));
-                                },
-                                std::placeholders::_1
-                            ));
-                        },
-                        std::placeholders::_1
-                    ));
-                }
-            }
         }
     );
 
     // Reacts to requestOpenSettingsAtId: poll until the target element is
-    // mounted (settings render is multi-frame on first open), walk up to its
+    // mounted (the sections are rendered with the first open), walk up to its
     // [data-settings-section] ancestor to decide which Section to activate,
     // then scroll into view and briefly highlight.
     impl_->requestedSettingScrollIdListener = Nui::smartListen(
@@ -666,6 +629,16 @@ void Settings::applySettingsToState(Persistence::State& state, std::optional<std
     applyLoadedSessionToState();
 }
 
+void Settings::showSections()
+{
+    if (impl_->sectionsShown.value())
+        return;
+    impl_->sectionsShown = true;
+    impl_->events->settingsInitialLoadComplete = true;
+    updateSettingsPage(impl_->context);
+    logSearchIndexProblems(impl_->searchIndex);
+}
+
 void Settings::applySettingsToUi()
 {
     impl_->events->onReloadThemes.modifyNow();
@@ -675,7 +648,7 @@ void Settings::applySettingsToUi()
         [this](bool success, Persistence::State const&)
         {
             if (!success)
-                return;
+                return showSections();
 
             impl_->applyingToUi = true;
             Nui::ScopeExit clearApplyingFlag{[this]() noexcept
@@ -762,6 +735,7 @@ void Settings::applySettingsToUi()
             impl_->captureRestartBaseline();
 
             updateSettingsPage(impl_->context);
+            showSections();
         }
     );
 }
@@ -1057,7 +1031,7 @@ Nui::ElementRenderer Settings::operator()()
         return Nui::withEventContext({impl_->context, Nui::globalEventContext}, div{
             TEST_ID("settings")
             TEST_ATTRIBUTE("open", impl_->events->settingsOpen)
-            TEST_ATTRIBUTE("loaded", impl_->initialLoadDone)
+            TEST_ATTRIBUTE("loaded", impl_->sectionsShown)
             TEST_ATTRIBUTE("loaded-session", impl_->shownSession)
             class_ = "settings-page-background-blocker",
             style = observe(impl_->events->settingsOpen)
@@ -1068,17 +1042,6 @@ Nui::ElementRenderer Settings::operator()()
                     }
                 ),
         }(
-            div{
-                class_ = "settings-loader-blocker",
-                style = observe(impl_->initialLoadDone).generate(
-                    [](bool initialLoadDone) -> std::string
-                    {
-                        return initialLoadDone ? "display: none;" : "display: flex;";
-                    }
-                ),
-            }(
-                Nui::Elements::span{}(language->get("settings", "loadingSettings"))
-            ),
             div{
                 class_ = "settings-page",
             }(
@@ -1104,9 +1067,9 @@ Nui::ElementRenderer Settings::operator()()
                     div{
                         class_ = "settings-page-content main",
                     }(
-                        observe(impl_->wasInitiallyLoaded),
-                        [this](bool wasLoaded) {
-                            if (!wasLoaded)
+                        observe(impl_->sectionsShown),
+                        [this](bool areShown) {
+                            if (!areShown)
                                 return div{}();
                             return sections();
                         }

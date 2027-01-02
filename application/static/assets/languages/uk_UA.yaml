@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "Потрібен перезапуск"
   settingsRestartRequiredText: "Ви змінили налаштування, яке набуває чинності лише після перезапуску програми.\nПерезапустіть програму, щоб застосувати зміни."
   restartRequiredMessage: "Змінено налаштування, яке набуває чинності лише після перезапуску програми."
-  loadingSettings: "Підготовка налаштувань"
   deleteSessionButton: "Видалити сеанс"
   deleteSessionConfirmHeader: "Справді видалити цей сеанс?"
   deleteSessionConfirmText: "Видалення конфігурації сеансу не можна скасувати"

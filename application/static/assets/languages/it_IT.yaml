@@ -754,7 +754,6 @@ settings:
   settingsRestartRequiredHeader: "Riavvio necessario"
   settingsRestartRequiredText: "Hai modificato un'impostazione che ha effetto solo dopo il riavvio dell'applicazione.\nRiavvia l'applicazione per applicare le modifiche."
   restartRequiredMessage: "È stata modificata un'impostazione che ha effetto solo dopo il riavvio dell'applicazione."
-  loadingSettings: "Caricamento interfaccia impostazioni"
   deleteSessionButton: "Elimina sessione"
   deleteSessionConfirmHeader: "Eliminare davvero questa sessione?"
   deleteSessionConfirmText: "Non è possibile annullare l'eliminazione della configurazione di sessione"
