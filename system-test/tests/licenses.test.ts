@@ -5,6 +5,7 @@ import type {Page, PageElement} from "../framework/index.ts";
 const aboutTab = "About";
 const licensesTab = "Licenses";
 const tabSelector = ".licenses-page-tab-item .lm-TabBar-tabLabel";
+const shownTabSelector = ".licenses-page-tab-item .lm-mod-current .lm-TabBar-tabLabel";
 const wanted = "nlohmann";
 
 /** One application that shows its licenses. */
@@ -67,11 +68,12 @@ new Suite("Licenses").define((suite) => {
     suite.test(OpenLicenses, "the licenses open on their own tab again after the About page was shown", async (fixture) => {
         await fixture.licenses.element(tabSelector, aboutTab).click();
         await fixture.waitForAbout(true);
+        assert.deepEqual(await fixture.licenses.element(shownTabSelector).texts(), [aboutTab]);
         await fixture.close();
 
         await fixture.open();
 
         await fixture.waitForAbout(false);
-        assert.equal(await fixture.licenses.element(tabSelector, licensesTab).count(), 1);
+        assert.deepEqual(await fixture.licenses.element(shownTabSelector).texts(), [licensesTab]);
     });
 });
