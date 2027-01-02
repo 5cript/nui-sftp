@@ -8,7 +8,8 @@
 #include <nui/frontend/attributes.hpp>
 
 QueueOptions::QueueOptions(SettingFactory const& factory, std::function<void()> const& onChange)
-    : factory_{factory.forGroup(groupKey)}
+    : GroupKeys{factory.eventContext()}
+    , factory_{factory.forGroup(groupKey)}
     , autoRemoveCompletedOperations{
           factory_.identity({"queueOptions", "autoRemoveCompletedOperations"}),
           onChange,

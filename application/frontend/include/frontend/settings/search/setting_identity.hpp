@@ -84,6 +84,11 @@ class SettingIdentity
     SettingsSearchIndex* index() const;
 
     /**
+     * @brief The event context for the values of the setting.
+     */
+    Nui::EventContext& eventContext() const;
+
+    /**
      * @brief The label in the current language. Without a translation the last path segment is used, which is
      * what raw names like termios flags rely on.
      */
@@ -109,4 +114,5 @@ class SettingIdentity
     std::vector<Persistence::TerminalEngineType> engineTypes_{};
     Nui::Observed<std::optional<std::string>>* groupKey_{nullptr};
     SettingsSearchIndex* index_{nullptr};
+    Nui::EventContext* eventContext_{nullptr};
 };

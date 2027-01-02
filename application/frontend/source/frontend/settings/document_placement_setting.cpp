@@ -106,7 +106,7 @@ DocumentPlacementSetting::DocumentPlacementSetting(
     std::function<void()> resetAction
 )
     : SettingBase{std::move(identity), std::move(onChange), std::move(resetAction)}
-    , aimed_{std::array<std::size_t, areaCount>{}}
+    , aimed_{identity_.eventContext(), std::array<std::size_t, areaCount>{}}
 {}
 
 void DocumentPlacementSetting::value(Persistence::DocumentPlacement const& placement)

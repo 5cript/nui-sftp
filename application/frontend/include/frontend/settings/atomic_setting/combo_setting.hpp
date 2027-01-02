@@ -43,7 +43,7 @@ class ComboSetting : public Setting<Disengageable, ValueType>
               std::forward<decltype(onChange)>(onChange),
               std::forward<decltype(resetAction)>(resetAction)
           }
-        , availableStates_{std::move(availableStates)}
+        , availableStates_{this->identity_.eventContext(), std::move(availableStates)}
         , valueTransformer_{std::move(valueTransformer)}
         , iconRenderer_{std::move(iconRenderer)}
         , doLoad_{std::move(doLoad)}

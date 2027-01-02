@@ -9,7 +9,8 @@
 #include <frontend/svgs/hide.hpp>
 
 LogOptions::LogOptions(SettingFactory const& factory, std::function<void()> const& onChange)
-    : logLevel{
+    : GroupKeys{factory.eventContext()}
+    , logLevel{
           {
               Log::Level::Trace,
               Log::Level::Debug,

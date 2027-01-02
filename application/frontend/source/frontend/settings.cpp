@@ -27,6 +27,7 @@
 #include <frontend/settings/nullopt_reset.hpp>
 #include <frontend/settings/subgroup.hpp>
 #include <frontend/settings/setting_group.hpp>
+#include <frontend/settings/update_settings_page.hpp>
 #include <frontend/settings/search/setting_factory.hpp>
 #include <frontend/settings/search/settings_search.hpp>
 #include <frontend/settings/search/settings_search_index.hpp>
@@ -52,6 +53,7 @@
 #include <nui/frontend/api/throttle.hpp>
 #include <nui/frontend/val.hpp>
 #include <nui/frontend/utility/functions.hpp>
+#include <nui/frontend/utility/with_event_context.hpp>
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/attributes.hpp>
 #include <nui/event_system/update_by_key.hpp>
@@ -121,30 +123,37 @@ struct Settings::Implementation
         bool operator==(SessionRow const&) const = default;
     };
 
+    /**
+     * @brief Updates of the rest of the page do not touch the settings page, see @ref updateSettingsPage.
+     */
+    Nui::EventContext context{};
+
     struct CollapsibleStates
     {
-        Nui::Observed<bool> sshOptions{true};
-        Nui::Observed<bool> sftpOptions{true};
-        Nui::Observed<bool> ftpOptions{true};
-        Nui::Observed<bool> proxyOptions{true};
-        Nui::Observed<bool> termios{true};
-        Nui::Observed<bool> terminalOptions{true};
-        Nui::Observed<bool> queueOptions{true};
-        Nui::Observed<bool> historyOptions{true};
+        Nui::EventContext& eventContext;
+        Nui::Observed<bool> sshOptions{eventContext, true};
+        Nui::Observed<bool> sftpOptions{eventContext, true};
+        Nui::Observed<bool> ftpOptions{eventContext, true};
+        Nui::Observed<bool> proxyOptions{eventContext, true};
+        Nui::Observed<bool> termios{eventContext, true};
+        Nui::Observed<bool> terminalOptions{eventContext, true};
+        Nui::Observed<bool> queueOptions{eventContext, true};
+        Nui::Observed<bool> historyOptions{eventContext, true};
 
         struct SessionCollapsibles
         {
-            Nui::Observed<bool> overarchingSettings{false};
-            Nui::Observed<bool> sshOptions{true};
-            Nui::Observed<bool> sftpOptions{true};
-            Nui::Observed<bool> ftpOptions{true};
-            Nui::Observed<bool> proxyOptions{true};
-            Nui::Observed<bool> terminalOptions{true};
-            Nui::Observed<bool> termios{true};
-            Nui::Observed<bool> queueOptions{true};
-            Nui::Observed<bool> historyOptions{true};
-        } sessionCollapsibles{};
-    } collapsibleStates{};
+            Nui::EventContext& eventContext;
+            Nui::Observed<bool> overarchingSettings{eventContext, false};
+            Nui::Observed<bool> sshOptions{eventContext, true};
+            Nui::Observed<bool> sftpOptions{eventContext, true};
+            Nui::Observed<bool> ftpOptions{eventContext, true};
+            Nui::Observed<bool> proxyOptions{eventContext, true};
+            Nui::Observed<bool> terminalOptions{eventContext, true};
+            Nui::Observed<bool> termios{eventContext, true};
+            Nui::Observed<bool> queueOptions{eventContext, true};
+            Nui::Observed<bool> historyOptions{eventContext, true};
+        } sessionCollapsibles{eventContext};
+    } collapsibleStates{context};
 
     Persistence::StateHolder* stateHolder;
     FrontendEvents* events;
@@ -154,16 +163,16 @@ struct Settings::Implementation
     NewSessionDialog* newSessionDialog{nullptr};
     Nui::ThrottledFunction throttledSave{};
     Nui::ThrottledFunction throttledReloadInheritance{};
-    Nui::Observed<Settings::Section> activeSection{Settings::Section::GeneralSettings};
-    Nui::Observed<std::optional<std::string>> activeSession{};
+    Nui::Observed<Settings::Section> activeSection{context, Settings::Section::GeneralSettings};
+    Nui::Observed<std::optional<std::string>> activeSession{context};
     /**
      * @brief The session whose values the session editor holds. None until those of the active session are loaded.
      */
     std::optional<std::string> loadedSession{};
-    Nui::Observed<bool> saveInProgress{false};
+    Nui::Observed<bool> saveInProgress{context, false};
     bool applyingToUi{false};
 
-    Nui::Observed<std::vector<SessionRow>> sessionRows{};
+    Nui::Observed<std::vector<SessionRow>> sessionRows{context};
 
     auto findSessionRow(std::string const& sessionId) const
     {
@@ -191,10 +200,10 @@ struct Settings::Implementation
 
     std::unique_ptr<SettingsSearch> search{};
 
-    Nui::Observed<bool> wasInitiallyLoaded{false};
-    Nui::Observed<bool> initialLoadDone{false};
+    Nui::Observed<bool> wasInitiallyLoaded{context, false};
+    Nui::Observed<bool> initialLoadDone{context, false};
     /** @brief The session whose values the page shows, empty while they load. */
-    TEST_ONLY(Nui::Observed<std::string> shownSession{};)
+    TEST_ONLY(Nui::Observed<std::string> shownSession{context};)
 
     // Tracks whether the user has modified any setting that only takes effect
     // after an app restart. The baseline is captured each time the settings
@@ -211,7 +220,7 @@ struct Settings::Implementation
         std::optional<int> bulkConcurrency;
         std::optional<int> ftpEngineThreads;
     };
-    Nui::Observed<bool> requiresRestart{false};
+    Nui::Observed<bool> requiresRestart{context, false};
     RestartCriticalBaseline restartBaseline{};
 
     Nui::ListenRemover<decltype(FrontendEvents::settingsOpen)> settingsOpenListener{};
@@ -263,7 +272,7 @@ struct Settings::Implementation
         , multiInputDialog{&multiInputDialog}
         , newSessionDialog{&newSessionDialog}
         , generalSettings{
-              SettingFactory{&searchIndex, SettingScope::General},
+              SettingFactory{&searchIndex, SettingScope::General, context},
               onChange,
               events,
               obtainCurrentLayout,
@@ -312,7 +321,7 @@ struct Settings::Implementation
                   reloadInheritance();
               }}
         , currentSessionOptions{
-              SettingFactory{&searchIndex, SettingScope::Session},
+              SettingFactory{&searchIndex, SettingScope::Session, context},
               onChange,
               confirmDialog,
               inputDialog,
@@ -322,7 +331,7 @@ struct Settings::Implementation
 
     SettingFactory inheritable()
     {
-        return SettingFactory{&searchIndex, SettingScope::Inheritable};
+        return SettingFactory{&searchIndex, SettingScope::Inheritable, context};
     }
 };
 
@@ -362,6 +371,7 @@ Settings::Settings(
         impl_->searchIndex,
         *impl_->stateHolder,
         *impl_->events,
+        impl_->context,
         [this]()
         {
             return impl_->activeSection.value() == Section::Session ? impl_->activeSession.value() : std::nullopt;
@@ -408,6 +418,7 @@ Settings::Settings(
         [this]()
         {
             reloadInheritance();
+            updateSettingsPage(impl_->context);
         },
         [this](Nui::ThrottledFunction&& func)
         {
@@ -440,13 +451,13 @@ Settings::Settings(
                                 [raf, this](Nui::val)
                                 {
                                     impl_->wasInitiallyLoaded = true;
-                                    Nui::globalEventContext.executeActiveEventsImmediately();
+                                    updateSettingsPage(impl_->context);
                                     raf(Nui::bind(
                                         [this](Nui::val)
                                         {
                                             impl_->initialLoadDone = true;
                                             impl_->events->settingsInitialLoadComplete = true;
-                                            Nui::globalEventContext.executeActiveEventsImmediately();
+                                            updateSettingsPage(impl_->context);
                                             logSearchIndexProblems(impl_->searchIndex);
                                         },
                                         std::placeholders::_1
@@ -526,7 +537,7 @@ Settings::Settings(
                     Log::warn("requestedSettingScrollId: unknown section '{}'", sectionName);
                     return;
                 }
-                Nui::globalEventContext.executeActiveEventsImmediately();
+                updateSettingsPage(impl_->context);
 
                 // Expand any collapsed settings-group ancestors so the target
                 // isn't hidden behind a max-height:0 group.
@@ -750,7 +761,7 @@ void Settings::applySettingsToUi()
 
             impl_->captureRestartBaseline();
 
-            Nui::globalEventContext.executeActiveEventsImmediately();
+            updateSettingsPage(impl_->context);
         }
     );
 }
@@ -998,13 +1009,13 @@ void Settings::onSaveComplete(std::optional<std::string> const& error)
 
     impl_->saveInProgress = false;
     impl_->events->onSettingsChanged.modify();
-    Nui::globalEventContext.executeActiveEventsImmediately();
+    updateSettingsPage(impl_->context);
 }
 
 void Settings::onChange(std::optional<std::string> const& copiedGroup)
 {
     impl_->saveInProgress = true;
-    Nui::globalEventContext.executeActiveEventsImmediately();
+    updateSettingsPage(impl_->context);
 
     loadState(
         *impl_->stateHolder,
@@ -1015,7 +1026,7 @@ void Settings::onChange(std::optional<std::string> const& copiedGroup)
             {
                 // Saving would replace a configuration that could not be read.
                 impl_->saveInProgress = false;
-                Nui::globalEventContext.executeActiveEventsImmediately();
+                updateSettingsPage(impl_->context);
                 return;
             }
             applySettingsToState(impl_->stateHolder->stateCache(), copiedGroup);
@@ -1043,7 +1054,7 @@ Nui::ElementRenderer Settings::operator()()
     try
     {
         // clang-format off
-        return div{
+        return Nui::withEventContext({impl_->context, Nui::globalEventContext}, div{
             TEST_ID("settings")
             TEST_ATTRIBUTE("open", impl_->events->settingsOpen)
             TEST_ATTRIBUTE("loaded", impl_->initialLoadDone)
@@ -1102,7 +1113,7 @@ Nui::ElementRenderer Settings::operator()()
                     )
                 )
             )
-        );
+        ));
         // clang-format on
     }
     catch (std::exception const& e)
@@ -1267,7 +1278,7 @@ void Settings::addNewSession()
 
                     impl_->sessionRows.push_back({.sessionId = result.sessionName, .iconName = result.iconName});
                     impl_->events->onSettingsChanged.modify();
-                    Nui::globalEventContext.executeActiveEventsImmediately();
+                    updateSettingsPage(impl_->context);
 
                     // Activate the freshly-created session in the editor so
                     // the user lands directly in its config rather than
@@ -1324,7 +1335,7 @@ void Settings::loadSessionFromState(std::string const& sessionId)
             impl_->loadedSession = sessionId;
             reloadInheritance();
             TEST_ONLY(impl_->shownSession = sessionId;)
-            Nui::globalEventContext.executeActiveEventsImmediately();
+            updateSettingsPage(impl_->context);
         }
     );
 }
@@ -1607,7 +1618,7 @@ void Settings::deleteActiveSession()
                 impl_->activeSession = std::nullopt;
                 impl_->loadedSession = std::nullopt;
                 impl_->activeSection = Section::GeneralSettings;
-                Nui::globalEventContext.executeActiveEventsImmediately();
+                updateSettingsPage(impl_->context);
             }}
     );
 }
@@ -1665,7 +1676,7 @@ void Settings::renameActiveSession()
             impl_->activeSession = newSessionId;
             if (impl_->loadedSession)
                 impl_->loadedSession = newSessionId;
-            Nui::globalEventContext.executeActiveEventsImmediately();
+            updateSettingsPage(impl_->context);
         },
         .showIconPicker = false,
         .showSessionTypePicker = false,
@@ -1723,7 +1734,7 @@ void Settings::copyActiveSession()
             );
 
             impl_->sessionRows.push_back({.sessionId = newSessionId, .iconName = result.iconName});
-            Nui::globalEventContext.executeActiveEventsImmediately();
+            updateSettingsPage(impl_->context);
         },
         .showIconPicker = true,
         .showSessionTypePicker = false,
@@ -1932,7 +1943,7 @@ void Settings::addGroup(
                     groupKeys.modify();
                     reloadInheritance();
                     onChange(copiedGroup);
-                    Nui::globalEventContext.executeActiveEventsImmediately();
+                    updateSettingsPage(impl_->context);
                 }
                 else
                 {
@@ -2004,7 +2015,7 @@ void Settings::removeGroup(
                 reloadInheritables();
                 reloadInheritance();
                 onChange();
-                Nui::globalEventContext.executeActiveEventsImmediately();
+                updateSettingsPage(impl_->context);
             }
         },
     });

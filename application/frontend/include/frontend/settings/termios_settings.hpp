@@ -142,7 +142,7 @@ struct TermiosSettings : public GroupKeys
     NumberSetting<unsigned int, true> iSpeed;
     NumberSetting<unsigned int, true> oSpeed;
 
-    Nui::Observed<bool> ccEngaged{false};
+    Nui::Observed<bool> ccEngaged{factory_.eventContext(), false};
 
     TermiosSettings(SettingFactory const& factory, std::function<void()> const& onChange);
 

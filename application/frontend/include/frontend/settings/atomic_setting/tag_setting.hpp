@@ -50,7 +50,7 @@ class TagSetting : public Setting<Disengageable, std::vector<std::string>>
               std::forward<decltype(resetAction)>(resetAction)
           }
         , placeholder_{std::move(placeholder)}
-        , tagBox_{makeTagBox({})}
+        , tagBox_{this->identity_.eventContext(), makeTagBox({})}
         , stateListener_{Nui::smartListen(
               stateWithInheritance_,
               [this](ListType const& list)
@@ -68,7 +68,7 @@ class TagSetting : public Setting<Disengageable, std::vector<std::string>>
                   // The component takes its placeholder once. The old one lives on until the page shows the new one.
                   replacedTagBox_ = tagBox_.value();
                   tagBox_ = makeTagBox(replacedTagBox_->tags());
-                  Nui::globalEventContext.executeActiveEventsImmediately();
+                  this->updatePage();
               }
           )}
     {}

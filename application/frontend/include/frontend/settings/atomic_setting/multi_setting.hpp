@@ -298,8 +298,8 @@ class MultiSetting : public Setting<false, std::vector<typename EntrySettingsT::
     }
 
     EntryLabel entryLabel_;
-    Nui::Observed<std::size_t> selected_{0u};
-    Nui::Observed<std::vector<std::size_t>> entryIndices_{};
-    Nui::Observed<bool> hasEntries_{false};
+    Nui::Observed<std::size_t> selected_{this->identity_.eventContext(), 0u};
+    Nui::Observed<std::vector<std::size_t>> entryIndices_{this->identity_.eventContext()};
+    Nui::Observed<bool> hasEntries_{this->identity_.eventContext(), false};
     EntrySettingsT entrySettings_;
 };

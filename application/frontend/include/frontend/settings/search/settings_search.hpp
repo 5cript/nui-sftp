@@ -41,6 +41,7 @@ class SettingsSearch
      * @param index The settings to search.
      * @param stateHolder The persisted state, for the list of servers and what they override.
      * @param events Tells whether settings are open and whether they finished rendering.
+     * @param eventContext The one of the settings page.
      * @param openSession Returns the server currently shown in the session editor, if any.
      * @param navigate Shows a picked setting.
      */
@@ -48,6 +49,7 @@ class SettingsSearch
         SettingsSearchIndex& index,
         Persistence::StateHolder& stateHolder,
         FrontendEvents& events,
+        Nui::EventContext& eventContext,
         std::function<std::optional<std::string>()> openSession,
         NavigateFunction navigate
     );

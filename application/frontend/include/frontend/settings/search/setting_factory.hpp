@@ -23,12 +23,16 @@ struct SettingKeyOverrides
 
 /**
  * @brief Hands out the identities settings are constructed with. A factory carries where the settings it creates
- * live: their scope, the groups they are shown under and the session engine they apply to.
+ * live: their scope, the groups they are shown under, the session engine they apply to and the event context that
+ * updates them.
  */
 class SettingFactory
 {
   public:
-    SettingFactory(SettingsSearchIndex* index, SettingScope scope);
+    /**
+     * @param eventContext The one of the settings page, has to outlive the settings.
+     */
+    SettingFactory(SettingsSearchIndex* index, SettingScope scope, Nui::EventContext& eventContext);
 
     /**
      * @brief A factory whose settings are shown under one more group or subgroup title.
@@ -62,9 +66,15 @@ class SettingFactory
 
     SettingScope scope() const;
 
+    /**
+     * @brief The event context for values of the settings page.
+     */
+    Nui::EventContext& eventContext() const;
+
   private:
     SettingsSearchIndex* index_;
     SettingScope scope_;
+    Nui::EventContext* eventContext_;
     std::vector<std::vector<std::string>> breadcrumb_{};
     std::vector<Persistence::TerminalEngineType> engineTypes_{};
     Nui::Observed<std::optional<std::string>>* groupKey_{nullptr};

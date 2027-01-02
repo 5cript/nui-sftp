@@ -9,7 +9,8 @@
 #include <nui/frontend/attributes.hpp>
 
 SftpOptions::SftpOptions(SettingFactory const& factory, std::function<void()> const& onChange)
-    : factory_{factory.forGroup(groupKey)}
+    : GroupKeys{factory.eventContext()}
+    , factory_{factory.forGroup(groupKey)}
     , downloadFactory_{factory_.within({"sftpOptions", "downloadOptionsSubgroupTitle"})}
     , uploadFactory_{factory_.within({"sftpOptions", "uploadOptionsSubgroupTitle"})}
     , downloadOptions{

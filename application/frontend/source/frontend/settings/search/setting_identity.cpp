@@ -64,6 +64,11 @@ SettingsSearchIndex* SettingIdentity::index() const
     return index_;
 }
 
+Nui::EventContext& SettingIdentity::eventContext() const
+{
+    return *eventContext_;
+}
+
 LanguageObservedText SettingIdentity::observedLabel() const
 {
     return language->getObservedByPath(labelKey_, path_.empty() ? std::string{} : path_.back());

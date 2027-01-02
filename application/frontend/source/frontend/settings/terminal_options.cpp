@@ -155,7 +155,8 @@ TerminalOptions::TerminalTheme::TerminalTheme(
 {}
 
 TerminalOptions::TerminalOptions(SettingFactory const& factory, std::function<void()> const& onChange)
-    : factory_{factory.forGroup(groupKey)}
+    : GroupKeys{factory.eventContext()}
+    , factory_{factory.forGroup(groupKey)}
     , fontFamily{
             factory_.identity({"terminalOptions", "fontFamily"}),
             onChange,
