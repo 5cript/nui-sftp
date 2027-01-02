@@ -76,12 +76,13 @@ namespace SharedData::Test
                         .destination = local("listed.txt"),
                         .mtime = 1699999980u,
                         .mtimePrecision = TimePrecision::Minute},
+                    {.source = remote("/srv/link"), .destination = local("link"), .isSymlink = true},
                 },
             .localRoot = local(""),
         };
         const nlohmann::json json = request;
         const auto read = json.get<BulkDownloadRequest>();
-        ASSERT_EQ(read.entries.size(), 2u);
+        ASSERT_EQ(read.entries.size(), 3u);
         EXPECT_EQ(read.entries[0].source.value(), "/srv/a.txt");
         EXPECT_EQ(read.entries[0].destination, local("a.txt"));
         EXPECT_EQ(read.entries[0].sizeBytes, 7u);
@@ -89,6 +90,8 @@ namespace SharedData::Test
         EXPECT_EQ(read.entries[0].mtimeNsec, 5u);
         EXPECT_EQ(read.entries[0].mtimePrecision, TimePrecision::Second);
         EXPECT_EQ(read.entries[1].mtimePrecision, TimePrecision::Minute);
+        EXPECT_FALSE(read.entries[1].isSymlink);
+        EXPECT_TRUE(read.entries[2].isSymlink);
         EXPECT_EQ(read.localRoot, local(""));
         EXPECT_FALSE(read.remoteRoot);
     }

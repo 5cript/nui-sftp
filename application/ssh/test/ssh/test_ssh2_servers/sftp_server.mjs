@@ -610,7 +610,9 @@ const server = new Server({
                             logMessage('Exists, EXCL given');
                             return sftpStream.status(reqid, STATUS_CODE.FAILURE);
                         }
-                        if (result.type !== 'file') {
+                        // Like OpenSSH: a directory opens for reading, only the READ fails.
+                        const writes = flags & (OPEN_MODE.WRITE | OPEN_MODE.APPEND);
+                        if (result.type !== 'file' && (result.type !== 'directory' || writes)) {
                             logMessage('Not a file');
                             return sftpStream.status(reqid, STATUS_CODE.FAILURE);
                         }
@@ -705,6 +707,11 @@ const server = new Server({
                     if (result === undefined) {
                         logMessage('File not found');
                         return sftpStream.status(reqid, STATUS_CODE.NO_SUCH_FILE);
+                    }
+
+                    if (result.type === 'directory') {
+                        logMessage('Is a directory');
+                        return sftpStream.status(reqid, STATUS_CODE.FAILURE);
                     }
 
                     const size = result.stat.size;

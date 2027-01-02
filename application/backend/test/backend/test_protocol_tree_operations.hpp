@@ -354,6 +354,87 @@ namespace Test
         EXPECT_EQ(localContentOf(destination / "link.lnk"), content);
     }
 
+    TEST_P(ProtocolTreeTests, AFollowedLinkToADirectoryLeavesTheRestOfABulkDownloadAlone)
+    {
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned/releases"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteLink("planned/current", remoteAt("planned/releases").value()));
+        ASSERT_NO_FATAL_FAILURE(putRemoteFile("planned/real.txt", "content"));
+        for (const bool scanned : {false, true})
+        {
+            SCOPED_TRACE(scanned ? "scanned" : "planned");
+            const auto destination = localDirectory_.path() / (scanned ? "scanned" : "planned");
+            std::filesystem::create_directories(destination);
+            BulkDownloadOperation operation{
+                fileSystem(),
+                {
+                    .remotePath = remoteAt("planned"),
+                    .localPath = toLocal(destination),
+                    .individualOptions = {.symlinkHandling = Persistence::SymlinkHandling::FollowSymlink},
+                }
+            };
+            if (scanned)
+            {
+                operation.scanFirst(scanOf("planned"));
+            }
+            else
+            {
+                operation.setPrescannedFileList({
+                    {
+                        .source = remoteAt("planned/current"),
+                        .destination = toLocal(destination / "current"),
+                        .sizeBytes = 8u,
+                        .isSymlink = true,
+                    },
+                    {
+                        .source = remoteAt("planned/real.txt"),
+                        .destination = toLocal(destination / "real.txt"),
+                        .sizeBytes = 7u,
+                    },
+                });
+            }
+
+            const auto result = runToEnd(operation, operationLimit);
+
+            ASSERT_TRUE(result.has_value()) << result.error().toString();
+            const auto failed = operation.getFailed();
+            ASSERT_EQ(failed.size(), 1u);
+            EXPECT_EQ(failed.front().first, remoteAt("planned/current").value());
+            EXPECT_FALSE(std::filesystem::exists(destination / "current"));
+            EXPECT_EQ(localContentOf(destination / "real.txt"), "content");
+        }
+    }
+
+    TEST_P(ProtocolTreeTests, ABulkDownloadOfAPlanLeavesOutLinksWhenItShould)
+    {
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteFile("planned/real.txt", "content"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteLink("planned/link.lnk", "real.txt"));
+        const auto destination = localDirectory_.path() / "planned";
+        BulkDownloadOperation operation{
+            fileSystem(),
+            {
+                .remotePath = remoteAt("planned"),
+                .localPath = toLocal(destination),
+                .individualOptions = {.symlinkHandling = Persistence::SymlinkHandling::SkipSymlink},
+            }
+        };
+        operation.setPrescannedFileList({
+            {
+                .source = remoteAt("planned/link.lnk"),
+                .destination = toLocal(destination / "link.lnk"),
+                .sizeBytes = 8u,
+                .isSymlink = true,
+            },
+        });
+
+        const auto result = runToEnd(operation, operationLimit);
+
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_TRUE(operation.leftSomethingOut());
+        EXPECT_FALSE(std::filesystem::exists(std::filesystem::symlink_status(destination / "link.lnk")));
+    }
+
     TEST_P(ProtocolTreeTests, ABulkUploadCreatesTheTree)
     {
         const auto source = localDirectory_.path() / "tree";
