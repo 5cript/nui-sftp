@@ -1075,6 +1075,35 @@ namespace SharedData::Sync::Test
         EXPECT_EQ(sink.blocked.size(), 2u);
     }
 
+    TEST(SyncDiffTests, ALinkAgainstAFileIsOnlyTransferredInAChosenDirection)
+    {
+        // Followed links and cut-off files of older versions have the time of the link or that of its target.
+        for (const std::uint64_t fileTime : {100u, 200u, 300u})
+        {
+            SCOPED_TRACE(fileTime);
+            const auto localTree = makeDir("", {makeFile("remote.lnk", 8, fileTime), makeSymlink("local.lnk", "a", 200)});
+            const auto remoteTree = makeDir("", {makeSymlink("remote.lnk", "b", 200), makeFile("local.lnk", 8, fileTime)});
+
+            CollectingSink both;
+            diffScanTrees(localTree, remoteTree, {.direction = Direction::Both}, both);
+            EXPECT_TRUE(both.uploads.empty());
+            EXPECT_TRUE(both.downloads.empty());
+            ASSERT_EQ(both.blocked.size(), 2u);
+            for (auto const& blocked : both.blocked)
+                EXPECT_EQ(blocked.reason, BlockReason::LinkAgainstFile) << blocked.relKey;
+
+            CollectingSink upload;
+            diffScanTrees(localTree, remoteTree, {.direction = Direction::Upload}, upload);
+            EXPECT_EQ(upload.uploads.size(), 2u);
+            EXPECT_TRUE(upload.blocked.empty());
+
+            CollectingSink download;
+            diffScanTrees(localTree, remoteTree, {.direction = Direction::Download}, download);
+            EXPECT_EQ(download.downloads.size(), 2u);
+            EXPECT_TRUE(download.blocked.empty());
+        }
+    }
+
     TEST(SyncDiffTests, DirectoryAgainstSymlinkIsBlockedInBothDirections)
     {
         for (const auto direction : {Direction::Upload, Direction::Download, Direction::Both})

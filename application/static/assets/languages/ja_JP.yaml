@@ -272,6 +272,7 @@ syncDialog:
     Excluded: "特殊ファイル、Windowsのリンク、または転送用の一時ファイル"
     InvalidName: "このコンピューターで使用できない名前"
     TypeConflict: "一方はディレクトリ、もう一方はシンボリックリンク"
+    LinkAgainstFile: "一方はファイル、もう一方はシンボリックリンク"
     CaseConflict: "名前の違いが大文字と小文字またはUnicode正規化のみ"
   tree:
     loading: "読み込み中…"

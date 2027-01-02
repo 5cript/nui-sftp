@@ -218,6 +218,13 @@ namespace SharedData::Sync
                 sink.onBlocked(relKey, BlockReason::TypeConflict);
                 return;
             }
+            // The times do not tell which of the two is wanted: a followed link leaves a file with the time of its
+            // target, and its upload would replace the link.
+            if (options.direction == Direction::Both && isPair(FileType::Regular, FileType::Symlink))
+            {
+                sink.onBlocked(relKey, BlockReason::LinkAgainstFile);
+                return;
+            }
 
             const bool sameDir =
                 localChild.type == FileType::Directory && remoteChild.type == FileType::Directory;

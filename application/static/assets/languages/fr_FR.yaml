@@ -272,6 +272,7 @@ syncDialog:
     Excluded: "fichier spécial, lien Windows ou fichier temporaire de transfert"
     InvalidName: "nom non autorisé sur cet ordinateur"
     TypeConflict: "répertoire d'un côté, lien symbolique de l'autre"
+    LinkAgainstFile: "fichier d'un côté, lien symbolique de l'autre"
     CaseConflict: "les noms ne diffèrent que par la casse ou la normalisation Unicode"
   tree:
     loading: "Chargement…"

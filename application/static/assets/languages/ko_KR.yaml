@@ -272,6 +272,7 @@ syncDialog:
     Excluded: "특수 파일, Windows 링크 또는 전송 임시 파일"
     InvalidName: "이 컴퓨터에서 허용되지 않는 이름"
     TypeConflict: "한쪽은 디렉터리, 다른 쪽은 심볼릭 링크"
+    LinkAgainstFile: "한쪽은 파일, 다른 쪽은 심볼릭 링크"
     CaseConflict: "이름이 대소문자 또는 유니코드 정규화만 다름"
   tree:
     loading: "불러오는 중…"

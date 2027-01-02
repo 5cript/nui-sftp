@@ -272,6 +272,7 @@ syncDialog:
     Excluded: "特殊文件、Windows 链接或传输临时文件"
     InvalidName: "此计算机不允许该名称"
     TypeConflict: "一侧是目录，另一侧是符号链接"
+    LinkAgainstFile: "一侧是文件，另一侧是符号链接"
     CaseConflict: "名称仅大小写或 Unicode 规范化形式不同"
   tree:
     loading: "正在加载…"
