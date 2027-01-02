@@ -776,6 +776,7 @@ Nui::ElementRenderer Toolbar::operator()()
         Snc::button({
             .icon = Ui5Icons::signature(),
             .attributes = {
+                TEST_ID("open-licenses")
                 Nui::Attributes::title = language->get("licenses", "title"),
                 onClick = [this]() {
                     impl_->events->licensesOpen = true;

@@ -1,4 +1,5 @@
 #include <frontend/licenses.hpp>
+#include <frontend/test_injections.hpp>
 
 #include <licenses_data.hpp>
 
@@ -225,6 +226,7 @@ Nui::ElementRenderer Licenses::header()
     return div{class_ = "licenses-page-header"}(
         span{class_ = "licenses-page-title"}(language->getObserved("licenses", "title")),
         button{
+            TEST_ID("close-licenses")
             class_ = "licenses-close-button",
             onClick = [this](Nui::val) {
                 impl_->events->licensesOpen = false;
@@ -242,6 +244,7 @@ Nui::ElementRenderer Licenses::sidebar()
 
     return div{class_ = "licenses-side"}(
         input{
+            TEST_ID("licenses-filter")
             type = "text",
             placeHolder = language->get("licenses", "filterPlaceholder"),
             class_ = "licenses-filter-input",
@@ -272,6 +275,7 @@ Nui::ElementRenderer Licenses::sidebar()
             Nui::range(impl_->entries),
             [this](long long index, LicenseEntry const& e) -> Nui::ElementRenderer {
                 return div{
+                    TEST_ID("license")
                     class_ = "licenses-side-row",
                     style = Nui::observe(impl_->filter, impl_->selectedIndex)
                         .generate([this, index, name = e.name]() {
@@ -348,7 +352,7 @@ Nui::ElementRenderer Licenses::main()
                   )};
             return div{class_ = "licenses-detail"}(
                 div{class_ = "licenses-detail-header"}(
-                    span{class_ = "licenses-detail-name"}(e.name),
+                    span{TEST_ID("license-name") class_ = "licenses-detail-name"}(e.name),
                     span{class_ = "licenses-detail-version"}(e.version),
                     span{class_ = "licenses-detail-license"}(e.license)
                 ),
@@ -413,6 +417,8 @@ Nui::ElementRenderer Licenses::operator()()
     using Nui::Elements::div;
 
     return Nui::withEventContext({impl_->context, Nui::globalEventContext}, div{
+        TEST_ID("licenses")
+        TEST_ATTRIBUTE("open", impl_->events->licensesOpen)
         class_ = "licenses-page-background-blocker",
         style = Nui::observe(impl_->events->licensesOpen).generate([](bool isOpen) -> std::string {
             return isOpen ? "display: flex;" : "display: none;";
@@ -436,6 +442,7 @@ Nui::ElementRenderer Licenses::operator()()
                 main()
             )),
             div{
+                TEST_ID("about")
                 class_ = "licenses-about-page",
                 style = Nui::observe(impl_->activeTabId).generate([this]() -> std::string {
                     return impl_->activeTabId.value() == impl_->aboutTabId ? std::string{} : std::string{"visibility: hidden;"};
