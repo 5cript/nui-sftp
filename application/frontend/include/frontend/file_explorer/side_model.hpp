@@ -440,6 +440,8 @@ class SideModel
             entry.source = *std::move(source);
             entry.destination = *std::move(destination);
             entry.isDirectory = item.isDirectory();
+            if constexpr (requires { entry.isSymlink; })
+                entry.isSymlink = item.isSymlink();
             if constexpr (requires { entry.sizeBytes; })
                 entry.sizeBytes = item.size;
             if constexpr (requires { entry.mtime; })
