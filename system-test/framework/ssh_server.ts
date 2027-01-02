@@ -25,6 +25,11 @@ const keyFileName = "id_ed25519";
 const keyType = "ed25519";
 const bannerStart = "SSH-";
 
+/** The server has no file transfer while this file is in the home of the user. */
+const noFileTransferFile = "no-file-transfer";
+/** The options of the key that logs in: every command goes through this one, a terminal asks for none. */
+const switchableFileTransfer = `command="if [ -e ${noFileTransferFile} ] && [ -n \\"$SSH_ORIGINAL_COMMAND\\" ]; then exit 1; fi; \${SSH_ORIGINAL_COMMAND:-sh -l}"`;
+
 const execute = promisify(execFile);
 
 export interface SshServerOptions {
@@ -87,6 +92,17 @@ export class SshServer extends ContainerServer {
         if (!stdout.split("\n").some((line) => line !== "" && !line.startsWith("#")))
             throw new Error(`ssh-keyscan got no host key from ${this.name}: ${stderr.trim() || "it said nothing"}`);
         return stdout;
+    }
+
+    /** Lets switchFileTransfer() work for the logins from now on. */
+    async makeFileTransferSwitchable(): Promise<void> {
+        const file = `${this.homeDirectory}/.ssh/authorized_keys`;
+        await this.writeFile(file, `${switchableFileTransfer} ${await this.readFile(file)}`);
+    }
+
+    /** Has the server offer file transfer or refuse it, like one without an SFTP server. */
+    async switchFileTransfer(isOffered: boolean): Promise<void> {
+        await this.run([isOffered ? "rm" : "touch", `${this.homeDirectory}/${noFileTransferFile}`]);
     }
 
     private async knownHostsLinesFromContainer({host, port}: {host: string; port: number}): Promise<string> {

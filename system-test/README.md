@@ -275,6 +275,9 @@ const server = await fixture.startSshServer();
 first, so the terminal of a session shows their output. A command that is run over SSH and the file transfer do not
 run them.
 
+`server.makeFileTransferSwitchable()` lets `server.switchFileTransfer(false)` refuse file transfer to the logins that
+follow, like a server without an SFTP server. The terminal still works, `switchFileTransfer(true)` offers it again.
+
 Each call starts a new container from the image in `containers/openssh` (Alpine with OpenSSH and its sftp-server),
 which takes about 0.8 s. The container makes its host key at its start and publishes its port on a free port of
 `127.0.0.1`. The server accepts the password and a key pair that is made for the test in its directory. A stopped
