@@ -199,11 +199,9 @@ namespace NuiFileExplorer
                                 if (!*dragStarted)
                                 {
                                     const auto [prevCriterion, prevAscending] = impl().sorting.value();
-                                    impl().sorting = {
-                                        sortCriterion, prevCriterion != sortCriterion ? true : !prevAscending
-                                    };
-                                    impl().sortItems();
-                                    Nui::globalEventContext.executeActiveEventsImmediately();
+                                    impl().changeOrder(
+                                        {sortCriterion, prevCriterion != sortCriterion ? true : !prevAscending}
+                                    );
                                 }
                             },
                             std::placeholders::_1

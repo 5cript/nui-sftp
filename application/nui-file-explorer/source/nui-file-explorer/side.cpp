@@ -162,7 +162,7 @@ namespace NuiFileExplorer
                                                         return;
                                                     // Laid out for the first time, before it is painted.
                                                     if (!impl_->restoredScrollPositions.empty())
-                                                        scrollTo(std::exchange(impl_->restoredScrollPositions, {}));
+                                                        impl_->scrollTo(std::exchange(impl_->restoredScrollPositions, {}));
                                                     const bool wide = width >= 400.0;
                                                     if (wide != impl_->isPlacesWide.value())
                                                     {
@@ -578,9 +578,9 @@ namespace NuiFileExplorer
         return {.id = impl_->id, .kind = impl_->model->kind()};
     }
 
-    void Side::forEachScroller(std::function<void(std::size_t, Nui::val)> const& callback)
+    void SideImplementation::forEachScroller(std::function<void(std::size_t, Nui::val)> const& callback)
     {
-        const auto contentElement = impl_->scrollContainer.lock();
+        const auto contentElement = scrollContainer.lock();
         if (!contentElement)
             return;
         const auto scrollers = contentElement->val().call<Nui::val>(
@@ -591,7 +591,7 @@ namespace NuiFileExplorer
             callback(static_cast<std::size_t>(index), scrollers[index]);
     }
 
-    std::vector<double> Side::scrollerPositions()
+    std::vector<double> SideImplementation::scrollerPositions()
     {
         std::vector<double> positions;
         forEachScroller(
@@ -605,7 +605,7 @@ namespace NuiFileExplorer
 
     std::vector<double> Side::scrollPositionsToKeep()
     {
-        return impl_->restoredScrollPositions.empty() ? scrollerPositions() : impl_->restoredScrollPositions;
+        return impl_->restoredScrollPositions.empty() ? impl_->scrollerPositions() : impl_->restoredScrollPositions;
     }
 
     SideView Side::view()
@@ -628,7 +628,7 @@ namespace NuiFileExplorer
             impl_->selectionManager.select(path);
     }
 
-    void Side::scrollTo(std::vector<double> const& positions)
+    void SideImplementation::scrollTo(std::vector<double> const& positions)
     {
         forEachScroller(
             [&positions](std::size_t index, Nui::val scroller)
@@ -651,7 +651,7 @@ namespace NuiFileExplorer
         const auto scrollPositions = isSameListing ? scrollPositionsToKeep() : std::vector<double>{};
         impl_->listedDirectory = directory;
 
-        const auto selectedPaths =
+        auto selectedPaths =
             reapplySelection ? impl_->selectionManager.selectedPaths() : std::set<std::filesystem::path>{};
         impl_->selectionManager.loseTrackToAllSelections();
 
@@ -666,8 +666,9 @@ namespace NuiFileExplorer
             );
         const auto wasSliced = impl_->isSliced();
         auto rows = impl_->makeRows(visibleItems, isSameListing);
+        // Taken out, a server can list a name twice.
         for (auto const& row : rows)
-            row->isSelected(row->isSelectable() && selectedPaths.contains(row->item.fullPath));
+            row->isSelected(row->isSelectable() && selectedPaths.erase(row->item.fullPath) != 0u);
 
         // New directory listing invalidates any active filter — clear it so items aren't
         // silently hidden after navigation.
@@ -702,7 +703,7 @@ namespace NuiFileExplorer
 
         // The rendering moves the scroll position. Another directory starts from the top, regardless of where the
         // previous one was scrolled to.
-        scrollTo(scrollPositions);
+        impl_->scrollTo(scrollPositions);
 
         Nui::globalEventContext.executeActiveEventsImmediately();
         selectPendingItem();
