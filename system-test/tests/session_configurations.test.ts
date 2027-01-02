@@ -87,6 +87,18 @@ new Suite("Session configurations").define((suite) => {
         assert.equal(await sessionConfigurations.selected(), left[0]);
     });
 
+    suite.test(Fixture, "the toolbar sorts the session configurations by their sort text or name, in any case", async (fixture) => {
+        const home = await fixture.createConfiguredHome((configuration) => {
+            skipOnboarding(configuration);
+            configuration.sessions["Mini"] = shellSession();
+            configuration.sessions["laptop"] = shellSession();
+            configuration.sessions["server"] = {...shellSession(), orderBy: "aaa"};
+            configuration.sessions["Backup"] = {...shellSession(), orderBy: "zzz"};
+        });
+        const application = await fixture.startApplication({home});
+        assert.deepEqual(await application.sessionConfigurations.list(), ["server", "laptop", "Mini", "Backup"]);
+    });
+
     suite.test(Fixture, "a new home has no session configurations", async (fixture) => {
         const application = await fixture.startApplication({home: await fixture.createConfiguredHome(skipOnboarding)});
         assert.deepEqual(await application.sessionConfigurations.list(), []);

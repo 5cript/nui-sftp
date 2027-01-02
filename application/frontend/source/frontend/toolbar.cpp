@@ -10,6 +10,7 @@
 #include <frontend/dialog/direct_connect_dialog.hpp>
 #include <frontend/settings/ssh_user_settings.hpp>
 #include <frontend/settings/ftp_user_settings.hpp>
+#include <utility/algorithm/case_convert.hpp>
 #include <utility/language.hpp>
 #include <log/log.hpp>
 #include <events/app_event_context.hpp>
@@ -189,12 +190,12 @@ void Toolbar::Implementation::updateSessionsList()
             for (auto const& [name, engine] : state.sessions)
                 enginesUnordered.push_back({name, engine.orderBy.value_or(name)});
 
-            std::sort(
-                enginesUnordered.begin(),
-                enginesUnordered.end(),
+            // Stable, servers that sort alike stay in the order of their names.
+            std::ranges::stable_sort(
+                enginesUnordered,
                 [](auto const& lhs, auto const& rhs)
                 {
-                    return lhs.second < rhs.second;
+                    return Utility::Algorithm::caseInsensitiveCompare(lhs.second, rhs.second) < 0;
                 }
             );
 
