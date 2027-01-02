@@ -60,7 +60,7 @@ class LayoutSetting : public Setting<false, std::map<std::string, nlohmann::json
   private:
     ConfirmDialog* confirmDialog_;
     InputDialog* newItemDialog_;
-    Nui::Observed<std::string> selected_;
-    Nui::Observed<std::vector<std::string>> names_;
+    Nui::Observed<std::string> selected_{identity_.eventContext()};
+    Nui::Observed<std::vector<std::string>> names_{identity_.eventContext()};
     std::function<std::optional<nlohmann::json>()> obtainCurrentLayout_;
 };

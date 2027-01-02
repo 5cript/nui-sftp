@@ -112,6 +112,7 @@ class ListSetting : public Setting<Disengageable, ListTypeT<std::string>>
                         currentList.insert(*result);
                     this->value(currentList);
                     onChange_();
+                    this->updatePage();
                 },
             }
         );

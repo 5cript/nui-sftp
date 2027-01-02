@@ -59,8 +59,8 @@ struct SftpOptions : public GroupKeys
     DownloadOptions downloadOptions;
     UploadOptions uploadOptions;
     PathSetting<true> defaultDirectory;
-    Nui::Observed<bool> downloadOptionsEngaged{false};
-    Nui::Observed<bool> uploadOptionsEngaged{false};
+    Nui::Observed<bool> downloadOptionsEngaged{factory_.eventContext(), false};
+    Nui::Observed<bool> uploadOptionsEngaged{factory_.eventContext(), false};
 
     // How many parallel transfers are allowed?
     NumberSetting<int, true> concurrency;

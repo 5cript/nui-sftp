@@ -61,7 +61,7 @@ struct TerminalOptions : public GroupKeys
     BoolSetting<true> cursorBlink;
     ComboSetting<std::string, std::string, true> renderer;
     NumberSetting<int, true> letterSpacing;
-    Nui::Observed<bool> themeEngaged;
+    Nui::Observed<bool> themeEngaged{factory_.eventContext(), false};
     TerminalTheme theme;
 
     TerminalOptions(SettingFactory const& factory, std::function<void()> const& onChange);

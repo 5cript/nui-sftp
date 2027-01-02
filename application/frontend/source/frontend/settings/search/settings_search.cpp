@@ -1,4 +1,5 @@
 #include <frontend/settings/search/settings_search.hpp>
+#include <frontend/settings/update_settings_page.hpp>
 #include <frontend/icon_from_name.hpp>
 #include <frontend/session_components/command_panel_helpers.hpp>
 #include <frontend/svgs/it-system.hpp>
@@ -207,12 +208,13 @@ struct SettingsSearch::Implementation
     SettingsSearchIndex* index;
     Persistence::StateHolder* stateHolder;
     FrontendEvents* events;
+    Nui::EventContext* eventContext;
     std::function<std::optional<std::string>()> openSession;
     NavigateFunction navigate;
 
-    Nui::Observed<bool> paneOpen{false};
-    Nui::Observed<int> revision{0};
-    Nui::Observed<std::size_t> selection{0u};
+    Nui::Observed<bool> paneOpen{*eventContext, false};
+    Nui::Observed<int> revision{*eventContext, 0};
+    Nui::Observed<std::size_t> selection{*eventContext, 0u};
 
     std::string query{};
     std::vector<SettingsSearchIndex::SearchResult> results{};
@@ -237,12 +239,14 @@ struct SettingsSearch::Implementation
         SettingsSearchIndex& index,
         Persistence::StateHolder& stateHolder,
         FrontendEvents& events,
+        Nui::EventContext& eventContext,
         std::function<std::optional<std::string>()> openSession,
         NavigateFunction navigate
     )
         : index{&index}
         , stateHolder{&stateHolder}
         , events{&events}
+        , eventContext{&eventContext}
         , openSession{std::move(openSession)}
         , navigate{std::move(navigate)}
     {
@@ -280,7 +284,7 @@ struct SettingsSearch::Implementation
                     drilledResult.reset();
                     setInput(query, searchText("placeholder"));
                     paneOpen = false;
-                    Nui::globalEventContext.executeActiveEventsImmediately();
+                    updateSettingsPage(*this->eventContext);
                 }
             }
         );
@@ -311,13 +315,13 @@ struct SettingsSearch::Implementation
     void redraw()
     {
         revision = revision.value() + 1;
-        Nui::globalEventContext.executeActiveEventsImmediately();
+        updateSettingsPage(*eventContext);
     }
 
     void select(std::size_t newSelection)
     {
         selection = newSelection;
-        Nui::globalEventContext.executeActiveEventsImmediately();
+        updateSettingsPage(*eventContext);
         scrollSelectionIntoView();
     }
 
@@ -363,7 +367,7 @@ struct SettingsSearch::Implementation
         if (drilledResult)
             leaveTargets();
         paneOpen = false;
-        Nui::globalEventContext.executeActiveEventsImmediately();
+        updateSettingsPage(*eventContext);
     }
 
     void openPane()
@@ -522,7 +526,7 @@ struct SettingsSearch::Implementation
         selection = 0u;
         setInput("", searchText("placeholder"));
         paneOpen = false;
-        Nui::globalEventContext.executeActiveEventsImmediately();
+        updateSettingsPage(*eventContext);
         results.clear();
     }
 
@@ -762,10 +766,13 @@ SettingsSearch::SettingsSearch(
     SettingsSearchIndex& index,
     Persistence::StateHolder& stateHolder,
     FrontendEvents& events,
+    Nui::EventContext& eventContext,
     std::function<std::optional<std::string>()> openSession,
     NavigateFunction navigate
 )
-    : impl_{std::make_unique<Implementation>(index, stateHolder, events, std::move(openSession), std::move(navigate))}
+    : impl_{std::make_unique<Implementation>(
+          index, stateHolder, events, eventContext, std::move(openSession), std::move(navigate)
+      )}
 {}
 
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(SettingsSearch);

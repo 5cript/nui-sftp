@@ -240,7 +240,7 @@ void FtpSessionOptions::showTrustedKey()
                 if (host != server.host.value() || port != effectivePort())
                     return;
                 trustedPublicKey.value(trustedKeyText(reply));
-                Nui::globalEventContext.executeActiveEventsImmediately();
+                updateSettingsPage(trustedPublicKey.identity().eventContext());
             }
         ),
         host,

@@ -698,16 +698,19 @@ GeneralSettings::GeneralSettings(
             [this](auto const& themes)
             {
                 updateThemes(themes);
+                updateSettingsPage(userInterfaceFactory_.eventContext());
             }
         )
     }
     , darkLightModeListener{
         Nui::smartListen(
             events->darkLightMode,
-            [this, onChange](auto value)
+            [this](auto value)
             {
-                if (!darkLightEventOriginatesHere)
-                    this->userInterface.darkLightMode.value(value);
+                if (darkLightEventOriginatesHere)
+                    return;
+                this->userInterface.darkLightMode.value(value);
+                updateSettingsPage(userInterfaceFactory_.eventContext());
             }
         )
     }
@@ -717,6 +720,7 @@ GeneralSettings::GeneralSettings(
             [this](SharedData::FileGridTileSize value)
             {
                 userInterface.fileGridTileSize.value(value);
+                updateSettingsPage(userInterfaceFactory_.eventContext());
             }
         )
     }
@@ -726,6 +730,7 @@ GeneralSettings::GeneralSettings(
             [this](SharedData::FileGridViewMode value)
             {
                 userInterface.fileGridLeftSideViewMode.value(value);
+                updateSettingsPage(userInterfaceFactory_.eventContext());
             }
         )
     }
@@ -735,6 +740,7 @@ GeneralSettings::GeneralSettings(
             [this](SharedData::FileGridViewMode value)
             {
                 userInterface.fileGridRightSideViewMode.value(value);
+                updateSettingsPage(userInterfaceFactory_.eventContext());
             }
         )
     }

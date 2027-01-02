@@ -70,7 +70,7 @@ struct ProxyOptions : public GroupKeys
     void requestEnvironment();
 
     std::optional<Session> session_;
-    Nui::Observed<std::optional<SharedData::ProxyEnvironment>> environment_{};
+    Nui::Observed<std::optional<SharedData::ProxyEnvironment>> environment_{factory_.eventContext()};
     bool environmentRequested_{false};
     Utility::LifetimeToken lifetime_{};
 };

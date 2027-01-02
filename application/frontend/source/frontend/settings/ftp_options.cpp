@@ -37,7 +37,8 @@ namespace
 }
 
 FtpOptions::FtpOptions(SettingFactory const& factory, std::function<void()> const& onChange)
-    : timeoutsFactory_{factory.forGroup(groupKey).within({"ftpOptions", "timeoutsSubgroupTitle"})}
+    : GroupKeys{factory.eventContext()}
+    , timeoutsFactory_{factory.forGroup(groupKey).within({"ftpOptions", "timeoutsSubgroupTitle"})}
     , connectionsFactory_{factory.forGroup(groupKey).within({"ftpOptions", "connectionsSubgroupTitle"})}
     , keepAliveFactory_{factory.forGroup(groupKey).within({"ftpOptions", "keepAliveSubgroupTitle"})}
     , securityFactory_{factory.forGroup(groupKey).within({"ftpOptions", "securitySubgroupTitle"})}

@@ -4,6 +4,7 @@
 #include <frontend/settings/addressable_setting.hpp>
 #include <frontend/settings/search/setting_identity.hpp>
 #include <frontend/settings/search/settings_search_index.hpp>
+#include <frontend/settings/update_settings_page.hpp>
 #include <utility/language.hpp>
 #include <ids/id.hpp>
 
@@ -71,11 +72,16 @@ class Setting
     )
         : identity_{std::move(identity)}
         , registration_{identity_}
-        , state_{}
+        , state_{identity_.eventContext()}
+        , inheritedState_{identity_.eventContext()}
+        , stateWithInheritance_{identity_.eventContext()}
+        , effectiveValue_{identity_.eventContext()}
+        , engaged_{identity_.eventContext(), !Disengageable}
         , onChange_{std::forward<decltype(onChange)>(onChange)}
         , resetAction_{std::forward<decltype(resetAction)>(resetAction)}
         , externalDisengage_{externalDisengage}
         , helpText_{identity_.observedHelpText()}
+        , inheritanceStatus_{identity_.eventContext(), InheritanceStatus::NoAncestor}
     {
         if (!onChange_)
         {
@@ -388,6 +394,11 @@ class Setting
     }
 
   protected:
+    void updatePage()
+    {
+        updateSettingsPage(identity_.eventContext());
+    }
+
     /**
      * @brief Renders the row of the concrete setting kind.
      *
@@ -408,14 +419,14 @@ class Setting
     Nui::Observed<ValueType> state_;
     Nui::Observed<std::optional<ValueType>> inheritedState_;
     Nui::Observed<ValueType> stateWithInheritance_;
-    Nui::Observed<std::optional<ValueType>> effectiveValue_{};
-    Nui::Observed<bool> engaged_{!Disengageable};
+    Nui::Observed<std::optional<ValueType>> effectiveValue_;
+    Nui::Observed<bool> engaged_;
     std::optional<ValueType> fallback_{};
     std::function<void()> onChange_;
     std::function<void()> resetAction_;
     Nui::Observed<bool>* externalDisengage_;
     LanguageObservedText helpText_;
-    Nui::Observed<InheritanceStatus> inheritanceStatus_{InheritanceStatus::NoAncestor};
+    Nui::Observed<InheritanceStatus> inheritanceStatus_;
     bool valueIsValid_{true};
 };
 

@@ -22,9 +22,10 @@ namespace
     }
 }
 
-SettingFactory::SettingFactory(SettingsSearchIndex* index, SettingScope scope)
+SettingFactory::SettingFactory(SettingsSearchIndex* index, SettingScope scope, Nui::EventContext& eventContext)
     : index_{index}
     , scope_{scope}
+    , eventContext_{&eventContext}
 {}
 
 SettingFactory SettingFactory::within(SettingKeyPath const& titleKey) const
@@ -65,6 +66,7 @@ SettingIdentity SettingFactory::identity(SettingKeyPath path, SettingKeyOverride
     result.engineTypes_ = engineTypes_;
     result.groupKey_ = groupKey_;
     result.index_ = index_;
+    result.eventContext_ = eventContext_;
     result.path_ = std::move(path);
     return result;
 }
@@ -72,4 +74,9 @@ SettingIdentity SettingFactory::identity(SettingKeyPath path, SettingKeyOverride
 SettingScope SettingFactory::scope() const
 {
     return scope_;
+}
+
+Nui::EventContext& SettingFactory::eventContext() const
+{
+    return *eventContext_;
 }

@@ -22,7 +22,8 @@ namespace
 }
 
 TermiosSettings::TermiosSettings(SettingFactory const& factory, std::function<void()> const& onChange)
-    : factory_{factory.forGroup(groupKey)}
+    : GroupKeys{factory.eventContext()}
+    , factory_{factory.forGroup(groupKey)}
     , inputFlagsFactory_{factory_.within({"termios", "inputFlagsSubgroupTitle"})}
     , outputFlagsFactory_{factory_.within({"termios", "outputFlagsSubgroupTitle"})}
     , controlFlagsFactory_{factory_.within({"termios", "controlFlagsSubgroupTitle"})}

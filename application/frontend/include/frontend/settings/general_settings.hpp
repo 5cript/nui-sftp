@@ -63,15 +63,16 @@ struct GeneralSettings
   public:
     struct Collapsibles
     {
-        Nui::Observed<bool> localization{false};
-        Nui::Observed<bool> logging{false};
-        Nui::Observed<bool> userInterface{true};
-        Nui::Observed<bool> localFilesystemOptions{true};
-        Nui::Observed<bool> fileTrackingOptions{true};
-        Nui::Observed<bool> layouts{true};
-        Nui::Observed<bool> connections{true};
-        Nui::Observed<bool> editor{true};
-    } collapsibleStates;
+        Nui::EventContext& eventContext;
+        Nui::Observed<bool> localization{eventContext, false};
+        Nui::Observed<bool> logging{eventContext, false};
+        Nui::Observed<bool> userInterface{eventContext, true};
+        Nui::Observed<bool> localFilesystemOptions{eventContext, true};
+        Nui::Observed<bool> fileTrackingOptions{eventContext, true};
+        Nui::Observed<bool> layouts{eventContext, true};
+        Nui::Observed<bool> connections{eventContext, true};
+        Nui::Observed<bool> editor{eventContext, true};
+    } collapsibleStates{editorFactory_.eventContext()};
 
     struct Localization
     {

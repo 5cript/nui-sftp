@@ -139,7 +139,8 @@ ProxyOptions::ProxyOptions(
     std::function<void()> const& onChange,
     std::optional<Session> session
 )
-    : factory_{factory.forGroup(groupKey)}
+    : GroupKeys{factory.eventContext()}
+    , factory_{factory.forGroup(groupKey)}
     , mode{
           {ProxyMode::None, ProxyMode::Environment, ProxyMode::Socks5, ProxyMode::HttpConnect},
           factory_.identity({"proxyOptions", "mode"}),
@@ -341,7 +342,7 @@ void ProxyOptions::requestEnvironment()
                 SharedData::ProxyEnvironment environment{};
                 Nui::convertFromVal(reply, environment);
                 environment_ = std::move(environment);
-                Nui::globalEventContext.executeActiveEventsImmediately();
+                updateSettingsPage(factory_.eventContext());
             }
         )
     );

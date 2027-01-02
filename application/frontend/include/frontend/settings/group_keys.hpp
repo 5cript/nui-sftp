@@ -8,6 +8,11 @@
 
 struct GroupKeys
 {
-    Nui::Observed<std::optional<std::string>> groupKey{std::nullopt};
-    Nui::Observed<std::vector<std::string>> groupKeys{};
+    Nui::Observed<std::optional<std::string>> groupKey;
+    Nui::Observed<std::vector<std::string>> groupKeys;
+
+    explicit GroupKeys(Nui::EventContext& eventContext)
+        : groupKey{eventContext, std::nullopt}
+        , groupKeys{eventContext}
+    {}
 };

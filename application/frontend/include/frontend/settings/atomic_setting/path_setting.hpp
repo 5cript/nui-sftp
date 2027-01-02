@@ -87,7 +87,7 @@ class PathSetting : public Setting<Disengageable, std::filesystem::path>
 
                     // Use the first selected path
                     SettingBase::value(results->at(0));
-                    Nui::globalEventContext.executeActiveEventsImmediately();
+                    this->updatePage();
                     onChange_();
                 }
             );
@@ -111,7 +111,7 @@ class PathSetting : public Setting<Disengageable, std::filesystem::path>
 
                     // Use the first selected path
                     SettingBase::value(results->at(0));
-                    Nui::globalEventContext.executeActiveEventsImmediately();
+                    this->updatePage();
                     onChange_();
                 }
             );

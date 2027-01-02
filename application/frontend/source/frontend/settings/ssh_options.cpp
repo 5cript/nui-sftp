@@ -15,9 +15,10 @@ SshOptions::SshOptions(
     InputDialog& inputDialog,
     MultiInputDialog& multiInputDialog
 )
-    : factory_{factory.forGroup(groupKey)}
-    , jumpsAvailable_{Persistence::hasSshJumps(Paths::defaultLocalPlatform())}
-    , proxyCommandEditable_{jumpsAvailable_.value()}
+    : GroupKeys{factory.eventContext()}
+    , factory_{factory.forGroup(groupKey)}
+    , jumpsAvailable_{factory.eventContext(), Persistence::hasSshJumps(Paths::defaultLocalPlatform())}
+    , proxyCommandEditable_{factory.eventContext(), jumpsAvailable_.value()}
     , sshDirectory{
         factory_.identity({"sshOptions", "sshDirectory"}),
         PathSettingType::Directory,

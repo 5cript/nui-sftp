@@ -19,8 +19,6 @@ LayoutSetting::LayoutSetting(
     : SettingBase{std::move(identity), std::move(onChange), []() {}}
     , confirmDialog_{&confirmDialog}
     , newItemDialog_{&newItemDialog}
-    , selected_{}
-    , names_{}
     , obtainCurrentLayout_{std::move(obtainCurrentLayout)}
 {}
 

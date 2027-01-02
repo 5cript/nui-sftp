@@ -115,6 +115,7 @@ auto confirmedUsersReset(
                     return;
                 users.value(defaultUsers);
                 onChange();
+                updateSettingsPage(users.identity().eventContext());
             },
         });
     };
