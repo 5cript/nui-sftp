@@ -30,7 +30,7 @@ namespace NuiFileExplorer
     // Construction
     // =========================================================================
 
-    SelectionManager::SelectionManager(Nui::Observed<std::vector<ItemWithInternals>>& items, Flavor flavor)
+    SelectionManager::SelectionManager(Nui::Observed<std::vector<ItemRow>>& items, Flavor flavor)
         : items_{&items}
         , currentFlavor_{flavor}
     {}
@@ -68,7 +68,7 @@ namespace NuiFileExplorer
     {
         const auto& vec = items_->value();
         for (std::size_t i = 0; i < vec.size(); ++i)
-            if (&vec[i] == &item)
+            if (vec[i].get() == &item)
                 return i;
         return std::nullopt;
     }
@@ -77,7 +77,7 @@ namespace NuiFileExplorer
     {
         const auto& vec = items_->value();
         for (std::size_t i = 0; i < vec.size(); ++i)
-            if (vec[i].item.fullPath == path)
+            if (vec[i]->item.fullPath == path)
                 return i;
         return std::nullopt;
     }
@@ -87,7 +87,7 @@ namespace NuiFileExplorer
         const auto& vec = items_->value();
         if (idx >= vec.size())
             return false;
-        return !vec[idx].item.isParentLink && (!isVisible_ || isVisible_(idx));
+        return !vec[idx]->item.isParentLink && (!isVisible_ || isVisible_(idx));
     }
 
     void SelectionManager::setVisibilityPredicate(std::function<bool(std::size_t)> isVisible)
@@ -100,7 +100,7 @@ namespace NuiFileExplorer
         const auto& vec = items_->value();
         std::set<std::size_t> shown;
         for (std::size_t index = 0; index < vec.size(); ++index)
-            if (vec[index].isSelected())
+            if (vec[index]->isSelected())
                 shown.insert(index);
         selection_.pin(std::move(shown));
         rebuildSelection();
@@ -112,10 +112,10 @@ namespace NuiFileExplorer
 
     void SelectionManager::rebuildSelection()
     {
-        auto& vec = items_->value();
+        auto const& vec = items_->value();
         for (std::size_t i = 0; i < vec.size(); ++i)
         {
-            vec[i].isSelected(isSelectablePath(i) && selection_.contains(i));
+            vec[i]->isSelected(isSelectablePath(i) && selection_.contains(i));
         }
         Nui::globalEventContext.sync();
     }
@@ -132,8 +132,8 @@ namespace NuiFileExplorer
     void SelectionManager::deselectAll()
     {
         loseTrackToAllSelections();
-        for (auto& item : items_->value())
-            item.isSelected(false);
+        for (auto const& item : items_->value())
+            item->isSelected(false);
         Nui::globalEventContext.sync();
     }
 
@@ -237,7 +237,7 @@ namespace NuiFileExplorer
     {
         std::size_t count = 0;
         for (auto const& item : items_->value())
-            if (item.isSelected())
+            if (item->isSelected())
                 ++count;
         return count;
     }
@@ -247,13 +247,13 @@ namespace NuiFileExplorer
         const auto& vec = items_->value();
         if (index >= vec.size())
             return false;
-        return vec[index].isSelected();
+        return vec[index]->isSelected();
     }
 
     bool SelectionManager::isAnySelected() const
     {
         for (auto const& item : items_->value())
-            if (item.isSelected())
+            if (item->isSelected())
                 return true;
         return false;
     }
@@ -262,8 +262,8 @@ namespace NuiFileExplorer
     {
         std::vector<Item> result;
         for (auto const& item : items_->value())
-            if (item.isSelected())
-                result.push_back(item.item);
+            if (item->isSelected())
+                result.push_back(item->item);
         return result;
     }
 
@@ -271,8 +271,8 @@ namespace NuiFileExplorer
     {
         std::set<std::filesystem::path> result;
         for (auto const& item : items_->value())
-            if (item.isSelected())
-                result.insert(item.item.fullPath);
+            if (item->isSelected())
+                result.insert(item->item.fullPath);
         return result;
     }
 

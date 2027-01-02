@@ -651,12 +651,10 @@ namespace NuiFileExplorer
         const auto scrollPositions = isSameListing ? scrollPositionsToKeep() : std::vector<double>{};
         impl_->listedDirectory = directory;
 
-        const auto selectedPaths = impl_->selectionManager.selectedPaths();
+        const auto selectedPaths =
+            reapplySelection ? impl_->selectionManager.selectedPaths() : std::set<std::filesystem::path>{};
         impl_->selectionManager.loseTrackToAllSelections();
 
-        std::set<std::filesystem::path> pathSet;
-
-        impl_->items.value().clear();
         const bool showHidden = impl_->showHiddenFiles.value();
         auto visibleItems = items |
             std::views::filter(
@@ -666,18 +664,10 @@ namespace NuiFileExplorer
                     return showHidden || item.isParentLink || filename.empty() || filename[0] != '.';
                 }
             );
-        for (auto const& item : visibleItems)
-            pathSet.insert(item.fullPath);
-        std::ranges::transform(
-            visibleItems,
-            std::back_inserter(impl_->items.value()),
-            [](auto const& item)
-            {
-                return ItemWithInternals{item};
-            }
-        );
-        if (sorted)
-            impl_->sortItems();
+        const auto wasSliced = impl_->isSliced();
+        auto rows = impl_->makeRows(visibleItems, isSameListing);
+        for (auto const& row : rows)
+            row->isSelected(row->isSelectable() && selectedPaths.contains(row->item.fullPath));
 
         // New directory listing invalidates any active filter — clear it so items aren't
         // silently hidden after navigation.
@@ -687,7 +677,7 @@ namespace NuiFileExplorer
         // Recompute paging derived state from the new items count. Reset to page 0 on every
         // navigation so users always start from the top of another directory.
         const auto pageSizeValue = std::max(1, impl_->pageSize.value());
-        const auto itemCount = impl_->items.value().size();
+        const auto itemCount = rows.size();
         const int newPageCount =
             std::max(1, static_cast<int>((itemCount + static_cast<std::size_t>(pageSizeValue) - 1) /
                                          static_cast<std::size_t>(pageSizeValue)));
@@ -697,23 +687,8 @@ namespace NuiFileExplorer
         if (impl_->currentPage.value() != newPage)
             impl_->currentPage = newPage;
 
-        impl_->items.modifyNow();
-
-        // TODO: expensive, also do I want this?
-        // reapply selection:
-        if (reapplySelection && !selectedPaths.empty())
-        {
-            std::set<std::filesystem::path> diff;
-            std::set_intersection(
-                pathSet.begin(),
-                pathSet.end(),
-                selectedPaths.begin(),
-                selectedPaths.end(),
-                std::inserter(diff, diff.begin())
-            );
-            for (auto const& path : diff)
-                impl_->selectionManager.select(path);
-        }
+        impl_->showRows(std::move(rows), sorted, isSameListing && !wasSliced && !impl_->isSliced());
+        impl_->selectionManager.refreshSelection();
 
         // reapply search
         if (auto searchTextBox = impl_->searchTextBox.lock(); searchTextBox)
@@ -816,7 +791,6 @@ namespace NuiFileExplorer
     {
         impl_->sorting = value;
         impl_->sortItems();
-        impl_->items.modify();
     }
 
     std::optional<bool> Side::placesOpen() const
@@ -865,8 +839,8 @@ namespace NuiFileExplorer
         std::vector<Item> result{};
         for (auto const& item : impl_->items.value())
         {
-            if (item.isSelected() && item.isSelectable())
-                result.push_back(item.item);
+            if (item->isSelected() && item->isSelectable())
+                result.push_back(item->item);
         }
         return result;
     }
@@ -898,13 +872,13 @@ namespace NuiFileExplorer
 
         ItemWithInternals* first = nullptr;
         std::size_t selectedCount = 0;
-        for (auto& item : impl_->items.value())
+        for (auto const& item : impl_->items.value())
         {
-            if (!item.isSelected())
+            if (!item->isSelected())
                 continue;
             ++selectedCount;
-            if (!first && !item.element.expired())
-                first = &item;
+            if (!first && !item->element.expired())
+                first = item.get();
         }
 
         const auto element = first ? first->element.lock() : impl_->scrollContainer.lock();
@@ -1154,10 +1128,10 @@ namespace NuiFileExplorer
     void Side::markPendingDelete(std::vector<std::filesystem::path> const& fullPaths)
     {
         const std::set<std::filesystem::path> targets{fullPaths.begin(), fullPaths.end()};
-        for (auto& item : impl_->items.value())
+        for (auto const& item : impl_->items.value())
         {
-            if (targets.contains(item.item.fullPath))
-                item.isPendingDelete(true);
+            if (targets.contains(item->item.fullPath))
+                item->isPendingDelete(true);
         }
     }
 
@@ -1961,18 +1935,18 @@ namespace NuiFileExplorer
 
         if (query.empty())
         {
-            for (auto& item : impl_->items.value())
-                item.searchHighlight(ItemWithInternals::SearchHighlight::Off);
+            for (auto const& item : impl_->items.value())
+                item->searchHighlight(ItemWithInternals::SearchHighlight::Off);
             return;
         }
 
         const auto normalizedQuery = Utility::FuzzySearch::normalize(query);
         const auto queryTokens = Utility::FuzzySearch::tokenize(normalizedQuery);
 
-        for (auto& item : impl_->items.value())
+        for (auto const& item : impl_->items.value())
         {
-            item.searchHighlight(
-                matchesQuery(item.item.displayName(), normalizedQuery, queryTokens)
+            item->searchHighlight(
+                matchesQuery(item->item.displayName(), normalizedQuery, queryTokens)
                     ? ItemWithInternals::SearchHighlight::Highlight
                     : ItemWithInternals::SearchHighlight::Muted
             );
@@ -2001,7 +1975,7 @@ namespace NuiFileExplorer
         auto needle = impl_->typeAheadBuffer;
         Utility::Algorithm::toLowerCaseInplace(needle);
 
-        auto& items = impl_->items.value();
+        auto const& items = impl_->items.value();
 
         // When a filter is active, non-matching items don't render, so only consider items
         // that are in the filter's match set; otherwise every item is a candidate.
@@ -2009,13 +1983,13 @@ namespace NuiFileExplorer
 
         for (std::size_t i = 0; i < items.size(); ++i)
         {
-            if (!items[i].isSelectable())
+            if (!items[i]->isSelectable())
                 continue;
             if (filterActive && impl_->filterMatchPosition.find(static_cast<long long>(i)) ==
                                     impl_->filterMatchPosition.end())
                 continue;
 
-            auto name = items[i].displayFilename;
+            auto name = items[i]->displayFilename;
             Utility::Algorithm::toLowerCaseInplace(name);
             if (name.size() >= needle.size() && name.compare(0, needle.size(), needle) == 0)
             {
@@ -2046,7 +2020,7 @@ namespace NuiFileExplorer
             auto const& items = impl_->items.value();
             for (std::size_t itemIdx = 0; itemIdx < items.size(); ++itemIdx)
             {
-                if (matchesQuery(items[itemIdx].item.displayName(), normalizedQuery, queryTokens))
+                if (matchesQuery(items[itemIdx]->item.displayName(), normalizedQuery, queryTokens))
                 {
                     const auto absoluteIndex = static_cast<long long>(itemIdx);
                     impl_->filterMatchPosition.emplace(

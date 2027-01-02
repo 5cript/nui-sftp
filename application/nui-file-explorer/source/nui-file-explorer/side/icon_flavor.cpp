@@ -201,9 +201,9 @@ namespace NuiFileExplorer
 
         if (!(event.ctrlKey() || event.metaKey()) || event.shiftKey())
             impl().selectionManager.deselectAll();
-        for (auto& item : impl().items.value())
+        for (auto const& item : impl().items.value())
         {
-            auto itemElement = item.element.lock();
+            auto itemElement = item->element.lock();
             if (!itemElement)
                 continue;
 
@@ -213,8 +213,8 @@ namespace NuiFileExplorer
                 !(itemRect.right() < boxRect.left() || itemRect.left() > boxRect.right() ||
                     itemRect.bottom() < boxRect.top() || itemRect.top() > boxRect.bottom());
 
-            if (intersects && !item.item.isParentLink)
-                impl().selectionManager.select(item);
+            if (intersects && !item->item.isParentLink)
+                impl().selectionManager.select(*item);
         }
     }
 
@@ -385,7 +385,7 @@ namespace NuiFileExplorer
                         div{}("...")
                     )
                 ),
-                [this](long long index, auto& item) -> Nui::ElementRenderer {
+                [this](long long index, ItemRow const& item) -> Nui::ElementRenderer {
                     // Filter mode (paginated search, committed via Enter/blur): hide
                     // non-matching items, then slice the matches by current page so
                     // pagination keeps working on the filtered view.
@@ -407,44 +407,44 @@ namespace NuiFileExplorer
                         return Nui::nil();
                     }
                     return div{
-                        class_ = item.observeClassRelevant([&item](){
-                            auto searchHighlight = item.searchHighlight();
+                        class_ = item->observeClassRelevant([item](){
+                            auto searchHighlight = item->searchHighlight();
 
-                            return fmt::format("nui-file-grid-item-icons {} {} {} {}", item.isSelected() ? "selected" : "",
+                            return fmt::format("nui-file-grid-item-icons {} {} {} {}", item->isSelected() ? "selected" : "",
                                 searchHighlight == ItemWithInternals::SearchHighlight::Highlight ? "is-highlighted"
                                 : searchHighlight == ItemWithInternals::SearchHighlight::Muted ? "is-muted"
-                                : "", item.isDropHovered() ? "drop-hovered" : "",
-                                item.isPendingDelete() ? "pending-delete" : "");
+                                : "", item->isDropHovered() ? "drop-hovered" : "",
+                                item->isPendingDelete() ? "pending-delete" : "");
                         }),
-                        onDblClick = [this, &item](Nui::val event){
+                        onDblClick = [this, item](Nui::val event){
                             event.call<void>("stopPropagation");
                             side_->closeMenus();
-                            impl().model->onActivateItem(item.item);
+                            impl().model->onActivateItem(item->item);
                         },
-                        "contextmenu"_event = [this, &item](Nui::val event){
-                            side_->onContextMenu(&item, event);
+                        "contextmenu"_event = [this, item](Nui::val event){
+                            side_->onContextMenu(item.get(), event);
                         },
-                        onClick = [this, &item](Nui::WebApi::MouseEvent event){
-                            side_->onItemClicked(item, event);
+                        onClick = [this, item](Nui::WebApi::MouseEvent event){
+                            side_->onItemClicked(*item, event);
                         },
-                        reference = [&item](std::weak_ptr<Nui::Dom::BasicElement> ref) {
-                            item.element = ref;
+                        reference = [item](std::weak_ptr<Nui::Dom::BasicElement> ref) {
+                            item->element = ref;
                         },
                         draggable = "true",
-                        "mousedown"_event = [&item](Nui::WebApi::MouseEvent event){
-                            if (item.isSelected())
+                        "mousedown"_event = [item](Nui::WebApi::MouseEvent event){
+                            if (item->isSelected())
                                 event.stopPropagation();
                         },
-                        "data-index"_attr = std::to_string(index),
-                        "data-type"_attr = fileTypeToString(item.item.type),
+                        "data-index"_attr = item->observeIndex(),
+                        "data-type"_attr = fileTypeToString(item->item.type),
                     }(
                         img{
-                            src = item.item.icon,
+                            src = item->item.icon,
                             draggable = "false",
                             alt = "???",
-                            "data-icon-kind"_attr = iconKindOf(item.item),
+                            "data-icon-kind"_attr = iconKindOf(item->item),
                         }(),
-                        itemLabel(item)
+                        itemLabel(*item)
                     );
                 }
             )
