@@ -95,15 +95,36 @@ namespace NuiFileExplorer
         isVisible_ = std::move(isVisible);
     }
 
-    void SelectionManager::refreshSelection()
+    std::set<std::size_t> SelectionManager::shownSelection() const
     {
         const auto& vec = items_->value();
         std::set<std::size_t> shown;
         for (std::size_t index = 0; index < vec.size(); ++index)
             if (vec[index]->isSelected())
                 shown.insert(index);
-        selection_.pin(std::move(shown));
+        return shown;
+    }
+
+    void SelectionManager::refreshSelection()
+    {
+        selection_.pin(shownSelection());
         rebuildSelection();
+    }
+
+    void SelectionManager::keepSelectionInNewOrder(std::function<void()> const& changeOrder)
+    {
+        const auto anchor = selection_.anchor();
+        const auto anchorItem =
+            anchor && *anchor < items_->value().size() ? items_->value()[*anchor] : std::shared_ptr<ItemWithInternals>{};
+
+        changeOrder();
+
+        auto const& vec = items_->value();
+        const auto found = std::ranges::find(vec, anchorItem);
+        selection_.reorder(
+            shownSelection(),
+            found == vec.end() ? std::nullopt : std::optional{static_cast<std::size_t>(found - vec.begin())}
+        );
     }
 
     // =========================================================================

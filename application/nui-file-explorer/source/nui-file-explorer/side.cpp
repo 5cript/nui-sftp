@@ -2005,31 +2005,31 @@ namespace NuiFileExplorer
         impl_->typeAheadBuffer.clear();
     }
 
+    void SideImplementation::findFilterMatches(std::string const& query)
+    {
+        filterMatchIndices.clear();
+        filterMatchPosition.clear();
+        if (query.empty())
+            return;
+
+        const auto normalizedQuery = Utility::FuzzySearch::normalize(query);
+        const auto queryTokens = Utility::FuzzySearch::tokenize(normalizedQuery);
+        for (std::size_t itemIdx = 0; itemIdx < items.value().size(); ++itemIdx)
+        {
+            if (!matchesQuery(items.value()[itemIdx]->item.displayName(), normalizedQuery, queryTokens))
+                continue;
+            const auto absoluteIndex = static_cast<long long>(itemIdx);
+            filterMatchPosition.emplace(absoluteIndex, static_cast<long long>(filterMatchIndices.size()));
+            filterMatchIndices.push_back(absoluteIndex);
+        }
+    }
+
     void Side::applyFilter(std::string query)
     {
         if (impl_->filterQuery.value() == query)
             return;
 
-        impl_->filterMatchIndices.clear();
-        impl_->filterMatchPosition.clear();
-
-        if (!query.empty())
-        {
-            const auto normalizedQuery = Utility::FuzzySearch::normalize(query);
-            const auto queryTokens = Utility::FuzzySearch::tokenize(normalizedQuery);
-            auto const& items = impl_->items.value();
-            for (std::size_t itemIdx = 0; itemIdx < items.size(); ++itemIdx)
-            {
-                if (matchesQuery(items[itemIdx]->item.displayName(), normalizedQuery, queryTokens))
-                {
-                    const auto absoluteIndex = static_cast<long long>(itemIdx);
-                    impl_->filterMatchPosition.emplace(
-                        absoluteIndex, static_cast<long long>(impl_->filterMatchIndices.size())
-                    );
-                    impl_->filterMatchIndices.push_back(absoluteIndex);
-                }
-            }
-        }
+        impl_->findFilterMatches(query);
 
         // Pagination must apply to the filtered set, not the underlying vector. When the filter
         // is empty the regular pagination (computed off items.size()) takes over again.

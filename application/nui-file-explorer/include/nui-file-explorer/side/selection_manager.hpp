@@ -79,6 +79,11 @@ namespace NuiFileExplorer
          */
         void refreshSelection();
 
+        /**
+         * @brief Keeps the selection on its items while @p changeOrder puts them in another order.
+         */
+        void keepSelectionInNewOrder(std::function<void()> const& changeOrder);
+
         // ------------------------------------------------------------------ interaction
         void onItemClicked(ItemWithInternals const& item, Nui::WebApi::MouseEvent const& event);
 
@@ -109,6 +114,9 @@ namespace NuiFileExplorer
         void ctrlAddRange(std::size_t begin, std::size_t endInclusive);
 
       private:
+        /// Where the items are that show as selected.
+        std::set<std::size_t> shownSelection() const;
+
         // ============================================================= Grid helper
         /// Abstracts an M×N grid whose last row may be incomplete.
         /// All navigation is flat-index based.  Steps clamp — no wrapping.

@@ -203,8 +203,20 @@ namespace NuiFileExplorer
          */
         void sortItems()
         {
-            showRows(items.value(), true, !isSliced());
+            selectionManager.keepSelectionInNewOrder(
+                [this]()
+                {
+                    showRows(items.value(), true, !isSliced());
+                }
+            );
+            findFilterMatches(filterQuery.value());
         }
+
+        /**
+         * @brief Finds the items that pass the filter @p query, none when it is empty. Needed again once the items have
+         * another order.
+         */
+        void findFilterMatches(std::string const& query);
 
         /**
          * @brief Makes the rows of a listing.
