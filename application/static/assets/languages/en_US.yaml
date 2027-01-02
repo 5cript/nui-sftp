@@ -278,6 +278,7 @@ syncDialog:
     Excluded: "special file, Windows link or transfer temp file"
     InvalidName: "name not allowed on this computer"
     TypeConflict: "directory on one side, symlink on the other"
+    LinkAgainstFile: "file on one side, symlink on the other"
     CaseConflict: "names differ only in case or Unicode normalization"
   tree:
     loading: "Loading…"

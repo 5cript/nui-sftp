@@ -367,6 +367,7 @@ syncDialog:
     Excluded: "Sonderdatei, Windows-Link oder temporäre Übertragungsdatei"
     InvalidName: "auf diesem Computer nicht erlaubter Name"
     TypeConflict: "Verzeichnis auf der einen, symbolischer Link auf der anderen Seite"
+    LinkAgainstFile: "Datei auf der einen, symbolischer Link auf der anderen Seite"
     CaseConflict: "Namen unterscheiden sich nur in Groß- und Kleinschreibung oder Unicode-Normalisierung"
   tree:
     loading: "Lädt…"

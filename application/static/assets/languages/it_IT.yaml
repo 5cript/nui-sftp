@@ -278,6 +278,7 @@ syncDialog:
     Excluded: "file speciale, collegamento di Windows o file temporaneo di trasferimento"
     InvalidName: "nome non consentito su questo computer"
     TypeConflict: "cartella da un lato, collegamento simbolico dall'altro"
+    LinkAgainstFile: "file da un lato, collegamento simbolico dall'altro"
     CaseConflict: "i nomi differiscono solo per maiuscole/minuscole o normalizzazione Unicode"
   tree:
     loading: "Caricamento…"

@@ -278,6 +278,7 @@ syncDialog:
     Excluded: "plik specjalny, łącze systemu Windows lub tymczasowy plik transferu"
     InvalidName: "nazwa niedozwolona na tym komputerze"
     TypeConflict: "po jednej stronie katalog, po drugiej dowiązanie symboliczne"
+    LinkAgainstFile: "po jednej stronie plik, po drugiej dowiązanie symboliczne"
     CaseConflict: "nazwy różnią się tylko wielkością liter lub normalizacją Unicode"
   tree:
     loading: "Wczytywanie…"
