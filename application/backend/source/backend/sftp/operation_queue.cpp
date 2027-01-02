@@ -2664,6 +2664,7 @@ std::size_t OperationQueue::addBulkDownloadOperation(
                         .mtimePrecision = entry.mtimePrecision,
                         .mayOverwrite = entry.mayOverwrite,
                         .isDirectory = entry.isDirectory,
+                        .isSymlink = entry.isSymlink,
                         .comparedDestination = entry.comparedDestination,
                     };
                 }
@@ -3105,6 +3106,7 @@ SharedData::Sync::SyncExecutionResult OperationQueue::executeSyncPlan(
                     .destination = std::move(paths.local),
                     .sizeBytes = entry.sizeBytes,
                     .isDirectory = entry.isDirectory,
+                    .isSymlink = entry.isSymlink,
                     .withoutContent = entry.isDirectory,
                     .mtime = entry.mtime,
                     .mtimeNsec = entry.mtimeNsec,

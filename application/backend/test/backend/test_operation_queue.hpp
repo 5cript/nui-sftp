@@ -3864,6 +3864,118 @@ namespace Test
     }
 #endif
 
+#ifndef _WIN32
+    TEST_F(OperationQueueTests, ASyncDownloadsLinksAsLinksAlsoAfterALostConnection)
+    {
+        using namespace SharedData::Sync;
+        CREATE_SERVER_AND_JOINER(sftpServer);
+        ASSERT_TRUE(serverStartResult->command("createDirectory", {{"path", "/home/test/links"}}));
+        ASSERT_TRUE(serverStartResult->command(
+            "createFile", {{"path", "/home/test/links/real.txt"}, {"content", std::string(20000u, 'x')}}
+        ));
+        const std::vector<std::string> links{"a.lnk", "b.lnk", "c.lnk"};
+        for (auto const& name : links)
+            ASSERT_TRUE(serverStartResult->command(
+                "createSymlink", {{"path", fmt::format("/home/test/links/{}", name)}, {"target", "real.txt"}}
+            ));
+        auto [_, sftp] = createSftpSession(serverStartResult->port);
+        auto queue = makeQueue();
+
+        const auto localRoot = localDirectory_.path() / "links";
+        std::filesystem::create_directories(localRoot);
+
+        const auto treeOf = [](std::vector<std::string> const& names, auto const& stateOf)
+        {
+            ScanNode root{.type = SharedData::FileType::Directory};
+            for (auto const& name : names)
+            {
+                const SharedData::ComparedState state = stateOf(name);
+                root.children.push_back({
+                    .name = name,
+                    .type = state.type,
+                    .size = state.size,
+                    .mtime = state.mtime,
+                    .linkTarget = state.type == SharedData::FileType::Symlink ? std::optional<std::string>{"real.txt"}
+                                                                               : std::nullopt,
+                });
+            }
+            return root;
+        };
+        const std::vector<std::string> names{"a.lnk", "b.lnk", "c.lnk", "real.txt"};
+        boost::asio::io_context context{};
+        SyncSession session{
+            SyncSession::Options{.localRoot = toLocal(localRoot), .remoteRoot = remote("/home/test/links")},
+            context.get_executor()
+        };
+        session.setLocalTreeInStrand(treeOf({}, [](std::string const&) { return SharedData::ComparedState{}; }));
+        session.setRemoteTreeInStrand(treeOf(
+            names,
+            [&](std::string const& name)
+            {
+                return remoteStateNow(*sftp, fmt::format("/home/test/links/{}", name));
+            }
+        ));
+        session.recomputeDiffInStrand({.direction = Direction::Both}, {});
+        auto plan = session.resolvePlanInStrand(DiffSection::Download, {names.begin(), names.end()});
+        ASSERT_EQ(plan.entries.size(), names.size());
+
+        const SyncExecutionRequest request{
+            .section = DiffSection::Download,
+            .uploadId = Ids::generateOperationId(),
+            .downloadId = Ids::generateOperationId(),
+            .remoteDeleteId = Ids::generateOperationId(),
+            .localDeleteId = Ids::generateOperationId(),
+        };
+        setPaused(false);
+        runOnStrand(
+            [&]()
+            {
+                return queue->executeSyncPlan(sftp, session, std::move(plan), request, *localQueue_);
+            }
+        );
+        for (int step = 0; step < 100 && localNames(localRoot).empty(); ++step)
+            runOnStrand(
+                [&]()
+                {
+                    return queue->work() || queue->drainBatch();
+                }
+            );
+
+        auto& registry = *unfinishedOperations_;
+        tearDownQueue();
+        const auto backup = bulkOf(registry, request.downloadId);
+        ASSERT_TRUE(backup.has_value());
+        auto const& resumed = std::get<SharedData::BulkDownloadRequest>(backup->request);
+        EXPECT_GT(backup->finished.entries, 0u);
+        EXPECT_EQ(resumed.entries.size() + backup->finished.entries, names.size()) << "only what is not there yet";
+        EXPECT_TRUE(std::ranges::any_of(resumed.entries, &SharedData::BulkDownloadEntry::isSymlink));
+
+        adoptInto(sftp, {request.downloadId});
+        workUntilCompletions(1);
+        const auto finished = completions();
+        ASSERT_EQ(finished.size(), 1u);
+        EXPECT_EQ(finished.front().reason, SharedData::OperationCompletionReason::Completed);
+        EXPECT_TRUE(finished.front().failedEntries.empty());
+        for (auto const& name : links)
+        {
+            ASSERT_TRUE(std::filesystem::is_symlink(std::filesystem::symlink_status(localRoot / name))) << name;
+            EXPECT_EQ(std::filesystem::read_symlink(localRoot / name), "real.txt") << name;
+        }
+        EXPECT_EQ(std::filesystem::file_size(localRoot / "real.txt"), 20000u);
+
+        session.setLocalTreeInStrand(treeOf(
+            names,
+            [&](std::string const& name)
+            {
+                return ComparedStateCheck::localStateOf(localRoot / name).value();
+            }
+        ));
+        const auto again = session.recomputeDiffInStrand({.direction = Direction::Both}, {});
+        EXPECT_EQ(again.uploads.itemCount, 0u) << "the links on the server are left alone";
+        EXPECT_EQ(again.downloads.itemCount, 0u);
+    }
+#endif
+
     TEST_F(OperationQueueTests, SyncLeavesWhatChangedBetweenTheCompareAndItsExecution)
     {
         using namespace SharedData::Sync;

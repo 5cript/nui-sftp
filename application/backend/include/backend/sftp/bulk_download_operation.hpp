@@ -57,6 +57,8 @@ class BulkDownloadOperation : public BulkTransferOperation
         bool mayOverwrite{false};
         /** @brief A directory created without its content, with the link check of every local directory. */
         bool isDirectory{false};
+        /** @brief See SharedData::BulkDownloadEntry::isSymlink. */
+        bool isSymlink{false};
         /** @brief See SharedData::BulkDownloadEntry::comparedDestination. */
         std::optional<SharedData::ComparedState> comparedDestination{};
     };
@@ -65,8 +67,7 @@ class BulkDownloadOperation : public BulkTransferOperation
     /**
      * @brief The request that resumes this bulk on another connection: the entries it has not finished, as a flat
      *        list below its roots, with the options of @p request. None while the entries are not known yet, the
-     *        backup then stays as it is. Also none when a remote symlink is among them, which a flat list could only
-     * follow.
+     *        backup then stays as it is.
      */
     std::optional<SharedData::BulkDownloadRequest> resumeRequest(SharedData::BulkDownloadRequest request) const;
 
