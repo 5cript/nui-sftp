@@ -35,6 +35,12 @@ class Settings
 
     Nui::ElementRenderer operator()();
 
+    /**
+     * @brief Renders the sections once the page was painted and has nothing else to do, so that the first opening does
+     * not wait for them. Call it when the rest of the page is there.
+     */
+    void prepareWhenIdle();
+
     void applySettingsToUi();
 
     /** @brief Open the new-session dialog; on confirm, create the session, persist it,
@@ -48,6 +54,11 @@ class Settings
      * @brief Puts the sections on the page, if they are not there yet.
      */
     void showSections();
+
+    /**
+     * @brief Shows the values of the configuration as it was loaded last.
+     */
+    void applyStateCacheToUi();
 
     Nui::ElementRenderer side();
     Nui::ElementRenderer header();

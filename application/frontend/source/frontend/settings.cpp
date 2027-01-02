@@ -200,8 +200,10 @@ struct Settings::Implementation
 
     std::unique_ptr<SettingsSearch> search{};
 
-    /** @brief Whether the sections are on the page. They take long to render, so not before the first opening. */
+    /** @brief Whether the sections are on the page. They take long to render, so not with the rest of the app. */
     Nui::Observed<bool> sectionsShown{context, false};
+    /** @brief Whether the open page shows the values loaded for this opening. */
+    TEST_ONLY(Nui::Observed<bool> valuesLoaded{context, false};)
     /** @brief The session whose values the page shows, empty while they load. */
     TEST_ONLY(Nui::Observed<std::string> shownSession{context};)
 
@@ -432,7 +434,8 @@ Settings::Settings(
         [this](bool open)
         {
             if (open)
-                applySettingsToUi();
+                return applySettingsToUi();
+            TEST_ONLY(impl_->valuesLoaded = false; impl_->context.sync();)
         }
     );
 
@@ -639,6 +642,26 @@ void Settings::showSections()
     logSearchIndexProblems(impl_->searchIndex);
 }
 
+void Settings::prepareWhenIdle()
+{
+    const auto prepare = [this](Nui::val)
+    {
+        // Opened before, then the values that are loaded for that come with the sections.
+        if (impl_->sectionsShown.value() || impl_->events->settingsOpen.value())
+            return;
+        applyStateCacheToUi();
+        showSections();
+    };
+    // Called before the frame is painted, what it requests comes after that.
+    Nui::val::global("requestAnimationFrame")(Nui::bind(
+        [prepare](Nui::val)
+        {
+            Nui::val::global("requestIdleCallback")(Nui::bind(prepare, std::placeholders::_1));
+        },
+        std::placeholders::_1
+    ));
+}
+
 void Settings::applySettingsToUi()
 {
     impl_->events->onReloadThemes.modifyNow();
@@ -647,97 +670,94 @@ void Settings::applySettingsToUi()
         impl_->confirmDialog,
         [this](bool success, Persistence::State const&)
         {
-            if (!success)
-                return showSections();
-
-            impl_->applyingToUi = true;
-            Nui::ScopeExit clearApplyingFlag{[this]() noexcept
-                {
-                    impl_->applyingToUi = false;
-                }};
-
-            std::vector<Implementation::SessionRow> sessionRows{};
-            for (auto const& [sessionId, session] : impl_->stateHolder->stateCache().sessions)
-                sessionRows.push_back({.sessionId = sessionId, .iconName = session.icon});
-            Nui::updateByKey(impl_->sessionRows, std::move(sessionRows), &Implementation::SessionRow::sessionId);
-
-            impl_->generalSettings.loadFromState(impl_->stateHolder->stateCache());
-
-            const auto initialKey = [](auto const& map)
-            {
-                if (map.empty())
-                    return "default"s;
-                auto findDefault = map.find("default");
-                if (findDefault != map.end())
-                    return "default"s;
-                return map.begin()->first;
-            };
-            const auto groupKeys = [](auto const& map)
-            {
-                std::vector<std::string> keys;
-                keys.reserve(map.size());
-                for (auto const& [key, _] : map)
-                    keys.push_back(key);
-                return keys;
-            };
-            impl_->termiosSettings.groupKey = initialKey(impl_->stateHolder->stateCache().termios);
-            impl_->termiosSettings.groupKeys = groupKeys(impl_->stateHolder->stateCache().termios);
-            loadTermiosSettingsFromStateByKey(
-                impl_->termiosSettings.groupKey.value(), impl_->stateHolder->stateCache()
-            );
-
-            impl_->sshOptions.groupKey = initialKey(impl_->stateHolder->stateCache().sshOptions);
-            impl_->sshOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().sshOptions);
-            loadSshSettingsFromStateByKey(impl_->sshOptions.groupKey.value(), impl_->stateHolder->stateCache());
-
-            impl_->sftpOptions.groupKey = initialKey(impl_->stateHolder->stateCache().sftpOptions);
-            impl_->sftpOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().sftpOptions);
-            loadSftpOptionsFromStateByKey(impl_->sftpOptions.groupKey.value(), impl_->stateHolder->stateCache());
-
-            impl_->ftpOptions.groupKey = initialKey(impl_->stateHolder->stateCache().ftpOptions);
-            impl_->ftpOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().ftpOptions);
-            loadFtpOptionsFromStateByKey(impl_->ftpOptions.groupKey.value(), impl_->stateHolder->stateCache());
-
-            impl_->proxyOptions.groupKey = initialKey(impl_->stateHolder->stateCache().proxyOptions);
-            impl_->proxyOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().proxyOptions);
-            loadProxyOptionsFromStateByKey(impl_->proxyOptions.groupKey.value(), impl_->stateHolder->stateCache());
-
-            impl_->terminalOptions.groupKey = initialKey(impl_->stateHolder->stateCache().terminalOptions);
-            impl_->terminalOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().terminalOptions);
-            loadTerminalOptionsFromStateByKey(
-                impl_->terminalOptions.groupKey.value(), impl_->stateHolder->stateCache()
-            );
-
-            impl_->queueOptions.groupKey = initialKey(impl_->stateHolder->stateCache().queueOptions);
-            impl_->queueOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().queueOptions);
-            loadQueueOptionsFromStateByKey(impl_->queueOptions.groupKey.value(), impl_->stateHolder->stateCache());
-
-            impl_->historyOptions.groupKey = initialKey(impl_->stateHolder->stateCache().historyOptions);
-            impl_->historyOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().historyOptions);
-            loadHistoryOptionsFromStateByKey(
-                impl_->historyOptions.groupKey.value(), impl_->stateHolder->stateCache()
-            );
-
-            if (*impl_->activeSection == Section::Session && *impl_->activeSession)
-            {
-                const auto sessionId = **impl_->activeSession;
-                if (impl_->stateHolder->stateCache().sessions.contains(sessionId))
-                {
-                    impl_->currentSessionOptions.loadFromState(
-                        impl_->stateHolder->stateCache().sessions.at(sessionId), true
-                    );
-                    impl_->loadedSession = sessionId;
-                }
-            }
-
-            reloadInheritance();
-
-            impl_->captureRestartBaseline();
-
+            if (success)
+                applyStateCacheToUi();
+            TEST_ONLY(impl_->valuesLoaded = true;)
             updateSettingsPage(impl_->context);
             showSections();
         }
     );
+}
+
+void Settings::applyStateCacheToUi()
+{
+    impl_->applyingToUi = true;
+    Nui::ScopeExit clearApplyingFlag{[this]() noexcept
+        {
+            impl_->applyingToUi = false;
+        }};
+
+    std::vector<Implementation::SessionRow> sessionRows{};
+    for (auto const& [sessionId, session] : impl_->stateHolder->stateCache().sessions)
+        sessionRows.push_back({.sessionId = sessionId, .iconName = session.icon});
+    Nui::updateByKey(impl_->sessionRows, std::move(sessionRows), &Implementation::SessionRow::sessionId);
+
+    impl_->generalSettings.loadFromState(impl_->stateHolder->stateCache());
+
+    const auto initialKey = [](auto const& map)
+    {
+        if (map.empty())
+            return "default"s;
+        auto findDefault = map.find("default");
+        if (findDefault != map.end())
+            return "default"s;
+        return map.begin()->first;
+    };
+    const auto groupKeys = [](auto const& map)
+    {
+        std::vector<std::string> keys;
+        keys.reserve(map.size());
+        for (auto const& [key, _] : map)
+            keys.push_back(key);
+        return keys;
+    };
+    impl_->termiosSettings.groupKey = initialKey(impl_->stateHolder->stateCache().termios);
+    impl_->termiosSettings.groupKeys = groupKeys(impl_->stateHolder->stateCache().termios);
+    loadTermiosSettingsFromStateByKey(impl_->termiosSettings.groupKey.value(), impl_->stateHolder->stateCache());
+
+    impl_->sshOptions.groupKey = initialKey(impl_->stateHolder->stateCache().sshOptions);
+    impl_->sshOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().sshOptions);
+    loadSshSettingsFromStateByKey(impl_->sshOptions.groupKey.value(), impl_->stateHolder->stateCache());
+
+    impl_->sftpOptions.groupKey = initialKey(impl_->stateHolder->stateCache().sftpOptions);
+    impl_->sftpOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().sftpOptions);
+    loadSftpOptionsFromStateByKey(impl_->sftpOptions.groupKey.value(), impl_->stateHolder->stateCache());
+
+    impl_->ftpOptions.groupKey = initialKey(impl_->stateHolder->stateCache().ftpOptions);
+    impl_->ftpOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().ftpOptions);
+    loadFtpOptionsFromStateByKey(impl_->ftpOptions.groupKey.value(), impl_->stateHolder->stateCache());
+
+    impl_->proxyOptions.groupKey = initialKey(impl_->stateHolder->stateCache().proxyOptions);
+    impl_->proxyOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().proxyOptions);
+    loadProxyOptionsFromStateByKey(impl_->proxyOptions.groupKey.value(), impl_->stateHolder->stateCache());
+
+    impl_->terminalOptions.groupKey = initialKey(impl_->stateHolder->stateCache().terminalOptions);
+    impl_->terminalOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().terminalOptions);
+    loadTerminalOptionsFromStateByKey(impl_->terminalOptions.groupKey.value(), impl_->stateHolder->stateCache());
+
+    impl_->queueOptions.groupKey = initialKey(impl_->stateHolder->stateCache().queueOptions);
+    impl_->queueOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().queueOptions);
+    loadQueueOptionsFromStateByKey(impl_->queueOptions.groupKey.value(), impl_->stateHolder->stateCache());
+
+    impl_->historyOptions.groupKey = initialKey(impl_->stateHolder->stateCache().historyOptions);
+    impl_->historyOptions.groupKeys = groupKeys(impl_->stateHolder->stateCache().historyOptions);
+    loadHistoryOptionsFromStateByKey(impl_->historyOptions.groupKey.value(), impl_->stateHolder->stateCache());
+
+    if (*impl_->activeSection == Section::Session && *impl_->activeSession)
+    {
+        const auto sessionId = **impl_->activeSession;
+        if (impl_->stateHolder->stateCache().sessions.contains(sessionId))
+        {
+            impl_->currentSessionOptions.loadFromState(impl_->stateHolder->stateCache().sessions.at(sessionId), true);
+            impl_->loadedSession = sessionId;
+        }
+    }
+
+    reloadInheritance();
+
+    impl_->captureRestartBaseline();
+
+    updateSettingsPage(impl_->context);
 }
 
 void Settings::loadTermiosSettingsFromStateByKey(std::optional<std::string> const& key, Persistence::State const& state)
@@ -1031,7 +1051,7 @@ Nui::ElementRenderer Settings::operator()()
         return Nui::withEventContext({impl_->context, Nui::globalEventContext}, div{
             TEST_ID("settings")
             TEST_ATTRIBUTE("open", impl_->events->settingsOpen)
-            TEST_ATTRIBUTE("loaded", impl_->sectionsShown)
+            TEST_ATTRIBUTE("loaded", impl_->valuesLoaded)
             TEST_ATTRIBUTE("loaded-session", impl_->shownSession)
             class_ = "settings-page-background-blocker",
             style = observe(impl_->events->settingsOpen)

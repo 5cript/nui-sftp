@@ -294,6 +294,7 @@ void MainPage::onSetupComplete()
             showPersistenceWarning();
         }
     );
+    impl_->settings.prepareWhenIdle();
 }
 
 ROAR_PIMPL_SPECIAL_FUNCTIONS_IMPL(MainPage);

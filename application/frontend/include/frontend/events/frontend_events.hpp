@@ -49,7 +49,7 @@ struct FrontendEvents : public AppWideEvents
     /// observers like the onboarding orchestrator.
     Nui::Observed<bool> onAddNewSessionRequested{false};
     Nui::Observed<bool> settingsOpen{false};
-    /// Latches to true the first time the Settings panel shows its sections.
+    /// Latches to true once the Settings panel has its sections, shortly after the start or with the first opening.
     /// Stays true for the rest of the session; consumers that need to wait
     /// for the panel to be visually settled (e.g. onboarding step 2) can
     /// gate on this rather than polling the DOM.
