@@ -27,6 +27,7 @@
 #include <nui/frontend/svg_attributes.hpp>
 #include <nui/event_system/listen.hpp>
 #include <nui/event_system/observed_value_combinator.hpp>
+#include <nui/event_system/update_by_key.hpp>
 
 #include <fmt/format.h>
 
@@ -398,9 +399,7 @@ struct CommandHistoryPanel::Implementation
 
     void refreshRows()
     {
-        CommandPanels::updateKeyed(rows, computeRows(), [](HistoryRow const& row) -> std::string const& {
-            return row.key;
-        });
+        Nui::updateByKey(rows, computeRows(), &HistoryRow::key);
     }
 
     void toggleGroup(std::string const& label)
