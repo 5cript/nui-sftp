@@ -39,6 +39,9 @@
     "overrides": {
         "monaco-editor": {
             "dompurify": "^3.5.1"
+        },
+        "read-package-json": {
+            "glob": "^15.0.14"
         }
     }
 }
