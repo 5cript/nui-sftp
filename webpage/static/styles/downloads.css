@@ -1,0 +1,275 @@
+/* The arrow stands beside the heading and the panel. It grows while the section comes into view, and reaches further
+   down while the pointer or the focus is on a download. */
+.downloads {
+    --arrow-width: clamp(120px, 15vw, 210px);
+    display: grid;
+    grid-template-columns: var(--arrow-width) minmax(0, 1fr);
+    column-gap: clamp(28px, 5vw, 72px);
+}
+@property --reach {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 1;
+}
+@property --dip {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0;
+}
+.stretching-arrow {
+    /* Its box reaches over the controls of the carousel while it is short. */
+    pointer-events: none;
+    --head-height: calc(var(--arrow-width) * 0.62);
+    --stretch: calc(var(--reach) + var(--dip));
+    position: relative;
+    grid-row: 1 / 3;
+    margin: calc(-0.4 * var(--section-space)) 0 calc(var(--head-height) * 0.1 + 24px);
+    transition: --dip 620ms linear(0, 0.31 9%, 0.72 18%, 1.02 27%, 1.1 34%, 1.09 42%, 1.01 58%, 0.99 74%, 1);
+}
+@media (prefers-reduced-motion: no-preference) {
+    .downloads:has(.button--action:hover, .button--action:focus-visible, .platform__packages a:hover)
+        .stretching-arrow {
+        --dip: 0.07;
+    }
+    .downloads:has(.button--action:active) .stretching-arrow {
+        --dip: 0.1;
+    }
+}
+.stretching-arrow__shaft,
+.stretching-arrow__head {
+    position: absolute;
+    inset: 0 0 var(--head-height);
+}
+.stretching-arrow__shaft {
+    inset-inline: 29%;
+    border: solid var(--remote);
+    border-width: 0 1.5px;
+    background: linear-gradient(
+        90deg,
+        color-mix(in oklab, var(--remote) 30%, transparent),
+        color-mix(in oklab, var(--remote) 14%, transparent) 30%,
+        color-mix(in oklab, var(--remote) 26%, transparent)
+    );
+    mask-image: linear-gradient(transparent, #000 34%);
+    transform: scaleY(var(--stretch));
+    transform-origin: top;
+}
+.stretching-arrow__head {
+    transform: translateY(calc((var(--stretch) - 1) * 100%));
+}
+.stretching-arrow__head svg {
+    position: absolute;
+    top: 100%;
+    width: 100%;
+    overflow: visible;
+}
+.stretching-arrow__glass {
+    fill: color-mix(in oklab, var(--remote) 22%, transparent);
+}
+.stretching-arrow__edge {
+    fill: none;
+    stroke: var(--remote);
+    stroke-linejoin: round;
+    stroke-width: 1.5;
+}
+@supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+        .stretching-arrow {
+            animation: arrow-reach linear both;
+            animation-timeline: view();
+            animation-range: entry 20% cover 52%;
+        }
+    }
+}
+@keyframes arrow-reach {
+    from {
+        --reach: 0.12;
+    }
+    to {
+        --reach: 1;
+    }
+}
+@media (max-width: 1000px) {
+    .downloads {
+        --arrow-width: clamp(64px, 15vw, 120px);
+        grid-template-columns: minmax(0, 1fr) var(--arrow-width);
+    }
+    .stretching-arrow {
+        grid-area: 1 / 2;
+        margin-bottom: 18px;
+    }
+    .downloads .platform-panel {
+        grid-column: 1 / 3;
+    }
+}
+
+.platform__name {
+    display: inline-flex;
+    align-items: center;
+    gap: 11px;
+}
+.platform__name svg {
+    width: 20px;
+    height: 20px;
+}
+.platform__requirement {
+    color: var(--ink-muted);
+    font-size: 15px;
+}
+.platform__words {
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: 22px;
+}
+.platform__words p {
+    color: var(--ink-dim);
+    font-size: 17px;
+}
+.platform__ways,
+.platform__commands {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+}
+.platform__packages {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.platform__packages li {
+    border-bottom: 1px solid var(--line);
+}
+.platform__packages li:last-child {
+    border-bottom: 0;
+}
+.platform__packages a {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 2px 16px;
+    padding: 12px 16px;
+    text-decoration: none;
+}
+@media (hover: hover) {
+    .platform__packages a:hover code {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+    }
+}
+.platform__packages code {
+    overflow-wrap: anywhere;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.75;
+}
+.platform__packages span {
+    color: var(--ink-muted);
+    font-size: 14px;
+}
+
+.platform-panel {
+    border-radius: var(--radius-xl);
+    padding: 10px;
+}
+.platform-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 5px;
+    border-radius: 20px;
+    background: var(--inset);
+}
+.platform-tabs__tab {
+    min-height: 58px;
+    border: 0;
+    border-radius: 16px;
+    background: transparent;
+    color: var(--ink-dim);
+    font-family: var(--display);
+    font-size: 18px;
+    font-stretch: var(--display-stretch);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    cursor: pointer;
+    transition:
+        background-color 180ms ease,
+        color 180ms ease;
+}
+.platform-tabs__tab[aria-pressed='true'] {
+    background: var(--glass-sheen), var(--glass-strong);
+    color: var(--ink);
+    box-shadow:
+        inset 0 0 0 1px var(--line-strong),
+        var(--shadow-small);
+}
+@media (forced-colors: active) {
+    .platform-tabs__tab[aria-pressed='true'] {
+        forced-color-adjust: none;
+        background: Highlight;
+        color: HighlightText;
+    }
+}
+@media (hover: hover) {
+    .platform-tabs__tab[aria-pressed='false']:hover {
+        background: var(--hover);
+        color: var(--ink);
+    }
+}
+.platform-panel__stack {
+    display: grid;
+}
+.platform-panel .platform {
+    grid-area: 1 / 1;
+    visibility: hidden;
+    opacity: 0;
+    padding: 30px clamp(14px, 3vw, 40px) 34px;
+}
+.platform-panel .platform--selected {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 220ms ease;
+}
+.platform-panel .platform__details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 32px clamp(28px, 5vw, 72px);
+    margin-top: 12px;
+}
+
+@media (max-width: 1160px) and (min-width: 1001px) {
+    .platform-panel .platform__details {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 24px;
+    }
+}
+@media (max-width: 720px) {
+    .platform-panel .platform:not(.platform--selected) {
+        display: none;
+    }
+    .platform-panel .platform__details {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 22px;
+    }
+    .platform-tabs__tab {
+        min-height: 66px;
+        font-size: 15px;
+    }
+    .platform-tabs__tab .platform__name {
+        flex-direction: column;
+        gap: 5px;
+    }
+    .platform__words .button {
+        width: 100%;
+    }
+    .platform__commands .copy-row__button {
+        flex-wrap: wrap;
+        gap: 6px 14px;
+    }
+    .platform__commands .copy-row code {
+        flex: 1 1 100%;
+    }
+    .platform__commands .copy-row__state {
+        margin-left: auto;
+    }
+}

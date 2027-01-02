@@ -1,0 +1,419 @@
+/* Pieces of the app's file explorer, and the line between two stations of a transfer. */
+.explorer-patch {
+    display: grid;
+    gap: 7px;
+    padding: 8px;
+    border: 1px solid var(--glass-border);
+    border-radius: 14px;
+    box-shadow: var(--shadow-small);
+}
+/* Colours of the Nebula theme of the app. */
+.explorer-patch--local,
+.explorer-patch--remote {
+    background:
+        radial-gradient(
+            120% 80% at 50% 0%,
+            light-dark(rgba(150, 130, 200, 0.16), rgba(60, 80, 140, 0.34)),
+            transparent
+        ),
+        light-dark(#eef0f4, #0b0c13);
+}
+.explorer-patch__side {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 3px 4px;
+    border-radius: 7px;
+    background: light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.05));
+    color: light-dark(oklch(0.5 0.12 195), oklch(0.78 0.13 195));
+    font-size: 11px;
+    font-weight: 680;
+    letter-spacing: 0.01em;
+    line-height: 1.3;
+}
+.explorer-patch__side svg {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    fill: currentColor;
+}
+.explorer-patch__tiles {
+    display: grid;
+    gap: 6px;
+}
+.file-tile {
+    display: grid;
+    justify-items: center;
+    gap: 5px;
+    padding: 9px 3px 7px;
+    border: 1px solid light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.22));
+    border-radius: 10px;
+    background: light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.1));
+    color: light-dark(#161a2e, #ffffff);
+    font-size: 12px;
+    font-weight: 580;
+    line-height: 1.2;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+.file-tile svg {
+    width: 38px;
+    height: 38px;
+    color: light-dark(#0c0d14, #ffffff);
+}
+.file-tile__folder-back {
+    fill: #1e938a;
+}
+.file-tile__folder-front {
+    fill: #4fe6d9;
+}
+
+.station-line {
+    display: grid;
+    gap: clamp(16px, 2vw, 26px);
+    padding: clamp(16px, 2.4vw, 32px);
+}
+.station-line__stage {
+    position: relative;
+    container-type: inline-size;
+}
+.station-line__drawing {
+    width: 100%;
+    height: auto;
+}
+.station-line__station {
+    position: absolute;
+    top: 50%;
+    width: 23%;
+    min-width: 84px;
+    translate: 0 -50%;
+}
+.station-line__station--start {
+    left: 0;
+}
+.station-line__station--end {
+    right: 0;
+}
+.station-line__label {
+    position: absolute;
+    left: 50%;
+    color: var(--ink-dim);
+    font-size: clamp(11px, 2.5cqw, 14px);
+    font-weight: 560;
+    white-space: nowrap;
+    translate: -50% 0;
+}
+.archive__dialogs {
+    display: grid;
+}
+.archive__dialogs .excerpt-stack__choice {
+    align-content: center;
+}
+.station-line__excerpt .screenshot__image {
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+}
+@container (max-width: 400px) {
+    .explorer-patch {
+        gap: 5px;
+        padding: 6px;
+    }
+    .file-tile {
+        font-size: 10.5px;
+    }
+    .file-tile svg {
+        width: 28px;
+        height: 28px;
+    }
+}
+
+/* The chunks are pressed together where the pipe gets narrow. */
+.archive__chunks {
+    --round: 8.2s;
+}
+.archive__chunks .pipe-chunk {
+    --pressed: clamp(0, (var(--way) - 0.4) / 0.14, 1);
+    fill: color-mix(in oklab, var(--remote) calc(100% - var(--pressed) * 100%), var(--local));
+    /* Not scale, which would also move the chunk on its line. */
+    transform: scale(calc(1 - var(--pressed) * (1 - var(--remaining))), calc(1 - var(--pressed) * 0.3));
+}
+
+/* One round: the file is opened, a line is added, the file is saved and travels back. */
+.file-tracking {
+    --round: 7s;
+}
+.pipe-once {
+    fill: none;
+    stroke: var(--local);
+    stroke-dasharray: 46 1000;
+    stroke-dashoffset: 46px;
+    stroke-width: 15;
+}
+.file-tracking__opening {
+    stroke: var(--remote);
+    animation: pipe-once var(--round) infinite;
+}
+.file-tracking__saving {
+    animation: pipe-once var(--round) calc(var(--round) * 0.46) infinite backwards;
+}
+@keyframes pipe-once {
+    from {
+        stroke-dashoffset: 46px;
+        animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1);
+    }
+    20%,
+    to {
+        stroke-dashoffset: -380px;
+    }
+}
+.file-tracking__label--opening {
+    top: 39%;
+}
+.file-tracking__label--saving {
+    bottom: -1%;
+}
+/* The sheet is higher than the drawing there. */
+@media (max-width: 420px) {
+    .file-tracking .station-line__drawing {
+        height: 138px;
+    }
+    .file-tracking__label--opening {
+        top: 43%;
+    }
+    .file-tracking__label--saving {
+        bottom: 10%;
+    }
+}
+.any-application {
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: light-dark(#fcfcff, #191b28);
+    box-shadow: var(--shadow-small);
+}
+.any-application__title {
+    display: block;
+    padding: 7px 4px;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink-dim);
+    font-size: clamp(9px, 2.2cqw, 12px);
+    font-weight: 600;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+.any-application__lines {
+    display: grid;
+    gap: 9px;
+    padding: 13px 12px 18px;
+}
+.any-application__lines span {
+    width: 88%;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--line-strong);
+    transform-origin: left;
+}
+.any-application__lines span:nth-child(2) {
+    width: 62%;
+}
+.any-application__lines span:nth-child(3) {
+    width: 76%;
+}
+.any-application__lines .any-application__new-line {
+    width: 70%;
+    background: var(--local);
+    animation: new-line var(--round) infinite;
+}
+@keyframes new-line {
+    0%,
+    22% {
+        transform: scaleX(0);
+        animation-timing-function: steps(9);
+    }
+    42%,
+    94% {
+        transform: none;
+        opacity: 1;
+    }
+    to {
+        opacity: 0;
+    }
+}
+.file-tracking .file-tile {
+    animation: tile-written var(--round) infinite;
+}
+/* The app selects a tile with this violet. */
+@keyframes tile-written {
+    0%,
+    62% {
+        border-color: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.22));
+        background-color: light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.1));
+    }
+    66%,
+    82% {
+        border-color: light-dark(oklch(0.55 0.18 295 / 0.6), oklch(0.7 0.18 295 / 0.8));
+        background-color: light-dark(oklch(0.55 0.18 295 / 0.24), oklch(0.7 0.18 295 / 0.36));
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .pipe-once,
+    .any-application__lines .any-application__new-line,
+    .file-tracking .file-tile {
+        animation: none;
+    }
+    .pipe-once {
+        stroke-dashoffset: -167px;
+    }
+}
+
+.segmented {
+    display: flex;
+    gap: 4px;
+    width: fit-content;
+    max-width: 100%;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    background: var(--inset);
+}
+.segmented__option {
+    min-height: 40px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 11px;
+    background: transparent;
+    color: var(--ink-dim);
+    font-size: 14px;
+    font-weight: 560;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background-color 180ms ease,
+        color 180ms ease;
+}
+.segmented__option[aria-pressed='true'] {
+    background: var(--glass-sheen), var(--glass-strong);
+    color: var(--ink);
+    box-shadow:
+        inset 0 0 0 1px var(--line-strong),
+        var(--shadow-small);
+}
+@media (hover: hover) {
+    .segmented__option[aria-pressed='false']:hover {
+        background: var(--hover);
+        color: var(--ink);
+    }
+}
+@media (forced-colors: active) {
+    .segmented__option[aria-pressed='true'] {
+        forced-color-adjust: none;
+        background: Highlight;
+        color: HighlightText;
+    }
+}
+@media (max-width: 480px) {
+    .segmented {
+        width: 100%;
+    }
+    .segmented__option {
+        flex: 1 1 auto;
+        padding: 0 5px;
+        font-size: 13px;
+    }
+}
+
+/* All pictures of a section take the same place, the page does not move when another one is chosen. */
+.excerpt-stack {
+    display: grid;
+    padding: clamp(12px, 1.6vw, 22px);
+}
+.excerpt-stack__choice {
+    display: grid;
+    grid-area: 1 / 1;
+    align-content: start;
+    gap: 14px;
+    min-width: 0;
+    visibility: hidden;
+    opacity: 0;
+}
+.excerpt-stack__choice--selected {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 260ms ease;
+}
+.excerpt-stack__choice p {
+    padding: 0 6px 2px;
+    color: var(--ink-dim);
+    font-size: 15px;
+}
+.excerpt-stack__picture {
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    background: var(--ground-raised);
+}
+
+.theme-window {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    background: var(--ground-raised);
+}
+.theme-window__themes {
+    display: grid;
+}
+.theme-window__theme {
+    display: grid;
+    grid-area: 1 / 1;
+    visibility: hidden;
+}
+.theme-window__theme--selected {
+    visibility: visible;
+}
+.theme-window__theme img {
+    grid-area: 1 / 1;
+    width: 100%;
+    height: auto;
+    user-select: none;
+}
+.theme-window__theme .theme-window__light {
+    clip-path: inset(0 0 0 var(--border));
+}
+.theme-window__border {
+    position: absolute;
+    inset: 0 auto 0 var(--border);
+    width: 3px;
+    translate: -50% 0;
+    background: linear-gradient(var(--local), var(--remote));
+}
+.theme-window__border::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 26px;
+    height: 46px;
+    translate: -50% -50%;
+    border: 1px solid var(--line-strong);
+    border-radius: 13px;
+    background:
+        linear-gradient(90deg, transparent 8px, var(--ink-muted) 8px 9.5px, transparent 9.5px 14.5px, var(--ink-muted) 14.5px 16px, transparent 16px)
+            center / 100% 16px no-repeat,
+        var(--glass-strong);
+    box-shadow: var(--shadow-small);
+}
+.theme-window__handle {
+    position: absolute;
+    inset: 0;
+    width: calc(100% + 26px);
+    height: 100%;
+    margin: 0 0 0 -13px;
+    opacity: 0;
+    cursor: ew-resize;
+    touch-action: pan-y;
+}
+.theme-window:has(.theme-window__handle:focus-visible) .theme-window__border::after {
+    outline: 2px solid var(--remote-ink);
+    outline-offset: 2px;
+}

@@ -3,8 +3,9 @@
 // instance take.sh left running (--keep-running) to iterate on a scene.
 //
 // Usage: node drive.mjs --port <debug port> --output <raw png directory> [--scenes a,b] [--width 1900]
-//        [--height 1000] [--scale 1] [--home /home/demo] [--remote-root /home/sftpuser/demo]
-//        [--remote-user sftpuser] [--remote-host 192.168.178.70] [--remote-port 5000]
+//        [--height 1000] [--scale 1] [--mode dark] [--home /home/demo] [--remote-root /home/sftpuser/demo]
+//        [--remote-user sftpuser] [--remote-host 192.168.178.70] [--remote-port 5000] [--ftp-port 5021]
+//        [--server-name <name>]
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,11 +22,14 @@ const { values: options } = parseArgs({
         width: { type: 'string', default: '1900' },
         height: { type: 'string', default: '1000' },
         scale: { type: 'string', default: '1' },
+        mode: { type: 'string', default: 'dark' },
         home: { type: 'string', default: '/home/demo' },
         'remote-root': { type: 'string', default: '/home/sftpuser/demo' },
         'remote-user': { type: 'string', default: 'sftpuser' },
         'remote-host': { type: 'string', default: '192.168.178.70' },
         'remote-port': { type: 'string', default: '5000' },
+        'ftp-port': { type: 'string', default: '5021' },
+        'server-name': { type: 'string', default: '' },
     },
 });
 if (!options.port || !options.output) {
@@ -35,12 +39,15 @@ if (!options.port || !options.output) {
 
 const serverName = 'demo-server';
 const shellName = 'Local Shell';
+const ftpName = 'file-server';
+const ftpsName = 'archive';
+const ftpTabTitle = `anonymous@${options['remote-host']}:${options['ftp-port']}`;
 const layoutName = 'Workspace';
 const home = options.home;
 const remoteRoot = options['remote-root'];
 const remoteHome = `/home/${options['remote-user']}`;
 const remoteRootFromHome = remoteRoot.startsWith(`${remoteHome}/`) ? `~${remoteRoot.slice(remoteHome.length)}` : remoteRoot;
-const sshTabTitle = `${options['remote-user']}@${options['remote-host']}:${options['remote-port']}`;
+const sshTabTitle = `${options['remote-user']}@${options['server-name'] || options['remote-host']}:${options['remote-port']}`;
 const presetFolders = ['Docker', 'Git', 'systemd', 'Kubernetes', 'Networking', 'Logs', 'Nginx', 'SSH', 'Processes', 'System'];
 
 mkdirSync(options.output, { recursive: true });
@@ -111,19 +118,39 @@ const scenes = {
         await capture('session');
     },
 
+    transfers: async () => {
+        await ensureSshSession();
+        await page('activatePanel', 'file-explorer');
+        await page('activatePanel', 'operation-queue');
+        await page('navigate', 0, `${home}/Videos`);
+        await page('navigate', 1, `${remoteRoot}/media`, 'conference-day-4.mp4');
+        const operationsBefore = await page('operationCount');
+        for (const day of [1, 2, 3, 4]) {
+            const name = `conference-day-${day}.mp4`;
+            await page('select', 1, name);
+            await page('contextAction', 1, name, 'Download', true);
+        }
+        try {
+            log(`downloading: ${await page('waitAllProgress', 20, operationsBefore)}`);
+            await capture('transfers');
+        } finally {
+            await page('cancelOperations');
+        }
+    },
+
     server_copy: async () => {
-        const secondRemote = 2;
         await ensureSshSession();
         await downloadReleases();
         await page('activatePanel', 'file-explorer');
         await page('activatePanel', 'operation-queue');
         await page('navigate', 1, `${remoteRoot}/backups`);
-        await page('showOrigin', 0, 'Remote');
+        const secondRemote = await page('showOrigin', 0, 'Remote');
         try {
             await page('navigate', secondRemote, remoteRoot, 'media');
             await page('select', secondRemote, 'media');
+            const operationsBefore = await page('operationCount');
             await page('contextAction', secondRemote, 'media', 'Copy to Other Side');
-            log(`copied: ${await page('waitProgress', 20)}`);
+            log(`copied: ${await page('waitProgress', 20, operationsBefore)}`);
             await capture('server_copy');
             await page('waitQueueDone');
         } finally {
@@ -146,6 +173,19 @@ const scenes = {
         await capture('snippets');
     },
 
+    snippet_variables: async () => {
+        await ensureSshSession();
+        await page('activatePanel', 'command-snippets');
+        await page('addPresetFolders', ['Git']);
+        await page('selectSnippetFolder', 'Git');
+        await page('fillSnippet', 'Create branch', { branch: 'feature/contact-form' });
+        try {
+            await capture('snippet_variables');
+        } finally {
+            await page('closeSnippetForm');
+        }
+    },
+
     synchronize: async () => {
         await ensureSshSession();
         await page('activatePanel', 'file-explorer');
@@ -155,6 +195,11 @@ const scenes = {
         await page('contextAction', 1, 'website', 'Synchronize...');
         log(`sync result: ${await page('waitSyncResult')}`);
         await capture('synchronize');
+        for (const [name, direction] of [['synchronize_upload', 'Upload only'], ['synchronize_download', 'Download only']]) {
+            await page('setSyncDirection', direction, true);
+            log(`${direction}: ${await page('waitSyncResult')}`);
+            await capture(name);
+        }
         await page('closeSyncDialog');
     },
 
@@ -166,7 +211,61 @@ const scenes = {
         await page('contextAction', 1, 'website', 'Download as Archive');
         await page('waitArchiveDialog');
         await capture('download_as_archive');
+        for (const extension of ['.tar', '.tar.bz2', '.tar.zst', '.tar.xz']) {
+            log(`the dialog with ${extension} is at ${await page('setArchiveFormat', extension)}`);
+            await capture(`download_as_archive${extension.replaceAll('.', '_')}`);
+        }
         await page('cancelArchiveDialog');
+    },
+
+    editor: async () => {
+        const name = 'index.html';
+        await ensureSshSession();
+        await downloadReleases();
+        await page('activatePanel', 'operation-queue');
+        await showProject();
+        await page('select', 1, name);
+        await page('contextAction', 1, name, 'Open in Editor');
+        try {
+            await page('waitDocument', name);
+            await capture('editor');
+        } finally {
+            await page('closeDocument', name);
+        }
+    },
+
+    // A file from an old export: Latin-1 bytes and two kinds of line endings.
+    editor_modes: async () => {
+        const name = 'customers.csv';
+        await ensureSshSession();
+        await page('activatePanel', 'file-explorer');
+        await page('navigate', 1, `${remoteRoot}/imports`, name);
+        await page('select', 1, name);
+        await page('contextAction', 1, name, 'Open in Editor');
+        try {
+            await page('showDocumentMode', name, 'Raw text');
+            await capture('editor_raw');
+            await page('showDocumentMode', name, 'Hex');
+            await capture('editor_hex');
+        } finally {
+            await page('closeDocument', name);
+        }
+    },
+
+    two_local: async () => {
+        await ensureSshSession();
+        await downloadReleases();
+        await page('activatePanel', 'operation-queue');
+        await showProject();
+        const secondLocal = await page('showOrigin', 1, 'Local');
+        try {
+            await page('navigate', 0, `${home}/Downloads`, 'invoice-2026-12.pdf');
+            await page('navigate', secondLocal, `${home}/Documents/invoices`, 'invoice-2026-11.pdf');
+            await page('select', 0, 'invoice-2026-12.pdf');
+            await capture('two_local');
+        } finally {
+            await page('showOrigin', secondLocal, 'Remote');
+        }
     },
 
     live_edit: async () => {
@@ -192,7 +291,7 @@ const scenes = {
         try {
             await capture('theming');
         } finally {
-            await page('setColorMode', 'dark');
+            await page('setColorMode', options.mode);
         }
     },
 
@@ -216,9 +315,56 @@ const scenes = {
         await page('navigate', 0, `${home}/Projects/api-server`, 'README.md');
         await capture('local');
     },
+
+    // Needs --server-name: staging.example.com is the same server then, under a name with no known key.
+    host_key: async () => {
+        await ensureSshSession();
+        await showProject();
+        await page('startSession', 'staging', layoutName);
+        await page('waitHostKeyDialog');
+        try {
+            await page('selectSessionTab', sshTabTitle);
+            await capture('host_key');
+        } finally {
+            await page('refuseHostKey');
+        }
+    },
+
+    // Last, its session stays open as a tab.
+    ftp: async () => {
+        if (!(await page('selectSessionTab', ftpTabTitle))) {
+            await page('startSession', ftpName, layoutName);
+            await page('waitCertificateDialog');
+            await page('answerCertificateDialog', 'yes');
+            await page('waitSession', ftpTabTitle, false, true);
+            await page('navigate', 0, `${home}/Downloads`, 'team-photo.jpg');
+            await page('navigate', 1, '/pub', 'readme.txt');
+            await page('select', 1, 'large_file.bin');
+            await page('select', 1, 'readme.txt', true);
+            await page('contextAction', 1, 'readme.txt', 'Download', true);
+            await page('waitQueueDone');
+            await page('navigate', 0, `${home}/Downloads`, 'readme.txt');
+        }
+        // Trusted once holds for a server until the app ends, so the dialog is the one of the second server. Its own
+        // tab is empty until the answer, so the connected session is shown behind it.
+        await page('startSession', ftpsName, layoutName);
+        await page('waitCertificateDialog');
+        try {
+            await page('selectSessionTab', ftpTabTitle);
+            await page(
+                'hideCertificateHostName',
+                options['server-name'] || ftpsName,
+                options['remote-host'],
+                options['server-name'] || options['remote-host']
+            );
+            await capture('ftp');
+        } finally {
+            await page('answerCertificateDialog', 'cancel');
+        }
+    },
 };
 
-const requested = options.scenes ? options.scenes.split(',').map((each) => each.trim()).filter(Boolean) : Object.keys(scenes);
+const requested = options.scenes ? options.scenes.split(',').map((each) => each.trim()).filter(Boolean) : Object.keys(scenes).filter((name) => name !== 'host_key' || options['server-name']);
 const unknown = requested.filter((name) => !scenes[name]);
 if (unknown.length > 0) {
     console.error(`unknown scenes: ${unknown.join(', ')}; known: ${Object.keys(scenes).join(', ')}`);

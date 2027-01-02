@@ -1,0 +1,110 @@
+.server-copy__figure {
+    padding: clamp(16px, 2.6vw, 36px);
+}
+.server-copy__stage {
+    position: relative;
+    container-type: inline-size;
+}
+.server-copy__drawing {
+    width: 100%;
+    height: auto;
+}
+/* The blocks come out of the folders at the ends, they are not cut there. */
+.server-copy .pipe-flow {
+    stroke: url('#server-copy-flow');
+}
+.server-copy__end {
+    stop-color: var(--remote);
+    stop-opacity: 0;
+}
+.server-copy__inside {
+    stop-color: var(--remote);
+}
+/* Violet on the local computer, which is the top of the arch. */
+.server-copy__chunks .pipe-chunk {
+    --distance-to-top: max(1 - var(--way) * 2, var(--way) * 2 - 1);
+    opacity: min(1, var(--way) * 30, (1 - var(--way)) * 30);
+    fill: color-mix(in oklab, var(--remote) calc(var(--distance-to-top) * 100%), var(--local));
+}
+.server-copy__way {
+    position: absolute;
+    left: 50%;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    width: 66%;
+    text-align: center;
+    translate: -50% 0;
+}
+.server-copy__way strong {
+    font-family: var(--display);
+    font-size: clamp(25px, 8.6cqw, 52px);
+    font-stretch: var(--display-stretch);
+    font-variant-numeric: tabular-nums;
+    font-weight: var(--display-weight);
+    letter-spacing: var(--display-tracking);
+    line-height: 1.08;
+}
+.server-copy__way > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ink-dim);
+    font-size: clamp(13px, 2.7cqw, 15px);
+    line-height: 1.3;
+}
+.server-copy__way svg {
+    flex: none;
+    width: 1.25em;
+    height: 1.25em;
+    fill: currentColor;
+}
+.server-copy__way--detour {
+    top: 23%;
+}
+.server-copy__way--detour .server-copy__computer {
+    color: var(--local-ink);
+    font-weight: 600;
+}
+.server-copy__way .server-copy__legs {
+    color: var(--ink-muted);
+}
+.server-copy__way--direct {
+    bottom: 19%;
+}
+.server-copy__way--direct > span {
+    color: var(--remote-ink);
+    font-weight: 600;
+}
+.server-copy__place {
+    position: absolute;
+    bottom: 20%;
+    font-family: var(--mono);
+    font-size: clamp(11px, 2.3cqw, 13px);
+    color: var(--ink-dim);
+}
+.server-copy__place--from {
+    left: 13%;
+}
+.server-copy__place--to {
+    right: 13%;
+}
+@container (max-width: 430px) {
+    .server-copy__way .server-copy__legs,
+    .server-copy__place {
+        display: none;
+    }
+    .server-copy__way {
+        gap: 1px;
+    }
+    .server-copy__way svg {
+        display: none;
+    }
+    .server-copy__way > span {
+        font-size: 12.5px;
+        white-space: nowrap;
+    }
+    .server-copy__way--direct {
+        bottom: 17%;
+    }
+}

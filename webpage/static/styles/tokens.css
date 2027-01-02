@@ -1,0 +1,65 @@
+/* Violet is the local side, teal the remote side, everywhere on the page.
+   Every colour is light-dark(light, dark). Without data-theme the page follows the system. */
+:root {
+    color-scheme: light dark;
+
+    --ground: light-dark(#eef0f8, #05060a);
+    --ground-raised: light-dark(#ffffff, #0c0e17);
+    --ink: light-dark(#14162b, #ecedf4);
+    --ink-dim: light-dark(#464a66, #adafc2);
+    --ink-muted: light-dark(#5b5f7b, #8b8ea6);
+    --line: light-dark(rgba(24, 28, 66, 0.11), rgba(255, 255, 255, 0.08));
+    --line-strong: light-dark(rgba(24, 28, 66, 0.2), rgba(255, 255, 255, 0.15));
+
+    --local: light-dark(oklch(0.55 0.21 293), oklch(0.72 0.17 295));
+    --remote: light-dark(oklch(0.62 0.11 200), oklch(0.8 0.12 195));
+    --local-ink: light-dark(oklch(0.47 0.2 293), oklch(0.8 0.12 295));
+    --remote-ink: light-dark(oklch(0.45 0.085 205), oklch(0.84 0.11 195));
+    --local-light: light-dark(oklch(0.72 0.16 295 / 0.36), oklch(0.55 0.2 290 / 0.34));
+    --remote-light: light-dark(oklch(0.8 0.11 197 / 0.44), oklch(0.6 0.12 200 / 0.28));
+
+    --action: light-dark(oklch(0.5 0.21 293), oklch(0.72 0.17 295));
+    --action-hover: light-dark(oklch(0.45 0.21 293), oklch(0.77 0.16 295));
+    --action-ink: light-dark(#ffffff, #0d0718);
+
+    --glass-bg: light-dark(rgba(255, 255, 255, 0.42), rgba(24, 26, 40, 0.44));
+    --glass-strong: light-dark(rgba(255, 255, 255, 0.82), rgba(18, 20, 31, 0.78));
+    --glass-blur: 22px;
+    --glass-border: light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.1));
+    --glass-highlight: light-dark(#ffffff, rgba(255, 255, 255, 0.16));
+    --glass-sheen: linear-gradient(
+        160deg,
+        light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.09)),
+        transparent 44%
+    );
+    --inset: light-dark(rgba(30, 36, 84, 0.06), rgba(0, 0, 0, 0.28));
+    --hover: light-dark(rgba(30, 36, 84, 0.07), rgba(255, 255, 255, 0.07));
+    --shadow:
+        0 30px 64px -26px light-dark(rgba(44, 44, 110, 0.42), rgba(0, 0, 0, 0.72)),
+        0 0 0 1px light-dark(rgba(40, 44, 100, 0.07), transparent);
+    --shadow-small:
+        0 10px 26px -14px light-dark(rgba(44, 44, 110, 0.4), rgba(0, 0, 0, 0.7)),
+        0 0 0 1px light-dark(rgba(40, 44, 100, 0.07), transparent);
+
+    --radius-md: 14px;
+    --radius-xl: 28px;
+
+    --display: 'Mona Sans', system-ui, sans-serif;
+    --display-stretch: 112%;
+    --display-weight: 640;
+    --display-tracking: -0.028em;
+    --body: 'Mona Sans', system-ui, sans-serif;
+    --mono: 'JetBrains Mono', ui-monospace, monospace;
+
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --gutter: clamp(16px, 4vw, 48px);
+    --section-space: clamp(56px, 8vw, 112px);
+    --page: min(1240px, 100% - 2 * var(--gutter));
+}
+
+:root[data-theme='light'] {
+    color-scheme: light;
+}
+:root[data-theme='dark'] {
+    color-scheme: dark;
+}

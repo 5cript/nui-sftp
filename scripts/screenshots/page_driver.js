@@ -26,7 +26,12 @@ globalThis.screenshotDriver = (() => {
         }
     };
 
-    const expectedDialogs = new Set(['ArchiveTransferDialog', 'SnippetPresetsDialog']);
+    const expectedDialogs = new Set([
+        'ArchiveTransferDialog',
+        'CertificateTrustPrompter',
+        'HostKeyPrompter',
+        'SnippetPresetsDialog',
+    ]);
 
     const openDialogText = () => {
         const dialog = [...document.querySelectorAll('dialog[open]')].find((each) => !expectedDialogs.has(each.id));
@@ -69,6 +74,9 @@ globalThis.screenshotDriver = (() => {
             throw new Error(`not capturing, a dialog is open: ${failure}`);
         closePopovers();
         closeToasts();
+        // A side keeps its focus ring after scripted clicks.
+        if (document.activeElement?.closest('.nui-file-grid-side'))
+            document.activeElement.blur();
         await sleep(400);
         closeToasts();
         await frames();
@@ -84,6 +92,10 @@ globalThis.screenshotDriver = (() => {
         const select = toolbarSelect(label);
         if (!select)
             throw new Error(`no toolbar select labelled ${label}`);
+        await pickOptionOf(select, label, optionText);
+    };
+
+    const pickOptionOf = async (select, label, optionText) => {
         select.click();
         await frames();
         const options = [...select.querySelectorAll(':scope > .script-nui-select-popover > div[data-index]')];
@@ -136,6 +148,21 @@ globalThis.screenshotDriver = (() => {
         return true;
     };
 
+    /**
+     * @brief Starts a session from the toolbar, its tab is there afterwards but not connected yet.
+     */
+    const startSession = async (server, layout) => {
+        const tabCount = sessionTabs().length;
+        await pickOption('Server', server);
+        await pickOption('Layout', layout);
+        const connect = findByText('.toolbar > button.script-nui-button', 'Connect');
+        if (!connect)
+            throw new Error('no Connect button in the toolbar');
+        connect.click();
+        await waitFor(`a new session tab for ${server}`, () => sessionTabs().length > tabCount);
+        return true;
+    };
+
     const fileSides = () => [...(visibleSession()?.querySelectorAll('.nui-file-grid-side') ?? [])];
 
     const fileSide = (index) => {
@@ -159,6 +186,15 @@ globalThis.screenshotDriver = (() => {
     const findItem = (index, name) => sideItems(fileSide(index)).find((item) => itemName(item) === name);
 
     const sideIdle = (side) => !side.querySelector('.nui-file-grid-loading-placeholder.visible');
+
+    const documentEditor = (name) =>
+        [...(visibleSession()?.querySelectorAll('.document-editor') ?? [])].find(
+            (each) => textOf(each.querySelector('.document-editor-file-name')) === name
+        );
+
+    const operationCards = () => [
+        ...(visibleSession()?.querySelectorAll('.operation-queue .opq-card[data-op-id]') ?? []),
+    ];
 
     const terminalOf = (layoutId) => {
         const channel = dockWidget(layoutId).node.querySelector('.terminal-channel[data-channelid]');
@@ -201,6 +237,37 @@ globalThis.screenshotDriver = (() => {
         }
     };
 
+    /**
+     * @brief Waits until the session of the selected tab is connected and its panels are there.
+     * @param expectedTitle The tab title once connected.
+     * @param terminal Whether the session has a terminal to wait for.
+     * @param remote Whether the session has a remote side to wait for.
+     */
+    const waitSession = async (expectedTitle, terminal, remote) => {
+        await waitFor(
+            `the session tab to read ${expectedTitle}`,
+            () => {
+                const selected = sessionTabs().find((each) => each.classList.contains('selected'));
+                return selected && tabTitle(selected) === expectedTitle;
+            },
+            45000
+        );
+        await waitFor('the session dock', () => visibleDock(), 30000);
+        if (terminal)
+            await waitFor('the terminal channel', () => terminalOf('terminal'), 30000);
+        if (remote) {
+            await waitFor(
+                'the remote file listing',
+                () => {
+                    const side = fileSides()[1];
+                    return side && pathInput(side)?.value && sideItems(side).length > 0 && sideIdle(side);
+                },
+                30000
+            );
+        }
+        return true;
+    };
+
     return {
         prepareCapture,
 
@@ -226,36 +293,16 @@ globalThis.screenshotDriver = (() => {
         openSession: async (server, layout, expectedTitle, remote) => {
             if (await selectSessionTab(expectedTitle))
                 return 'selected';
-            const tabCount = sessionTabs().length;
-            await pickOption('Server', server);
-            await pickOption('Layout', layout);
-            const connect = findByText('.toolbar > button.script-nui-button', 'Connect');
-            if (!connect)
-                throw new Error('no Connect button in the toolbar');
-            connect.click();
-            await waitFor(`a new session tab for ${server}`, () => sessionTabs().length > tabCount);
-            await waitFor(
-                `the session tab to read ${expectedTitle}`,
-                () => {
-                    const selected = sessionTabs().find((each) => each.classList.contains('selected'));
-                    return selected && tabTitle(selected) === expectedTitle;
-                },
-                45000
-            );
-            await waitFor('the session dock', () => visibleDock(), 30000);
-            await waitFor('the terminal channel', () => terminalOf('terminal'), 30000);
-            if (remote) {
-                await waitFor(
-                    'the remote file listing',
-                    () => {
-                        const side = fileSides()[1];
-                        return side && pathInput(side)?.value && sideItems(side).length > 0 && sideIdle(side);
-                    },
-                    30000
-                );
-            }
+            await startSession(server, layout);
+            await waitSession(expectedTitle, true, remote);
             return 'opened';
         },
+
+        startSession,
+
+        waitSession,
+
+        selectSessionTab,
 
         activatePanel,
 
@@ -331,6 +378,8 @@ globalThis.screenshotDriver = (() => {
         /**
          * @brief Lets a column of the file explorer show Local or Remote, through the menu in its path bar.
          * @param index The side the column shows now.
+         * @return The side the column shows afterwards. Sides are numbered in the order they were made, so the number of
+         *         a second local or second remote one depends on the scenes before.
          */
         showOrigin: async (index, label) => {
             const side = fileSide(index);
@@ -339,10 +388,14 @@ globalThis.screenshotDriver = (() => {
             const entry = findByText('.nui-file-grid-origin-menu-item-label', label, side)?.closest('.nui-file-grid-origin-menu-item');
             if (!entry || entry.disabled)
                 throw new Error(`side ${index} cannot show ${label}`);
+            const shownBefore = new Set(fileSides().filter(isShown));
             entry.click();
-            await waitFor(`the column to leave side ${index}`, () => !isShown(side));
+            const shown = await waitFor(
+                `the column to leave side ${index}`,
+                () => !isShown(side) && fileSides().find((each) => isShown(each) && !shownBefore.has(each))
+            );
             closePopovers();
-            return true;
+            return fileSides().indexOf(shown);
         },
 
         /**
@@ -350,7 +403,10 @@ globalThis.screenshotDriver = (() => {
          */
         resetUi: async () => {
             for (const dialog of document.querySelectorAll('dialog[open]')) {
-                const button = dialog.querySelector('[id$="_cancel"], [id$="_no"], [id$="_ok"]');
+                // Cancel before Ok, which can mean to trust something.
+                const button = ['_cancel', '_no', '_ok']
+                    .map((suffix) => dialog.querySelector(`[id$="${suffix}"]`))
+                    .find(Boolean);
                 if (button)
                     button.click();
                 else
@@ -372,7 +428,7 @@ globalThis.screenshotDriver = (() => {
             waitFor(
                 'the queued operations to complete',
                 () => {
-                    const cards = [...(visibleSession()?.querySelectorAll('.operation-queue .opq-card[data-op-id]') ?? [])];
+                    const cards = operationCards();
                     const unsuccessful = cards.find((card) =>
                         ['opq-failed', 'opq-canceled', 'opq-partial-success'].some((state) => card.classList.contains(state))
                     );
@@ -383,18 +439,49 @@ globalThis.screenshotDriver = (() => {
                 60000
             ),
 
+        operationCount: () => operationCards().length,
+
         /**
          * @brief Waits until the newest operation of the queue is that far, in percent, and shows its speed.
+         * @param countBefore The operations the queue had before the one to wait for, which shows up a moment later.
          */
-        waitProgress: (percent) =>
+        waitProgress: (percent, countBefore) =>
             waitFor(`an operation at ${percent} %`, () => {
-                const card = [...(visibleSession()?.querySelectorAll('.operation-queue .opq-card[data-op-id]') ?? [])].at(-1);
+                const cards = operationCards();
+                if (cards.length <= countBefore)
+                    return null;
+                const card = cards.at(-1);
                 const progress = Number(textOf(card).match(/\(([\d.]+)%\)/)?.[1] ?? 0);
-                if (card?.classList.contains('opq-completed'))
+                if (card.classList.contains('opq-completed'))
                     throw new Error('the operation completed before the capture');
-                const speed = textOf(card?.querySelector('.opq-status-speed'));
+                const speed = textOf(card.querySelector('.opq-status-speed'));
                 return progress >= percent && /^[1-9]/.test(speed) ? `${progress} %, ${speed}` : null;
             }),
+
+        /**
+         * @brief Waits until every operation added after the first @p countBefore is that far, in percent.
+         */
+        waitAllProgress: (percent, countBefore) =>
+            waitFor(
+                `all operations at ${percent} %`,
+                () => {
+                    const texts = operationCards().slice(countBefore).map(textOf);
+                    const progress = texts.map((text) => Number(text.match(/\(([\d.]+)%\)/)?.[1] ?? 0));
+                    return progress.length > 0 && progress.every((each) => each >= percent) ? texts.join(' | ') : null;
+                },
+                60000
+            ),
+
+        cancelOperations: async () => {
+            findByText('.operation-queue button', 'Cancel All', visibleSession()).click();
+            await sleep(400);
+            [...document.querySelectorAll('button, [role="menuitem"], li, div')]
+                .filter((each) => isShown(each) && textOf(each) === 'Cancel all and delete partial files')
+                .at(-1)
+                ?.click();
+            await sleep(1500);
+            return true;
+        },
 
         clearTerminal: async (layoutId) => {
             await waitTerminalQuiet(layoutId, 1500);
@@ -444,6 +531,22 @@ globalThis.screenshotDriver = (() => {
             return textOf(result.querySelector('.sync-footer-summary'));
         },
 
+        /**
+         * @brief Changes the direction of the open synchronize dialog and whether it deletes.
+         */
+        setSyncDirection: async (direction, deletes) => {
+            const dialog = visibleSession().querySelector('.sync-dialog');
+            await pickOptionOf(dialog.querySelector('button.script-nui-select'), 'Direction', direction);
+            const row = [...dialog.querySelectorAll('.sync-settings-switch-row')].find(
+                (each) => textOf(each.querySelector(':scope > span:last-child')) === 'Delete'
+            );
+            const deleteSwitch = row.querySelector('.script-nui-switch');
+            if (deleteSwitch.hasAttribute('data-is-checked') !== deletes)
+                deleteSwitch.click();
+            await sleep(800);
+            return true;
+        },
+
         closeSyncDialog: async () => {
             visibleSession().querySelector('.sync-dialog button[title="Close"]')?.click();
             await frames();
@@ -457,9 +560,147 @@ globalThis.screenshotDriver = (() => {
             return true;
         },
 
+        /**
+         * @brief Chooses the format in the archive dialog.
+         * @return Where the dialog is, in device pixels, for the cuts of webpage_excerpts.py.
+         */
+        setArchiveFormat: async (extension) => {
+            const dialog = document.querySelector('dialog#ArchiveTransferDialog[open]');
+            await pickOptionOf(dialog.querySelector('button.script-nui-select'), 'File name', extension);
+            document.activeElement?.blur();
+            await sleep(300);
+            const box = dialog.getBoundingClientRect();
+            return [box.left, box.top, box.width, box.height].map((each) => Math.round(each * devicePixelRatio)).join(', ');
+        },
+
         cancelArchiveDialog: async () => {
             document.querySelector('#ArchiveTransferDialog_cancel').click();
             await waitFor('the archive dialog to close', () => !document.querySelector('dialog#ArchiveTransferDialog[open]'));
+            return true;
+        },
+
+        /**
+         * @brief Waits until the editor shows the document with its syntax colours.
+         * @param name The file name of the document.
+         */
+        waitDocument: async (name) => {
+            await waitFor(
+                `${name} in the editor`,
+                () => {
+                    const editor = documentEditor(name);
+                    const colours = new Set([...(editor?.querySelectorAll('.view-line span[class^="mtk"]') ?? [])].map((each) => each.className));
+                    return isShown(editor) && colours.size > 2;
+                },
+                45000
+            );
+            await sleep(500);
+            return true;
+        },
+
+        /**
+         * @brief Waits for a document and shows it in a mode.
+         * @param mode The title of the tab at the bottom: Text, Raw text or Hex.
+         */
+        showDocumentMode: async (name, mode) => {
+            const editor = await waitFor(`${name} in the editor`, () => {
+                const shown = documentEditor(name);
+                return isShown(shown) ? shown : null;
+            });
+            const tab = await waitFor(`the ${mode} tab`, () =>
+                [...editor.querySelectorAll('[data-class="document-editor-modes"] .script-nui-tab, [data-class="document-editor-modes"] button')].find(
+                    (each) => textOf(each) === mode
+                )
+            );
+            tab.click();
+            await sleep(1200);
+            return true;
+        },
+
+        /**
+         * @brief Closes the tab of a document without changes.
+         */
+        closeDocument: async (name) => {
+            const tab = [...visibleSession().querySelectorAll('.lm-TabBar-tab')].find(
+                (each) => textOf(each.querySelector('.lm-TabBar-tabLabel')) === name
+            );
+            const icon = tab?.querySelector('.lm-TabBar-tabCloseIcon');
+            if (!icon)
+                throw new Error(`no document tab ${name}`);
+            for (const type of ['pointerdown', 'pointerup'])
+                clickCenter(icon, type);
+            await waitFor(`${name} to close`, () => !documentEditor(name));
+            return true;
+        },
+
+        waitCertificateDialog: async () => {
+            await waitFor('the certificate dialog', () => document.querySelector('dialog#CertificateTrustPrompter[open]'));
+            await frames();
+            return true;
+        },
+
+        /**
+         * @brief Shows neutral names where the certificate dialog lists the demo server.
+         * @param name Instead of the host name in the certificate.
+         * @param address The address of the server.
+         * @param shownAddress Instead of the address.
+         */
+        hideCertificateHostName: (name, address, shownAddress) => {
+            const walker = document.createTreeWalker(document.querySelector('#CertificateTrustPrompter'), NodeFilter.SHOW_TEXT);
+            while (walker.nextNode())
+                walker.currentNode.data = walker.currentNode.data.replace(/DNS:[^\s,]+/g, `DNS:${name}`)
+                    .replace(`IP:${address}`, 'IP:203.0.113.10')
+                    .replaceAll(address, shownAddress);
+            return true;
+        },
+
+        /**
+         * @brief Answers the certificate dialog.
+         * @param button cancel refuses the certificate, yes trusts it once.
+         */
+        answerCertificateDialog: async (button) => {
+            document.querySelector(`#CertificateTrustPrompter_${button}`).click();
+            await waitFor('the certificate dialog to close', () => !document.querySelector('dialog#CertificateTrustPrompter[open]'));
+            return true;
+        },
+
+        waitHostKeyDialog: async () => {
+            await waitFor('the host key dialog', () => document.querySelector('dialog#HostKeyPrompter[open]'));
+            await frames();
+            return true;
+        },
+
+        refuseHostKey: async () => {
+            document.querySelector('#HostKeyPrompter_cancel').click();
+            await waitFor('the host key dialog to close', () => !document.querySelector('dialog#HostKeyPrompter[open]'));
+            return true;
+        },
+
+        /**
+         * @brief Opens the form for the placeholders of a snippet and fills it.
+         * @param values The value of each placeholder, by its name.
+         */
+        fillSnippet: async (name, values) => {
+            const panel = dockWidget('command-snippets').node;
+            const card = [...panel.querySelectorAll('.cmds-card')].find((each) =>
+                textOf(each.querySelector('.cmds-card-header')).startsWith(name)
+            );
+            if (!card)
+                throw new Error(`no snippet ${name}`);
+            card.querySelector('.cmds-run').click();
+            await waitFor('the variable form', () => panel.querySelector('.cmds-variable-form'));
+            for (const field of panel.querySelectorAll('.cmds-variable-field')) {
+                const input = field.querySelector('input');
+                input.value = values[textOf(field.querySelector('label'))] ?? '';
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            await sleep(300);
+            return true;
+        },
+
+        closeSnippetForm: async () => {
+            const panel = dockWidget('command-snippets').node;
+            findByText('.cmds-variable-form button', 'Cancel', panel).click();
+            await waitFor('the variable form to close', () => !panel.querySelector('.cmds-variable-form'));
             return true;
         },
 

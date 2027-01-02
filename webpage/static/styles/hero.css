@@ -1,0 +1,363 @@
+/* The opening. hero--riding: scrolling moves the camera through the tube, the first screen stays in place meanwhile.
+   hero--still: no WebGL or less motion, everything is ordinary content. The limits of the layouts are also in
+   sections/hero.cpp. */
+.hero {
+    --navigation-space: 90px;
+    /* Measured when the first screen needs more room than the window has. */
+    --least-height: 0px;
+    --first-screen: max(100svh, var(--least-height));
+    --edge: clamp(16px, 2.8vw, 56px);
+    --shelf-width: clamp(290px, 21vw, 400px);
+    --tube-space: calc(26px + 9.2svh);
+
+    position: relative;
+    /* The tube starts below the navigation, which takes its place in the page. */
+    margin-top: -76px;
+}
+.hero--riding {
+    /* The dive into the tube and the way out of it, and 560 px for each excerpt of the app, see
+       opening/ride_schedule.cpp. */
+    --ride-ends: 155svh;
+    --ride-length: calc(var(--ride-ends) + 4 * 560px);
+    /* The next section comes in while the light of the tube goes out. */
+    --handover: 76svh;
+    height: calc(var(--first-screen) + var(--ride-length));
+    margin-bottom: calc(-1 * var(--handover));
+}
+.hero__pinned {
+    position: relative;
+    overflow-x: clip;
+}
+.hero--riding .hero__pinned {
+    position: sticky;
+    /* A first screen that is higher than the window is scrolled to its end before the ride. */
+    top: min(0px, 100svh - var(--first-screen));
+    height: var(--first-screen);
+}
+.hero__canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    /* Reaches as far as the window does once the address bar of a phone is gone. */
+    height: calc(var(--first-screen) + 100lvh - 100svh);
+    pointer-events: none;
+}
+.hero--flat .hero__canvas {
+    visibility: hidden;
+}
+
+.hero__first-screen {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--shelf-width) minmax(0, 1fr) var(--shelf-width);
+    grid-template-rows: 1fr auto;
+    column-gap: clamp(20px, 2.6vw, 48px);
+    min-height: var(--first-screen);
+    padding: var(--navigation-space) var(--edge) clamp(16px, 2.8svh, 30px);
+    transform-origin: 20% 90%;
+}
+.hero__words {
+    display: grid;
+    grid-row: 1 / 3;
+    grid-column: 1 / 4;
+    justify-items: center;
+    place-self: center;
+    /* Between the legs of the tube, which stand in the middle above the two sides. */
+    max-width: min(1180px, 100vw - 2 * var(--edge) - var(--shelf-width) - 190px);
+    margin-bottom: 112px;
+    padding-top: var(--tube-space);
+    text-align: center;
+}
+.hero h1 {
+    font-size: clamp(38px, min(5.5vw, 9.6svh), 132px);
+    font-stretch: 116%;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    line-height: 0.98;
+}
+.hero__lead {
+    max-width: 30em;
+    margin-top: clamp(14px, 2.4svh, 26px);
+    color: var(--ink-dim);
+    font-size: clamp(16px, 1.3vw, 23px);
+    line-height: 1.5;
+}
+.hero__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+    margin-top: clamp(18px, 3svh, 32px);
+}
+.hero__facts {
+    max-width: 36em;
+    margin-top: clamp(12px, 2svh, 20px);
+    color: var(--ink-muted);
+    font-size: 14px;
+}
+.hero__transfer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-row: 2;
+    grid-column: 2;
+    align-self: end;
+    justify-self: center;
+    gap: 10px;
+    width: min(100%, 620px);
+}
+.hero__hint {
+    color: var(--ink-dim);
+    font-size: 14px;
+    text-align: center;
+}
+.hero__hint-touch {
+    display: none;
+}
+@media (pointer: coarse) {
+    .hero__hint-mouse {
+        display: none;
+    }
+    .hero__hint-touch {
+        display: inline;
+    }
+}
+
+/* Between a phone and a large screen each side has two columns. */
+@media (max-width: 1180px) {
+    .hero {
+        --shelf-width: 206px;
+    }
+    .hero__lead,
+    .hero__facts {
+        max-width: min(30em, 100vw - 2 * (var(--shelf-width) + var(--edge)) - 48px);
+    }
+}
+
+/* Upright: the words come first, the tube stands below them. */
+@media (max-width: 760px), (max-width: 1000px) and (orientation: portrait) {
+    .hero {
+        --shelf-width: minmax(0, 1fr);
+    }
+    .hero__first-screen {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        /* The second row is the one of the tube. */
+        grid-template-rows: auto minmax(clamp(160px, 34vw, 290px), 1fr) auto auto;
+        column-gap: clamp(12px, 12vw, 120px);
+        row-gap: 14px;
+    }
+    .hero__words {
+        grid-row: 1;
+        grid-column: 1 / 3;
+        max-width: 640px;
+        margin: 0;
+        padding-top: clamp(14px, 3svh, 40px);
+    }
+    .hero h1 {
+        font-size: clamp(30px, 9.6vw, 64px);
+    }
+    .hero__lead,
+    .hero__facts {
+        max-width: 32em;
+    }
+    .hero .file-shelf {
+        grid-row: 3;
+    }
+    .hero__transfer {
+        grid-row: 4;
+        grid-column: 1 / 3;
+    }
+}
+@media (max-width: 760px) {
+    .hero--riding {
+        --ride-ends: 113svh;
+        --handover: 60svh;
+    }
+    .hero__first-screen {
+        row-gap: 12px;
+        column-gap: 12px;
+        padding-bottom: 14px;
+    }
+    .hero__words {
+        padding-top: 12px;
+    }
+    .hero__actions .button {
+        flex: 1 1 140px;
+    }
+    .hero__hint {
+        font-size: 13px;
+    }
+}
+
+.hero--riding .ride {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+.ride__words h2 {
+    font-size: clamp(30px, 3.9vw, 60px);
+    font-stretch: 116%;
+    font-weight: 700;
+    letter-spacing: -0.038em;
+    line-height: 1;
+}
+.hero--riding .ride__words {
+    /* Not hidden: a screen reader reads the words in any place of the page. */
+    opacity: 0;
+    position: absolute;
+    right: calc(50% - var(--page) / 2);
+    bottom: clamp(24px, 6svh, 64px);
+    left: calc(50% - var(--page) / 2);
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    align-items: end;
+    gap: 20px clamp(28px, 5vw, 80px);
+}
+.hero--riding .ride__texts {
+    display: grid;
+}
+.ride__hint {
+    margin-top: 12px;
+    color: var(--ink-muted);
+    font-size: 15px;
+}
+.ride__text {
+    font-size: clamp(17px, 1.5vw, 24px);
+    line-height: 1.45;
+}
+.hero--riding .ride__text {
+    grid-area: 1 / 1;
+    align-self: end;
+    max-width: 26em;
+    opacity: 0;
+    translate: 0 14px;
+    transition:
+        opacity 300ms ease,
+        translate 600ms var(--ease-out);
+}
+.hero--riding .ride__text--shown {
+    opacity: 1;
+    translate: none;
+}
+@media (max-width: 760px) {
+    .hero--riding .ride__words {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+    }
+    .hero--riding .ride__words h2 {
+        font-size: clamp(26px, 8vw, 34px);
+    }
+    .hero--riding .ride__text {
+        font-size: 16px;
+    }
+    .ride__hint {
+        margin-top: 8px;
+        font-size: 14px;
+    }
+    /* The longest text has four lines there, so the title stays where it is. */
+    .hero--riding .ride__text {
+        align-self: start;
+    }
+}
+
+/* A low window has more room beside the words than above them. */
+@media (max-height: 560px) and (orientation: landscape) {
+    .hero--riding .ride__words {
+        right: auto;
+        bottom: 20px;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+        width: 36%;
+    }
+    .hero--riding .ride__words h2 {
+        font-size: clamp(22px, 3.2vw, 34px);
+    }
+    .hero--riding .ride__text {
+        align-self: start;
+        font-size: 16px;
+    }
+}
+
+.hero--still .ride {
+    width: var(--page);
+    margin: 0 auto;
+    padding-top: var(--section-space);
+}
+.hero--still .ride__words {
+    display: grid;
+    gap: clamp(20px, 3vw, 36px);
+}
+.hero--still .ride__words h2 {
+    font-size: clamp(28px, 3.6vw, 46px);
+}
+.ride__stops {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+    gap: clamp(28px, 4vw, 56px);
+    margin-top: clamp(24px, 3.4vw, 44px);
+}
+.ride__stop {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+    color: var(--ink-dim);
+}
+.hero--still .ride__text {
+    font-size: 17px;
+}
+
+/* The tube without WebGL. */
+.hero__flat-tube,
+.flat-tube {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    overflow: visible;
+    pointer-events: none;
+}
+.hero:not(.hero--flat) .hero__flat-tube {
+    display: none;
+}
+.hero--still .hero__flat-tube {
+    height: var(--first-screen);
+}
+.flat-tube__local {
+    stop-color: var(--local);
+}
+.flat-tube__remote {
+    stop-color: var(--remote);
+}
+.flat-tube__body,
+.flat-tube__wall,
+.flat-tube__strand,
+.flat-tube__gleam {
+    fill: none;
+    stroke: url(#flat-tube-sides);
+}
+.flat-tube__body {
+    stroke-opacity: 0.16;
+}
+.flat-tube__strand {
+    stroke-linecap: round;
+    stroke-width: 1.6;
+}
+.flat-tube__gleam {
+    stroke: #fff;
+    stroke-opacity: light-dark(0.6, 0.3);
+}
+.flat-tube__head {
+    fill-opacity: 0.32;
+    stroke-linejoin: round;
+    stroke-width: 3;
+}
+.flat-tube__head--local {
+    fill: var(--local);
+    stroke: var(--local);
+}
+.flat-tube__head--remote {
+    fill: var(--remote);
+    stroke: var(--remote);
+}

@@ -2,7 +2,9 @@
 """Turns the profile a first start of nui-sftp wrote into the screenshot profile.
 
 Usage: seed_profile.py <persistence.devel.json> <command_store.devel.db> <demo home> <remote host> <remote port>
-                       <remote user> <remote root> <key file name>
+                       <remote user> <remote root> <key file name> <dark|light> <ftp port>
+                       <implicit ftps port> <theme>
+                       <shown name of the SFTP server, or "">
 
 Replaces the sessions and layouts, skips onboarding, unpauses the queue and backdates a few command history rows.
 The app has to be stopped while this runs, it rewrites both files on start.
@@ -45,6 +47,18 @@ def shellLayout():
             [0.5, 0.5],
             tabArea("terminal", "command-history", "command-snippets"),
             tabArea("file-explorer"),
+        ),
+    }
+
+
+def ftpLayout():
+    return {
+        "__extra": {"fileGrid": {"leftSide": {"flavor": "icons"}, "rightSide": {"flavor": "icons"}}},
+        "main": splitArea(
+            "vertical",
+            [0.7, 0.3],
+            tabArea("file-explorer"),
+            tabArea("operation-queue", "file-tracking"),
         ),
     }
 
@@ -94,6 +108,34 @@ def sshSession(order, host, port, user, privateKey, sshDirectory, remoteFavorite
     }
 
 
+def ftpSession(order, host, port, tlsMode, icon):
+    """An anonymous login, so the session has no password."""
+    return {
+        "engine": {
+            "fileNameCharacterSet": "Utf8",
+            "ftpOptions": referenced(),
+            "host": host,
+            "maxReconnectAttempts": 0,
+            "maxReconnectBackoffMs": 16000,
+            "port": port,
+            "proxyOptions": referenced(),
+            "remoteFavorites": ["/pub"],
+            "sftpOptions": referenced(),
+            "tlsMode": tlsMode,
+            "users": [{"name": "anonymous"}],
+        },
+        "historyOptions": referenced(),
+        "icon": icon,
+        "layouts": {},
+        "orderBy": order,
+        "queueOptions": referenced(autoRemoveCompletedOperations=False, liveQueuePageSize=200, startInPausedState=False),
+        "startupSession": False,
+        "terminalOptions": referenced(),
+        "termios": termios(),
+        "type": "ftp",
+    }
+
+
 def shellSession(order, home):
     prompt = r"\[\e[1;32m\]demo@workstation\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ "
     return {
@@ -124,7 +166,7 @@ def shellSession(order, home):
     }
 
 
-def patchState(path, home, host, port, user, remoteRoot, keyName):
+def patchState(path, home, host, port, user, remoteRoot, keyName, colorMode, ftpPort, ftpsPort, theme, serverName):
     with open(path, encoding="utf-8") as file:
         state = json.load(file)
 
@@ -132,7 +174,7 @@ def patchState(path, home, host, port, user, remoteRoot, keyName):
     state["sessions"] = {
         "demo-server": sshSession(
             "A",
-            host,
+            serverName or host,
             port,
             user,
             f"{sshDirectory}/{keyName}",
@@ -141,14 +183,21 @@ def patchState(path, home, host, port, user, remoteRoot, keyName):
             defaultDirectory=f"{remoteRoot}/website",
         ),
         "Local Shell": shellSession("B", home),
-        "staging": sshSession("C", "staging.example.com", 22, "deploy", f"{sshDirectory}/id_ed25519", sshDirectory),
+        "staging": sshSession("C", "staging.example.com", port if serverName else 22, "deploy", f"{sshDirectory}/id_ed25519", sshDirectory),
         "backup": sshSession("D", "backup.example.net", 2222, "backup", f"{sshDirectory}/id_ed25519", sshDirectory),
+        "file-server": ftpSession("E", host, ftpPort, "Explicit", "it-host"),
+        "archive": ftpSession("F", host, ftpsPort, "Implicit", "it-system"),
     }
-    state["sessionLayouts"] = {"ssh": {LAYOUT_NAME: sshLayout()}, "shell": {LAYOUT_NAME: shellLayout()}}
+    state["sessionLayouts"] = {
+        "ssh": {LAYOUT_NAME: sshLayout()},
+        "shell": {LAYOUT_NAME: shellLayout()},
+        "ftp": {LAYOUT_NAME: ftpLayout()},
+    }
 
     interface = state.setdefault("uiOptions", {})
     interface["onboardingCompleted"] = True
-    interface["darkLightMode"] = "Dark"
+    interface["darkLightMode"] = colorMode.capitalize()
+    interface["theme"] = theme
     interface["localFavorites"] = [f"{home}/Projects/website", f"{home}/Documents"]
     interface["showHiddenFilesLocally"] = False
     interface["showHiddenFilesRemotely"] = False
@@ -218,11 +267,17 @@ def seedHistory(path, host, user):
 
 
 def main():
-    if len(sys.argv) != 9:
+    if len(sys.argv) != 14:
         sys.exit(__doc__)
-    statePath, databasePath, home, host, port, user, remoteRoot, keyName = sys.argv[1:]
-    patchState(statePath, home, host, int(port), user, remoteRoot, keyName)
-    seedHistory(databasePath, host, user)
+    (
+        statePath, databasePath, home, host, port, user, remoteRoot, keyName, colorMode, ftpPort, ftpsPort, theme,
+        serverName
+    ) = sys.argv[1:]
+    patchState(
+        statePath, home, host, int(port), user, remoteRoot, keyName, colorMode, int(ftpPort), int(ftpsPort), theme,
+        serverName
+    )
+    seedHistory(databasePath, serverName or host, user)
 
 
 if __name__ == "__main__":

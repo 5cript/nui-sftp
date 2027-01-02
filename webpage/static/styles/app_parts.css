@@ -1,0 +1,146 @@
+/* Parts of the app are drawn by the style sheets of the app, which main.css imports. This gives them the values of the
+   theme Nebula, themes/Nebula.css, and of static/styles/main.css where Nebula has none. */
+.app-look {
+    --accent-a: light-dark(oklch(0.55 0.18 295), oklch(0.7 0.18 295));
+    --accent-b: light-dark(oklch(0.58 0.14 195), oklch(0.78 0.13 195));
+    --theme-color: var(--accent-b);
+
+    --background-color: light-dark(#eceef2, #0e0e14);
+    --background-color-fields: light-dark(#e3e6ec, #14141c);
+    --darker-background: light-dark(#d6d9e0, #08080c);
+    --color: light-dark(#1a1b22, #ecebf2);
+    --color-secondary: light-dark(#4a4b58, #a6a3b8);
+    --color-fields: var(--color);
+    --subdued-text: light-dark(#7a7b88, #6e6b80);
+    --border-color-fields: light-dark(rgba(0, 0, 0, 0.13), rgba(255, 255, 255, 0.13));
+
+    --opq-muted: #6e6b80;
+    --opq-lime: #7ee787;
+    --opq-red: light-dark(#b3261e, #ff6b6b);
+    --opq-warn: light-dark(#8a4b00, #ffb534);
+    --opq-gray: #9aa0a6;
+    --opq-border-faint: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.06));
+    --opq-border: light-dark(rgba(0, 0, 0, 0.13), rgba(255, 255, 255, 0.18));
+    --opq-zebra-alternation: light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.025));
+    --opq-accent: var(--accent-a);
+
+    --nui-file-grid-color: var(--color);
+    --nui-file-grid-background-color: transparent;
+    --nui-file-grid-border-color: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.07));
+    --nui-file-grid-filter-background: var(--background-color-fields);
+    --nui-file-grid-filter-color: var(--color-fields);
+    --nui-file-grid-item-highlight: light-dark(
+        color-mix(in oklch, var(--accent-a) 22%, transparent),
+        color-mix(in oklch, var(--accent-a) 30%, transparent)
+    );
+    --nui-file-grid-tile-background: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.1));
+    --nui-file-grid-tile-border: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.22));
+    --nui-file-grid-tile-hover-background: light-dark(rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.16));
+    --nui-file-grid-tile-hover-border: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.35));
+    --nui-file-grid-origin-accent: light-dark(
+        color-mix(in srgb, var(--theme-color) 80%, black 60%),
+        var(--theme-color)
+    );
+
+    --script-nui-components-field-background-color: light-dark(rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0.04));
+    --script-nui-components-field-color: var(--color);
+    --script-nui-components-field-border-color: var(--border-color-fields);
+    --script-nui-components-field-border-radius: 6px;
+
+    --script-nui-components-button-color: var(--color);
+    --script-nui-components-button-color-regular: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.04));
+    --script-nui-components-button-border-color-regular: var(--border-color-fields);
+    --script-nui-components-button-color-primary: light-dark(#e7f1fa, color-mix(in srgb, var(--theme-color) 22%, black 78%));
+    --script-nui-components-button-border-color-primary: color-mix(in srgb, var(--theme-color) 55%, black 45%);
+
+    --script-nui-components-pill-color: light-dark(#1a1b22, #d6d6d6);
+    --script-nui-components-pill-background-color: light-dark(#e4e4e4, #3b3b3b);
+    --script-nui-components-pill-border-color: light-dark(#bcbcbc, #5a5a5a);
+
+    --script-nui-dropdown-menu-arrow-color: var(--theme-color);
+    --script-nui-dropdown-menu-inside-border-color: var(--border-color-fields);
+
+    --script-nui-components-switch-color-inactive: light-dark(var(--border-color-fields), #8e8e8e);
+    --script-nui-components-switch-thumb-color: light-dark(#383838, var(--color-fields));
+
+    --app-font: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --app-mono: Inconsolata, Hack, 'JetBrains Mono', Terminus, Fixed, monospace;
+
+    color: var(--color);
+    font: 16px/normal var(--app-font);
+    user-select: none;
+    -webkit-user-select: none;
+}
+.app-look svg {
+    max-width: none;
+}
+/* What is only shown. */
+.app-look .app-part {
+    pointer-events: none;
+}
+
+.app-look .script-nui-button:is(button):hover {
+    background-color: light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.08));
+}
+/* An input in the app. */
+.app-look .nui-file-grid-path-bar {
+    border-top: 1px solid var(--nui-file-grid-border-color);
+}
+.app-look .nui-file-grid-path-bar > .script-nui-text-input {
+    flex: 1;
+    width: 0;
+    min-width: 0;
+    height: 32px;
+    margin: 0;
+    padding: 0 5px;
+    line-height: 30px;
+    overflow: hidden;
+    border-radius: 0;
+    background: var(--nui-file-grid-filter-background);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* The dock panel of the app places the tabs, here they are a row of their own. */
+.app-look .lm-TabBar {
+    display: flex;
+    flex: none;
+    align-items: flex-end;
+}
+/* A tab without room for it is in a second row, out of sight. */
+.app-look .lm-TabBar-content {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    height: 28px;
+    /* The line below the tabs is no border, which would cut off the one of the active tab above it. */
+    padding-bottom: 1px;
+    border-bottom: 0;
+    background: linear-gradient(var(--lm-tab-seam), var(--lm-tab-seam)) bottom / 100% 1px no-repeat;
+    overflow: hidden;
+}
+.app-look .lm-TabBar-tab {
+    display: flex;
+    flex-shrink: 0;
+}
+.app-look .lm-TabBar-tab:not(.lm-mod-current) {
+    margin-top: auto;
+}
+.app-look .lm-TabBar-tabLabel {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.app-look .lm-TabBar-tabCloseIcon {
+    flex: none;
+    align-self: center;
+}
+/* 1.5px as in the app. A height is rounded to whole pixels here, a scale is not. */
+.app-look .lm-TabBar-tab > .lm-TabBar-tabCloseIcon::before {
+    height: 2px;
+    transform: translate(-50%, -50%) rotate(45deg) scaleY(0.75);
+}
+.app-look .lm-TabBar-tab > .lm-TabBar-tabCloseIcon::after {
+    height: 2px;
+    transform: translate(-50%, -50%) rotate(-45deg) scaleY(0.75);
+}

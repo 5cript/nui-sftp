@@ -2,22 +2,81 @@ target_sources(${PROJECT_NAME}
     PRIVATE
         main.cpp
         page_frame.cpp
+        browser.cpp
+        copy_estimate.cpp
+        copy_row.cpp
+        excerpt.cpp
+        icons.cpp
+        screenshot.cpp
+        screenshot_viewer.cpp
+        scroll_memory.cpp
+        segmented.cpp
+        theme_switch.cpp
+        illustrations/explorer_patch.cpp
+        illustrations/glass_pipe.cpp
         sections/nav_bar.cpp
         sections/hero.cpp
+        sections/server_copy.cpp
+        sections/file_tracking.cpp
+        sections/archive.cpp
+        sections/excerpt_contents.cpp
+        sections/excerpt_section.cpp
+        sections/themes.cpp
+        opening/app_parts.cpp
+        opening/command_output.cpp
+        opening/excerpts.cpp
+        opening/explorer_excerpt.cpp
+        opening/file_icon.cpp
+        opening/file_shelves.cpp
+        opening/flat_tube.cpp
+        opening/operation_card.cpp
+        opening/operation_row.cpp
+        opening/queue_excerpt.cpp
+        opening/ride_schedule.cpp
+        opening/snippets_excerpt.cpp
+        opening/terminal_excerpt.cpp
+        opening/terminal_screen.cpp
+        opening/transfer_runs.cpp
+        tube/glyph_atlas.cpp
+        tube/graphics.cpp
+        tube/path.cpp
+        tube/ride.cpp
+        tube/scene.cpp
+        tube/shaders.cpp
+        tube/stage.cpp
+        tube/turning_logo.cpp
+        tube/vector_math.cpp
+        tube/web_context.cpp
+        sections/app_window.cpp
         sections/features.cpp
-        sections/platforms.cpp
+        sections/downloads.cpp
         sections/open_source.cpp
         sections/footer.cpp
 )
 
+if (WEBPAGE_APP_BUNDLE)
+    add_subdirectory(app_demo)
+endif()
+
 set_common_options(${PROJECT_NAME})
 
-target_link_libraries(${PROJECT_NAME} PRIVATE nui-frontend fmt script-nui-components)
+target_link_libraries(${PROJECT_NAME} PRIVATE nui-frontend fmt script-nui-components ui5-sap-icons)
+
+target_compile_definitions(${PROJECT_NAME}
+    PRIVATE
+        NUI_SFTP_WEBPAGE_SCREENSHOT_BASE="${WEBPAGE_SCREENSHOT_BASE}"
+)
 
 target_include_directories(${PROJECT_NAME}
     PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/../../include"
         "${CMAKE_BINARY_DIR}/include"
+)
+
+file(GLOB_RECURSE WEBPAGE_STATIC_FILES CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/static/*.css"
+    "${CMAKE_SOURCE_DIR}/static/*.js"
+    "${CMAKE_SOURCE_DIR}/static/*.html"
 )
 
 nui_prepare_emscripten_target(
@@ -31,9 +90,23 @@ nui_prepare_emscripten_target(
         -sEXPORTED_FUNCTIONS=_frontendMain
         -O2
         -sALLOW_MEMORY_GROWTH=1
+        -sMIN_WEBGL_VERSION=2
+        -sMAX_WEBGL_VERSION=2
     EMSCRIPTEN_COMPILE_OPTIONS
         -O3
     OBSERVED_BUNDLE_FILES
-        "${CMAKE_SOURCE_DIR}/static/styles/styles.css"
+        ${WEBPAGE_STATIC_FILES}
         "${CMAKE_SOURCE_DIR}/../dependencies/5cript-nui-components/styles/carousel.css"
+        "${CMAKE_SOURCE_DIR}/../dependencies/5cript-nui-components/styles/progress_bar.css"
+        "${CMAKE_SOURCE_DIR}/../dependencies/5cript-nui-components/styles/button.css"
+        "${CMAKE_SOURCE_DIR}/../dependencies/5cript-nui-components/styles/split_button.css"
+        "${CMAKE_SOURCE_DIR}/../dependencies/5cript-nui-components/styles/dropdown_menu.css"
+        "${CMAKE_SOURCE_DIR}/../dependencies/5cript-nui-components/styles/switch.css"
+        "${CMAKE_SOURCE_DIR}/../dependencies/5cript-nui-components/styles/text_input.css"
+        "${CMAKE_SOURCE_DIR}/../dependencies/5cript-nui-components/styles/pill.css"
+        "${CMAKE_SOURCE_DIR}/../nui-file-explorer/styles/file_grid.css"
+        "${CMAKE_SOURCE_DIR}/../static/styles/lumino/tabbar.css"
+        "${CMAKE_SOURCE_DIR}/../static/styles/operation_queue.css"
+        "${CMAKE_SOURCE_DIR}/../static/styles/terminal_toolbar.css"
+        "${CMAKE_SOURCE_DIR}/../static/styles/command_snippets_panel.css"
 )

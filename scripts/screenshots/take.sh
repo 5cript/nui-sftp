@@ -4,17 +4,22 @@
 # Usage: scripts/screenshots/take.sh [options]
 #   --build-dir <dir>     CEF build to run, default build/clang_debug of the main checkout (also from a worktree)
 #   --output <dir>        default build/screenshots: framed PNGs on top, raw captures in raw/, profile in work/
-#   --scenes <a,b,...>    default all: session server_copy history snippets synchronize download_as_archive
-#                         live_edit theming settings local
+#   --scenes <a,b,...>    default all: session transfers server_copy history snippets snippet_variables synchronize
+#                         download_as_archive editor editor_modes two_local live_edit theming settings local host_key ftp
 #   --size <W>x<H>        viewport, default 1900x1000 (the app's window size)
 #   --scale <factor>      device scale factor of the captures, default 1, 2 for HiDPI images
+#   --mode <dark|light>   colour mode of the app, default dark
+#   --theme <name>        theme of the app, default "Base Green", or a file name of themes/ such as Nebula
 #   --host <address>      SFTP server, default 192.168.178.70 (the sftp-container)
 #   --port <port>         default 5000
 #   --user <name>         default sftpuser
 #   --key <private key>   default ~/.ssh/dockerkey, copied with mode 0600 into the demo home
 #   --remote-root <dir>   demo tree on the server, default /home/<user>/demo, replaced on every run
+#   --ftp-port <port>     FTP server on the same host, explicit TLS and an anonymous login, default 5021 (vsftpd)
+#   --ftps-port <port>    the same with implicit TLS, default 5990
 #   --debug-port <port>   DevTools port of the app, default 9460
 #   --token-file <path>   upload with the token in this file, see upload.sh; NUI_SFTP_S4_TOKEN works as well
+#   --server-name <name>  show the SFTP server under this name instead of its address, for example files.example.com
 #   --no-upload           never upload, even when a token is there
 #   --no-bwrap            keep the demo home at its real path instead of showing it as /home/demo
 #   --keep-running        leave the app running after the scenes, to iterate on a scene with drive.mjs
@@ -34,11 +39,16 @@ output="$repository/build/screenshots"
 scenes=""
 size="1900x1000"
 scale="1"
+mode="dark"
+theme="Base Green"
+serverName=""
 host="192.168.178.70"
 port="5000"
 user="sftpuser"
 key="$HOME/.ssh/dockerkey"
 remoteRoot=""
+ftpPort="5021"
+ftpsPort="5990"
 debugPort="9460"
 tokenFile=""
 noUpload=0
@@ -52,17 +62,22 @@ while [ $# -gt 0 ]; do
         --scenes) scenes="${2:?}"; shift 2 ;;
         --size) size="${2:?}"; shift 2 ;;
         --scale) scale="${2:?}"; shift 2 ;;
+        --mode) mode="${2:?}"; shift 2 ;;
+        --theme) theme="${2:?}"; shift 2 ;;
+        --server-name) serverName="${2:?}"; shift 2 ;;
         --host) host="${2:?}"; shift 2 ;;
         --port) port="${2:?}"; shift 2 ;;
         --user) user="${2:?}"; shift 2 ;;
         --key) key="${2:?}"; shift 2 ;;
         --remote-root) remoteRoot="${2:?}"; shift 2 ;;
+        --ftp-port) ftpPort="${2:?}"; shift 2 ;;
+        --ftps-port) ftpsPort="${2:?}"; shift 2 ;;
         --debug-port) debugPort="${2:?}"; shift 2 ;;
         --token-file) tokenFile="$(realpath -- "${2:?}")"; shift 2 ;;
         --no-upload) noUpload=1; shift ;;
         --no-bwrap) useBwrap=0; shift ;;
         --keep-running) keepRunning=1; shift ;;
-        -h|--help) sed -n '2,25s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,30s/^# \{0,1\}//p' "$0"; exit 0 ;;
         *) echo "unknown option $1, see --help" >&2; exit 2 ;;
     esac
 done
@@ -96,6 +111,9 @@ grep -q '^NUI_BROWSER_ENGINE:STRING=cef' "$buildDirectory/CMakeCache.txt" 2>/dev
 [ -r "$key" ] || fail "cannot read the SSH key $key"
 [[ "$remoteRoot" == /*/* && "$remoteRoot" != *"'"* ]] || fail "--remote-root has to be an absolute path below / without quotes"
 [[ "$width" =~ ^[0-9]+$ && "$height" =~ ^[0-9]+$ ]] || fail "--size has to look like 1900x1000"
+[[ "$mode" == dark || "$mode" == light ]] || fail "--mode has to be dark or light"
+[[ -z "$serverName" || "$useBwrap" == 1 ]] || fail "--server-name needs bwrap"
+[[ "$theme" == "Base Green" || -f "$buildDirectory/themes/$theme.css" ]] || fail "no theme $theme in $buildDirectory/themes"
 if curl -s -m 1 "http://127.0.0.1:$debugPort/json/version" > /dev/null 2>&1; then
     fail "port $debugPort is in use, pass another --debug-port"
 fi
@@ -138,14 +156,18 @@ trap cleanup EXIT
 startApp() {
     local logFile="$1"
     local pidFile="$work/app.pid"
-    local screenWidth=$((width > 1900 ? width + 20 : 1920))
-    local screenHeight=$((height > 1000 ? height + 80 : 1080))
+    local screenWidth screenHeight
+    screenWidth="$(awk -v size="$width" -v scale="$scale" 'BEGIN { print int((size > 1900 ? size + 20 : 1920) * scale) }')"
+    screenHeight="$(awk -v size="$height" -v scale="$scale" 'BEGIN { print int((size > 1000 ? size + 80 : 1080) * scale) }')"
     local sandbox=()
     local identity=()
     if [ "$useBwrap" = 1 ]; then
         sandbox=(bwrap --dev-bind / / --tmpfs /home --unshare-user --uid "$(id -u)" --gid "$(id -g)")
         sandbox+=(--unshare-uts --hostname workstation)
         sandbox+=(--ro-bind "$work/passwd" /etc/passwd --ro-bind "$work/group" /etc/group)
+        if [ -n "$serverName" ]; then
+            sandbox+=(--ro-bind "$work/hosts" /etc/hosts --ro-bind "$work/nsswitch.conf" /etc/nsswitch.conf)
+        fi
         [[ "$HOME" == /home/* ]] && sandbox+=(--bind "$HOME" "$HOME")
         sandbox+=(--bind "$demoHome" "$appHome" --)
         identity=(USER=demo LOGNAME=demo)
@@ -161,7 +183,7 @@ startApp() {
         LANG=en_US.UTF-8 \
         LC_ALL=en_US.UTF-8 \
         NUI_CEF_REMOTE_DEBUGGING_PORT="$debugPort" \
-        NUI_CEF_ARGUMENTS="--ozone-platform=headless --ozone-override-screen-size=$screenWidth,$screenHeight" \
+        NUI_CEF_ARGUMENTS="--ozone-platform=headless --ozone-override-screen-size=$screenWidth,$screenHeight --force-device-scale-factor=$scale" \
         bash -c 'echo $$ > "$0"; cd "$1" && exec "$2" --enable-dev-tools' "$pidFile" "$appHome" "$binary" \
         > "$logFile" 2>&1 < /dev/null &
     for _ in $(seq 1 40); do
@@ -191,6 +213,8 @@ mkdir -p -- "$work" "$raw"
 awk -F: -v OFS=: -v uid="$(id -u)" -v home="$appHome" \
     '$3 == uid { $1 = "demo"; $5 = "Demo User"; $6 = home } { print }' /etc/passwd > "$work/passwd"
 awk -F: -v OFS=: -v gid="$(id -g)" '$3 == gid { $1 = "demo" } { print }' /etc/group > "$work/group"
+printf '127.0.0.1 localhost workstation\n%s %s staging.example.com\n' "$host" "$serverName" > "$work/hosts"
+sed 's/^hosts:.*/hosts: files dns/' /etc/nsswitch.conf > "$work/nsswitch.conf"
 mkdir -p -- "$demoHome/.ssh"
 install -m 600 -- "$key" "$demoHome/.ssh/id_demo"
 if [ -r "$key.pub" ]; then
@@ -212,16 +236,17 @@ sshArguments=(
 log "copying the demo tree to $user@$host:$remoteRoot"
 ssh "${sshArguments[@]}" true || fail "cannot log in to $user@$host:$port with $key"
 install -m 600 -- "$work/known_hosts" "$demoHome/.ssh/known_hosts"
+[ -z "$serverName" ] || sed -i "s/^\[[^]]*\]/[$serverName]/" "$demoHome/.ssh/known_hosts"
 ssh "${sshArguments[@]}" "test ! -e '$remoteRoot' || test -e '$remoteRoot/.nui-sftp-screenshots-demo'" ||
     fail "$remoteRoot exists on the server but was not made by this script, pass another --remote-root"
 tar -C "$work/server" -cf - . |
     ssh "${sshArguments[@]}" "rm -rf -- '$remoteRoot' && mkdir -p -- '$remoteRoot' && tar -C '$remoteRoot' -xf -"
 
-# The large files of the server_copy scene. They are made on the server and removed from it after the scenes.
+# The large files of the scenes server_copy and transfers. They are made on the server and removed from it after the scenes.
 removeMedia() {
     ssh "${sshArguments[@]}" "rm -rf -- '$remoteRoot/media' '$remoteRoot/backups/media'"
 }
-if [[ -z "$scenes" || ",$scenes," == *,server_copy,* ]]; then
+if [[ -z "$scenes" || ",$scenes," == *,server_copy,* || ",$scenes," == *,transfers,* ]]; then
     log "writing the large files on the server"
     ssh "${sshArguments[@]}" "mkdir -- '$remoteRoot/media' && cd -- '$remoteRoot/media' &&
         for day in 1 2 3 4; do head -c 1500M /dev/urandom > \"conference-day-\$day.mp4\" & done; wait; sync"
@@ -239,7 +264,7 @@ databaseFile="$dataDirectory/command_store.devel.db"
 [ -f "$databaseFile" ] || databaseFile="$dataDirectory/command_store.db"
 [ -f "$stateFile" ] || fail "the first start wrote no profile in $configDirectory"
 python3 -I "$scriptDirectory/seed_profile.py" "$stateFile" "$databaseFile" "$appHome" "$host" "$port" "$user" \
-    "$remoteRoot" id_demo
+    "$remoteRoot" id_demo "$mode" "$ftpPort" "$ftpsPort" "$theme" "$serverName"
 
 log "second start, takes the screenshots"
 startApp "$work/app.log"
@@ -251,11 +276,14 @@ node "$scriptDirectory/drive.mjs" \
     --width "$width" \
     --height "$height" \
     --scale "$scale" \
+    --mode "$mode" \
     --home "$appHome" \
     --remote-root "$remoteRoot" \
     --remote-user "$user" \
     --remote-host "$host" \
-    --remote-port "$port" || driveStatus=$?
+    --remote-port "$port" \
+    --ftp-port "$ftpPort" \
+    --server-name "$serverName" || driveStatus=$?
 [ "$keepRunning" = 1 ] || stopApp
 removeMedia
 

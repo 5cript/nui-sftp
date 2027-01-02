@@ -1,0 +1,333 @@
+/* Wider than the other sections: the app needs the room to be used. */
+.walkthrough {
+    width: min(1902px, 100% - 2 * min(24px, var(--gutter)));
+}
+.walkthrough .section__head,
+.walkthrough__hint {
+    width: min(1240px, 100% - 2 * (var(--gutter) - min(24px, var(--gutter))));
+    margin-inline: auto;
+}
+.walkthrough__live {
+    display: none;
+}
+
+/* The steps are the upper end of the window. They stay in view as long as it is. */
+.walkthrough__controls {
+    position: sticky;
+    top: 12px;
+    z-index: 3;
+    margin-inline: auto;
+    padding: 8px;
+    border: 1px solid var(--line-strong);
+    border-bottom: 0;
+    border-radius: 18px 18px 0 0;
+    background: var(--glass-sheen), color-mix(in oklab, var(--local) 9%, var(--ground-raised));
+}
+.walkthrough__steps {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 8px;
+    margin-block: 0;
+    padding: 0;
+    list-style: none;
+}
+.walkthrough__step button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 6px 12px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--ink-dim);
+    font-size: 15px;
+    font-weight: 560;
+    line-height: 1.2;
+    text-align: left;
+    cursor: pointer;
+}
+.walkthrough__step--current button {
+    border-color: color-mix(in oklab, var(--local) 60%, transparent);
+    background: color-mix(in oklab, var(--local) 24%, transparent);
+    color: var(--ink);
+}
+@media (hover: hover) {
+    .walkthrough__step:not(.walkthrough__step--current) button:hover {
+        background: var(--hover);
+    }
+}
+.walkthrough__number {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+.walkthrough__number svg {
+    width: 12px;
+    height: 12px;
+}
+.walkthrough__step--done .walkthrough__number {
+    border-color: transparent;
+    background: color-mix(in oklab, var(--remote) 26%, transparent);
+    color: var(--remote-ink);
+}
+
+.walkthrough__panel {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    min-height: 74px;
+    padding: 8px 8px 4px 12px;
+}
+.walkthrough__text {
+    flex: 1;
+    min-width: 0;
+}
+.walkthrough__panel h3 {
+    font-size: 17px;
+}
+.walkthrough__panel p {
+    margin-top: 3px;
+    color: var(--ink-dim);
+    font-size: 15px;
+    line-height: 1.4;
+}
+.walkthrough__done-count {
+    flex: none;
+    color: var(--ink-dim);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+.walkthrough__notice {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+}
+.walkthrough__panel .walkthrough__notice p {
+    color: var(--ink);
+}
+.walkthrough__notice .button {
+    flex: none;
+}
+.walkthrough__show {
+    flex: none;
+    min-width: 148px;
+}
+.walkthrough__show:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+/* Its size comes from AppDemo::placeWindow, so that it fits below the steps. */
+.app-frame {
+    position: relative;
+    box-sizing: content-box;
+    overflow: hidden;
+    margin-inline: auto;
+    border: 1px solid var(--line-strong);
+    border-radius: 0 0 var(--radius-md) var(--radius-md);
+    background: var(--ground-raised);
+    box-shadow: var(--shadow);
+}
+.app-frame__scaled {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+}
+.app-frame iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    color-scheme: normal;
+}
+.app-frame__cover,
+.app-frame__picture,
+.app-frame__controls {
+    position: absolute;
+    inset: 0;
+}
+.app-frame__cover {
+    background: var(--ground-raised);
+    transition:
+        opacity 320ms ease,
+        visibility 0s;
+}
+.app-frame__cover--gone {
+    visibility: hidden;
+    opacity: 0;
+    transition-delay: 0s, 320ms;
+}
+.app-frame__controls {
+    display: grid;
+    place-items: center;
+}
+.app-frame__picture .screenshot__image {
+    width: 100%;
+    height: 100%;
+}
+.walkthrough__start,
+.walkthrough__loading {
+    display: grid;
+    gap: 12px;
+    justify-items: center;
+}
+.walkthrough__start .button {
+    min-height: 54px;
+    padding: 0 28px;
+    font-size: 17px;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.28),
+        0 18px 40px -12px rgba(0, 0, 0, 0.6);
+}
+.walkthrough__start p,
+.walkthrough__loading {
+    padding: 14px 20px;
+    border-radius: var(--radius-md);
+    background: var(--glass-strong);
+}
+.walkthrough__loading {
+    width: 260px;
+    font-variant-numeric: tabular-nums;
+}
+.walkthrough__loading:focus {
+    outline: none;
+}
+.walkthrough__progress {
+    overflow: hidden;
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--inset);
+}
+.walkthrough__progress div {
+    height: 100%;
+    background: var(--action);
+}
+
+.app-frame__pointer {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+        translate 540ms cubic-bezier(0.45, 0.05, 0.25, 1),
+        opacity 200ms ease;
+}
+.app-frame__pointer--visible {
+    opacity: 1;
+}
+/* The tip of the arrow is at 5, 2.5 of its 24 units. */
+.app-frame__pointer svg {
+    width: 30px;
+    height: 30px;
+    margin: -3px 0 0 -6px;
+    fill: #ffffff;
+    stroke: #14162b;
+    stroke-width: 1.4;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+}
+.app-frame__carried {
+    position: absolute;
+    top: 26px;
+    left: 20px;
+    padding: 3px 10px;
+    border-radius: 6px;
+    background: rgba(20, 22, 43, 0.86);
+    color: #ffffff;
+    font-size: 14px;
+    white-space: nowrap;
+}
+.app-frame__carried:empty {
+    display: none;
+}
+
+.walkthrough__hint {
+    margin-top: 10px;
+    color: var(--ink-dim);
+    font-size: 13px;
+}
+
+.walkthrough__pictures {
+    display: grid;
+    gap: 40px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.walkthrough__pictures li {
+    display: grid;
+    gap: 10px;
+}
+.walkthrough__pictures p {
+    max-width: 62ch;
+    color: var(--ink-dim);
+}
+.walkthrough__pictures img {
+    width: 100%;
+    height: auto;
+}
+.walkthrough__pictures .screenshot {
+    overflow: hidden;
+    margin-top: 6px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+}
+
+@media (min-width: 1280px) {
+    /* One line, the bar at the top hides it when Show scrolls to the steps. */
+    .walkthrough .section__head .walkthrough__about {
+        max-width: none;
+        margin-top: 14px;
+    }
+    .walkthrough__live {
+        display: block;
+    }
+    .walkthrough__pictures {
+        display: none;
+    }
+}
+/* A low browser window leaves the room to the app. */
+@media (min-width: 1280px) and (max-height: 780px) {
+    .walkthrough__step button {
+        min-height: 44px;
+        padding-block: 3px;
+    }
+    .walkthrough__panel {
+        min-height: 64px;
+        padding: 4px 8px 0 12px;
+    }
+    .walkthrough__show {
+        min-height: 42px;
+    }
+}
+@media (max-width: 1279.98px) {
+    .walkthrough {
+        width: var(--page);
+    }
+    .walkthrough .section__head {
+        width: 100%;
+    }
+    /* The pictures are of the app, it does not run here. */
+    .walkthrough__about {
+        display: none;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .app-frame__pointer,
+    .app-frame__cover {
+        transition: none;
+    }
+}

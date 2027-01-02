@@ -1,0 +1,59 @@
+/* The window pulled apart. The script measures --sc-layers-end, where the stage ends, and --sc-layers-width, the page
+   without its scrollbar. Once the window is together, it rests below the top bar for --sc-layers-rest of scrolling.
+   --sc-layers-rest-top is where the top of the section is then. */
+.pulled-apart {
+    position: relative;
+    z-index: 1;
+    width: var(--page);
+    margin: 0 auto;
+    scroll-margin-top: 186px;
+}
+/* Room for the rest. Padding would not count for a sticky element. */
+.pulled-apart::after {
+    content: '';
+    display: block;
+    height: var(--sc-layers-rest, 0px);
+}
+.pulled-apart__held {
+    position: sticky;
+    top: var(--sc-layers-rest-top, 0px);
+    min-height: calc(var(--sc-layers-end, 1400px) + 64px);
+    padding-top: clamp(32px, 3.8vw, 56px);
+}
+.pulled-apart__words {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    gap: 16px;
+    width: min(430px, 38%);
+}
+.pulled-apart__words p {
+    color: var(--ink-dim);
+    font-size: 17px;
+}
+.pulled-apart__stage {
+    position: absolute;
+    inset: 0 auto 0 50%;
+    width: var(--sc-layers-width, 100vw);
+    overflow-x: clip;
+    transform: translateX(-50%);
+}
+/* The showcase could not be loaded. */
+.pulled-apart__held:has(.pulled-apart__stage[hidden]) {
+    position: static;
+    min-height: 0;
+}
+.pulled-apart:has(.pulled-apart__stage[hidden])::after {
+    height: 0;
+}
+
+@media (max-width: 960px) {
+    .pulled-apart__words {
+        width: min(620px, 100%);
+    }
+}
+@media (max-width: 720px) {
+    .pulled-apart__held {
+        min-height: calc(var(--sc-layers-end, 173vw + 500px) + 40px);
+    }
+}
