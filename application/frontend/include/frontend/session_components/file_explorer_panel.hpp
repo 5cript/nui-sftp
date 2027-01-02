@@ -129,6 +129,27 @@ class FileExplorerPanel
     void useServer(Server const& server);
 
     /**
+     * @brief Why the file system of the server is not open.
+     */
+    enum class ServerClosed
+    {
+        /** @brief The session does not open it by itself. */
+        NotOpened,
+        OpeningFailed
+    };
+
+    /**
+     * @brief Shows on the remote sides, also on those made later, that the file system of the server is not open, with
+     *        a button that takes the offer back and calls @p onOpen. Syncing the change is left to the caller.
+     */
+    void offerToOpenServer(ServerClosed reason, std::function<void()> onOpen);
+
+    /**
+     * @brief Takes the offer back, if there is one. Syncing the change is left to the caller.
+     */
+    void withdrawServerOffer();
+
+    /**
      * @brief What "Synchronize..." of the sides calls, they have no such entry without it. Dropped for a file explorer
      *        without a remote side.
      */

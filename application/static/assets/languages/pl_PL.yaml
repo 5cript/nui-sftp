@@ -124,6 +124,12 @@ fileExplorer:
     swapSides: "Zamień strony"
     remoteOnlyOnce: "Tylko jedna strona może pokazywać serwer."
     notWhileConnectionLost: "Niedostępne do czasu przywrócenia połączenia."
+  closedServer:
+    notOpened: "Kanał SFTP tej sesji nie jest otwarty."
+    open: "Otwórz kanał SFTP"
+    openingFailed: "Nie udało się otworzyć kanału SFTP. Serwer może nie obsługiwać SFTP."
+    openingFailedFtp: "Nie udało się uzyskać dostępu do plików serwera."
+    retry: "Ponów"
   errors:
     dropOnSameSide: "Przenoszenie elementów metodą przeciągnij i upuść w obrębie tej samej strony nie jest obsługiwane."
     dropDataUnreadable: "Nie udało się odczytać danych przeciągania i upuszczania: {}"

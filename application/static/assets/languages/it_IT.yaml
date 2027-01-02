@@ -124,6 +124,12 @@ fileExplorer:
     swapSides: "Scambia i lati"
     remoteOnlyOnce: "Solo un lato può mostrare il server."
     notWhileConnectionLost: "Non disponibile finché la connessione non viene ripristinata."
+  closedServer:
+    notOpened: "Il canale SFTP di questa sessione non è aperto."
+    open: "Apri canale SFTP"
+    openingFailed: "Impossibile aprire il canale SFTP. Il server potrebbe non supportare SFTP."
+    openingFailedFtp: "Impossibile accedere ai file del server."
+    retry: "Riprova"
   errors:
     dropOnSameSide: "Lo spostamento di elementi tramite trascinamento all'interno dello stesso lato non è supportato."
     dropDataUnreadable: "Impossibile leggere i dati del trascinamento: {}"

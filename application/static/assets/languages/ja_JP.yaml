@@ -124,6 +124,12 @@ fileExplorer:
     swapSides: "左右を入れ替え"
     remoteOnlyOnce: "サーバーを表示できるのは片側だけです。"
     notWhileConnectionLost: "接続が切断されている間は利用できません。"
+  closedServer:
+    notOpened: "このセッションのSFTPチャネルは開いていません。"
+    open: "SFTPチャネルを開く"
+    openingFailed: "SFTPチャネルを開けませんでした。サーバーがSFTPに対応していない可能性があります。"
+    openingFailedFtp: "サーバーのファイルにアクセスできませんでした。"
+    retry: "再試行"
   errors:
     dropOnSameSide: "同じ側の中でのドラッグ＆ドロップによる項目の移動には対応していません。"
     dropDataUnreadable: "ドラッグ＆ドロップのデータの読み取りに失敗しました：{}"

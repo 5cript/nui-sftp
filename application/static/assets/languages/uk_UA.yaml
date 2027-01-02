@@ -124,6 +124,12 @@ fileExplorer:
     swapSides: "Поміняти боки місцями"
     remoteOnlyOnce: "Сервер може показувати лише один бік."
     notWhileConnectionLost: "Недоступно, доки з'єднання не відновлено."
+  closedServer:
+    notOpened: "Канал SFTP цього сеансу не відкрито."
+    open: "Відкрити канал SFTP"
+    openingFailed: "Не вдалося відкрити канал SFTP. Можливо, сервер не підтримує SFTP."
+    openingFailedFtp: "Не вдалося отримати доступ до файлів сервера."
+    retry: "Повторити"
   errors:
     dropOnSameSide: "Переміщення елементів перетягуванням у межах одного боку не підтримується."
     dropDataUnreadable: "Не вдалося прочитати дані перетягування: {}"

@@ -124,6 +124,12 @@ fileExplorer:
     swapSides: "Seiten tauschen"
     remoteOnlyOnce: "Nur eine Seite kann den Server zeigen."
     notWhileConnectionLost: "Nicht verfügbar, solange die Verbindung unterbrochen ist."
+  closedServer:
+    notOpened: "Der SFTP Channel dieser Sitzung ist nicht geöffnet."
+    open: "SFTP Channel öffnen"
+    openingFailed: "Der SFTP Channel konnte nicht geöffnet werden. Möglicherweise unterstützt der Server kein SFTP."
+    openingFailedFtp: "Auf die Dateien des Servers konnte nicht zugegriffen werden."
+    retry: "Wiederholen"
   errors:
     dropOnSameSide: "Das Verschieben von Elementen per Drag and Drop innerhalb derselben Seite wird nicht unterstützt."
     dropDataUnreadable: "Die Drag-and-Drop-Daten konnten nicht gelesen werden: {}"

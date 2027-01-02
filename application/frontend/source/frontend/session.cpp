@@ -104,6 +104,8 @@ struct Session::ServerSide
     std::filesystem::path lastSyncLocalPath{};
     std::filesystem::path lastSyncRemotePath{};
     bool isLost{false};
+    /** @brief Whether the last attempt to open the file system failed. */
+    bool fileSystemFailed{false};
 
     explicit ServerSide(LocalSession::Implementation& local)
         : local{&local}
@@ -153,6 +155,7 @@ struct Session::ServerSide
     {
         local->parts.fileExplorerPanel.setOnSynchronize({});
         local->parts.fileExplorerPanel.useServer({});
+        local->parts.fileExplorerPanel.withdrawServerOffer();
         local->parts.fileTrackingPanel.setRevealOnServer({});
         local->parts.fileTrackingPanel.deactivate();
         local->parts.documentTabs.unbindRemote();
@@ -423,6 +426,9 @@ void Session::enterServer(std::string const& user)
     showServerUser(user);
     if (isResumed ? workspace().knownServer().fileSystemIsOpen : opensFileSystemByDefault(local.engineOptions))
         openFileSystem(user, isResumed);
+    else
+        offerFileSystem(user);
+    openLocalFilesystem();
     restoreExplorer();
     if (isResumed && server_->remoteOperations)
         server_->remoteOperations->resumeInterrupted();
@@ -469,8 +475,52 @@ void Session::openFileSystem(std::string const& user, bool isResumed)
         .documentTabs = &local.parts.documentTabs,
     });
     local.parts.fileTrackingPanel.activate(remoteSession->sessionId());
-    showRemoteDirectory(*fileEngine, user);
-    openLocalFilesystem();
+    fileEngine->whenOpen(server_->lifetime.guarded(
+        [this, user](bool opened)
+        {
+            onFileSystemAnswer(user, opened);
+        }
+    ));
+}
+
+void Session::offerFileSystem(std::string const& user)
+{
+    implementation().parts.fileExplorerPanel.offerToOpenServer(
+        FileExplorerPanel::ServerClosed::NotOpened,
+        server_->lifetime.guarded(
+            [this, user]()
+            {
+                openFileSystem(user, /*isResumed=*/false);
+            }
+        )
+    );
+}
+
+void Session::onFileSystemAnswer(std::string const& user, bool opened)
+{
+    auto& panel = implementation().parts.fileExplorerPanel;
+    const bool hadFailed = std::exchange(server_->fileSystemFailed, !opened);
+    if (opened)
+    {
+        panel.withdrawServerOffer();
+        // What a restored side shows is from before the failure, a side without a directory gets its first one below.
+        if (hadFailed)
+            panel.refreshShownSides(SideOrigin::Remote);
+        showRemoteDirectory(*server_->remoteOperations->fileEngine(), user);
+    }
+    else
+    {
+        panel.offerToOpenServer(
+            FileExplorerPanel::ServerClosed::OpeningFailed,
+            server_->lifetime.guarded(
+                [this]()
+                {
+                    server_->remoteOperations->fileEngine()->open();
+                }
+            )
+        );
+    }
+    Nui::globalEventContext.executeActiveEventsImmediately();
 }
 
 void Session::showRemoteDirectory(FileEngine& fileEngine, std::string const& user)

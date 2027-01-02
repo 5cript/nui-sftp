@@ -57,6 +57,16 @@ class Session : public LocalSession
      */
     void openFileSystem(std::string const& user, bool isResumed);
 
+    /**
+     * @brief Lets the user open the file system from the explorer, for a session that does not open it by itself.
+     */
+    void offerFileSystem(std::string const& user);
+
+    /**
+     * @brief Shows the files of the server once its file system is open, or offers to try again.
+     */
+    void onFileSystemAnswer(std::string const& user, bool opened);
+
     void showRemoteDirectory(FileEngine& fileEngine, std::string const& user);
     void onConnectionLoss();
 
