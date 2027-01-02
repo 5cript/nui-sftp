@@ -144,6 +144,12 @@ namespace NuiFileExplorer
         void originWarning(std::optional<OriginWarning> value);
 
         /**
+         * @brief Shows a text and a button in place of the items, or the items again. Syncing the change is left to
+         * the caller.
+         */
+        void notice(std::optional<SideNotice> value);
+
+        /**
          * @brief Tells the side which column shows it, nothing hides it. It moves there on the next sync of events,
          * without being rendered again.
          *
@@ -367,6 +373,7 @@ namespace NuiFileExplorer
          * @brief The frame around the side while a drop would go to it, with the label of ISideModel::dropHint().
          */
         Nui::ElementRenderer dropHint();
+        Nui::ElementRenderer noticeContent();
 
       private:
         std::unique_ptr<SideImplementation> impl_;

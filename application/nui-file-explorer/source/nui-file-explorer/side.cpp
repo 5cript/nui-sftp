@@ -476,8 +476,10 @@ namespace NuiFileExplorer
                             onContextMenu(nullptr, event);
                         }
                     }(
-                        observe(impl_->flavor),
+                        observe(impl_->flavor, impl_->notice),
                         [this]() -> Nui::ElementRenderer {
+                            if (impl_->notice.value())
+                                return noticeContent();
                             if (impl_->flavor.value() == Flavor::Icons)
                                 return (*iconFlavor_)();
                             if (impl_->flavor.value() == Flavor::Tiles)
@@ -564,6 +566,31 @@ namespace NuiFileExplorer
                     return Nui::nil();
                 return div{class_ = "nui-file-grid-drop-hint-label"}(hint->label);
             }
+        );
+        // clang-format on
+    }
+
+    Nui::ElementRenderer Side::noticeContent()
+    {
+        using namespace Nui::Attributes;
+        using Nui::Elements::div;
+
+        auto const& notice = *impl_->notice.value();
+        // clang-format off
+        return div{class_ = "nui-file-grid-notice"}(
+            div{class_ = "nui-file-grid-notice-text"}(notice.text),
+            ScriptNuiComponents::button({
+                .text = notice.actionLabel,
+                .attributes = {
+                    onClick = [this, onAction = notice.onAction](Nui::WebApi::Event event) {
+                        event.stopPropagation();
+                        // The action may remove the button and this handler with it.
+                        const auto action = onAction;
+                        focus();
+                        action();
+                    },
+                },
+            })
         );
         // clang-format on
     }
@@ -1097,6 +1124,11 @@ namespace NuiFileExplorer
     void Side::originWarning(std::optional<OriginWarning> value)
     {
         impl_->originWarning = std::move(value);
+    }
+
+    void Side::notice(std::optional<SideNotice> value)
+    {
+        impl_->notice = std::move(value);
     }
 
     void Side::showInColumn(std::optional<Column> column, std::optional<SideKind> kindNextTo)

@@ -25,6 +25,18 @@ namespace NuiFileExplorer
         std::string description;
     };
 
+    /**
+     * @brief Shown in place of the items of a side that has none to show until the user does something about it.
+     */
+    struct SideNotice
+    {
+        std::string text;
+        /** @brief What the button below the text says. */
+        std::string actionLabel;
+        /** @brief Called when the user presses the button. May replace or remove the notice. */
+        std::function<void()> onAction;
+    };
+
     struct SideSettings
     {
         bool pathBarOnTop = false;
