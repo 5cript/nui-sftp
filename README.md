@@ -7,6 +7,9 @@ This project contains a cross platform (Linux, Windows & macOS) SSH, SFTP and FT
 ## Website
 [https://nui-sftp.nuicpp.org](https://nui-sftp.nuicpp.org)
 
+## Discord
+Questions, feedback and development talk: [https://discord.gg/YceaQkvCBH](https://discord.gg/YceaQkvCBH)
+
 # Installation
 
 First go to the releases section https://github.com/5cript/nui-sftp/releases. This is where you can find the latest releases of the app. (Not every release might have packages attached to it; pick the latest one with packages.)
