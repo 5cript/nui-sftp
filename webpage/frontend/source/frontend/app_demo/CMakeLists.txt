@@ -20,7 +20,7 @@ get_target_property(WEBPAGE_JSON_INCLUDES nlohmann_json::nlohmann_json INTERFACE
 add_library(webpage-simulation STATIC ${WEBPAGE_SIMULATION_SOURCES})
 set_common_options(webpage-simulation)
 target_compile_features(webpage-simulation PUBLIC cxx_std_23)
-target_link_libraries(webpage-simulation PUBLIC nui-frontend fmt nlohmann_json::nlohmann_json)
+target_link_libraries(webpage-simulation PUBLIC nui-frontend fmt::fmt nlohmann_json::nlohmann_json)
 target_include_directories(webpage-simulation
     PUBLIC
         "${CMAKE_CURRENT_LIST_DIR}/../../../include"
