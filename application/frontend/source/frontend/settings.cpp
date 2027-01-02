@@ -54,6 +54,10 @@
 #include <nui/frontend/utility/functions.hpp>
 #include <nui/frontend/elements.hpp>
 #include <nui/frontend/attributes.hpp>
+#include <nui/event_system/update_by_key.hpp>
+
+#include <algorithm>
+#include <iterator>
 
 using namespace std::string_literals;
 namespace Snc = ScriptNuiComponents;
@@ -106,6 +110,17 @@ namespace
 
 struct Settings::Implementation
 {
+    /**
+     * @brief A session in the list on the left.
+     */
+    struct SessionRow
+    {
+        std::string sessionId{};
+        std::string iconName{};
+
+        bool operator==(SessionRow const&) const = default;
+    };
+
     struct CollapsibleStates
     {
         Nui::Observed<bool> sshOptions{true};
@@ -148,7 +163,12 @@ struct Settings::Implementation
     Nui::Observed<bool> saveInProgress{false};
     bool applyingToUi{false};
 
-    Nui::Observed<std::vector<Settings::SectionSelectorOptions>> sessionSelectors{};
+    Nui::Observed<std::vector<SessionRow>> sessionRows{};
+
+    auto findSessionRow(std::string const& sessionId) const
+    {
+        return std::ranges::find(sessionRows.value(), sessionId, &SessionRow::sessionId);
+    }
 
     /**
      * @brief Every setting below registers itself here, so it is declared first and outlives them.
@@ -652,18 +672,10 @@ void Settings::applySettingsToUi()
                     impl_->applyingToUi = false;
                 }};
 
-            impl_->sessionSelectors.value().clear();
+            std::vector<Implementation::SessionRow> sessionRows{};
             for (auto const& [sessionId, session] : impl_->stateHolder->stateCache().sessions)
-            {
-                impl_->sessionSelectors.value().push_back(
-                    Settings::SectionSelectorOptions{
-                        .thisSection = Settings::Section::Session,
-                        .sessionId = sessionId,
-                        .icon = !session.icon.empty() ? iconFromName(session.icon) : GeneratedSvgs::itsystem(),
-                    }
-                );
-            }
-            impl_->sessionSelectors.modify();
+                sessionRows.push_back({.sessionId = sessionId, .iconName = session.icon});
+            Nui::updateByKey(impl_->sessionRows, std::move(sessionRows), &Implementation::SessionRow::sessionId);
 
             impl_->generalSettings.loadFromState(impl_->stateHolder->stateCache());
 
@@ -1253,15 +1265,9 @@ void Settings::addNewSession()
                         });
                     }
 
-                    impl_->sessionSelectors.value().push_back(
-                        Settings::SectionSelectorOptions{
-                            .thisSection = Settings::Section::Session,
-                            .sessionId = result.sessionName,
-                            .icon = iconFromName(result.iconName),
-                        }
-                    );
+                    impl_->sessionRows.push_back({.sessionId = result.sessionName, .iconName = result.iconName});
                     impl_->events->onSettingsChanged.modify();
-                    impl_->sessionSelectors.modifyNow();
+                    Nui::globalEventContext.executeActiveEventsImmediately();
 
                     // Activate the freshly-created session in the editor so
                     // the user lands directly in its config rather than
@@ -1449,11 +1455,11 @@ Nui::ElementRenderer Settings::side()
             .icon = GeneratedSvgs::add(),
         }),
         div{style = "display: flex; flex-direction: column;"}(
-            impl_->sessionSelectors.map([this](long long, auto const& item) -> Nui::ElementRenderer {
+            impl_->sessionRows.map([this](long long, Implementation::SessionRow const& row) -> Nui::ElementRenderer {
                 return sectionSelector({
                     .thisSection = Settings::Section::Session,
-                    .sessionId = item.sessionId,
-                    .icon = item.icon,
+                    .sessionId = row.sessionId,
+                    .icon = row.iconName.empty() ? GeneratedSvgs::itsystem() : iconFromName(row.iconName),
                 });
             })
         ),
@@ -1594,22 +1600,14 @@ void Settings::deleteActiveSession()
                 );
 
                 // delete session from session selectors:
-                impl_->sessionSelectors.value().erase(
-                    std::remove_if(
-                        impl_->sessionSelectors.value().begin(),
-                        impl_->sessionSelectors.value().end(),
-                        [sessionId](auto const& item)
-                        {
-                            return item.sessionId == sessionId;
-                        }
-                    ),
-                    impl_->sessionSelectors.value().end()
-                );
+                const auto row = impl_->findSessionRow(sessionId);
+                if (row != impl_->sessionRows.value().cend())
+                    impl_->sessionRows.erase(row);
 
                 impl_->activeSession = std::nullopt;
                 impl_->loadedSession = std::nullopt;
                 impl_->activeSection = Section::GeneralSettings;
-                impl_->sessionSelectors.modifyNow();
+                Nui::globalEventContext.executeActiveEventsImmediately();
             }}
     );
 }
@@ -1659,19 +1657,15 @@ void Settings::renameActiveSession()
                 }
             );
 
-            for (auto& selector : impl_->sessionSelectors.value())
-            {
-                if (selector.sessionId == oldSessionId)
-                {
-                    selector.sessionId = newSessionId;
-                    break;
-                }
-            }
+            const auto row = impl_->findSessionRow(oldSessionId);
+            if (row != impl_->sessionRows.value().cend())
+                impl_->sessionRows[static_cast<std::size_t>(std::distance(impl_->sessionRows.value().cbegin(), row))] =
+                    Implementation::SessionRow{.sessionId = newSessionId, .iconName = row->iconName};
 
             impl_->activeSession = newSessionId;
             if (impl_->loadedSession)
                 impl_->loadedSession = newSessionId;
-            impl_->sessionSelectors.modifyNow();
+            Nui::globalEventContext.executeActiveEventsImmediately();
         },
         .showIconPicker = false,
         .showSessionTypePicker = false,
@@ -1728,15 +1722,8 @@ void Settings::copyActiveSession()
                 }
             );
 
-            impl_->sessionSelectors.value().push_back(
-                Settings::SectionSelectorOptions{
-                    .thisSection = Settings::Section::Session,
-                    .sessionId = newSessionId,
-                    .icon = iconFromName(result.iconName),
-                }
-            );
-
-            impl_->sessionSelectors.modifyNow();
+            impl_->sessionRows.push_back({.sessionId = newSessionId, .iconName = result.iconName});
+            Nui::globalEventContext.executeActiveEventsImmediately();
         },
         .showIconPicker = true,
         .showSessionTypePicker = false,
