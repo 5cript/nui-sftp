@@ -3,6 +3,7 @@
 #include <frontend/file_explorer/remote_side_model.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/place_names.hpp>
+#include <frontend/file_explorer/transfer_candidates.hpp>
 #include <frontend/session_components/remote_operation_queue.hpp>
 #include <frontend/session_components/file_tracking.hpp>
 #include <frontend/session_components/document_tabs.hpp>
@@ -580,7 +581,7 @@ void LocalSideModel::confirmUploads(
     std::function<void(std::vector<SharedData::BulkUploadEntry>)> onAccepted
 )
 {
-    auto candidates = transferCandidates<SharedData::BulkUploadEntry>(items, sourceOf, directory);
+    auto candidates = FileExplorer::transferCandidates<SharedData::BulkUploadEntry>(items, sourceOf, directory);
     if (!candidates)
         return showPathRefused(language->get("localSideModel", "transferFailedTitle"), candidates.error());
 
