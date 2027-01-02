@@ -128,11 +128,11 @@ namespace NuiFileExplorer
                 );
         };
 
-        const auto contextMenu = [this](auto& item)
+        const auto contextMenu = [this](ItemRow const& item)
         {
-            return "contextmenu"_event = [this, &item](Nui::val event)
+            return "contextmenu"_event = [this, item](Nui::val event)
             {
-                side_->onContextMenu(&item, event);
+                side_->onContextMenu(item.get(), event);
             };
         };
 
@@ -203,7 +203,7 @@ namespace NuiFileExplorer
                                         sortCriterion, prevCriterion != sortCriterion ? true : !prevAscending
                                     };
                                     impl().sortItems();
-                                    impl().items.modifyNow();
+                                    Nui::globalEventContext.executeActiveEventsImmediately();
                                 }
                             },
                             std::placeholders::_1
@@ -317,7 +317,7 @@ namespace NuiFileExplorer
                         div{class_ = "nui-file-grid-table-cell"}()
                     )
                 ),
-                [this, contextMenu](long long index, auto& item) -> Nui::ElementRenderer {
+                [this, contextMenu](long long index, ItemRow const& item) -> Nui::ElementRenderer {
                     const auto pageSizeValue = std::max(1, impl().pageSize.value());
                     const long long pageStart =
                         static_cast<long long>(impl().currentPage.value()) * pageSizeValue;
@@ -336,53 +336,53 @@ namespace NuiFileExplorer
                         return Nui::nil();
                     }
                     return div{
-                        class_ = item.observeClassRelevant([&item](){
-                            const auto searchHighlight = item.searchHighlight();
-                            const auto isDropHovered = item.isDropHovered();
+                        class_ = item->observeClassRelevant([item](){
+                            const auto searchHighlight = item->searchHighlight();
+                            const auto isDropHovered = item->isDropHovered();
                             return fmt::format("nui-file-grid-table-row {} {} {} {}",
-                                item.isSelected() ? "selected" : "",
+                                item->isSelected() ? "selected" : "",
                                 searchHighlight == ItemWithInternals::SearchHighlight::Highlight ? "is-highlighted"
                                 : searchHighlight == ItemWithInternals::SearchHighlight::Muted ? "is-muted" : "",
                                 isDropHovered ? "drop-hovered" : "",
-                                item.isPendingDelete() ? "pending-delete" : "");
+                                item->isPendingDelete() ? "pending-delete" : "");
                         }),
-                        onDblClick = [this, &item](Nui::val event){
+                        onDblClick = [this, item](Nui::val event){
                             event.call<void>("stopPropagation");
                             side_->closeMenus();
-                            impl().model->onActivateItem(item.item);
+                            impl().model->onActivateItem(item->item);
                         },
-                        onClick = [this, &item](Nui::WebApi::MouseEvent event){
-                            side_->onItemClicked(item, std::move(event));
+                        onClick = [this, item](Nui::WebApi::MouseEvent event){
+                            side_->onItemClicked(*item, std::move(event));
                         },
-                        reference = [&item](std::weak_ptr<Nui::Dom::BasicElement> ref) {
-                            item.element = ref;
+                        reference = [item](std::weak_ptr<Nui::Dom::BasicElement> ref) {
+                            item->element = ref;
                         },
                         draggable = "true",
-                        "data-index"_attr = std::to_string(index)
+                        "data-index"_attr = item->observeIndex()
                     }(
                         div{
                             class_ = "nui-file-grid-table-cell",
                             contextMenu(item),
-                            "data-type"_attr = fileTypeToString(item.item.type),
+                            "data-type"_attr = fileTypeToString(item->item.type),
                         }(
                             img{
-                                src = item.item.icon,
+                                src = item->item.icon,
                                 draggable = "false",
                                 alt = "???",
                                 width = "16",
                                 height = "16",
-                                "data-icon-kind"_attr = iconKindOf(item.item),
+                                "data-icon-kind"_attr = iconKindOf(item->item),
                             }(),
-                            span{}(item.displayFilename)
+                            span{}(item->displayFilename)
                         ),
                         div{class_ = "nui-file-grid-table-cell", contextMenu(item)}(
-                            span{}(item.displaySize)
+                            span{}(item->displaySize)
                         ),
                         div{class_ = "nui-file-grid-table-cell", contextMenu(item)}(
-                            span{}(item.displayPerms)
+                            span{}(item->displayPerms)
                         ),
                         div{class_ = "nui-file-grid-table-cell", contextMenu(item)}(
-                            span{}(item.displayMtime)
+                            span{}(item->displayMtime)
                         )
                     );
                 }

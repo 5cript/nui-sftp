@@ -9,6 +9,8 @@
 #include <nui/frontend/dom/basic_element.hpp>
 
 #include <memory>
+#include <string>
+#include <utility>
 
 namespace NuiFileExplorer
 {
@@ -48,19 +50,47 @@ namespace NuiFileExplorer
             , isDropHovered_{std::make_shared<Nui::Observed<bool>>(false)}
             , isPendingDelete_{std::make_shared<Nui::Observed<bool>>(false)}
             , selected_{std::make_shared<Nui::Observed<bool>>(false)}
+            , index_{std::make_shared<Nui::Observed<std::size_t>>(0u)}
         {}
 
-        std::optional<int> indexDataAttribute() const
+        /**
+         * @brief Takes the place of a freshly listed @p other, if the element of this one shows the same.
+         *
+         * Marks of the previous listing are removed, the selection stays.
+         */
+        bool takeOver(ItemWithInternals const& other)
         {
-            auto elementLocked = element.lock();
-            if (!elementLocked)
-                return std::nullopt;
+            const auto looksTheSame = item.fullPath == other.item.fullPath && item.type == other.item.type &&
+                item.isDirectoryLike() == other.item.isDirectoryLike() &&
+                item.isParentLink == other.item.isParentLink && item.icon == other.item.icon &&
+                displayFilename == other.displayFilename && displaySize == other.displaySize &&
+                displayPerms == other.displayPerms && displayMtime == other.displayMtime;
+            if (!looksTheSame)
+                return false;
 
-            auto val = elementLocked->val()["dataset"]["index"];
-            if (val.isUndefined() || val.isNull())
-                return std::nullopt;
+            item = other.item;
+            searchHighlight(SearchHighlight::Off);
+            isDropHovered(false);
+            isPendingDelete(false);
+            return true;
+        }
 
-            return std::stol(val.as<std::string>());
+        /**
+         * @brief Sets the place of the item in the listing, its element has it as data-index.
+         */
+        void index(std::size_t value)
+        {
+            index_->assignChecked(value);
+        }
+
+        auto observeIndex() const
+        {
+            return Nui::observe(index_).generate(
+                [](std::size_t value)
+                {
+                    return std::to_string(value);
+                }
+            );
         }
 
         bool isSelectable() const
@@ -86,7 +116,7 @@ namespace NuiFileExplorer
 
         void searchHighlight(SearchHighlight value)
         {
-            *searchHighlighted_ = value;
+            searchHighlighted_->assignChecked(value);
         }
 
         bool isDropHovered() const
@@ -96,7 +126,7 @@ namespace NuiFileExplorer
 
         void isDropHovered(bool value)
         {
-            *isDropHovered_ = value;
+            isDropHovered_->assignChecked(value);
         }
 
         bool isPendingDelete() const
@@ -127,5 +157,11 @@ namespace NuiFileExplorer
         /** @brief A delete of the item is queued, the mark lasts until the next listing. */
         std::shared_ptr<Nui::Observed<bool>> isPendingDelete_;
         std::shared_ptr<Nui::Observed<bool>> selected_;
+        std::shared_ptr<Nui::Observed<std::size_t>> index_;
     };
+
+    /**
+     * @brief A row of a listing. Elements refer to it, so it keeps its address when rows are added, erased or moved.
+     */
+    using ItemRow = std::shared_ptr<ItemWithInternals>;
 }

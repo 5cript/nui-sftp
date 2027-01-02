@@ -128,7 +128,7 @@ namespace NuiFileExplorer
         auto& items = impl().items.value();
         int next = index;
         if (next >= 0 &&
-            (static_cast<std::size_t>(next) >= items.size() || !items[next].item.isDirectoryLike()))
+            (static_cast<std::size_t>(next) >= items.size() || !items[next]->item.isDirectoryLike()))
         {
             next = -1;
         }
@@ -136,9 +136,9 @@ namespace NuiFileExplorer
         if (next == current)
             return;
         if (current >= 0 && static_cast<std::size_t>(current) < items.size())
-            items[current].isDropHovered(false);
+            items[current]->isDropHovered(false);
         if (next >= 0)
-            items[next].isDropHovered(true);
+            items[next]->isDropHovered(true);
         current = next;
     }
 
@@ -159,7 +159,7 @@ namespace NuiFileExplorer
 
         auto const& items = impl().items.value();
         auto const* const item = point.itemIndex >= 0 && static_cast<std::size_t>(point.itemIndex) < items.size()
-            ? &items[point.itemIndex].item
+            ? &items[point.itemIndex]->item
             : nullptr;
         DraggedItems dragged{.origin = Origin::Desktop, .suggested = point.suggested};
         if (item)
@@ -191,7 +191,7 @@ namespace NuiFileExplorer
         // Preserve prior UX: only items that are part of the current selection can initiate a drag.
         const int index = resolveItemIndex(event.val()["target"]);
         auto& items = impl().items.value();
-        if (index < 0 || static_cast<std::size_t>(index) >= items.size() || !items[index].isSelected())
+        if (index < 0 || static_cast<std::size_t>(index) >= items.size() || !items[index]->isSelected())
         {
             event.preventDefault();
             return;
@@ -272,7 +272,7 @@ namespace NuiFileExplorer
         auto& items = impl().items.value();
         std::optional<Item> droppedOn;
         if (index >= 0 && static_cast<std::size_t>(index) < items.size())
-            droppedOn = items[index].item;
+            droppedOn = items[index]->item;
         onDrop(std::move(event), droppedOn);
     }
 }

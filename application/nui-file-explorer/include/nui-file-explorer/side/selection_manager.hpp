@@ -27,7 +27,7 @@ namespace NuiFileExplorer
     class SelectionManager
     {
       public:
-        SelectionManager(Nui::Observed<std::vector<ItemWithInternals>>& items, Flavor flavor);
+        SelectionManager(Nui::Observed<std::vector<ItemRow>>& items, Flavor flavor);
 
         // ------------------------------------------------------------------ basic ops
         void loseTrackToAllSelections(); ///< Forget tracking without touching DOM state.
@@ -242,7 +242,7 @@ namespace NuiFileExplorer
         void maybeScrollActiveIntoView();
 
       private:
-        Nui::Observed<std::vector<ItemWithInternals>>* items_;
+        Nui::Observed<std::vector<ItemRow>>* items_;
 
         SelectionModel selection_{};
 

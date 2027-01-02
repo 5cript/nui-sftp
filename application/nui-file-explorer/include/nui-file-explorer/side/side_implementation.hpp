@@ -22,13 +22,18 @@
 #include <nui/frontend/attributes.hpp>
 #include <nui/frontend/api/console.hpp>
 #include <nui/event_system/listen.hpp>
+#include <nui/event_system/update_by_key.hpp>
 
 #include <utility/enum_string_convert.hpp>
 #include <utility/format_bytes.hpp>
 #include <utility/algorithm/case_convert.hpp>
 
+#include <filesystem>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
+#include <ranges>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -50,7 +55,7 @@ namespace NuiFileExplorer
         ISideHost* host{nullptr};
         std::unique_ptr<ISideModel> model;
 
-        Nui::Observed<std::vector<ItemWithInternals>> items{};
+        Nui::Observed<std::vector<ItemRow>> items{};
         Nui::Observed<Flavor> flavor;
         SelectionManager selectionManager{items, flavor.value()};
         Nui::Observed<TileSize> tileSize;
@@ -185,18 +190,80 @@ namespace NuiFileExplorer
         std::optional<ScriptNuiComponents::Popover> originCardMenu{};
         std::optional<ScriptNuiComponents::Popover> originChipMenu{};
 
+        /**
+         * @brief Whether only some of the items have an element, which ones depends on their place in the listing.
+         */
+        bool isSliced() const
+        {
+            return pageCount.value() > 1 || !filterQuery.value().empty();
+        }
+
+        /**
+         * @brief Shows the items in the chosen order. Syncing the change is left to the caller.
+         */
         void sortItems()
         {
-            const auto [criterion, ascending] = sorting.value();
-            NuiFileExplorer::sortItems(
-                items.value(),
-                criterion,
-                ascending,
-                [](ItemWithInternals const& entry) -> Item const&
-                {
-                    return entry.item;
-                }
-            );
+            showRows(items.value(), true, !isSliced());
+        }
+
+        /**
+         * @brief Makes the rows of a listing.
+         *
+         * @param reuse Entries that look as before keep the row that shows them now.
+         */
+        std::vector<ItemRow> makeRows(std::ranges::input_range auto&& listed, bool reuse) const
+        {
+            std::map<std::filesystem::path, ItemRow> shown;
+            if (reuse)
+            {
+                for (auto const& row : items.value())
+                    shown.emplace(row->item.fullPath, row);
+            }
+
+            std::vector<ItemRow> rows;
+            for (Item const& item : listed)
+            {
+                auto row = std::make_shared<ItemWithInternals>(item);
+                // Taken out, a server can list a name twice.
+                const auto before = shown.extract(item.fullPath);
+                if (!before.empty() && before.mapped()->takeOver(*row))
+                    row = before.mapped();
+                rows.push_back(std::move(row));
+            }
+            return rows;
+        }
+
+        /**
+         * @brief Replaces the listing. Syncing the change is left to the caller.
+         *
+         * @param keepElements Rows that are shown already keep their elements. Not possible when the listing is or was
+         * sliced, see @ref isSliced.
+         */
+        void showRows(std::vector<ItemRow> rows, bool sorted, bool keepElements)
+        {
+            if (sorted)
+            {
+                const auto [criterion, ascending] = sorting.value();
+                NuiFileExplorer::sortItems(
+                    rows,
+                    criterion,
+                    ascending,
+                    [](ItemRow const& row) -> Item const&
+                    {
+                        return row->item;
+                    }
+                );
+            }
+            for (std::size_t index = 0; index != rows.size(); ++index)
+                rows[index]->index(index);
+
+            if (keepElements)
+            {
+                Nui::updateByKey(items, std::move(rows), &ItemRow::get);
+                return;
+            }
+            items.value() = std::move(rows);
+            items.modify();
         }
 
         void focusSide()
@@ -263,7 +330,7 @@ namespace NuiFileExplorer
                     {
                         sorting = {SortCriterion::Name, true};
                         sortItems();
-                        items.modifyNow();
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -273,7 +340,7 @@ namespace NuiFileExplorer
                     {
                         sorting = {SortCriterion::Name, false};
                         sortItems();
-                        items.modifyNow();
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -283,7 +350,7 @@ namespace NuiFileExplorer
                     {
                         sorting = {SortCriterion::Size, true};
                         sortItems();
-                        items.modifyNow();
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -293,7 +360,7 @@ namespace NuiFileExplorer
                     {
                         sorting = {SortCriterion::Size, false};
                         sortItems();
-                        items.modifyNow();
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -303,7 +370,7 @@ namespace NuiFileExplorer
                     {
                         sorting = {SortCriterion::Info, true};
                         sortItems();
-                        items.modifyNow();
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -313,7 +380,7 @@ namespace NuiFileExplorer
                     {
                         sorting = {SortCriterion::Info, false};
                         sortItems();
-                        items.modifyNow();
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -323,7 +390,7 @@ namespace NuiFileExplorer
                     {
                         sorting = {SortCriterion::Mtime, true};
                         sortItems();
-                        items.modifyNow();
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -333,7 +400,7 @@ namespace NuiFileExplorer
                     {
                         sorting = {SortCriterion::Mtime, false};
                         sortItems();
-                        items.modifyNow();
+                        Nui::globalEventContext.executeActiveEventsImmediately();
                     }
                 ),
             }));
@@ -472,7 +539,7 @@ namespace NuiFileExplorer
                         Nui::globalEventContext.executeActiveEventsImmediately();
                     }
 
-                    auto elem = items.value()[idx].element.lock();
+                    auto elem = items.value()[idx]->element.lock();
                     if (elem)
                     {
                         auto options = Nui::val::object();
