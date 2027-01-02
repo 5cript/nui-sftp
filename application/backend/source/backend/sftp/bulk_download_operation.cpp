@@ -146,18 +146,19 @@ bool BulkDownloadOperation::isSkippableError(Error const& error) const
     // Missing or unreadable single files, and local files that cannot be written, do not compromise
     // the rest of the bulk.
     // A destination that appeared after the existence check and may not be replaced, or one that changed after a
-    // sync compared it, fails only its own entry. So does a link this system cannot create or whose target has no
-    // valid name.
+    // sync compared it, fails only its own entry. So does a link this system cannot create, whose target has no valid
+    // name or is no file when it is followed.
     if (error.type == ErrorType::OpenFailure || error.type == ErrorType::CannotCreateDirectory ||
         error.type == ErrorType::LinkInLocalPath || error.type == ErrorType::FileExists ||
         error.type == ErrorType::ChangedSinceCompare || error.type == ErrorType::CannotCreateSymlink ||
-        error.type == ErrorType::InvalidName)
+        error.type == ErrorType::InvalidName || error.type == ErrorType::NotAFile)
         return true;
     using RemoteIo::RemoteErrorKind;
     return error.remoteError &&
         (error.remoteError->kind == RemoteErrorKind::NoSuchFile ||
             error.remoteError->kind == RemoteErrorKind::PermissionDenied ||
-            error.remoteError->kind == RemoteErrorKind::Failure);
+            error.remoteError->kind == RemoteErrorKind::Failure ||
+            error.remoteError->kind == RemoteErrorKind::Unsupported);
 }
 
 bool BulkDownloadOperation::isSkippableDirectoryError(Error const& error) const
