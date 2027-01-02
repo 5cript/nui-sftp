@@ -21,8 +21,8 @@ cp "${BUILD_DIRECTORY}/bin/nui-sftp" "${CONTENTS}/MacOS/nui-sftp"
 cp "${BUILD_DIRECTORY}/generated/Info.plist" "${CONTENTS}/Info.plist"
 cp "${BUILD_DIRECTORY}/generated/icons/nui-sftp.icns" "${RESOURCES}/nui-sftp.icns"
 
-cp -R "${SOURCE_DIRECTORY}/static/assets/." "${RESOURCES}/assets"
-cp -R "${SOURCE_DIRECTORY}/themes/." "${RESOURCES}/themes"
+cp -R "${SOURCE_DIRECTORY}/application/static/assets/." "${RESOURCES}/assets"
+cp -R "${SOURCE_DIRECTORY}/application/themes/." "${RESOURCES}/themes"
 if [ "$OMIT_FRONTEND" = false ]; then
     cp -R "${BUILD_DIRECTORY}/module_nui-sftp/bin/." "${RESOURCES}/frontend"
 fi

@@ -194,7 +194,7 @@ are sensible; override them only when needed.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `NUI_SFTP_ENABLE_TESTING` | `OFF` | Build the GoogleTest suites under `*/test/` |
+| `NUI_SFTP_ENABLE_TESTING` | `OFF` | Build the GoogleTest suites under `application/*/test/` |
 | `NUI_SFTP_ENABLE_BENCHMARKS` | `OFF` | Build the transfer benchmark (Linux only), see [Transfer benchmark](#transfer-benchmark) |
 | `NUI_SFT_ENABLE_LANGUAGE_TOOLING` | `OFF` | Build the `language-check` CLI tool |
 | `NUI_BUILD_XML_TOOL` | (via Nui) | Build the `xml-to-nui` SVG/XML converter |
@@ -246,17 +246,17 @@ same way.
 
 ## Tests
 
-Test sources live next to the code they cover, under `*/test/`:
+Test sources live next to the code they cover, under `application/*/test/`:
 
 ```
-remote_io/test/remote_io
-ssh/test/ssh
-ftp/test/ftp
-backend/test/backend
-utility/test/utility
-shared_data/test/shared_data
-tar-archive/test/tar_archive
-command-store/test/command-store
+application/remote_io/test/remote_io
+application/ssh/test/ssh
+application/ftp/test/ftp
+application/backend/test/backend
+application/utility/test/utility
+application/shared_data/test/shared_data
+application/tar-archive/test/tar_archive
+application/command-store/test/command-store
 ```
 
 They are enabled only when `NUI_SFTP_ENABLE_TESTING=ON`. Build and run them
@@ -290,29 +290,29 @@ CI does.
 
 The shell suites (`Shells/*`, `Bash/*`, label `shells`) start a docker container per
 test, one at a time for each shell. A new container shell gets an entry in
-`backend/test/backend/CMakeLists.txt`.
+`application/backend/test/backend/CMakeLists.txt`.
 
 ### FTP tests
 
 `nui-sftp-ftp-test` covers the FTP client, `nui-sftp-ftp-asan-test` and
-`nui-sftp-ftp-tsan-test` run the same tests instrumented. `ftp/test/ftp/support`
+`nui-sftp-ftp-tsan-test` run the same tests instrumented. `application/ftp/test/ftp/support`
 holds what the tests are built on: `ScriptedFtpServer`, a mock that runs one script
 per control connection, the certificates of `testPki`, and `TestFtpClient`.
 
 The `Conformance/*` suites talk to real servers in docker. Under ctest a fixture
 starts every variant of every server once, a test binary run directly starts its
 own. Without docker they skip. A server is a directory below
-`ftp/test/ftp/servers/` with a `Dockerfile`, its configs and a `profile.json`, which
+`application/ftp/test/ftp/servers/` with a `Dockerfile`, its configs and a `profile.json`, which
 holds what it does where servers disagree. Add its name to the CMake cache list
 `NUI_SFTP_FTP_TEST_SERVERS` to run the suites against it. An environment variable of that
 name overrides the list for a test binary run directly, `vsftpd,proftpd` for example.
 
-`ftp/test/ftp/compliance/requirements.md` lists what the RFCs ask of the client and
+`application/ftp/test/ftp/compliance/requirements.md` lists what the RFCs ask of the client and
 the tests that cover each requirement. Update it when a test covers a requirement
 or changes its name.
 
 With clang on Linux the build has two libFuzzer targets, one for the reply framer and
-one for the reply parsers. ctest runs every input of `ftp/test/ftp/fuzz/seeds` once
+one for the reply parsers. ctest runs every input of `application/ftp/test/ftp/fuzz/seeds` once
 through each (`FtpFuzzSeeds.*`), with the same result every time. Fuzzing finds inputs
 by chance, so a retry of a failed run can pass, and CI retries failed tests: it stays
 off unless configured with `-DNUI_SFTP_FTP_FUZZ=ON`, which lets ctest fuzz each target
@@ -321,7 +321,7 @@ target with its corpus in the build tree and the seeds:
 
 ```bash
 ./build/clang_debug/test/fuzz/nui-sftp-ftp-fuzz-reply-framer -max_total_time=600 \
-  build/clang_debug/test/fuzz/nui-sftp-ftp-fuzz-reply-framer-corpus ftp/test/ftp/fuzz/seeds
+  build/clang_debug/test/fuzz/nui-sftp-ftp-fuzz-reply-framer-corpus application/ftp/test/ftp/fuzz/seeds
 ```
 
 The corpus grows with every run. `-merge=1 <new directory> <corpus>` keeps only the
@@ -351,7 +351,7 @@ cmake --build build/clang_coverage --target ccov-all
 
 ### Transfer benchmark
 
-`backend/benchmark/backend` measures how fast transfers are: it starts OpenSSH in a
+`application/backend/benchmark/backend` measures how fast transfers are: it starts OpenSSH in a
 docker container and moves a large file, medium files and small files both ways with
 the app's operations, with libssh directly and with the host's `sftp` program for
 comparison. It runs on Linux only and only on demand, ctest and CI never start it.
@@ -390,7 +390,8 @@ and the output file.
   ```
 
   Frontend translation units compile through Emscripten and need a separate
-  block matching paths under `frontend/`, `nui-file-explorer/`, and
+  block matching paths under `application/frontend/`,
+  `application/nui-file-explorer/`, and
   `dependencies/Nui/nui/include/nui/frontend/`. Point that block at
   `build/clang_debug/module_nui-sftp` instead.
 - Include order: project and library headers first, then system headers, then
@@ -398,7 +399,7 @@ and the output file.
 - Naming: spell types out (`Implementation`, not `Impl`; `Channel`, not `Ch`).
   Short names are tolerated for hot-path members like `impl_`. Trailing `_` is
   reserved for `private`/`protected` members; public struct fields have no
-  suffix. Strongly-typed IDs from `ids/` (`Ids::ChannelId`, `Ids::SessionId`,
+  suffix. Strongly-typed IDs from `application/ids/` (`Ids::ChannelId`, `Ids::SessionId`,
   `Ids::OperationId`) replace bare `std::string` for identifiers.
 - Doc comments use the `/** @brief ... @param ... */` block form, placed above
   the member they document. Do not write trailing comments and do not align
@@ -415,7 +416,7 @@ you are touching it:
 
 - Empty children must be expressed with `Nui::nil()`. A default-constructed
   `Nui::ElementRenderer{}` is undefined behaviour.
-- Do not call `eval()` from C++. Put support JS under `static/source/`, expose
+- Do not call `eval()` from C++. Put support JS under `application/static/source/`, expose
   it on `globalThis`, and call it from C++ via `Nui::val::global(...)`.
 - `Observed<T>::modifyNow()` syncs the UI immediately. Component setters
   should not sync; assign the `Observed` (or call `.modify()` for full-range

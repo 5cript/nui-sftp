@@ -1,4 +1,4 @@
-set(NUI_SFTP_SVG "${CMAKE_SOURCE_DIR}/static/assets/icons/nui-sftp-logo.svg")
+set(NUI_SFTP_SVG "${CMAKE_SOURCE_DIR}/application/static/assets/icons/nui-sftp-logo.svg")
 set(NUI_SFTP_ICONSET "${CMAKE_BINARY_DIR}/generated/icons/nui-sftp.iconset")
 set(NUI_SFTP_ICNS "${CMAKE_BINARY_DIR}/generated/icons/nui-sftp.icns")
 

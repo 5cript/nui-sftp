@@ -74,10 +74,10 @@ def convertLanguages(names, target):
     try:
         import yaml
     except ImportError:
-        fail("PyYAML is missing, it reads static/assets/languages")
+        fail("PyYAML is missing, it reads application/static/assets/languages")
     languages = {}
     for name in names:
-        source = repository / "static" / "assets" / "languages" / f"{name}.yaml"
+        source = repository / "application" / "static" / "assets" / "languages" / f"{name}.yaml"
         # The app keeps every scalar as a string, so does the base loader.
         languages[name] = yaml.load(source.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     target.write_text(json.dumps(languages, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -121,8 +121,8 @@ def main():
             continue
         shutil.copyfile(source, output / name)
     shutil.copytree(bundle / "monaco", output / "monaco", ignore=shutil.ignore_patterns("*.map"))
-    shutil.copytree(repository / "static" / "assets" / "icons", output / "icons")
-    shutil.copytree(repository / "themes", output / "themes")
+    shutil.copytree(repository / "application" / "static" / "assets" / "icons", output / "icons")
+    shutil.copytree(repository / "application" / "themes", output / "themes")
 
     html = relativePaths(html, [each.name for each in output.iterdir() if each.is_file()])
     (output / "index.html").write_text(html, encoding="utf-8")

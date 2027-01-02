@@ -1,6 +1,6 @@
 # Copies monaco's prebuilt, self-contained workers to stable names next to the bundle.
 # Parcel splits monaco's own worker entries into shared bundles that load out of order, so
-# static/source/code_editor.ts loads these instead.
+# application/static/source/code_editor.ts loads these instead.
 # Usage: cmake -DMONACO_DIR=<node_modules/monaco-editor> -DDESTINATION=<bin/monaco> -P copy_monaco_workers.cmake
 
 foreach(WORKER json editor)

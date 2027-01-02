@@ -1,5 +1,5 @@
 /* Parts of the app are drawn by the style sheets of the app, which main.css imports. This gives them the values of the
-   theme Nebula, themes/Nebula.css, and of static/styles/main.css where Nebula has none. */
+   theme Nebula, application/themes/Nebula.css, and of application/static/styles/main.css where Nebula has none. */
 .app-look {
     --accent-a: light-dark(oklch(0.55 0.18 295), oklch(0.7 0.18 295));
     --accent-b: light-dark(oklch(0.58 0.14 195), oklch(0.78 0.13 195));

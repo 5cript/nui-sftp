@@ -60,14 +60,14 @@ cp "${EXECUTABLE}" "${INSTALL_TARGET}/bin/nui-sftp.exe"
 ldd "${EXECUTABLE}" | grep "clang" | awk 'NF == 4 { system("cp " $3 " '"${INSTALL_TARGET}/bin/"'") }'
 
 # Assets (Images, icons, language files)...
-cp -r "${SOURCE_DIRECTORY}/static/assets/." "${INSTALL_TARGET}/assets"
+cp -r "${SOURCE_DIRECTORY}/application/static/assets/." "${INSTALL_TARGET}/assets"
 
 # Generated .ico, used by the Inno Setup installer as SetupIconFile and Start Menu shortcut icon.
 if [ -f "${BUILD_DIRECTORY}/generated/icons/nui-sftp.ico" ]; then
     cp "${BUILD_DIRECTORY}/generated/icons/nui-sftp.ico" "${INSTALL_TARGET}/assets/icons/"
 fi
 
-cp -r "${SOURCE_DIRECTORY}/themes/." "${INSTALL_TARGET}/themes"
+cp -r "${SOURCE_DIRECTORY}/application/themes/." "${INSTALL_TARGET}/themes"
 if [ "$OMIT_FRONTEND" = false ]; then
     cp -r "${BUILD_DIRECTORY}/module_nui-sftp/bin/." "${INSTALL_TARGET}/frontend"
 fi
