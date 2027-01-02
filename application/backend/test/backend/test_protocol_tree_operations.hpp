@@ -400,9 +400,77 @@ namespace Test
             const auto failed = operation.getFailed();
             ASSERT_EQ(failed.size(), 1u);
             EXPECT_EQ(failed.front().first, remoteAt("planned/current").value());
+            // An FTP server refuses to open it, OpenSSH opens it and tells what it is.
+            if (GetParam() == RemoteProtocol::Sftp)
+                EXPECT_EQ(failed.front().second.type, Operation::ErrorType::NotAFile);
             EXPECT_FALSE(std::filesystem::exists(destination / "current"));
             EXPECT_EQ(localContentOf(destination / "real.txt"), "content");
         }
+    }
+
+    TEST_P(ProtocolTreeTests, AFollowedLinkToADirectoryEndsABulkDownloadThatFailsFast)
+    {
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned/releases"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteLink("planned/current", remoteAt("planned/releases").value()));
+        const auto destination = localDirectory_.path() / "planned";
+        std::filesystem::create_directories(destination);
+        BulkDownloadOperation operation{
+            fileSystem(),
+            {
+                .remotePath = remoteAt("planned"),
+                .localPath = toLocal(destination),
+                .individualOptions = {.symlinkHandling = Persistence::SymlinkHandling::FollowSymlink},
+                .failFast = true,
+            }
+        };
+        operation.setPrescannedFileList({
+            {
+                .source = remoteAt("planned/current"),
+                .destination = toLocal(destination / "current"),
+                .sizeBytes = 8u,
+                .isSymlink = true,
+            },
+        });
+
+        EXPECT_FALSE(runToEnd(operation, operationLimit).has_value());
+        EXPECT_EQ(operation.state(), SharedData::OperationState::Failed);
+    }
+
+    TEST_P(ProtocolTreeTests, APlannedLinkThatIsNoLinkAnymoreReplacesNothing)
+    {
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteFile("planned/file.lnk", "a file by now"));
+        const auto destination = localDirectory_.path() / "planned";
+        BulkDownloadOperation operation{
+            fileSystem(), {.remotePath = remoteAt("planned"), .localPath = toLocal(destination)}
+        };
+        std::vector<BulkDownloadOperation::PrescannedFile> planned{};
+        for (auto const* name : {"file.lnk", "gone.lnk"})
+        {
+            writeLocalFile(destination / name, "local");
+            planned.push_back({
+                .source = remoteAt(fmt::format("planned/{}", name)),
+                .destination = toLocal(destination / name),
+                .sizeBytes = 8u,
+                .mayOverwrite = true,
+                .isSymlink = true,
+            });
+        }
+        operation.setPrescannedFileList(std::move(planned));
+
+        const auto result = runToEnd(operation, operationLimit);
+
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        const auto failed = operation.getFailed();
+        ASSERT_EQ(failed.size(), 2u);
+        for (auto const& [path, error] : failed)
+        {
+            EXPECT_EQ(error.type, Operation::ErrorType::CannotCreateSymlink) << path;
+            EXPECT_EQ(error.extraInfo, "It is no link on the server anymore") << path;
+        }
+        for (auto const* name : {"file.lnk", "gone.lnk"})
+            EXPECT_EQ(localContentOf(destination / name), "local") << name;
     }
 
     TEST_P(ProtocolTreeTests, ABulkDownloadOfAPlanLeavesOutLinksWhenItShould)
