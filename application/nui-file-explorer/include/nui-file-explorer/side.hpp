@@ -257,20 +257,10 @@ namespace NuiFileExplorer
         Nui::ElementRenderer otherColumnButton();
 
         /**
-         * @brief Calls @p callback with each element that scrolls the items and its index.
-         */
-        void forEachScroller(std::function<void(std::size_t, Nui::val)> const& callback);
-        std::vector<double> scrollerPositions();
-
-        /**
          * @brief The scroll positions of the shown items, those still to be restored on a side that is not laid out.
          */
         std::vector<double> scrollPositionsToKeep();
 
-        /**
-         * @brief Scrolls each scroller to its position in @p positions, to the top without one.
-         */
-        void scrollTo(std::vector<double> const& positions);
         void onContextMenu(ItemWithInternals* item, Nui::val event);
 
         /**

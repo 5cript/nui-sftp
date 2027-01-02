@@ -213,6 +213,30 @@ namespace NuiFileExplorer
         }
 
         /**
+         * @brief Shows the items in the order the user chose, still scrolled to where they were, and updates the page.
+         */
+        void changeOrder(std::pair<SortCriterion, bool> order)
+        {
+            const auto positions = scrollerPositions();
+            sorting = order;
+            sortItems();
+            Nui::globalEventContext.sync();
+            // The browser scrolls along with a row that other rows are moved around.
+            scrollTo(positions);
+        }
+
+        /**
+         * @brief Calls @p callback with each element that scrolls the items and its index.
+         */
+        void forEachScroller(std::function<void(std::size_t, Nui::val)> const& callback);
+        std::vector<double> scrollerPositions();
+
+        /**
+         * @brief Scrolls each scroller to its position in @p positions, to the top without one.
+         */
+        void scrollTo(std::vector<double> const& positions);
+
+        /**
          * @brief Finds the items that pass the filter @p query, none when it is empty. Needed again once the items have
          * another order.
          */
@@ -340,9 +364,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        sorting = {SortCriterion::Name, true};
-                        sortItems();
-                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        changeOrder({SortCriterion::Name, true});
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -350,9 +372,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        sorting = {SortCriterion::Name, false};
-                        sortItems();
-                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        changeOrder({SortCriterion::Name, false});
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -360,9 +380,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        sorting = {SortCriterion::Size, true};
-                        sortItems();
-                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        changeOrder({SortCriterion::Size, true});
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -370,9 +388,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        sorting = {SortCriterion::Size, false};
-                        sortItems();
-                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        changeOrder({SortCriterion::Size, false});
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -380,9 +396,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        sorting = {SortCriterion::Info, true};
-                        sortItems();
-                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        changeOrder({SortCriterion::Info, true});
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -390,9 +404,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        sorting = {SortCriterion::Info, false};
-                        sortItems();
-                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        changeOrder({SortCriterion::Info, false});
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -400,9 +412,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        sorting = {SortCriterion::Mtime, true};
-                        sortItems();
-                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        changeOrder({SortCriterion::Mtime, true});
                     }
                 ),
                 Snc::PopupMenu::item(
@@ -410,9 +420,7 @@ namespace NuiFileExplorer
                     std::string{},
                     [this]()
                     {
-                        sorting = {SortCriterion::Mtime, false};
-                        sortItems();
-                        Nui::globalEventContext.executeActiveEventsImmediately();
+                        changeOrder({SortCriterion::Mtime, false});
                     }
                 ),
             }));
