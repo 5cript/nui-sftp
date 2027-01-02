@@ -114,6 +114,12 @@ namespace NuiSftpPage::Sections
                     Nui::Attributes::title = "GitHub",
                     "aria-label"_attr = "NuiSftp on GitHub"
                 }(icon(Icon::Github)),
+                a{
+                    class_ = "icon-button nav__discord",
+                    href = Links::discord,
+                    Nui::Attributes::title = "Discord",
+                    "aria-label"_attr = "NuiSftp on Discord"
+                }(icon(Icon::Discord)),
                 button{
                     class_ = "icon-button nav__menu-button",
                     type = "button",
@@ -134,7 +140,8 @@ namespace NuiSftpPage::Sections
             }(
                 a{href = "#download"}("Download"),
                 pageLinks(),
-                a{href = Links::repository}("GitHub")
+                a{href = Links::repository}("GitHub"),
+                a{href = Links::discord}("Discord")
             )
         );
         // clang-format on

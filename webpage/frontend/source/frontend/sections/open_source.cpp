@@ -50,7 +50,11 @@ namespace NuiSftpPage::Sections
                         span{}("5cript/nui-sftp")
                     ),
                     a{class_ = "button button--glass", href = Links::contributing}("How to build it"),
-                    a{class_ = "button button--glass", href = Links::issues}("Report an issue")
+                    a{class_ = "button button--glass", href = Links::issues}("Report an issue"),
+                    a{class_ = "button button--glass", href = Links::discord}(
+                        icon(Icon::Discord),
+                        span{}("Discord")
+                    )
                 )
             ),
             impl_->logo()

@@ -158,7 +158,8 @@
         padding-left: 14px;
     }
     .nav__links,
-    .nav__github {
+    .nav__github,
+    .nav__discord {
         display: none;
     }
     .nav__menu-button {
@@ -266,6 +267,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
+}
+.open-source__actions .button {
+    padding-inline: 15px;
 }
 .turning-logo {
     position: relative;

@@ -10,6 +10,7 @@ namespace NuiSftpPage
         Linux,
         Apple,
         Github,
+        Discord,
         Sun,
         Moon,
         Menu,

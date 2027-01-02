@@ -33,6 +33,7 @@ namespace NuiSftpPage::Sections
                 a{href = Links::repository}("GitHub"),
                 a{href = Links::issues}("Issues"),
                 a{href = Links::discussions}("Discussions"),
+                a{href = Links::discord}("Discord"),
                 a{href = Links::contributing}("Contributing"),
                 a{href = Links::license}("License"),
                 a{href = "assets/licenses.txt"}("Third-party licenses")
