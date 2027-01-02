@@ -66,10 +66,6 @@ const deletedLater = "deleted on the next connection";
 const notWhileLost = "Not available while the connection is lost.";
 const dockTabSelector = ".lm-TabBar-tab";
 const dockTabCloseSelector = ".lm-TabBar-tabCloseIcon";
-/** The server has no file transfer while this file is in the home of the user. */
-const noFileTransferFile = "no-file-transfer";
-/** The options of the key that logs in: every command goes through this one, a terminal asks for none. */
-const switchableFileTransfer = `command="if [ -e ${noFileTransferFile} ] && [ -n \\"$SSH_ORIGINAL_COMMAND\\" ]; then exit 1; fi; \${SSH_ORIGINAL_COMMAND:-sh -l}"`;
 const addTabButtonSelector = ".lm-TabBar-addButton";
 const pathInputSelector = ".nui-file-grid-path-bar input";
 const suggestionSelector = ".nui-file-explorer-suggestions-item";
@@ -216,15 +212,14 @@ class ConnectedBehindRelay extends Fixture {
 
     /** Lets reconnectWithoutFileTransfer() switch the file transfer of the server off, for logins from now on. */
     async makeFileTransferSwitchable(): Promise<void> {
-        const file = `${this.server.homeDirectory}/.ssh/authorized_keys`;
-        await this.server.writeFile(file, `${switchableFileTransfer} ${await this.server.readFile(file)}`);
+        await this.server.makeFileTransferSwitchable();
         await this.loseConnection();
         await this.reconnect();
     }
 
     /** Reconnects to the server while it offers no file transfer, and closes the dialog about that. */
     async reconnectWithoutFileTransfer(): Promise<void> {
-        await this.server.run(["touch", `${this.server.homeDirectory}/${noFileTransferFile}`]);
+        await this.server.switchFileTransfer(false);
         this.relay.release();
         await this.session.reconnect();
         await this.session.waitUntilReconnected();
@@ -543,7 +538,7 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
         await fixture.reconnectWithoutFileTransfer();
         await fixture.waitForCards(refusedCardSelector, 1);
 
-        await fixture.server.run(["rm", `${fixture.server.homeDirectory}/${noFileTransferFile}`]);
+        await fixture.server.switchFileTransfer(true);
         await fixture.queue.element.element(continueRefusedSelector).click();
         await fixture.waitForCards(".opq-card.opq-completed", 1);
         const uploaded = await fixture.server.readFile(`${fixture.server.homeDirectory}/${uploadName}`);
@@ -827,7 +822,7 @@ new Suite("A session that loses its server and gets it back").define((suite) => 
 
         await fixture.loseConnection();
         await fixture.dismissFailedListing();
-        await fixture.server.run(["rm", `${fixture.server.homeDirectory}/${noFileTransferFile}`]);
+        await fixture.server.switchFileTransfer(true);
         await fixture.reconnect();
         await fixture.waitForCards(".opq-card", 0);
         await fixture.waitUntilPartIsGone();

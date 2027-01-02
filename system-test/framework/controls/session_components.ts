@@ -42,6 +42,9 @@ const originReasonSelector = ".nui-file-grid-origin-menu-item-reason";
 const originMenuLabelSelector = `${originMenuItemSelector}[role=menuitemradio] .nui-file-grid-origin-menu-item-label`;
 const originLabels = {local: "Local", remote: "Remote"};
 const swapEntrySelector = ".nui-file-grid-origin-menu-swap";
+/** What a side shows in place of its items until the user presses its button. */
+const noticeButtonSelector = ".nui-file-grid-notice button";
+const retryLabel = "Retry";
 const hiddenStyle = /display:\s*none/;
 /** The file explorer component puts the id of a side behind this in the id of the side's New menu. */
 const sideIdPrefix = "nfe-new-";
@@ -139,6 +142,16 @@ export class FileGrid extends SessionComponent {
     /** The button of a side that hides the other column or shows it again, sides in the order they were made. */
     otherColumnButton(side: number): PageElement {
         return this.element.element(sideSelector).at(side).element(otherColumnButtonSelector);
+    }
+
+    /** The button a side shows in place of its items while the file system of the server is not open. */
+    openChannelButton(side: number): PageElement {
+        return this.element.element(sideSelector).at(side).element(noticeButtonSelector);
+    }
+
+    /** The same button once opening the file system failed. */
+    openChannelFailure(side: number): PageElement {
+        return this.element.element(sideSelector).at(side).element(noticeButtonSelector, retryLabel);
     }
 
     /** A favorite in the Places of a side, sides in the order they were made. */
