@@ -64,6 +64,7 @@ namespace NuiFileExplorer
         Nui::Observed<Texts> texts{};
         Nui::Observed<std::string> originHost{};
         Nui::Observed<std::optional<OriginWarning>> originWarning{};
+        Nui::Observed<std::optional<SideNotice>> notice{};
 
         std::weak_ptr<Nui::Dom::BasicElement> sideElement{};
         std::weak_ptr<Nui::Dom::BasicElement> scrollContainer{};

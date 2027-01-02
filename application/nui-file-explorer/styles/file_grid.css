@@ -141,6 +141,28 @@
     }
 }
 
+/* In place of the items, on the same background as the labels of a drag to stay readable on the gradients. */
+.nui-file-grid-notice {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: calc(100% - 24px);
+    margin: 48px auto 0;
+    padding: 16px 20px;
+    border: 1px solid var(--nui-file-grid-border-color);
+    border-radius: 6px;
+    background: var(--script-nui-popup-menu-bg-color, #202020);
+    color: var(--script-nui-popup-menu-text-color, #e4e4f0);
+}
+
+.nui-file-grid-notice-text {
+    text-align: center;
+    line-height: 1.35;
+}
+
 .nui-file-grid-places {
     min-width: 180px;
     max-width: 250px;
