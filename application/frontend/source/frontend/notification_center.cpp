@@ -112,14 +112,8 @@ struct NotificationCenter::Implementation
         repeated.lastSeenMilliseconds = now;
 
         // The log is ordered by the latest occurrence, so the repeat moves to the top.
-        const auto index = std::distance(list.begin(), fresh);
-        if (index == 0)
-        {
-            entries[0] = std::move(repeated);
-            return true;
-        }
-        entries.erase(entries.cbegin() + index);
-        entries.insert(entries.cbegin(), std::move(repeated));
+        entries.move(static_cast<std::size_t>(std::distance(list.begin(), fresh)), 0u);
+        entries[0] = std::move(repeated);
         return true;
     }
 
