@@ -37,6 +37,7 @@
 #include <nui/frontend/attributes.hpp>
 #include <nui/event_system/listen.hpp>
 #include <nui/event_system/observed_value_combinator.hpp>
+#include <nui/event_system/update_by_key.hpp>
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -417,9 +418,7 @@ struct CommandSnippetsPanel::Implementation
             for (auto const* snippet : visible)
                 addCard(*snippet);
         }
-        CommandPanels::updateKeyed(cards, std::move(target), [](SnippetCard const& card) -> std::string const& {
-            return card.key;
-        });
+        Nui::updateByKey(cards, std::move(target), &SnippetCard::key);
     }
 
     void openEditor(CommandStore::Snippet const& snippet)

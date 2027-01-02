@@ -4,6 +4,8 @@
 #include <utility/enum_string_convert.hpp>
 #include <utility/traits_and_concepts/optional.hpp>
 
+#include <nui/event_system/update_by_key.hpp>
+
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -13,7 +15,6 @@
 #include <optional>
 #include <set>
 #include <type_traits>
-#include <unordered_map>
 #include <utility>
 #include <variant>
 
@@ -75,112 +76,23 @@ namespace FileTracking
         }
 
         /**
-         * @return For each of @p values whether it belongs to one longest increasing subsequence of them. The values
-         *         are distinct.
-         */
-        std::vector<bool> longestIncreasing(std::vector<std::size_t> const& values)
-        {
-            std::vector<std::size_t> tails{};
-            std::vector<std::optional<std::size_t>> previous(values.size());
-            for (std::size_t index = 0u; index < values.size(); ++index)
-            {
-                const auto tail = std::ranges::lower_bound(
-                    tails,
-                    values[index],
-                    {},
-                    [&values](std::size_t tailIndex)
-                    {
-                        return values[tailIndex];
-                    }
-                );
-                const auto length = static_cast<std::size_t>(std::distance(tails.begin(), tail));
-                if (length > 0u)
-                    previous[index] = tails[length - 1u];
-                if (length == tails.size())
-                    tails.push_back(index);
-                else
-                    tails[length] = index;
-            }
-            std::vector<bool> kept(values.size(), false);
-            auto current = tails.empty() ? std::nullopt : std::optional<std::size_t>{tails.back()};
-            while (current)
-            {
-                kept[*current] = true;
-                current = previous[*current];
-            }
-            return kept;
-        }
-
-        /**
-         * @brief Turns @p observed into @p target with the fewest erases and inserts, comparing items by identity:
-         *        the longest run of items already in target order stays, everything else is erased or inserted. A
-         *        range over @p observed then renders only what moved, came or went.
+         * @brief Turns @p observed into @p target, comparing items by identity. A range over @p observed then renders
+         *        only the items that came, all others keep their element.
          */
         template <typename ItemT>
         void syncList(
             Nui::Observed<std::vector<std::shared_ptr<ItemT>>>& observed,
-            std::vector<std::shared_ptr<ItemT>> const& target
+            std::vector<std::shared_ptr<ItemT>> target
         )
         {
-            auto const& current = observed.value();
-            if (current == target)
-                return;
-
-            std::unordered_map<ItemT const*, std::size_t> targetPositions{};
-            for (std::size_t index = 0u; index < target.size(); ++index)
-                targetPositions.emplace(target[index].get(), index);
-
-            std::vector<std::size_t> wantedIndices{};
-            std::vector<std::size_t> wantedPositions{};
-            for (std::size_t index = 0u; index < current.size(); ++index)
-            {
-                if (const auto found = targetPositions.find(current[index].get()); found != targetPositions.end())
+            Nui::updateByKey(
+                observed,
+                std::move(target),
+                [](std::shared_ptr<ItemT> const& item)
                 {
-                    wantedIndices.push_back(index);
-                    wantedPositions.push_back(found->second);
+                    return item.get();
                 }
-            }
-            const auto stable = longestIncreasing(wantedPositions);
-            std::vector<bool> keep(current.size(), false);
-            for (std::size_t wanted = 0u; wanted < wantedIndices.size(); ++wanted)
-                keep[wantedIndices[wanted]] = stable[wanted];
-
-            auto runEnd = current.size();
-            while (runEnd > 0u)
-            {
-                if (keep[runEnd - 1u])
-                {
-                    --runEnd;
-                    continue;
-                }
-                auto runBegin = runEnd - 1u;
-                while (runBegin > 0u && !keep[runBegin - 1u])
-                    --runBegin;
-                observed.erase(
-                    current.cbegin() + static_cast<std::ptrdiff_t>(runBegin),
-                    current.cbegin() + static_cast<std::ptrdiff_t>(runEnd)
-                );
-                runEnd = runBegin;
-            }
-
-            std::size_t index = 0u;
-            while (index < target.size())
-            {
-                if (index < current.size() && current[index] == target[index])
-                {
-                    ++index;
-                    continue;
-                }
-                auto insertEnd = index + 1u;
-                while (insertEnd < target.size() && (index >= current.size() || current[index] != target[insertEnd]))
-                    ++insertEnd;
-                observed.insert(
-                    current.cbegin() + static_cast<std::ptrdiff_t>(index),
-                    target.begin() + static_cast<std::ptrdiff_t>(index),
-                    target.begin() + static_cast<std::ptrdiff_t>(insertEnd)
-                );
-                index = insertEnd;
-            }
+            );
         }
 
         /**
