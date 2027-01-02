@@ -11,6 +11,7 @@
 #include "test_item_names.hpp"
 #include "test_item_order.hpp"
 #include "test_numbered_saves.hpp"
+#include "test_operation_list.hpp"
 #include "test_copy_candidates.hpp"
 #include "test_overwrite_decisions.hpp"
 #include "test_pending_selection.hpp"

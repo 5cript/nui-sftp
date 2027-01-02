@@ -1,7 +1,6 @@
 #include <frontend/session_components/operation_queue.hpp>
 #include <frontend/test_injections.hpp>
 #include <frontend/session_components/local_operation_router.hpp>
-#include <frontend/observed_random_access_map.hpp>
 #include <frontend/state_holder_with_dialog.hpp>
 #include <frontend/dialog/localized_button_labels.hpp>
 
@@ -11,6 +10,7 @@
 #include <frontend/session_components/operation_queue/displayed_delete_operation.hpp>
 #include <frontend/session_components/operation_queue/displayed_rename_operation.hpp>
 #include <frontend/session_components/operation_queue/displayed_operation.hpp>
+#include <frontend/session_components/operation_queue/operation_list.hpp>
 #include <frontend/session_components/operation_queue/transfer_limit_control.hpp>
 
 #include <log/log.hpp>
@@ -25,6 +25,7 @@
 #include <nui/frontend/api/timer.hpp>
 #include <nui/frontend/svg.hpp>
 #include <nui/frontend/api/json.hpp>
+#include <nui/event_system/observed_map.hpp>
 #include <nui/rpc.hpp>
 #include <fmt/format.h>
 
@@ -45,6 +46,7 @@
 #include <deque>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string_view>
 #include <unordered_map>
@@ -117,8 +119,8 @@ struct OperationQueue::Implementation
     ScriptNuiComponents::PopupMenu cancelMenu{};
     /** @brief A transfer of the connection deletes its partial files on cancel, so Cancel All offers to keep them. */
     Nui::Observed<bool> offersToKeepPartialFiles{false};
-    ObservedRandomAccessMap<Ids::OperationId, DisplayedOperation, std::map> priorityOperations;
-    ObservedRandomAccessMap<Ids::OperationId, DisplayedOperation, std::map> operations;
+    OperationList<DisplayedOperation> priorityOperations{};
+    OperationList<DisplayedOperation> operations{};
 
     /**
      * @brief Where a priority card that queued first goes: in front of the first live card that did not, like the
@@ -126,7 +128,7 @@ struct OperationQueue::Implementation
      */
     std::size_t firstQueuedPlace() const
     {
-        auto const& cards = priorityOperations.observedValues().value();
+        const auto cards = priorityOperations.operations();
         const auto place = std::ranges::find_if(
             cards,
             [](auto const& card)
@@ -147,8 +149,7 @@ struct OperationQueue::Implementation
     // Failed copy-list: tracks failed operations so the user can review them
     // via a dedicated tab even after auto-clean removed them from the queue.
     // Shared ownership with live/history means no copy-of-card is required.
-    Nui::Observed<std::deque<std::shared_ptr<DisplayedOperation>>> failed;
-    std::unordered_map<std::string, std::shared_ptr<DisplayedOperation>> failedIndex;
+    Nui::ObservedMap<std::map<Ids::OperationId, std::shared_ptr<DisplayedOperation>>, Nui::ArrivalOrder> failed{};
 
     // Pagination / navigation state.
     Nui::Observed<int> pageCount{1};
@@ -210,17 +211,25 @@ struct OperationQueue::Implementation
         currentHoverBelow = below;
     }
 
+    /**
+     * @brief The card of @p id in the live lists or the history, without the failed list.
+     */
+    std::shared_ptr<DisplayedOperation> findUnfailed(Ids::OperationId const& id) const
+    {
+        if (auto operation = priorityOperations.find(id))
+            return operation;
+        if (auto operation = operations.find(id))
+            return operation;
+        const auto entry = historyIndex.find(id.value());
+        return entry == historyIndex.end() ? nullptr : entry->second;
+    }
+
     DisplayedOperation* findOperation(Ids::OperationId const& id)
     {
-        if (auto* op = priorityOperations.at(id))
-            return op;
-        if (auto* op = operations.at(id))
-            return op;
-        if (auto it = historyIndex.find(id.value()); it != historyIndex.end())
-            return it->second.get();
-        if (auto it = failedIndex.find(id.value()); it != failedIndex.end())
-            return it->second.get();
-        return nullptr;
+        if (const auto operation = findUnfailed(id))
+            return operation.get();
+        const auto entry = failed.value().find(id);
+        return entry == failed.value().end() ? nullptr : entry->second.get();
     }
 
     /**
@@ -241,10 +250,8 @@ struct OperationQueue::Implementation
      */
     void eraseOperation(Ids::OperationId const& id)
     {
-        if (priorityOperations.at(id))
-            priorityOperations.erase(id);
-        if (operations.at(id))
-            operations.erase(id);
+        priorityOperations.erase(id);
+        operations.erase(id);
 
         bool historyChanged = false;
         if (auto it = historyIndex.find(id.value()); it != historyIndex.end())
@@ -259,19 +266,7 @@ struct OperationQueue::Implementation
             );
             historyChanged = true;
         }
-        if (auto it = failedIndex.find(id.value()); it != failedIndex.end())
-        {
-            failedIndex.erase(it);
-            auto& deque = failed.value();
-            std::erase_if(
-                deque,
-                [&](auto const& entry)
-                {
-                    return entry->key() == id;
-                }
-            );
-            failed.modify();
-        }
+        failed.erase(id);
         if (historyChanged)
             recomputePageCount();
     }
@@ -293,9 +288,9 @@ struct OperationQueue::Implementation
                 card->card().unfinished(SharedData::UnfinishedState::Interrupted);
             }
         };
-        interrupt(priorityOperations.observedValues().value());
+        interrupt(priorityOperations.operations());
         interrupt(history);
-        interrupt(operations.observedValues().value());
+        interrupt(operations.operations());
     }
 
     /**
@@ -315,7 +310,7 @@ struct OperationQueue::Implementation
         };
         for (auto* live : {&priorityOperations, &operations})
         {
-            for (auto const& operation : live->observedValues().value())
+            for (auto const& operation : live->operations())
                 add(*operation);
         }
         for (auto const& entry : history)
@@ -333,7 +328,7 @@ struct OperationQueue::Implementation
         for (auto* cards : {&operations, &priorityOperations})
         {
             std::vector<Ids::OperationId> removed;
-            for (auto const& operation : cards->observedValues().value())
+            for (auto const& operation : cards->operations())
             {
                 if (removes(*operation))
                     removed.push_back(operation->key());
@@ -361,21 +356,8 @@ struct OperationQueue::Implementation
      */
     void recordFailed(Ids::OperationId const& id)
     {
-        if (failedIndex.contains(id.value()))
-            return;
-
-        std::shared_ptr<DisplayedOperation> entry;
-        if (auto raam = priorityOperations.shared(id))
-            entry = raam;
-        else if (auto raam = operations.shared(id))
-            entry = raam;
-        else if (auto it = historyIndex.find(id.value()); it != historyIndex.end())
-            entry = it->second;
-        if (!entry)
-            return;
-
-        failedIndex.emplace(id.value(), entry);
-        failed.push_back(std::move(entry));
+        if (auto operation = findUnfailed(id))
+            failed.tryEmplace(id, std::move(operation));
     }
 
     /**
@@ -402,22 +384,20 @@ struct OperationQueue::Implementation
 
     /**
      * @brief Enforce the configured live-queue page size by moving the oldest
-     *        overflow from `operations` to `history` via a single block erase
-     *        (Nui emits one range-erase diff rather than N individual diffs).
+     *        overflow from `operations` to `history`.
      */
     void enforceLivePageSize()
     {
-        auto& deque = operations.observedValues().value();
-        const int overflow = static_cast<int>(deque.size()) - std::max(1, liveQueuePageSize);
-        if (overflow <= 0)
+        const auto pageSize = static_cast<std::size_t>(std::max(1, liveQueuePageSize));
+        if (operations.size() <= pageSize)
             return;
 
-        auto evicted = operations.extract_front_n(static_cast<std::size_t>(overflow));
-        for (auto& entry : evicted)
+        while (operations.size() > pageSize)
         {
-            const auto key = entry->key().value();
-            historyIndex.emplace(key, entry);
-            history.push_back(std::move(entry));
+            auto oldest = operations.operations().front();
+            operations.erase(oldest->key());
+            historyIndex.emplace(oldest->key().value(), oldest);
+            history.push_back(std::move(oldest));
         }
         recomputePageCount();
     }
@@ -429,7 +409,6 @@ struct OperationQueue::Implementation
         , workspaceId{params.workspaceId}
         , confirmDialog{params.confirmDialog}
         , refreshSides{params.refreshSides}
-        , operations{}
         , autoCleanTimer{}
         , transferLimit{{
               .id = fmt::format("{}", static_cast<void const*>(this)),
@@ -473,7 +452,7 @@ OperationQueue::OperationQueue(Params const& params)
                         // for the user to continue or discard them, one that waits for a file for another transfer.
                         // Neither holds up the ones behind it.
                         std::vector<Ids::OperationId> expired;
-                        for (auto const& entry : queue.observedValues().value())
+                        for (auto const& entry : queue.operations())
                         {
                             if (entry->card().waitsForFile())
                                 continue;
@@ -1034,29 +1013,14 @@ void OperationQueue::onOperationAdded(SharedData::OperationAdded const& added)
         before && before->card().unfinished() != SharedData::UnfinishedState::None)
         impl_->eraseOperation(added.operationId);
     Log::info("Inserting operation id: {} into operation queue", added.operationId.value());
-    try
-    {
-        if (added.mode == SharedData::OperationMode::PriorityQueued)
-        {
-            auto displayed = DisplayedOperation{added.operationId, added.type, std::move(card), added};
-            if (added.queuedFirst)
-                impl_->priorityOperations.insert(added.operationId, std::move(displayed), impl_->firstQueuedPlace());
-            else
-                impl_->priorityOperations.insert(added.operationId, std::move(displayed));
-        }
-        else
-        {
-            impl_->operations.insert(
-                added.operationId, DisplayedOperation{added.operationId, added.type, std::move(card), added}
-            );
-            impl_->enforceLivePageSize();
-        }
-    }
-    catch (std::exception const& e)
-    {
-        Log::error("Failed to insert operation id: {} into operation queue: {}", added.operationId.value(), e.what());
-        return;
-    }
+    auto operation = std::make_shared<DisplayedOperation>(added.operationId, added.type, std::move(card), added);
+    const bool isPriority = added.mode == SharedData::OperationMode::PriorityQueued;
+    auto& list = isPriority ? impl_->priorityOperations : impl_->operations;
+    const auto index = isPriority && added.queuedFirst ? impl_->firstQueuedPlace() : list.size();
+    if (!list.insert(added.operationId, std::move(operation), index))
+        return Log::error("Operation id: {} is in the operation queue already", added.operationId.value());
+    if (!isPriority)
+        impl_->enforceLivePageSize();
     Nui::globalEventContext.executeActiveEventsImmediately();
 }
 
@@ -1724,9 +1688,9 @@ std::vector<Ids::OperationId> OperationQueue::operationsToResume() const
                 operationIds.push_back(entry->key());
         }
     };
-    add(impl_->priorityOperations.observedValues().value());
+    add(impl_->priorityOperations.operations());
     add(impl_->history);
-    add(impl_->operations.observedValues().value());
+    add(impl_->operations.operations());
     return operationIds;
 }
 
@@ -1882,10 +1846,10 @@ Nui::ElementRenderer OperationQueue::makeRegularLiveList()
     // if the op completed/was removed between drag start and drop.
     auto findIndex = [this](std::string const& opId) -> int
     {
-        auto const& deque = impl_->operations.observedValues().value();
-        for (std::size_t idx = 0; idx < deque.size(); ++idx)
+        const auto operations = impl_->operations.operations();
+        for (std::size_t idx = 0; idx < operations.size(); ++idx)
         {
-            if (deque[idx]->key().value() == opId)
+            if (operations[idx]->key().value() == opId)
                 return static_cast<int>(idx);
         }
         return -1;
@@ -2002,7 +1966,7 @@ Nui::ElementRenderer OperationQueue::makeRegularLiveList()
             if (oldIndex < newIndex)
                 newIndex -= 1;
 
-            const int size = static_cast<int>(impl_->operations.observedValues().value().size());
+            const int size = static_cast<int>(impl_->operations.size());
             if (newIndex < 0)
                 newIndex = 0;
             if (newIndex >= size)
@@ -2012,12 +1976,11 @@ Nui::ElementRenderer OperationQueue::makeRegularLiveList()
 
             requestMoveOperation(Ids::makeOperationId(draggedId), static_cast<std::size_t>(newIndex));
         },
-    }(impl_->operations.observedValues().map(
-        [](auto, auto const& element)
+    }(Nui::range(impl_->operations.rows()),
+        [](long long, auto const* entry) -> Nui::ElementRenderer
         {
-            return (*element)();
-        }
-    ));
+            return (*entry->second.operation)();
+        });
 }
 
 Nui::ElementRenderer OperationQueue::operator()()
@@ -2033,8 +1996,7 @@ Nui::ElementRenderer OperationQueue::operator()()
         return fmt::format(
             fmt::runtime(language->get("operationQueue", "totalOperations")),
             static_cast<int>(
-                impl_->operations.observedValues().value().size() +
-                impl_->priorityOperations.observedValues().value().size() + impl_->history.size()
+                impl_->operations.size() + impl_->priorityOperations.size() + impl_->history.size()
             )
         );
     };
@@ -2162,8 +2124,7 @@ Nui::ElementRenderer OperationQueue::operator()()
             div{
                 class_ = "opq-summary"
             }(
-                observe(impl_->operations.observedValues(), impl_->priorityOperations.observedValues())
-                    .generate(makeSummaryText)
+                observe(impl_->operations.rows(), impl_->priorityOperations.rows()).generate(makeSummaryText)
             )
         ),
         // Tab bar — Queue (live + history via pagination) vs Failed vs Priority.
@@ -2192,7 +2153,7 @@ Nui::ElementRenderer OperationQueue::operator()()
             }(
                 span{}(language->getObserved("operationQueue", "tabFailed")),
                 span{class_ = "opq-tab-count"}(
-                    observe(impl_->failed).generate([this]() {
+                    observe(impl_->failed.rows()).generate([this]() {
                         return fmt::format("{}", impl_->failed.value().size());
                     })
                 )
@@ -2233,13 +2194,12 @@ Nui::ElementRenderer OperationQueue::operator()()
             {
                 if (impl_->activeTab.value() == 1)
                 {
-                    // Failed tab: render the current snapshot.  We pass the
-                    // Observed deque into Nui::range so Failed-list updates
-                    // diff incrementally while the user is viewing this tab.
+                    // Failed tab: updates only render the cards that come, while
+                    // the user is viewing this tab.
                     return div{class_ = "opq-regular-list"}(
-                        Nui::range(impl_->failed),
-                        [](long long, auto const& entry) -> Nui::ElementRenderer {
-                            return (*entry)();
+                        Nui::range(impl_->failed.rows()),
+                        [](long long, auto const* entry) -> Nui::ElementRenderer {
+                            return (*entry->second)();
                         }
                     );
                 }
@@ -2251,9 +2211,9 @@ Nui::ElementRenderer OperationQueue::operator()()
                     // (see onOperationAdded) and CSS hides the button on this
                     // surface via .opq-priority-list .op-kick-up { display:none }.
                     return div{class_ = "opq-priority-list"}(
-                        Nui::range(impl_->priorityOperations.observedValues()),
-                        [](long long, auto const& element) -> Nui::ElementRenderer {
-                            return (*element)();
+                        Nui::range(impl_->priorityOperations.rows()),
+                        [](long long, auto const* entry) -> Nui::ElementRenderer {
+                            return (*entry->second.operation)();
                         }
                     );
                 }
