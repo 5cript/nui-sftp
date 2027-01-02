@@ -60,7 +60,7 @@ endif()
 
 set_common_options(${PROJECT_NAME})
 
-target_link_libraries(${PROJECT_NAME} PRIVATE nui-frontend fmt script-nui-components ui5-sap-icons)
+target_link_libraries(${PROJECT_NAME} PRIVATE nui-frontend fmt::fmt script-nui-components ui5-sap-icons)
 
 target_compile_definitions(${PROJECT_NAME}
     PRIVATE

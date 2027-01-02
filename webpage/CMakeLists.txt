@@ -43,6 +43,7 @@ set(WEBPAGE_PREJS_FILE "${CMAKE_CURRENT_LIST_DIR}/frontend/source/frontend/js/mo
 
 if (EMSCRIPTEN)
     add_executable(nui-sftp-webpage)
+    include("${CMAKE_CURRENT_LIST_DIR}/../_cmake/dependencies/fmt.cmake")
     if (NOT TARGET script-nui-components)
         add_subdirectory(
             "${CMAKE_CURRENT_LIST_DIR}/../dependencies/5cript-nui-components"
