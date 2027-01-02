@@ -25,5 +25,7 @@ namespace SharedData::Sync
         /** @brief How exact the scan told mtime, a download asks the server where it was rounded. */
         TimePrecision mtimePrecision{TimePrecision::Second};
         bool isDirectory{false};
+        /** @brief The source is a symlink, a download treats it as the symlink options say. */
+        bool isSymlink{false};
     };
 }

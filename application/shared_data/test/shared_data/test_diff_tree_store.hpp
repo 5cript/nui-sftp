@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace SharedData::Sync::Test
@@ -232,6 +233,46 @@ namespace SharedData::Sync::Test
                 {"rounded.txt", TimePrecision::Minute},
             })
         );
+    }
+
+    TEST(DiffTreeStoreTests, PlanTellsLinksFromFiles)
+    {
+        const auto linksOf = [](std::vector<EnqueuePlanEntry> const& plan)
+        {
+            std::map<std::string, bool> links{};
+            for (auto const& entry : plan)
+                links[entry.relKey] = entry.isSymlink;
+            return links;
+        };
+        const auto remoteTree = makeDir(
+            "",
+            {
+                makeDir("new", {makeFile("file.txt", 4, 2000), makeSymlink("inner.lnk", "file.txt", 2000)}),
+                makeFile("real.txt", 20000, 2000),
+                makeSymlink("replaces.lnk", "real.txt", 2000),
+                makeSymlink("single.lnk", "real.txt", 2000),
+            }
+        );
+        const std::map<std::string, bool> expected{
+            {"new/file.txt", false},
+            {"new/inner.lnk", true},
+            {"real.txt", false},
+            {"replaces.lnk", true},
+            {"single.lnk", true},
+        };
+        const std::unordered_set<std::string> selected{"new", "real.txt", "replaces.lnk", "single.lnk"};
+
+        const DiffStores download{
+            makeDir("", {makeFile("replaces.lnk", 8, 1000)}), remoteTree, {.direction = Direction::Download}
+        };
+        EXPECT_EQ(linksOf(download.downloads.buildPlan(selected, download.trees())), expected);
+
+        const DiffStores remove{
+            makeDir("", {}), remoteTree, {.direction = Direction::Upload, .actionDelete = true}
+        };
+        auto expectedDeletes = expected;
+        expectedDeletes["new"] = false;
+        EXPECT_EQ(linksOf(remove.deletes.buildPlan(selected, remove.trees())), expectedDeletes);
     }
 
     TEST(DiffTreeStoreTests, PlanForANewerLocalFileCarriesLocalSizeAndMtime)

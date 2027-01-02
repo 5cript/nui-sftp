@@ -236,6 +236,7 @@ namespace SharedData::Sync
                 .mtimeNsec = node.mtimeNsec,
                 .mtimePrecision = node.mtimePrecision,
                 .isDirectory = node.type == FileType::Directory,
+                .isSymlink = node.type == FileType::Symlink,
             };
         };
 
@@ -304,6 +305,7 @@ namespace SharedData::Sync
                     .mtime = child.mtime,
                     .mtimeNsec = child.mtimeNsec,
                     .mtimePrecision = child.mtimePrecision,
+                    .isSymlink = child.type == FileType::Symlink,
                 }
             );
         }
@@ -353,6 +355,7 @@ namespace SharedData::Sync
                     .mtimeNsec = scan ? scan->mtimeNsec : 0u,
                     .mtimePrecision = scan ? scan->mtimePrecision : TimePrecision::Second,
                     .isDirectory = node.isDirectory,
+                    .isSymlink = scan && scan->type == FileType::Symlink,
                 }
             );
         }

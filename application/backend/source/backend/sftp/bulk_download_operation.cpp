@@ -7,7 +7,6 @@
 #include <gimo.hpp>
 #include <gimo_ext/std-optional.hpp>
 
-#include <algorithm>
 #include <ranges>
 
 namespace
@@ -23,6 +22,13 @@ namespace
             .futureTimeout = options.individualOptions.futureTimeout,
             .progressEmitInterval = options.progressEmitInterval,
         };
+    }
+
+    SharedData::FileType fileTypeOf(BulkDownloadOperation::PrescannedFile const& file)
+    {
+        if (file.isDirectory)
+            return SharedData::FileType::Directory;
+        return file.isSymlink ? SharedData::FileType::Symlink : SharedData::FileType::Regular;
     }
 }
 
@@ -140,10 +146,12 @@ bool BulkDownloadOperation::isSkippableError(Error const& error) const
     // Missing or unreadable single files, and local files that cannot be written, do not compromise
     // the rest of the bulk.
     // A destination that appeared after the existence check and may not be replaced, or one that changed after a
-    // sync compared it, fails only its own entry.
+    // sync compared it, fails only its own entry. So does a link this system cannot create or whose target has no
+    // valid name.
     if (error.type == ErrorType::OpenFailure || error.type == ErrorType::CannotCreateDirectory ||
         error.type == ErrorType::LinkInLocalPath || error.type == ErrorType::FileExists ||
-        error.type == ErrorType::ChangedSinceCompare)
+        error.type == ErrorType::ChangedSinceCompare || error.type == ErrorType::CannotCreateSymlink ||
+        error.type == ErrorType::InvalidName)
         return true;
     using RemoteIo::RemoteErrorKind;
     return error.remoteError &&
@@ -213,7 +221,7 @@ void BulkDownloadOperation::setPrescannedFileList(std::vector<PrescannedFile> fi
         // Flat entries carry their name only, the paths come from the prescanned paths.
         if (const auto name = file.source.filename(); name)
             entry.name = name->value();
-        entry.type = file.isDirectory ? SharedData::FileType::Directory : SharedData::FileType::Regular;
+        entry.type = fileTypeOf(file);
         entry.size = file.isDirectory ? 0u : file.sizeBytes;
         entry.mtime = file.mtime;
         entry.mtimeNsec = file.mtimeNsec;
@@ -237,16 +245,9 @@ BulkDownloadOperation::resumeRequest(SharedData::BulkDownloadRequest request) co
 {
     if (!hasEntries())
         return std::nullopt;
-    const auto unfinished = unfinishedEntryIndices();
-    const auto isSymlink = [this](std::size_t index)
-    {
-        return entries()[index].isSymlink();
-    };
-    if (std::ranges::any_of(unfinished, isSymlink))
-        return std::nullopt;
 
     request.entries.clear();
-    for (const auto index : unfinished)
+    for (const auto index : unfinishedEntryIndices())
     {
         auto const& entry = entries()[index];
         const auto paths = transferablePaths(index);
@@ -257,6 +258,7 @@ BulkDownloadOperation::resumeRequest(SharedData::BulkDownloadRequest request) co
             .destination = paths->local,
             .sizeBytes = entry.isDirectory() ? 0u : entry.size,
             .isDirectory = entry.isDirectory(),
+            .isSymlink = entry.isSymlink(),
             .withoutContent = entry.isDirectory(),
             .mtime = entry.mtime,
             .mtimeNsec = entry.mtimeNsec,

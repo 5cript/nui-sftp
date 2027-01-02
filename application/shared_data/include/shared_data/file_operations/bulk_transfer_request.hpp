@@ -57,6 +57,8 @@ namespace SharedData
         /** @brief Trusted for files, the backend does not stat them. */
         std::uint64_t sizeBytes{0};
         bool isDirectory{false};
+        /** @brief The source is a symlink itself, its size is that of the link and not of what it points to. */
+        bool isSymlink{false};
         /** @brief See @ref BulkUploadEntry::withoutContent. */
         bool withoutContent{false};
         /** @brief Modification time of the remote file, restored on the local copy so the next sync sees no change. */
@@ -75,7 +77,16 @@ namespace SharedData
     BOOST_DESCRIBE_STRUCT(
         BulkDownloadEntry,
         (),
-        (source, destination, sizeBytes, isDirectory, withoutContent, mtime, mtimeNsec, mtimePrecision, mayOverwrite)
+        (source,
+         destination,
+         sizeBytes,
+         isDirectory,
+         isSymlink,
+         withoutContent,
+         mtime,
+         mtimeNsec,
+         mtimePrecision,
+         mayOverwrite)
     )
 
     /**

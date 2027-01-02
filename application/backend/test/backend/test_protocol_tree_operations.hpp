@@ -233,6 +233,127 @@ namespace Test
         }
     }
 
+#ifndef _WIN32
+    TEST_P(ProtocolTreeTests, ABulkDownloadOfAPlanMakesLinksOfLinks)
+    {
+        const std::string content(20000u, 'x');
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned/directory"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteFile("planned/real.txt", content));
+        // Targets shorter and longer than the link text, a directory and nothing at all.
+        ASSERT_NO_FATAL_FAILURE(putRemoteFile("planned/tiny.txt", "t"));
+        const std::map<std::string, std::string> links{
+            {"absolute.lnk", remoteAt("planned/real.txt").value()},
+            {"dangling.lnk", "nothing.txt"},
+            {"directory.lnk", "directory"},
+            {"relative.lnk", "real.txt"},
+            {"tiny.lnk", "tiny.txt"},
+        };
+        for (auto const& [name, target] : links)
+            ASSERT_NO_FATAL_FAILURE(putRemoteLink(fmt::format("planned/{}", name), target));
+
+        const auto destination = localDirectory_.path() / "planned";
+        writeLocalFile(destination / "relative.lnk", "real.txt");
+        BulkDownloadOperation operation{
+            fileSystem(), {.remotePath = remoteAt("planned"), .localPath = toLocal(destination)}
+        };
+        std::vector<BulkDownloadOperation::PrescannedFile> planned{};
+        for (auto const& [name, target] : links)
+            planned.push_back({
+                .source = remoteAt(fmt::format("planned/{}", name)),
+                .destination = toLocal(destination / name),
+                .sizeBytes = target.size(),
+                .mayOverwrite = true,
+                .isSymlink = true,
+            });
+        planned.push_back({
+            .source = remoteAt("planned/real.txt"),
+            .destination = toLocal(destination / "real.txt"),
+            .sizeBytes = content.size(),
+        });
+        operation.setPrescannedFileList(std::move(planned));
+
+        const auto result = runToEnd(operation, operationLimit);
+
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_TRUE(operation.getFailed().empty());
+        for (auto const& [name, target] : links)
+        {
+            ASSERT_TRUE(std::filesystem::is_symlink(std::filesystem::symlink_status(destination / name))) << name;
+            EXPECT_EQ(std::filesystem::read_symlink(destination / name), target) << name;
+        }
+        EXPECT_EQ(localContentOf(destination / "relative.lnk"), content);
+    }
+
+    TEST_P(ProtocolTreeTests, ALinkThatCannotBeCreatedLeavesTheRestOfAPlanAlone)
+    {
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteFile("planned/real.txt", "content"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteLink("planned/link.lnk", "real.txt"));
+        const auto destination = localDirectory_.path() / "planned";
+        // A file where the link needs a directory.
+        writeLocalFile(destination / "blocker", "x");
+        BulkDownloadOperation operation{
+            fileSystem(), {.remotePath = remoteAt("planned"), .localPath = toLocal(destination)}
+        };
+        operation.setPrescannedFileList({
+            {
+                .source = remoteAt("planned/link.lnk"),
+                .destination = toLocal(destination / "blocker" / "link.lnk"),
+                .sizeBytes = 8u,
+                .isSymlink = true,
+            },
+            {
+                .source = remoteAt("planned/real.txt"),
+                .destination = toLocal(destination / "real.txt"),
+                .sizeBytes = 7u,
+            },
+        });
+
+        const auto result = runToEnd(operation, operationLimit);
+
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        const auto failed = operation.getFailed();
+        ASSERT_EQ(failed.size(), 1u);
+        EXPECT_EQ(failed.front().first, remoteAt("planned/link.lnk").value());
+        EXPECT_EQ(failed.front().second.type, Operation::ErrorType::CannotCreateSymlink);
+        EXPECT_EQ(localContentOf(destination / "real.txt"), "content");
+    }
+#endif
+
+    TEST_P(ProtocolTreeTests, ABulkDownloadOfAPlanFollowsLinksWhenItShould)
+    {
+        const std::string content(20000u, 'x');
+        ASSERT_NO_FATAL_FAILURE(putRemoteDirectory("planned"));
+        ASSERT_NO_FATAL_FAILURE(putRemoteFile("planned/real.txt", content));
+        ASSERT_NO_FATAL_FAILURE(putRemoteLink("planned/link.lnk", remoteAt("planned/real.txt").value()));
+        const auto destination = localDirectory_.path() / "planned";
+        std::filesystem::create_directories(destination);
+        BulkDownloadOperation operation{
+            fileSystem(),
+            {
+                .remotePath = remoteAt("planned"),
+                .localPath = toLocal(destination),
+                .individualOptions = {.symlinkHandling = Persistence::SymlinkHandling::FollowSymlink},
+            }
+        };
+        operation.setPrescannedFileList({
+            {
+                .source = remoteAt("planned/link.lnk"),
+                .destination = toLocal(destination / "link.lnk"),
+                .sizeBytes = 8u,
+                .isSymlink = true,
+            },
+        });
+
+        const auto result = runToEnd(operation, operationLimit);
+
+        ASSERT_TRUE(result.has_value()) << result.error().toString();
+        EXPECT_TRUE(operation.getFailed().empty());
+        EXPECT_TRUE(std::filesystem::is_regular_file(std::filesystem::symlink_status(destination / "link.lnk")));
+        EXPECT_EQ(localContentOf(destination / "link.lnk"), content);
+    }
+
     TEST_P(ProtocolTreeTests, ABulkUploadCreatesTheTree)
     {
         const auto source = localDirectory_.path() / "tree";
