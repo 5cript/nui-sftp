@@ -3,6 +3,7 @@
 #include <frontend/file_explorer/local_side_model.hpp>
 #include <frontend/file_explorer/file_explorer_texts.hpp>
 #include <frontend/file_explorer/place_names.hpp>
+#include <frontend/file_explorer/transfer_candidates.hpp>
 #include <frontend/session_components/remote_operation_queue.hpp>
 #include <frontend/session_components/document_tabs.hpp>
 #include <frontend/session_components/file_tracking.hpp>
@@ -869,7 +870,7 @@ void RemoteSideModel::confirmDownloads(
     CHECK_COMPLETE();
 
     // A name this platform cannot hold is refused before anything is written.
-    auto candidates = transferCandidates<SharedData::BulkDownloadEntry>(
+    auto candidates = FileExplorer::transferCandidates<SharedData::BulkDownloadEntry>(
         items,
         [this](NuiFileExplorer::Item const& item)
         {

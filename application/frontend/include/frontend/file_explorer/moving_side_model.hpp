@@ -3,6 +3,7 @@
 #include <frontend/dialog/localized_button_labels.hpp>
 #include <frontend/file_explorer/copy_candidates.hpp>
 #include <frontend/file_explorer/side_model.hpp>
+#include <frontend/file_explorer/transfer_candidates.hpp>
 
 #include <ui5-sap-icons/icons/move.hpp>
 
@@ -227,7 +228,7 @@ class MovingSideModel : public SideModel
     std::expected<std::vector<Entry>, Paths::PathError>
     candidatesInto(std::vector<NuiFileExplorer::Item> const& items, Path const& directory) const
     {
-        return transferCandidates<Entry>(
+        return FileExplorer::transferCandidates<Entry>(
             items,
             [this](NuiFileExplorer::Item const& item)
             {
