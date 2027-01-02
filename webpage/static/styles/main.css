@@ -9,11 +9,11 @@
 @import '../../../../../dependencies/5cript-nui-components/styles/switch.css';
 @import '../../../../../dependencies/5cript-nui-components/styles/text_input.css';
 @import '../../../../../dependencies/5cript-nui-components/styles/pill.css';
-@import '../../../../../nui-file-explorer/styles/file_grid.css';
-@import '../../../../../static/styles/lumino/tabbar.css';
-@import '../../../../../static/styles/operation_queue.css';
-@import '../../../../../static/styles/terminal_toolbar.css';
-@import '../../../../../static/styles/command_snippets_panel.css';
+@import '../../../../../application/nui-file-explorer/styles/file_grid.css';
+@import '../../../../../application/static/styles/lumino/tabbar.css';
+@import '../../../../../application/static/styles/operation_queue.css';
+@import '../../../../../application/static/styles/terminal_toolbar.css';
+@import '../../../../../application/static/styles/command_snippets_panel.css';
 @import './app_parts.css';
 @import './page.css';
 @import './hero.css';

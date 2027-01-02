@@ -71,9 +71,9 @@ NO_CMAKE_DECLARATION_NORM = {
     "boost",         # transitively via roar / many headers
     "webkitgtk",     # detected via pkg_search_module, not find_package
     "ui5sapicons",   # vendored inside dependencies/5cript-nui-components
-    "simpleicons",      # icon SVGs vendored in static/assets/icons
-    "fontawesomefree",  # icon SVGs vendored in static/assets/icons
-    "twemoji",          # icon SVGs vendored in static/assets/icons
+    "simpleicons",      # icon SVGs vendored in application/static/assets/icons
+    "fontawesomefree",  # icon SVGs vendored in application/static/assets/icons
+    "twemoji",          # icon SVGs vendored in application/static/assets/icons
     "chromiumembeddedframework",  # downloaded by Nui's cef.cmake, not FetchContent
     "chromium",                   # part of the CEF distribution
 }

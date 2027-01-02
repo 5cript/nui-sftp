@@ -4,7 +4,7 @@
     "version": "1.0.0",
     "scripts": {
         "licenses": "license-checker-rseidelsohn --production --json --out licenses/npm-licenses.json",
-        "test:osc": "node --test static/test/",
+        "test:osc": "node --test application/static/test/",
         "test:system": "node system-test/run.ts --application build/clang_release_test/bin/nui-sftp",
         "test:system:typecheck": "npm --prefix system-test run typecheck",
         "webpage:serve": "npm --prefix webpage run serve"

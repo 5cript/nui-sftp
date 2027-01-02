@@ -3,26 +3,26 @@
 # sources are not checked, a path there is UTF-8 already. Run with -DSOURCE_DIR=<repository root>.
 
 set(roots
-    backend
-    command-store/include
-    command-store/source
-    ftp/include
-    ftp/source
-    log
-    nui-file-explorer/source/nui-file-explorer/support
-    paths/include
-    persistence/include
-    persistence/source
-    remote_io/include
-    remote_io/source
-    shared_data/include
-    shared_data/source
-    ssh/include
-    ssh/source
-    tar-archive/include
-    tar-archive/source
-    utility/include
-    utility/source
+    application/backend
+    application/command-store/include
+    application/command-store/source
+    application/ftp/include
+    application/ftp/source
+    application/log
+    application/nui-file-explorer/source/nui-file-explorer/support
+    application/paths/include
+    application/persistence/include
+    application/persistence/source
+    application/remote_io/include
+    application/remote_io/source
+    application/shared_data/include
+    application/shared_data/source
+    application/ssh/include
+    application/ssh/source
+    application/tar-archive/include
+    application/tar-archive/source
+    application/utility/include
+    application/utility/source
 )
 
 set(found "")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Renders the file grid background images into nui-file-explorer/styles.
+# Renders the file grid background images into application/nui-file-explorer/styles.
 # Seven radial gradients multiplied over the grid background color, following CSS Images 3 (farthest-corner
 # ellipses, premultiplied interpolation) and Compositing 1 (separable blend, then source-over) in sRGB.
 # The image holds only what the gradients add, drawn over that same background color it reproduces the blend.
@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-styles = Path(__file__).resolve().parent.parent / "nui-file-explorer/styles"
+styles = Path(__file__).resolve().parent.parent / "application/nui-file-explorer/styles"
 width = int(sys.argv[1]) if len(sys.argv) > 1 else 160
 height = int(sys.argv[2]) if len(sys.argv) > 2 else 128
 

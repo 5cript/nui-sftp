@@ -131,7 +131,7 @@ if (WIN32)
 elseif (APPLE AND NOT EMSCRIPTEN)
     # With CEF the build tree has nui-sftp.app (nui_configure_application), with WKWebView the plain bin/ layout, from
     # which scripts/deploy_macos.sh assembles the bundle.
-    # Uint8Array.fromBase64 in static/source/index.js needs the WebKit of macOS 15.2.
+    # Uint8Array.fromBase64 in application/static/source/index.js needs the WebKit of macOS 15.2.
     if (NOT CMAKE_OSX_DEPLOYMENT_TARGET OR CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS "15.2")
         message(FATAL_ERROR "nui-sftp needs CMAKE_OSX_DEPLOYMENT_TARGET 15.2 or later, use _cmake/macos/toolchain.cmake.")
     endif()
@@ -160,7 +160,7 @@ elseif (APPLE AND NOT EMSCRIPTEN)
         IDENTIFIER org.nuicpp.nui_sftp
         INFO_PLIST "${CMAKE_BINARY_DIR}/generated/Info.plist"
         ICON "${NUI_SFTP_ICNS}"
-        RESOURCES static/assets themes ${NUI_SFTP_CEF_LICENSES}
+        RESOURCES application/static/assets application/themes ${NUI_SFTP_CEF_LICENSES}
     )
 endif()
 
@@ -189,26 +189,26 @@ include("${CMAKE_CURRENT_LIST_DIR}/dependencies/Nui/cmake/dependencies/nlohmann_
 include("${CMAKE_CURRENT_LIST_DIR}/dependencies/Nui/cmake/dependencies/fmt.cmake")
 add_subdirectory("${CMAKE_SOURCE_DIR}/dependencies/gimo" EXCLUDE_FROM_ALL)
 add_subdirectory("${CMAKE_SOURCE_DIR}/dependencies/traits" EXCLUDE_FROM_ALL)
-add_subdirectory("${CMAKE_SOURCE_DIR}/constants/source/constants")
-add_subdirectory("${CMAKE_SOURCE_DIR}/ids/source/ids")
-add_subdirectory("${CMAKE_SOURCE_DIR}/paths/source/paths")
-add_subdirectory("${CMAKE_SOURCE_DIR}/text-document/source/text_document")
-add_subdirectory("${CMAKE_SOURCE_DIR}/shared_data/source/shared_data")
-add_subdirectory("${CMAKE_SOURCE_DIR}/utility/source/utility")
-add_subdirectory("${CMAKE_SOURCE_DIR}/log/source/log")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/constants/source/constants")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/ids/source/ids")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/paths/source/paths")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/text-document/source/text_document")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/shared_data/source/shared_data")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/utility/source/utility")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/log/source/log")
 if (NOT EMSCRIPTEN)
     include("${CMAKE_CURRENT_LIST_DIR}/_cmake/dependencies/yaml-cpp.cmake" EXCLUDE_FROM_ALL)
 endif()
-add_subdirectory("${CMAKE_SOURCE_DIR}/persistence/source/persistence")
-add_subdirectory("${CMAKE_SOURCE_DIR}/events/source/events")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/persistence/source/persistence")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/events/source/events")
 include("${CMAKE_CURRENT_LIST_DIR}/_cmake/dependencies.cmake")
 
-set(PREJS_FILE "${CMAKE_SOURCE_DIR}/frontend/source/frontend/js/module.js")
+set(PREJS_FILE "${CMAKE_SOURCE_DIR}/application/frontend/source/frontend/js/module.js")
 
-add_subdirectory("${CMAKE_SOURCE_DIR}/nui-file-explorer/source/nui-file-explorer")
+add_subdirectory("${CMAKE_SOURCE_DIR}/application/nui-file-explorer/source/nui-file-explorer")
 if (EMSCRIPTEN)
     add_subdirectory("${CMAKE_SOURCE_DIR}/dependencies/5cript-nui-components")
-    add_subdirectory("${CMAKE_SOURCE_DIR}/frontend/source/frontend")
+    add_subdirectory("${CMAKE_SOURCE_DIR}/application/frontend/source/frontend")
 else()
     include("${CMAKE_CURRENT_LIST_DIR}/_cmake/copy_styles_to_build_dir.cmake")
 
@@ -216,14 +216,14 @@ else()
         add_subdirectory("${CMAKE_SOURCE_DIR}/dependencies/roar")
     endif()
 
-    add_subdirectory("${CMAKE_SOURCE_DIR}/remote_io/source/remote_io")
-    add_subdirectory("${CMAKE_SOURCE_DIR}/proxy/source/proxy")
-    add_subdirectory("${CMAKE_SOURCE_DIR}/ssh/source/ssh")
-    add_subdirectory("${CMAKE_SOURCE_DIR}/character-set/source/character_set")
-    add_subdirectory("${CMAKE_SOURCE_DIR}/ftp/source/ftp")
-    add_subdirectory("${CMAKE_SOURCE_DIR}/tar-archive/source/tar_archive")
-    add_subdirectory("${CMAKE_SOURCE_DIR}/command-store/source/command-store")
-	add_subdirectory("${CMAKE_SOURCE_DIR}/backend/source/backend")
+    add_subdirectory("${CMAKE_SOURCE_DIR}/application/remote_io/source/remote_io")
+    add_subdirectory("${CMAKE_SOURCE_DIR}/application/proxy/source/proxy")
+    add_subdirectory("${CMAKE_SOURCE_DIR}/application/ssh/source/ssh")
+    add_subdirectory("${CMAKE_SOURCE_DIR}/application/character-set/source/character_set")
+    add_subdirectory("${CMAKE_SOURCE_DIR}/application/ftp/source/ftp")
+    add_subdirectory("${CMAKE_SOURCE_DIR}/application/tar-archive/source/tar_archive")
+    add_subdirectory("${CMAKE_SOURCE_DIR}/application/command-store/source/command-store")
+	add_subdirectory("${CMAKE_SOURCE_DIR}/application/backend/source/backend")
 
     # If msys2, copy dynamic libraries to executable directory, visual studio does this automatically.
     # And there is no need on linux.
@@ -258,8 +258,8 @@ else()
             set(NUI_SFTP_INSTALL_FLATPAK FLATPAK_ZYPAK)
         endif()
         nui_install(TARGETS ${PROJECT_NAME} DESTINATION bin ENGINE_DESTINATION lib/${PROJECT_NAME} ${NUI_SFTP_INSTALL_FLATPAK})
-        install(DIRECTORY "${CMAKE_SOURCE_DIR}/static/assets/" DESTINATION assets)
-        install(DIRECTORY "${CMAKE_SOURCE_DIR}/themes/" DESTINATION themes)
+        install(DIRECTORY "${CMAKE_SOURCE_DIR}/application/static/assets/" DESTINATION assets)
+        install(DIRECTORY "${CMAKE_SOURCE_DIR}/application/themes/" DESTINATION themes)
         if (NOT OMIT_FRONTEND_BUILD)
             install(DIRECTORY "${CMAKE_BINARY_DIR}/module_${PROJECT_NAME}/bin/" DESTINATION frontend)
         endif()
@@ -268,12 +268,12 @@ else()
     # A release build finds assets and themes next to bin/ only once it is installed. The build for the system tests
     # is started from its build tree, so that links to them.
     if (NUI_SFTP_TEST_INJECTIONS AND UNIX AND NOT (APPLE AND NUI_BROWSER_ENGINE STREQUAL "cef"))
-        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/static/assets" "${CMAKE_BINARY_DIR}/assets" SYMBOLIC)
-        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/themes" "${CMAKE_BINARY_DIR}/themes" SYMBOLIC)
+        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/application/static/assets" "${CMAKE_BINARY_DIR}/assets" SYMBOLIC)
+        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/application/themes" "${CMAKE_BINARY_DIR}/themes" SYMBOLIC)
     endif()
 
     if ((NUI_SFTP_ENABLE_TESTING OR NUI_SFTP_ENABLE_BENCHMARKS) AND NOT WIN32)
-        add_subdirectory(docker/source/docker)
+        add_subdirectory(application/docker/source/docker)
     endif()
 
     if (NUI_SFTP_ENABLE_TESTING)
@@ -283,28 +283,28 @@ else()
         set(NUI_SFTP_COVERAGE_EXCLUDES ".*/test/.*" ".*/dependencies/.*" "/usr/.*" ".*/build/.*")
         # The merged reports show the FTP code and remote_io only, not the headers of other libraries they include.
         # Quoted for the shell like the excludes of the module, which runs its commands unquoted.
-        set(NUI_SFTP_COVERAGE_SOURCES "-include-filename-regex='${CMAKE_SOURCE_DIR}/(ftp|remote_io)/'")
+        set(NUI_SFTP_COVERAGE_SOURCES "-include-filename-regex='${CMAKE_SOURCE_DIR}/application/(ftp|remote_io)/'")
         add_code_coverage_all_targets(
             LLVM_EXCLUDE ${NUI_SFTP_COVERAGE_EXCLUDES}
             LLVM_COV_REPORT_OPTIONS ${NUI_SFTP_COVERAGE_SOURCES}
             LLVM_COV_EXPORT_OPTIONS ${NUI_SFTP_COVERAGE_SOURCES}
             LLVM_COV_HTML_OPTIONS ${NUI_SFTP_COVERAGE_SOURCES}
         )
-        add_subdirectory(remote_io/test/remote_io)
-        add_subdirectory(ssh/test/ssh)
-        add_subdirectory(ftp/test/ftp)
-        add_subdirectory(proxy/test/proxy)
-        add_subdirectory(backend/test/backend)
-        add_subdirectory(utility/test/utility)
-        add_subdirectory(paths/test/paths)
-        add_subdirectory(character-set/test/character_set)
-        add_subdirectory(text-document/test/text_document)
-        add_subdirectory(shared_data/test/shared_data)
-        add_subdirectory(shared_data/benchmark/shared_data)
-        add_subdirectory(tar-archive/test/tar_archive)
-        add_subdirectory(command-store/test/command-store)
+        add_subdirectory(application/remote_io/test/remote_io)
+        add_subdirectory(application/ssh/test/ssh)
+        add_subdirectory(application/ftp/test/ftp)
+        add_subdirectory(application/proxy/test/proxy)
+        add_subdirectory(application/backend/test/backend)
+        add_subdirectory(application/utility/test/utility)
+        add_subdirectory(application/paths/test/paths)
+        add_subdirectory(application/character-set/test/character_set)
+        add_subdirectory(application/text-document/test/text_document)
+        add_subdirectory(application/shared_data/test/shared_data)
+        add_subdirectory(application/shared_data/benchmark/shared_data)
+        add_subdirectory(application/tar-archive/test/tar_archive)
+        add_subdirectory(application/command-store/test/command-store)
         # Not into frontend/ of the build tree, which the release workflow packs as the built frontend.
-        add_subdirectory(frontend/test/frontend frontend-test)
+        add_subdirectory(application/frontend/test/frontend frontend-test)
         add_test(
             NAME NarrowPathConversions
             COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/_cmake/check_narrow_path_text.cmake"
@@ -313,14 +313,14 @@ else()
 
     if (NUI_SFTP_ENABLE_BENCHMARKS)
         if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            add_subdirectory(backend/benchmark/backend)
+            add_subdirectory(application/backend/benchmark/backend)
         else()
             message(WARNING "NUI_SFTP_ENABLE_BENCHMARKS: the transfer benchmarks only build on Linux")
         endif()
     endif()
 
     if (NUI_SFT_ENABLE_LANGUAGE_TOOLING)
-        add_subdirectory(tools/language_check/source/language_check)
+        add_subdirectory(application/tools/language_check/source/language_check)
     endif()
 endif()
 
