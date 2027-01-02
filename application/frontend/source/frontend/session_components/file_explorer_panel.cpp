@@ -316,6 +316,15 @@ struct FileExplorerPanel::Implementation
      */
     std::vector<std::function<void(NuiFileExplorer::Side&)>> sideConfigurations{};
     FileExplorerPanel::Server server{};
+    struct ServerOffer
+    {
+        ServerClosed reason;
+        std::function<void()> onOpen;
+    };
+    /**
+     * @brief Set while the remote sides offer to open the file system of the server.
+     */
+    std::optional<ServerOffer> serverOffer{};
     std::function<void(std::filesystem::path, std::filesystem::path)> onSynchronize{};
 
     NuiFileExplorer::FileGrid fileGrid;
@@ -560,6 +569,46 @@ struct FileExplorerPanel::Implementation
         }
     }
 
+    std::string serverOfferText() const
+    {
+        if (serverOffer->reason == ServerClosed::NotOpened)
+            return language->get("fileExplorer", "closedServer", "notOpened");
+        if (std::holds_alternative<Persistence::FtpSessionOptions>(engineOptions.engine))
+            return language->get("fileExplorer", "closedServer", "openingFailedFtp");
+        return language->get("fileExplorer", "closedServer", "openingFailed");
+    }
+
+    /**
+     * @brief Shows the offer to open the file system of the server on a remote side, in the current language.
+     */
+    void applyServerNotice(NuiFileExplorer::Side& side)
+    {
+        if (modelOf(side).origin() != SideOrigin::Remote)
+            return;
+        if (!serverOffer)
+            return side.notice(std::nullopt);
+        side.notice(
+            NuiFileExplorer::SideNotice{
+                .text = serverOfferText(),
+                .actionLabel = serverOffer->reason == ServerClosed::OpeningFailed
+                    ? language->get("fileExplorer", "closedServer", "retry")
+                    : language->get("fileExplorer", "closedServer", "open"),
+                .onAction = [this, onOpen = serverOffer->onOpen]()
+                {
+                    setServerOffer(std::nullopt);
+                    onOpen();
+                },
+            }
+        );
+    }
+
+    void setServerOffer(std::optional<ServerOffer> offer)
+    {
+        serverOffer = std::move(offer);
+        for (auto* const side : sidesOf(SideOrigin::Remote))
+            applyServerNotice(*side);
+    }
+
     template <typename ModelT>
     void configureModels(std::function<void(ModelT&)> configure)
     {
@@ -788,6 +837,7 @@ void FileExplorerPanel::setup()
                 // The default place names come from the side models, which translate them when they are requested.
                 if (side->places())
                     side->places()->reloadDefaultPlaces();
+                impl_->applyServerNotice(*side);
             }
             impl_->applyRemoteOriginWarning();
             Nui::globalEventContext.executeActiveEventsImmediately();
@@ -827,6 +877,7 @@ void FileExplorerPanel::setup()
                 }
             );
             side.originHost(model.origin() == SideOrigin::Local ? impl->localOrigin : impl->remoteOrigin);
+            impl->applyServerNotice(side);
         }
     );
     configureRemoteSides(
@@ -876,6 +927,16 @@ void FileExplorerPanel::useServer(Server const& server)
     impl_->server = server;
     for (auto* const side : impl_->fileGrid.sides())
         impl_->lendServerTo(*side);
+}
+
+void FileExplorerPanel::offerToOpenServer(ServerClosed reason, std::function<void()> onOpen)
+{
+    impl_->setServerOffer(Implementation::ServerOffer{.reason = reason, .onOpen = std::move(onOpen)});
+}
+
+void FileExplorerPanel::withdrawServerOffer()
+{
+    impl_->setServerOffer(std::nullopt);
 }
 
 Nui::ElementRenderer FileExplorerPanel::makeFileExplorerElement()
