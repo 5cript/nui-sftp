@@ -132,6 +132,18 @@ namespace NuiFileExplorer
             added_ = std::move(selected);
         }
 
+        /**
+         * @brief Keeps the selection of items that were put in another order.
+         *
+         * @param selected Where the selected items are now.
+         * @param anchor Where the item of the anchor is now.
+         */
+        void reorder(std::set<std::size_t> selected, std::optional<std::size_t> anchor)
+        {
+            anchor_ = anchor;
+            pin(std::move(selected));
+        }
+
         bool inRange(std::size_t index) const
         {
             if (!anchor_)

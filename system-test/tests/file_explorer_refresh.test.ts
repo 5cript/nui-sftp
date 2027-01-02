@@ -8,6 +8,7 @@ const files = ["b.txt", "c.txt", "d.txt"];
 const local = 0;
 const refreshKey = "F5";
 const itemSelector = "[data-index]";
+const filterSelector = ".nui-file-grid-filter input";
 /** The name of an item in the icons, the tiles and the table. */
 const nameSelector = [
     ".nui-file-grid-item-icons > div",
@@ -50,8 +51,25 @@ class ListedFiles extends Fixture {
     /** Clicks an item in any view. Its name does not take the mouse, the item around it does. */
     async click(name: string): Promise<void> {
         await this.item(name).waitForCount(1);
+        await (await this.itemAround(name)).click();
+    }
+
+    /** Clicks an item with a key held: "Control", "Shift". */
+    async clickHolding(key: string, name: string): Promise<void> {
+        const {x, y} = await (await this.itemAround(name)).actionPoint("click");
+        await this.page.clickAt(x, y, "left", [key]);
+    }
+
+    /** Hides the files that do not match the text. */
+    async filter(text: string): Promise<void> {
+        await this.fileGrid.element.element(filterSelector).at(0).click();
+        await this.page.insertText(text);
+        await this.page.press("Enter");
+    }
+
+    private async itemAround(name: string): Promise<PageElement> {
         const index = await this.page.evaluate<string>(`${this.item(name).lookup()}.closest("${itemSelector}").dataset.index`);
-        await this.fileGrid.element.element(`[data-index="${index}"]`).at(0).click();
+        return this.fileGrid.element.element(`[data-index="${index}"]`).at(0);
     }
 
     /** The name of an item in any view: in the table and the tiles the item has more text than that. */
@@ -130,5 +148,33 @@ new Suite("File explorer refresh").define((suite) => {
         assert.ok(names.indexOf("d.txt") < names.indexOf("b.txt"), names.join(", "));
         assert.deepEqual(await fixture.markedFiles(), files);
         assert.deepEqual(await fixture.selectedFiles(), ["b.txt"]);
+    });
+
+    suite.test(ListedFiles, "a click with Control held adds to the selection made in another order", async (fixture) => {
+        await fixture.click("b.txt");
+        await fixture.fileGrid.chooseOrder(local, "Name Descending");
+
+        await fixture.clickHolding("Control", "c.txt");
+
+        assert.deepEqual(await fixture.selectedFiles(), ["b.txt", "c.txt"]);
+    });
+
+    suite.test(ListedFiles, "a click with Shift held selects from the file clicked in another order", async (fixture) => {
+        await fixture.click("b.txt");
+        await fixture.fileGrid.chooseOrder(local, "Name Descending");
+
+        await fixture.clickHolding("Shift", "d.txt");
+
+        assert.deepEqual(await fixture.selectedFiles(), ["b.txt", "c.txt", "d.txt"]);
+    });
+
+    suite.test(ListedFiles, "a filter keeps showing its matches in another order", async (fixture) => {
+        await fixture.filter("b");
+        await fixture.item("d.txt").waitForCount(0);
+
+        await fixture.fileGrid.chooseOrder(local, "Name Descending");
+
+        await fixture.item("b.txt").waitForCount(1);
+        assert.equal(await fixture.item("d.txt").count(), 0);
     });
 });

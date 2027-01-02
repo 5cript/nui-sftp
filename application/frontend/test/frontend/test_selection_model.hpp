@@ -119,6 +119,37 @@ namespace NuiFileExplorer::Test
         EXPECT_EQ(selection.selectedIndices(5, everything()), (std::set<std::size_t>{1, 3}));
     }
 
+    TEST(SelectionModelTests, ReorderMovesTheSelectionAndTheAnchorToTheNewPlaces)
+    {
+        using namespace SelectionModelTestDetail;
+        SelectionModel selection{};
+        selection.collapseTo(0);
+        selection.add(1);
+
+        // The order of 5 items is reversed.
+        selection.reorder({3, 4}, 4);
+
+        EXPECT_EQ(selection.selectedIndices(5, everything()), (std::set<std::size_t>{3, 4}));
+        selection.toggleMasked(2);
+        EXPECT_EQ(selection.selectedIndices(5, everything()), (std::set<std::size_t>{2, 3, 4}));
+        selection.extendTo(1);
+        EXPECT_EQ(selection.selectedIndices(5, everything()), (std::set<std::size_t>{1, 2, 3, 4}));
+    }
+
+    TEST(SelectionModelTests, ReorderDropsTheAnchorOfAnItemThatIsNotSelected)
+    {
+        using namespace SelectionModelTestDetail;
+        SelectionModel selection{};
+        selection.collapseTo(0);
+        selection.add(1);
+        selection.remove(0);
+
+        selection.reorder({3}, 4);
+
+        EXPECT_FALSE(selection.anchor());
+        EXPECT_EQ(selection.selectedIndices(5, everything()), (std::set<std::size_t>{3}));
+    }
+
     TEST(SelectionModelTests, CollapseSelectsOnlyOneIndex)
     {
         using namespace SelectionModelTestDetail;
